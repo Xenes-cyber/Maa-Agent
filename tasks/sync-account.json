@@ -1,0 +1,6 @@
+{
+  "tasks": [
+    {"type": "OperBox", "params": {"enable": true}},
+    {"type": "Depot", "params": {"enable": true}}
+  ]
+}

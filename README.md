@@ -1,134 +1,116 @@
 <div align="center">
-
 <img src="./logo.png" alt="Maa-Agent Logo" width="256" />
 
 # Maa-Agent
 
 **让 Agent 看懂战局，用好你的干员。**
 
-基于 maa-cli 与 MaaFramework 的明日方舟 Agent 工具集
+基于 maa-cli、MaaFramework 与官方 MaaCore API 的明日方舟 Agent 工具集
 
-![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
-![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-0078D4)
-![Status](https://img.shields.io/badge/Status-Alpha-orange)
-[![License](https://img.shields.io/badge/License-AGPL--3.0-blue)](./LICENSE)
-
-**简体中文** | [English](./README.en.md)
-
-[快速开始](#快速开始) · [干员档案](./docs/onboarding.md) · [Agent 指南](./AGENTS.md) · [问题反馈](https://github.com/TURLEing/Maa-Agent/issues)
-
+[简体中文](README.md) · [English](README.en.md) · [操作指南](AGENTS.md) · [完整工作流](docs/workflows.md)
 </div>
 
-## 项目介绍
+## Agent 负责战术，公共执行层负责可靠操作
 
-Maa-Agent 为能够执行本地命令的 Agent 提供观察游戏、维护干员档案、运行作业和核验战果的工具。Agent 负责理解任务、挑选作业和分析异常；maa-cli 负责执行自动化任务；MaaFramework 提供截图、识别与必要的交互。
+Agent 根据你的账号、练度与目标搜索作业，自主替换干员、调整站位和技能时序，并结合演习结果继续改进。
+公共执行层统一处理动作格式、设备互斥、目标关卡核对、资源参数和结算判断。
+游戏交互通过 ADB 与 MaaFramework 完成，桌面鼠键与窗口焦点保持原样。
 
-我们的终极愿景：根据自己的干员调整作业、自主完成活动关卡、结合局势思考并通关肉鸽，以及危机合约登顶！ 目前为 **Alpha** 版本，这些长期目标尚未全部实现。
+这是基于 [TURLEing/Maa-Agent](https://github.com/TURLEing/Maa-Agent) 的改进分支，代码沿用 AGPL-3.0-only。
+项目仍处于 Alpha；原有 Windows + MuMu 国服验证版本为 maa-cli 0.7.5 / MAA Core 6.20.1 / MaaFramework 5.14.3。
+新增工作流已有离线控制流程检查，真实游戏表现还需结合所用 Core、资源、账号和画面核对。
 
-## 亮点功能
+## 开始使用
 
-- **环境诊断** — 逐项检查配置、MAA、识别资源和设备连接，返回具体修复提示；可额外验证截图与 OCR。
-- **恢复证据** — 查询任务时汇总上下文、父任务、最后观测和日志路径，方便 Agent 处理执行中断。
-- **观察游戏**：输出截图、OCR 与页面判断，让 Agent 在操作前确认现场。
-- **维护干员档案**：通过 MAA 扫描已有干员，结合 PRTS 元数据整理名字、等级、精英阶段和职业分支，保留完整档案与精二列表。
-- **在线抄作业**：支持 Agent 在线到作业网站寻找作业，并根据你的干员档案调整配队与作业，再执行战斗。
-- **核验战果**：区分执行器结束与游戏通关，结合结算星数、剿灭击杀数等证据判断结果；无法确认时返回未知。
-- **接入已有 Agent**：CLI 返回 JSON，[AGENTS.md](./AGENTS.md) 沉淀搜索作业、检查练度与分析替换干员的经验。
-
-## 快速开始
-
-### 1. 准备环境
-
-安装 Python（已测试 3.13）、模拟器与游戏、ADB，以及官方 [maa-cli](https://github.com/MaaAssistantArknights/maa-cli) 和 MAA Core 资源。自行登录游戏，配置 maa-cli 的 `default` JSON profile，确保它能连接模拟器。
-
-已验证 **Windows + MuMu + 国服**，并支持 **macOS Apple Silicon + MuMu** 部署。
-Windows 验证版本为 maa-cli 0.7.5 / MAA Core 6.20.1；macOS 为 maa-cli 0.7.5 /
-MAA Core 6.21.1，两者均使用 MaaFramework 5.14.3。具体验证范围见
-[macOS 部署指南](./docs/macos.md)，配置字段与路径覆盖方式见 [配置说明](./docs/configuration.md)。
-
-### 2. 安装并观察游戏
-
-**macOS（Apple Silicon + MuMu）**：参照 [macOS 部署指南](./docs/macos.md)，在仓库根目录运行：
-
-```bash
-bash scripts/setup_macos.sh
-.venv/bin/python -m maa_agent doctor
-.venv/bin/python -m maa_agent observe
-```
-
-**Windows**：
+准备 Python 3.11+、模拟器、游戏、ADB、官方 maa-cli 与 MAA 资源，自行登录游戏。
 
 ```powershell
-git clone https://github.com/TURLEing/Maa-Agent.git
+git clone https://github.com/Xenes-cyber/Maa-Agent.git
 cd Maa-Agent
 python -m venv .venv
 .venv\Scripts\python.exe -m pip install -e .
 .venv\Scripts\python.exe -m maa_agent doctor
-.venv\Scripts\python.exe -m maa_agent observe
+.venv\Scripts\python.exe -m maa_agent observe --full
 ```
 
-当前支持从源码目录安装和运行，尚未支持独立 wheel 安装流程。仓库不附带 MAA 模型、模板、游戏资源、社区作业或玩家账号数据。
+已有部署可沿用原虚拟环境、根目录启动器与连接配置。新的 Windows 包装入口位于 `scripts/maa-agent.cmd`。
+配置可写入本地 `config/agent.toml` 或 `.env`，环境变量继续优先；详见 [配置说明](docs/configuration.md)。
+macOS Apple Silicon + MuMu 继续使用 [macOS 部署指南](docs/macos.md)。
 
-### 3. 首先建立自己的干员档案
+## 从作业调整到验证通关
 
-**首次配队前，请先完成 [干员档案初始化](./docs/onboarding.md)。** 扫描完整持有列表，而不只是精二干员，才能区分“没有这名干员”和“有，但尚未练成”。技能、专精与模组目前不在扫描范围内，需要另行确认。
+```powershell
+python -m maa_agent copilot search 17-3
+python -m maa_agent copilot fetch 91713 --output data/copilots/17-3-original.json
+python -m maa_agent copilot lint data/copilots/17-3-original.json
+python -m maa_agent copilot adapt data/copilots/17-3-original.json --output data/copilots/17-3-adapted.json --note "依据账号练度调整后演习验证"
+python -m maa_agent advance-stage 17-3 data/copilots/17-3-adapted.json
+```
 
-初始化暂时由多个命令完成；切换账号后需要重新建立对应档案，当前尚无自动账号绑定。
+Agent 在执行前创建适合你的 `17-3-adapted.json`；可直接编辑 JSON，或使用 `copilot adapt` 调整干员、动作和难度。
+作者要求默认保留，已评估的调整可显式执行并记录。作业 ID 只是语法示例，具体作业由目标关卡与练度决定。
 
-### 4. 交给你的 Agent
+`advance-stage` 默认先演习验三星，再核对关卡和理智进入实战；`advance-chain` 用本地清单连续推进并复用识别实例。
+零消耗关使用显式 `--zero-ap`，已有适用演习结果时可用 `--no-practice-first`。
+新增剧情处理只点击已识别的剧情控件；关卡导航覆盖当前章节，目标章节由你或 Agent 先进入。
+完整参数和流程见 [工作流说明](docs/workflows.md)。
 
-让能够访问本地终端的 Agent 阅读 [AGENTS.md](./AGENTS.md)，然后给它具体任务，例如：
+## 账号同步与养成
 
-> 先观察当前游戏并检查干员档案，再寻找适合我现有干员的 H8-1 作业。核对关卡、技能与练度要求后执行，并通过结算画面确认是否三星。不要使用源石。
+```powershell
+python -m maa_agent sync-account --account current
+python -m maa_agent raise-operator data/plans/fang.json --account current
+```
 
-Maa-Agent 本身不内置模型，也不要求模型服务密钥；Agent 由你自己的工具提供。让你的 Agent 阅读这份说明和 [操作指南](./AGENTS.md)，它就知道如何操作了！
+`sync-account` 通过已安装 MaaCore 扫描干员与仓库，统一写入对应账号目录，并保留人工确认的技能、专精和模组。
+`raise-operator` 接受单个或批量明确计划：晋升、技能、专精复用官方 `OperProgress`；等级和模组使用精确身份及目标值核对的屏幕步骤。
+专精已开练与目标已完成分别报告。说明见 [账号初始化](docs/onboarding.md) 和 [养成计划](docs/training.md)。
 
-## 使用说明
-
-运行 `python -m maa_agent --help` 查看完整参数。
+## 常用入口
 
 | 命令 | 用途 |
 | --- | --- |
-| `doctor [--observe]` | 检查环境并提供修复提示；`--observe` 额外检查截图与 OCR |
-| `setup-macos [--address ADDRESS]` | 发现 MuMu 实例并创建连接配置，保留已有配置 |
-| `observe` / `verify` | 观察页面 / 核验结果 |
-| `home` / `stage CODE` | 返回主页 / 在当前章节地图寻找关卡 |
-| `annihilation --expected-stage NAME` | 进入并核对剿灭关卡 |
-| `run-copilot FILE --expected-stage NAME` | 执行本地作业 |
-| `poll RUN_ID --observe` | 查询任务并观察游戏 |
-| `cancel RUN_ID` | 停止执行器；不会自动撤退 |
-| `exit-battle --run-id RUN_ID --expected-stage CODE` | 停止执行器、退出对局并核验返回关卡页；[详细说明](./docs/battle-exit.md) |
-| `resume --parent RUN_ID --actions FILE` | 原执行已停止且仍在战斗时续接动作 |
+| `doctor [--observe]` | 配置、资源、设备与依赖检查 |
+| `observe [--full] [--no-save]` / `verify` | 当前页面与战果观察 |
+| `home` / `stage CODE` | 返回首页 / 当前章节导航，支持数字主线编号 |
+| `copilot search/fetch/lint/adapt` | 作业搜索、完整下载、检查与自主调整 |
+| `advance-stage CODE FILE` / `advance-chain FILE` | 演习到实战的统一执行流程 |
+| `run-copilot FILE --expected-stage CODE [--sync]` | 保留原作业入口；同步模式适合短生命周期终端 |
+| `poll RUN_ID [--observe]` / `cancel RUN_ID` | 查询结果 / 请求停止执行器 |
+| `exit-battle [--run-id RUN_ID] [--expected-stage CODE]` | 停止指定执行器、退出对局并核对目标页 |
+| `resume --parent RUN_ID --actions FILE` | 沿用原有战斗续接接口 |
+| `sync-account` / `raise-operator FILE` | 账号事实同步 / 明确养成计划 |
+| `ui shot/clickword/click/swipe` | 使用公共设备锁的游戏画面交互 |
+| `gc [--apply] [--keep N] [--max-mb N]` | 缓存清理预览或执行 |
 
-`run-copilot` 会修改第 4 编队，并可能消耗正常理智；当前禁用助战与理智药。关卡导航从当前章节地图开始，不能自动选择任意章节。运行记录默认保存在 `.runtime/`，账号档案、截图、日志及本地配置不应提交到仓库。
+`run-copilot` 默认修改第 4 编队、关闭理智药和助战。正常理智及养成材料按本次任务目标消耗；源石使用维持关闭。
+Agent 的权限与资源预算由你设定；项目自身只提供本地执行能力，模型服务由你现有 Agent 提供。
 
-## 当前进展
+## 长期知识、账号事实与临时缓存分层
 
-- [x] 环境诊断与逐项修复提示
-- [x] 任务恢复证据汇总与观测及时保存
-- [x] 游戏截图、OCR 与页面识别
-- [x] 干员扫描、档案维护与精二列表
-- [x] Agent 在线寻找作业，并结合干员档案调整配队与作业
-- [x] 作业执行、进度查询、取消与有条件的战斗续接
-- [x] 连贯退出战斗与返回关卡页核验
-- [x] 结合结算画面核验战果
-- [ ] 一键初始化干员档案与账号绑定
-- [ ] 自动化作业匹配与干员替换评估工具
-- [ ] 干员养成任务
-- [ ] 活动关卡规划与连续攻略
-- [ ] 肉鸽局势分析与自主决策
-- [ ] 危机合约
-      
-## 参与开发
-
-欢迎通过 [Issues](https://github.com/TURLEing/Maa-Agent/issues) 反馈问题或提交 Pull Request。复现信息请注明工具版本、游戏页面与相关命令，移除账号及个人信息。
-
-```powershell
-.venv\Scripts\python.exe -m unittest discover -s tests -v
+```text
+maa_agent/             正式业务模块
+.agents/rules/         长期规则
+docs/                  使用说明与泛化实战经验
+config/                配置模板；机器配置保持本地
+tasks/                 通用任务模板
+data/accounts/         账号事实与养成计划
+data/copilots/         本地下载及调整后的作业
+data/runs/             任务请求、结果、事件及关键画面
+.runtime/              临时观察、日志与模型缓存
 ```
 
-简体中文为主要文档语言，英文入口为 [README.en.md](./README.en.md)。
+默认保存最近 200 次临时观察，容量预算为 256 MB，旧框架日志同时参与裁剪。
+`observe --no-save` 用于临时观察；关键任务画面独立保存于 `data/runs/`。
+旧 `.runtime/runs/` 继续兼容查询与取消；旧业务脚本保留原样。过渡期使用 `gc` 的明确清理范围。
+账号、机器路径、截图、日志与社区作业均保存在本地；公共知识见 [实战经验](docs/lessons.md)。
 
-## 致谢与许可
+## 开发与许可
 
-感谢 [MAA](https://github.com/MaaAssistantArknights/MaaAssistantArknights)、[maa-cli](https://github.com/MaaAssistantArknights/maa-cli)、[MaaFramework](https://github.com/MaaXYZ/MaaFramework)、[PRTS Wiki](https://prts.wiki/) 与 [PRTS 作业站](https://prts.plus/) 及其贡献者。Maa-Agent 是独立社区项目，项目代码采用 [GNU AGPL v3.0（AGPL-3.0-only）](./LICENSE)。第三方依赖、数据、作业及游戏相关素材的权利仍归各自权利人，详见 [第三方说明](./THIRD_PARTY_NOTICES.md)。
+```powershell
+python -m unittest discover -s tests -v
+```
+
+现有单元测试使用标准库与模拟对象，真实游戏流程另行核对。主要文档语言为简体中文。
+感谢 MAA、maa-cli、MaaFramework、PRTS Wiki、PRTS 作业站及原项目贡献者。
+代码采用 [AGPL-3.0-only](LICENSE)，第三方权利见 [说明](THIRD_PARTY_NOTICES.md)。

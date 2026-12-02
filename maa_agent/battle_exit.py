@@ -26,7 +26,7 @@ def exit_action(observation):
         return 'close_failure', (640, 655)
     if state in ('settlement', 'battle_report'):
         return 'close_settlement', (1200, 620)
-    if state in ('stage_ready', 'home', 'terminal'):
+    if state in ('stage_ready', 'paradox_ready', 'home', 'terminal'):
         return 'done', None
     if state == 'navigable_page' and any(
         re.fullmatch(r'(?:[A-Z]+\d*|\d+)-\d+', w['text']) for w in words):

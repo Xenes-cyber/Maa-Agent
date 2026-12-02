@@ -1,0 +1,89 @@
+"""Owned operators and depot observations share an account-local home."""
+from datetime import datetime, timezone
+from pathlib import Path
+import json
+from uuid import uuid4
+from .config import DATA, RUNS, write_json
+from . import roster
+from .runner import device_lock
+from .core import execute_core
+
+
+def account_folder(key='current'):
+    if not key or Path(key).name != key or key in ('.', '..') or '/' in key or '\\' in key:
+        raise ValueError('Use an account name rather than a path')
+    return DATA / 'accounts' / key
+
+
+def latest(events, what):
+    matches = [row['body'] for row in events if row.get('body', {}).get('what') == what]
+    if not matches or matches[-1].get('details', {}).get('done') is not True:
+        raise ValueError(f'Complete {what} observation is required')
+    return matches[-1]
+
+
+def depot_items(event):
+    details = event['details']
+    if details.get('done') is not True:
+        raise ValueError('Depot scan is still incomplete')
+    data = details.get('data')
+    if isinstance(data, str):
+        data = json.loads(data)
+    if isinstance(data, dict):
+        if any(type(value) not in (int, float) or value < 0 for value in data.values()):
+            raise ValueError('Depot quantities must be nonnegative numbers')
+        return {str(key): value for key, value in data.items()}
+    legacy = details.get('arkplanner')
+    if isinstance(legacy, str):
+        legacy = json.loads(legacy)
+    if isinstance(legacy, dict) and isinstance(legacy.get('items'), list):
+        return {str(item['id']): item['have'] for item in legacy['items']}
+    raise ValueError('Installed Core depot format differs; inspect local events.jsonl')
+
+
+def merge_roster(event, catalog, previous, account):
+    current = roster.build_roster(event, catalog, datetime.now(timezone.utc).isoformat())
+    current['account'] = {**current['account'], **(previous or {}).get('account', {}), 'key': account}
+    if previous:
+        if len(current['operators']) < len(previous['operators']):
+            raise ValueError('Reduced scan coverage: clear operator filters and rescan the complete roster')
+        old = {operator['id']: operator for operator in previous['operators']}
+        for operator in current['operators']:
+            for field in ('skill_level', 'masteries', 'modules'):
+                if old.get(operator['id'], {}).get(field) is not None:
+                    operator[field] = old[operator['id']][field]
+    return current
+
+
+def sync_account(settings, key='current', refresh=False, timeout=1800):
+    from .vision import Vision
+    folder = RUNS / uuid4().hex
+    target = account_folder(key)
+    if refresh or not roster.CATALOG.is_file():
+        roster.refresh_catalog()
+    catalog = json.loads(roster.CATALOG.read_text(encoding='utf-8'))
+    with device_lock():
+        vision = Vision(settings)
+        vision.home()
+        execution = execute_core(settings, [{'type': 'OperBox', 'params': {'enable': True}},
+                                            {'type': 'Depot', 'params': {'enable': True}}], folder, timeout)
+        if execution['executor'] != 'completed':
+            return {'error': 'Account scan executor failed; previous account files retained',
+                    'detail': execution.get('error'),
+                    'executor': execution['executor'], 'evidence_dir': str(folder)}
+        operators = latest(execution['events'], 'OperBoxInfo')
+        depot = depot_items(latest(execution['events'], 'DepotInfo'))
+        old_path = target / 'roster.json'
+        previous = json.loads(old_path.read_text(encoding='utf-8')) if old_path.is_file() else None
+        current = merge_roster(operators, catalog, previous, key)
+        current['evidence'] = {'events': str(folder / 'events.jsonl')}
+        write_json(target / 'scan.json', operators)
+        write_json(old_path, current)
+        write_json(target / 'elite2.json', {**current, 'operators': [o for o in current['operators'] if o['elite'] == 2]})
+        write_json(target / 'depot.json', {'schema_version': 1, 'account': key,
+                   'observed_at': current['observed_at'], 'scan_complete': True,
+                   'items': depot, 'evidence': str(folder / 'events.jsonl')})
+        home = vision.home()
+        return {'account': key, 'owned': len(current['operators']), 'depot_items': len(depot),
+                'directory': str(target), 'state': home['state'], 'evidence_dir': str(folder),
+                'skills_masteries_modules': 'Existing confirmed values retained; scan leaves unknown fields unchanged'}

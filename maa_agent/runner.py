@@ -9,13 +9,17 @@ import subprocess
 import sys
 import time
 from uuid import uuid4
-from .config import RUNTIME, Settings, write_json
+from .config import RUNTIME, RUNS, Settings, child_environment, write_json
+from .state import stage_matches
+from .storage import retain_observation
 
 
 def run_folder(run_id):
     if not run_id or any(c not in '0123456789abcdef' for c in run_id):
         raise ValueError('Invalid run id')
-    return RUNTIME / 'runs' / run_id
+    current = RUNS / run_id
+    legacy = RUNTIME / 'runs' / run_id
+    return legacy if legacy.is_dir() and not current.exists() else current
 
 
 @contextmanager
@@ -42,8 +46,10 @@ def device_lock():
         try:
             if os.name == 'nt':
                 output = subprocess.check_output(['tasklist','/FI','IMAGENAME eq maa.exe','/FO','CSV','/NH'], encoding='utf-8', errors='replace', creationflags=subprocess.CREATE_NO_WINDOW)
-                if any(row and row[0].lower() == 'maa.exe' for row in csv.reader(output.splitlines())):
-                    raise ValueError('device_busy: an external maa.exe is active')
+                owners = [{'image': row[0], 'pid': row[1]} for row in csv.reader(output.splitlines())
+                          if len(row) > 1 and row[0].lower() == 'maa.exe']
+                if owners:
+                    raise ValueError(f'device_busy: external MAA/maa-cli processes: {owners}; stop the other controller first')
             yield
         finally:
             if os.name == 'nt':
@@ -51,16 +57,17 @@ def device_lock():
                 msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
 
 
-def execute(settings, task, folder, timeout=180):
+def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1):
     """Caller owns device_lock. No shell interpolation and bounded cancellation."""
     folder.mkdir(parents=True, exist_ok=True)
     write_json(folder / 'task.json', task)
     with (folder / 'cli.log').open('wb') as log:
-        process = subprocess.Popen([str(settings.cli), 'run', str(folder / 'task.json'), '--batch', '-v', '-p', settings.profile, '-a', settings.device],
+        process = subprocess.Popen([str(settings.cli), 'run', str(folder / 'task.json'), '--batch', '-' + 'v' * verbosity, '-p', settings.profile, '-a', settings.device],
                                    stdout=log, stderr=log, env=settings.cli_environment(),
                                    creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
         deadline = time.monotonic() + timeout
         reason = None
+        next_tick = 0
         try:
             while process.poll() is None:
                 if (folder / 'cancel').exists() or time.monotonic() > deadline:
@@ -71,27 +78,42 @@ def execute(settings, task, folder, timeout=180):
                     except subprocess.TimeoutExpired:
                         process.kill()
                     break
+                if on_tick is not None and time.monotonic() >= next_tick:
+                    on_tick()
+                    next_tick = time.monotonic() + 3
                 time.sleep(.25)
         finally:
             if process.poll() is None:
                 process.terminate()
+                try:
+                    process.wait(10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
             process.wait()
     return {'executor': reason or ('completed' if process.returncode == 0 else 'failed'),
             'exit_code': process.returncode,
             'game_result': 'unknown', 'game_stopped': False}
 
 
-def start_job(task, context, timeout):
+def start_job(task, context, timeout, sync=False):
     run_id = uuid4().hex
     folder = run_folder(run_id)
     if context['kind'] == 'copilot':
+        from .copilot import copilot_request
         original = Path(task['tasks'][0]['params']['filename'])
-        write_json(folder / 'copilot.json', json.loads(original.read_text(encoding='utf-8')))
+        document = getattr(task, 'document', None)
+        if document is None:
+            document = copilot_request(original)[0].document
+        write_json(folder / 'copilot.json', document)
         task['tasks'][0]['params']['filename'] = str(folder / 'copilot.json')
     write_json(folder / 'request.json', {'task':task, 'context':context, 'timeout':timeout})
     write_json(folder / 'result.json', {'run_id':run_id,'executor':'queued','game_result':'unknown'})
+    if sync:
+        worker(run_id)
+        return poll(run_id)
     with (folder / 'worker.log').open('wb') as output:
         process = subprocess.Popen([sys.executable,'-m','maa_agent','_worker',run_id], stdout=output, stderr=output,
+                                   env=child_environment(),
                                    creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0), start_new_session=os.name != 'nt',
                                    cwd=str(Path(__file__).resolve().parents[1]))
     return {'run_id':run_id, 'executor':'queued', 'worker_pid':process.pid, 'next':'poll'}
@@ -111,12 +133,12 @@ def worker(run_id):
                 result.update(executor='cancelled', game_stopped=False)
                 return
             vision = Vision(settings)
-            before = vision.observe()
+            before = retain_observation(vision.observe(evidence_dir=folder), folder, 'before')
             context = request['context']
             result.update(before=before, context=context, preflight_passed=False)
             write_json(folder / 'result.json', result)
             if context['kind'] == 'copilot':
-                if before['state'] != 'stage_ready' or context['expected_stage'] not in '\n'.join(before['stage_text']):
+                if before['state'] != 'stage_ready' or not stage_matches(context['expected_stage'], before['stage_text']):
                     raise ValueError('precondition_failed: expected stage must be visible on stage-ready page')
             elif context['kind'] == 'resume':
                 parent = json.loads((run_folder(context['parent']) / 'request.json').read_text(encoding='utf-8'))
@@ -131,7 +153,7 @@ def worker(run_id):
                 result.update(executor='cancelled', game_stopped=False)
                 return
             result.update(execute(settings, request['task'], folder, request['timeout']))
-            after = vision.observe()
+            after = retain_observation(vision.observe(evidence_dir=folder), folder, 'after')
             result['after'] = after
             write_json(folder / 'result.json', {**result, 'executor': 'running'})
             # A successful CLI can exit during the black transition before settlement.
@@ -139,7 +161,7 @@ def worker(run_id):
                 if result['executor'] != 'completed' or after['state'] != 'unknown':
                     break
                 time.sleep(2)
-                after = vision.observe()
+                after = retain_observation(vision.observe(evidence_dir=folder), folder, 'after')
                 result['after'] = after
                 write_json(folder / 'result.json', {**result, 'executor': 'running'})
             result['after'] = after
