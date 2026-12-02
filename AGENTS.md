@@ -46,7 +46,10 @@ explanation of the substitution and relevant practice evidence.
 
 Use raise-operator PLAN for single or batch goals. Prefer installed official
 MaaCore OperProgress for elite/skill/mastery tasks. Confirm native callback detail,
-since PrerequisiteTraining means training has started rather than reached its goal.
+since mastery Completed and PrerequisiteTraining can both mean training has just
+started. Keep those targets pending; AlreadySatisfied confirms the observed
+mastery level. Combine individual skill callbacks and preserve completed facts
+even when another target fails. Promotion resets the observed level to 1.
 Use observation-derived, exact identity/module/target checks for level and module
 screen operations. Update account facts from confirmed results.
 
@@ -67,6 +70,15 @@ skills, masteries and modules; preserve unknown fields. Training archive errors
 retain the completed executor result; repair the archive using confirmed facts
 rather than repeating a completed game action. Local JSON accepts UTF-8 BOM.
 See docs/farming-and-inspection.md for commands and detail-record semantics.
+
+All updated checkouts share one user-level controller lock; keep device_lock()
+calls compatible and run one controller per user. Training tasks and batches
+publish run IDs for poll/cancel and propagate cancellation to native execution.
+Copilot entry points bind the actual document's internal stage to the selected
+display code or title, including caller-confirmed formation starts. Logical map
+variants share selection while standard/adverse modes and distinct activities
+remain separate. Treat failed high-level game goals as nonzero CLI outcomes;
+poll and verify remain queries.
 
 ## Keep long-lived data separate
 

@@ -14,6 +14,9 @@ from .state import stage_matches
 from .storage import retain_observation, retention_scope
 from .logio import ProcessLog, worker_log
 
+LOCK_DIRECTORY = (Path(os.environ.get('LOCALAPPDATA', Path.home() / 'AppData/Local')) / 'Maa-Agent/locks'
+                  if os.name == 'nt' else Path.home() / '.cache/maa-agent/locks')
+
 
 def run_folder(run_id):
     if not run_id or any(c not in '0123456789abcdef' for c in run_id):
@@ -65,16 +68,18 @@ def adb_paths(configured):
 
 @contextmanager
 def device_lock():
+    """One active controller per user, shared across checkout/runtime locations."""
     RUNTIME.mkdir(parents=True, exist_ok=True)
-    with (RUNTIME / 'device.lock').open('a+b') as file:
+    LOCK_DIRECTORY.mkdir(parents=True, exist_ok=True)
+    with (LOCK_DIRECTORY / 'device.lock').open('a+b') as file:
         file.seek(0)
         if os.name == 'nt':
             import msvcrt
-            if file.read(1) == b'':
-                file.write(b'0')
-                file.flush()
-            file.seek(0)
             try:
+                if file.read(1) == b'':
+                    file.write(b'0')
+                    file.flush()
+                file.seek(0)
                 msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
             except OSError as error:
                 raise ValueError('device_busy: another harness operation owns the device') from error
@@ -187,6 +192,17 @@ def worker(run_id):
                                        and bool(context.get('expected_stage', '').strip()))
                 if not confirmed_formation and (before['state'] != 'stage_ready' or not stage_matches(context['expected_stage'], before['stage_text'])):
                     raise ValueError('precondition_failed: expected stage must be visible on stage-ready page')
+                from .copilot import copilot_request, verify_stage_id
+                _, internal = copilot_request(request['task']['tasks'][0]['params']['filename'])
+                if context.get('stage_id') and context['stage_id'] != internal:
+                    raise ValueError('precondition_failed: stored stage ID differs from the executable Copilot')
+                difficulty = context.get('difficulty')
+                if difficulty and before.get('difficulty') and before['difficulty'] != difficulty:
+                    raise ValueError('precondition_failed: stage difficulty differs from the requested mode')
+                result['stage_binding'] = verify_stage_id(
+                    settings, context['expected_stage'], internal, before,
+                    activity=context.get('activity'), stage_id=context.get('selected_stage_id'), difficulty=difficulty)
+                context['stage_id'] = internal
             elif context['kind'] == 'resume':
                 parent = json.loads((run_folder(context['parent']) / 'request.json').read_text(encoding='utf-8-sig'))
                 parent_result = poll(context['parent'])
@@ -267,7 +283,7 @@ def handoff_summary(folder, result):
     last_observation = result.get('after') or result.get('before') or {}
     evidence = {name: str(folder / name) for name in (
         'request.json', 'result.json', 'copilot.json', 'task.json',
-        'cli.log', 'worker.log', 'verification.json', 'exit.json'
+        'cli.log', 'worker.log', 'verification.json', 'exit.json', 'plan.json', 'native/native-result.json'
     ) if (folder / name).is_file()}
     screenshot = last_observation.get('screenshot')
     screenshot_available = bool(screenshot and Path(screenshot).is_file())

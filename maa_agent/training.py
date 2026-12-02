@@ -90,49 +90,112 @@ def validate_plan(plan):
     return plan
 
 
-def _train_locked(settings, plan, key='current', timeout=1800):
+def collect_native_results(result, plan, execution):
+    """Keep observed facts distinct from goals and newly started training."""
+    native = plan.get('native', {})
+    details = [e.get('body', {}).get('details', {}) for e in
+               execution.get('completion_events', execution.get('events', []))]
+    details = [d for d in details if d.get('name') == plan['operator']]
+    missing = []
+    for field in ('elite', 'skill_level'):
+        if field not in native:
+            continue
+        matches = [d for d in details if d.get('result') == 'Success'
+                   and d.get('result_detail') in ('Completed', 'AlreadySatisfied')
+                   and type(d.get(field)) is int and d[field] >= native[field]]
+        if not matches:
+            missing.append(field)
+            continue
+        result['verified'][field] = native[field]
+        if matches[-1]['result_detail'] == 'Completed':
+            result['confirmed_facts'][field] = matches[-1][field]
+            if field == 'elite':
+                result['confirmed_facts']['level'] = 1
+    if 'skill_mastery' in native:
+        verified, pending, facts = [0] * 3, [0] * 3, [None] * 3
+        progress = []
+        for index, target in enumerate(native['skill_mastery']):
+            if target == 0:
+                continue
+            matches = [d for d in details if d.get('result') == 'Success'
+                       and isinstance(d.get('skill_mastery'), list) and len(d['skill_mastery']) == 3
+                       and type(d['skill_mastery'][index]) is int and d['skill_mastery'][index] > 0]
+            entry = {'skill': index + 1, 'target': target, 'status': 'unconfirmed'}
+            if matches:
+                latest = matches[-1]
+                level = latest['skill_mastery'][index]
+                entry['detail'] = latest.get('result_detail')
+                if latest.get('result_detail') == 'AlreadySatisfied' and level >= target:
+                    verified[index], facts[index] = target, level
+                    entry.update(status='verified', observed_level=level)
+                elif latest.get('result_detail') in ('Completed', 'PrerequisiteTraining'):
+                    pending[index] = target
+                    entry.update(status='training', training_level=level)
+            progress.append(entry)
+        started = any(pending)
+        for entry in progress:
+            if entry['status'] == 'unconfirmed':
+                if started:
+                    entry['status'] = 'deferred'
+                else:
+                    missing.append(f'skill_mastery[{entry["skill"]}]')
+        result['mastery_progress'] = progress
+        if any(verified) or not progress:
+            result['verified']['skill_mastery'] = verified
+        if any(v is not None for v in facts):
+            result['confirmed_facts']['masteries'] = facts
+        if started:
+            result['pending']['skill_mastery'] = pending
+    result['native_executor'] = execution['executor']
+    if execution['executor'] == 'cancelled':
+        raise InterruptedError('cancelled')
+    if execution['executor'] != 'completed':
+        result['executor'] = execution['executor']
+        raise ValueError(f'Native training {execution["executor"]}: {execution.get("error", "inspect native/events.jsonl")}')
+    if missing:
+        reasons = sorted({str(d.get('result_detail')) for d in details if d.get('result') != 'Success'})
+        raise ValueError(f'Native result has yet to confirm {missing}; details={reasons}')
+
+
+def _train_locked(settings, plan, key='current', timeout=1800, parent=None):
     from .vision import Vision
     plan = validate_plan(plan)
     target = account_folder(key)
     folder = RUNS / uuid4().hex
+    context = {'kind': 'training', 'operator': plan['operator'], 'account': key}
+    if parent is not None:
+        context['parent'] = parent.name
+    cancellations = (folder / 'cancel',) + ((parent / 'cancel',) if parent is not None else ())
+    def check_cancel():
+        if any(path.exists() for path in cancellations):
+            raise InterruptedError('cancelled')
+    write_json(folder / 'request.json', {'context': context, 'plan': plan, 'timeout': timeout})
     write_json(folder / 'plan.json', plan)
     write_json(target / 'last-training-plan.json', plan)
-    result = {'operator': plan['operator'], 'account': key, 'executor': 'running',
+    result = {'run_id': folder.name, 'context': context, 'operator': plan['operator'], 'account': key, 'executor': 'running',
               'evidence_dir': str(folder), 'verified': {}, 'confirmed_facts': {}, 'pending': {}, 'steps': []}
     write_json(folder / 'result.json', result)
     try:
+        check_cancel()
         native = plan.get('native', {})
         if set(native) - {'role'}:
             core = execute_core(settings, [{'type': 'OperProgress', 'params': {
-                'plans': [{'name': plan['operator'], **native}]}}], folder / 'native', timeout)
-            if core['executor'] != 'completed':
-                raise ValueError(f'Native training {core["executor"]}: {core.get("error", "inspect native/events.jsonl")}')
-            details = [e.get('body', {}).get('details', {}) for e in core.get('completion_events', core['events'])]
-            for field, value in native.items():
-                if field == 'role':
-                    continue
-                if any(d.get('name') == plan['operator'] and d.get(field) == value
-                       and d.get('result') == 'Success'
-                       and d.get('result_detail') in ('Completed', 'AlreadySatisfied') for d in details):
-                    result['verified'][field] = value
-                    if any(d.get('name') == plan['operator'] and d.get(field) == value
-                           and d.get('result') == 'Success' and d.get('result_detail') == 'Completed' for d in details):
-                        result['confirmed_facts']['masteries' if field == 'skill_mastery' else field] = value
-                elif field == 'skill_mastery' and any(d.get('name') == plan['operator']
-                        and d.get('result_detail') == 'PrerequisiteTraining' for d in details):
-                    result['pending'][field] = value
-                else:
-                    raise ValueError(f'Native result has yet to confirm {field}={value}')
+                'plans': [{'name': plan['operator'], **native}]}}], folder / 'native', timeout,
+                cancel_paths=cancellations)
+            collect_native_results(result, plan, core)
+        check_cancel()
         if plan.get('steps'):
             vision = Vision(settings)
             identity_roi = plan.get('identity_roi', [0, 380, 550, 300])
             for index, step in enumerate(plan['steps']):
+                check_cancel()
                 observation = vision.observe(save=False)
                 confirm_identity(vision, observation, plan['operator'], identity_roi)
                 check_labels(observation, step['before'])
                 screen_action(vision, step['action'])
                 selected = vision.observe(save=False)
                 check_labels(selected, step['selected'])
+                check_cancel()
                 screen_action(vision, step['confirm'])
                 after = vision.observe(evidence_dir=folder)
                 check_labels(after, step['after'])
@@ -142,9 +205,15 @@ def _train_locked(settings, plan, key='current', timeout=1800):
                 write_json(folder / 'result.json', result)
         result['executor'] = 'completed'
         result['training_status'] = 'waiting_for_training' if result['pending'] else 'verified'
+    except InterruptedError:
+        result.update(executor='cancelled', game_stopped=False)
     except Exception as error:
-        result.update(executor='error', error=str(error))
+        if result['executor'] == 'running':
+            result['executor'] = 'error'
+        result['error'] = str(error)
     finally:
+        result.setdefault('training_status', 'waiting_for_training' if result['pending'] else
+                          'partial' if result['verified'] or result['steps'] else 'unverified')
         write_json(folder / 'result.json', result)
         try:
             facts = dict(result['confirmed_facts'])
@@ -153,9 +222,6 @@ def _train_locked(settings, plan, key='current', timeout=1800):
                     facts.setdefault('modules', {})[step['module']] = step['target']
                 else:
                     facts['level' if step['kind'] == 'level' else 'skill_level'] = step['target']
-            # Native zero mastery entries leave those skills untouched.
-            if 'masteries' in facts:
-                facts['masteries'] = [v if v > 0 else None for v in facts['masteries']]
             result['account_update'] = update_operator_facts(
                 key, plan['operator'], facts, str(folder), plan.get('operator_id'), training=True) if facts else {'status': 'unchanged'}
         except Exception as error:
@@ -175,18 +241,30 @@ def train(settings, source, key='current', timeout=1800):
     for entry in plans:
         validate_plan(entry)
     with device_lock(), retention_scope(settings.data / 'debug'):
+        batch_folder = RUNS / uuid4().hex if isinstance(plan, list) else None
+        if batch_folder is not None:
+            write_json(batch_folder / 'request.json', {'context': {'kind': 'training-batch', 'account': key}, 'plans': plans})
+            write_json(batch_folder / 'result.json', {'run_id': batch_folder.name, 'executor': 'running', 'operators': []})
         results = []
         for entry in plans:
-            result = _train_locked(settings, entry, key, timeout)
+            if batch_folder is not None and (batch_folder / 'cancel').exists():
+                break
+            result = _train_locked(settings, entry, key, timeout, parent=batch_folder)
             results.append(result)
-            if result.get('error'):
+            if batch_folder is not None:
+                write_json(batch_folder / 'result.json', {'run_id': batch_folder.name, 'executor': 'running', 'operators': results})
+            if result.get('error') or result['executor'] == 'cancelled':
                 break
         if isinstance(plan, list):
             target = account_folder(key)
             write_json(target / 'last-training-plan.json', plan)
-            batch = {'operators': results, 'completed': len(results) == len(plans)
+            cancelled = (batch_folder / 'cancel').exists() or any(r['executor'] == 'cancelled' for r in results)
+            batch = {'run_id': batch_folder.name, 'evidence_dir': str(batch_folder),
+                     'executor': 'cancelled' if cancelled else 'error' if any(r.get('error') for r in results) else 'completed',
+                     'operators': results, 'completed': len(results) == len(plans)
                      and all(r.get('training_status') == 'verified' and not r.get('error') for r in results)}
             if any(r.get('error') for r in results):
                 batch['error'] = 'Training batch stopped; inspect the last operator result'
+            write_json(batch_folder / 'result.json', batch)
             return batch
         return results[0]

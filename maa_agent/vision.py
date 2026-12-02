@@ -313,7 +313,9 @@ class Vision:
             target = next((w for w in words if w['text'].replace(' ','') == code),None)
             # Stylized hard-stage badges sometimes OCR only the chapter prefix.
             # This is only a candidate click: stage-ready title must still match fully.
-            prefix_matches = [w for w in words if w['text'].rstrip('-') == code.split('-')[0]]
+            prefix_matches = [w for w in words if re.fullmatch(r'H\d+', code.split('-')[0])
+                              and w['text'].rstrip('-') == code.split('-')[0]
+                              and w['box'][1] >= 100]
             if target is None and len(prefix_matches) == 1:
                 target = prefix_matches[0]
             if enter:

@@ -16,6 +16,7 @@ def add_commands(sub):
     search.add_argument('--stage-id')
     search.add_argument('--account')
     search.add_argument('--owned-only', action='store_true')
+    search.add_argument('--difficulty', choices=['standard', 'adverse'], default='standard')
     fetch = operations.add_parser('fetch')
     fetch.add_argument('id', type=int)
     fetch.add_argument('--output', type=Path)
@@ -86,7 +87,7 @@ def dispatch(args):
         if args.operation == 'search':
             result = copilot.search(Settings.load(), args.stage, args.page, args.limit,
                                     activity=args.activity, stage_id=args.stage_id,
-                                    account=args.account, owned_only=args.owned_only)
+                                    account=args.account, owned_only=args.owned_only, difficulty=args.difficulty)
         elif args.operation == 'fetch':
             result = copilot.fetch(args.id, args.output)
         elif args.operation == 'lint':

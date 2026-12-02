@@ -64,6 +64,14 @@ Use one installed ADB server for controllers sharing a device. `doctor` reports
 the effective executable, profile, config/data directories, ADB, device, runtime
 and durable run paths. Native `sync-account` / `raise-operator` also consume the
 resolved profile's connection config and touch mode.
+
+Controller ownership is shared across updated checkouts for the same OS user,
+independently of runtime and account-data paths. The lock lives at
+`%LOCALAPPDATA%/Maa-Agent/locks/device.lock` on Windows and
+`~/.cache/maa-agent/locks/device.lock` on macOS/Linux. The no-argument
+`device_lock()` API remains usable; each user runs one controller at a time.
+Stop controllers from earlier versions before updating active copies.
+
 The effective resource directory is resolved once per Settings instance. Vision,
 map metadata, native Core and resource diagnostics use the same tree. Only a
 missing primary overview index enables the legacy MaaResource index fallback.
