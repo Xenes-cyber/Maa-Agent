@@ -59,7 +59,7 @@ def _busy(path):
             if record.is_file():
                 import json
                 try:
-                    finished = json.loads(record.read_text(encoding='utf-8')).get('executor') in (
+                    finished = json.loads(record.read_text(encoding='utf-8-sig')).get('executor') in (
                         'completed', 'failed', 'cancelled', 'timed_out', 'error')
                 except (OSError, ValueError):
                     finished = False

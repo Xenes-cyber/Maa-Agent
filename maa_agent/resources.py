@@ -16,7 +16,7 @@ def metadata(settings):
     path = overview_path(settings)
     if not path.is_file():
         return []
-    rows = json.loads(path.read_text(encoding='utf-8'))
+    rows = json.loads(path.read_text(encoding='utf-8-sig'))
     return [{**value, 'stageId': value.get('stageId', key)} for key, value in rows.items()]
 
 
@@ -25,7 +25,7 @@ def summary(settings):
     path = root / 'version.json'
     error = None
     try:
-        version = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
+        version = json.loads(path.read_text(encoding='utf-8-sig')) if path.is_file() else {}
     except OSError as problem:
         version = {}
         error = str(problem)

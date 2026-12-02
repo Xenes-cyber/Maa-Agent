@@ -65,6 +65,11 @@ def diagnose(observe=False, activity=None):
             return state
 
         check('adb_device', device, 'Start the emulator and check its ADB address and authorization.')
+        from .runner import adb_paths
+        paths = adb_paths(settings.adb)
+        checks.append({'name': 'adb_paths', 'ok': True,
+                       'status': 'passed' if paths['status'] == 'aligned' else 'warning', 'detail': paths,
+                       'fix': 'After game controllers stop, select one ADB executable for the CLI profile and desktop MAA; retain the active server during gameplay.'})
 
     def framework():
         from maa.library import Library

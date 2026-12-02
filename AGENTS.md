@@ -55,6 +55,19 @@ recruitment and rewards. Let the agent handle planning, substitutions, exception
 and meaningful milestones. Respect user takeover and stop the controller for
 the handed-over step.
 
+For chip and material auto-deploy, use fight STAGE --times N (farm is an alias).
+It shares device ownership and task results while fixing all medicine/stone
+allowances at zero. Read progress.goal_status and completed_times separately
+from executor completion. Multiple drop goals use native Core's any-target rule.
+Use ui batch FILE to reuse one Vision for several inspected screen steps.
+Observe remembered operator sort, profession-panel and branch-overlay states
+before choosing card targets. Locate module entry labels in the current frame.
+Use record-operator NAME --facts FILE --evidence PATH for explicitly inspected
+skills, masteries and modules; preserve unknown fields. Training archive errors
+retain the completed executor result; repair the archive using confirmed facts
+rather than repeating a completed game action. Local JSON accepts UTF-8 BOM.
+See docs/farming-and-inspection.md for commands and detail-record semantics.
+
 ## Keep long-lived data separate
 
 Publish source, generalized rules, docs and task templates. Keep machine settings,

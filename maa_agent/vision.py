@@ -340,23 +340,38 @@ class Vision:
             time.sleep(1)
         raise ValueError('stage_navigation_limit: target not verified')
 
-    def home(self):
-        for _ in range(5):
+    def home(self, timeout=30):
+        deadline = time.monotonic() + timeout
+        actions = 0
+        observation = {}
+        while time.monotonic() < deadline:
             observation = self.observe()
             state = observation['state']
             if state == 'home':
                 return observation
             if state == 'in_battle':
                 raise ValueError('battle_active: home recovery does not abandon combat')
-            if '离开罗德岛基建' in observation.get('recognized_text', ''):
-                wait(self.controller.post_click(843,495))
+            if actions >= 5:
+                raise ValueError('recovery_limit: homepage not verified after 5 actions')
+            if state == 'base_exit_confirm' or '离开罗德岛基建' in observation.get('recognized_text', ''):
+                buttons = [w for w in observation.get('words', []) if w.get('score', 0) >= .8
+                           and w.get('text', '').strip() in ('确认', '确定', '离开', '退出')
+                           and 640 <= w['box'][0] <= 1050 and 420 <= w['box'][1] <= 580]
+                if len(buttons) == 1:
+                    self.click_match(buttons[0])
+                else:
+                    wait(self.controller.post_click(843, 495))
             elif state in ('settlement','battle_report','failure'):
                 wait(self.controller.post_click(1200,620))
-            elif observation['matches'].get('home_entry'):
+            elif observation.get('matches', {}).get('home_entry'):
                 self.click_match(observation['matches']['home_entry'])
-            elif observation['matches'].get('menu'):
+            elif observation.get('matches', {}).get('menu'):
                 self.click_match(observation['matches']['menu'])
             else:
+                if state == 'unknown':
+                    time.sleep(.5)
+                    continue
                 raise ValueError(f'unknown_page: no safe home target; evidence={observation["screenshot"]}')
+            actions += 1
             time.sleep(1)
-        raise ValueError('recovery_limit: homepage not verified after 5 steps')
+        raise ValueError(f'home_transition_timeout: state={observation.get("state", "unknown")}; evidence={observation.get("screenshot")}')
