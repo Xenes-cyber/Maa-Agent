@@ -10,8 +10,8 @@ profile = "default"
 runtime_dir = ".runtime"
 runs_dir = "data/runs"
 account_data_dir = "data"
-max_observations = 200
-cache_mb = 256
+screenshot_mb = 1024
+log_mb = 256
 ```
 
 Relative project settings resolve from the checkout root. Existing
@@ -41,8 +41,17 @@ Agent config/data overrides reach child processes as native `MAA_CONFIG_DIR` and
 | MAA_AGENT_RUNTIME_DIR | Temporary cache/log directory; default .runtime |
 | MAA_AGENT_RUNS_DIR | Durable task directory; default data/runs |
 | MAA_AGENT_ACCOUNT_DATA_DIR | Local account/catalog/copilot data root; default data |
-| MAA_AGENT_MAX_OBSERVATIONS | Retained temporary image/JSON pairs; default 200 |
-| MAA_AGENT_CACHE_MB | Observation and rotated framework log budget; default 256 |
+| MAA_AGENT_SCREENSHOT_MB | Independent screenshot budget in MiB; default 1024 (1 GiB) |
+| MAA_AGENT_LOG_MB | Independent diagnostic-log budget in MiB; default 256 |
+| MAA_AGENT_MAX_OBSERVATIONS | Legacy value 0 still disables temporary image saving; positive automatic count caps are superseded by the screenshot budget |
+| MAA_AGENT_CACHE_MB | Legacy alias for the log budget when LOG_MB is absent |
+
+`gc --screenshot-mb N --log-mb N` selects independent one-time budgets.
+`--max-mb` remains a legacy alias for the log budget. `--keep N` is an optional
+manual image-count limit, separate from automatic capacity-based retention.
+`gc` discovers the installed MAA debug directory from Settings; an explicit
+`--maa-debug-dir PATH` also works. Configuration errors are reported alongside
+the project-only cleanup scope so the actual coverage is visible.
 
 ## Profiles and ADB
 

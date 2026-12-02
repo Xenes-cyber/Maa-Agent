@@ -12,6 +12,8 @@ import subprocess
 import sys
 import time
 from .config import ROOT, Settings, option, project_path, write_json
+from .logio import ProcessLog, text_log
+from .storage import retention_scope
 
 
 def execute_core(settings, tasks, folder, timeout=1800):
@@ -20,10 +22,12 @@ def execute_core(settings, tasks, folder, timeout=1800):
     fields = {name: str(getattr(settings, name)) for name in ('cli', 'data', 'adb', 'device', 'profile')}
     fields['config'] = str(settings.config) if settings.config is not None else None
     write_json(folder / 'core-request.json', {'settings': fields, 'tasks': tasks, 'timeout': timeout})
-    with (folder / 'core.log').open('wb') as log:
+    (folder / 'native-result.json').unlink(missing_ok=True)
+    with retention_scope(settings.data / 'debug'), ProcessLog(folder / 'core.log') as log:
         process = subprocess.Popen([sys.executable, '-m', 'maa_agent', '_core-worker', str(folder)],
-                                   cwd=str(ROOT), env=settings.cli_environment(), stdout=log, stderr=log,
+                                   cwd=str(ROOT), env=settings.cli_environment(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                    creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        log.attach(process.stdout)
         try:
             process.wait(timeout=timeout + 30)
         except subprocess.TimeoutExpired:
@@ -46,8 +50,23 @@ def execute_core(settings, tasks, folder, timeout=1800):
     if not result_path.is_file():
         raise RuntimeError(f'MaaCore worker exited {process.returncode}; inspect {folder / "core.log"}')
     result = json.loads(result_path.read_text(encoding='utf-8'))
-    events = folder / 'events.jsonl'
-    result['events'] = [json.loads(line) for line in events.read_text(encoding='utf-8').splitlines()] if events.is_file() else []
+    result['log_capture_complete'] = not log.drain_incomplete
+    result['events'] = []
+    partial = False
+    segments = sorted(folder.glob('events.*.jsonl'))
+    if (folder / 'events.jsonl').is_file():
+        segments.append(folder / 'events.jsonl')
+    for path in segments:
+        try:
+            with path.open(encoding='utf-8', errors='replace') as events:
+                for line in events:
+                    try:
+                        result['events'].append(json.loads(line))
+                    except ValueError:
+                        partial = True
+        except FileNotFoundError:
+            partial = True
+    result['events_truncated'] = partial or len(result['events']) != result.get('event_count', len(result['events']))
     return result
 
 
@@ -59,7 +78,13 @@ def core_worker(folder):
         fields[name] = Path(fields[name]) if fields[name] is not None else None
     try:
         result = _execute_native(Settings(**fields), request['tasks'], folder, request['timeout'])
-        result.pop('events', None)
+        events = result.pop('events', [])
+        result['event_count'] = len(events)
+        result['completion_events'] = [e for e in events if
+            (e.get('body', {}).get('what') in ('OperBoxInfo', 'DepotInfo')
+             and e['body'].get('details', {}).get('done') is True)
+            or e.get('body', {}).get('what') == 'OperProgressDetail'
+            or e.get('message') in (0, 1, 10000)]
     except Exception as error:
         result = {'executor': 'error', 'error': str(error), 'evidence_dir': str(folder)}
     write_json(folder / 'native-result.json', result)
@@ -97,7 +122,7 @@ def _execute_native(settings, tasks, folder, timeout=1800):
     events = []
     errors = []
     handle = None
-    with (folder / 'events.jsonl').open('w', encoding='utf-8') as log:
+    with text_log(folder / 'events.jsonl') as log:
         @callback_type
         def callback(message, details, custom):
             try:
@@ -108,7 +133,7 @@ def _execute_native(settings, tasks, folder, timeout=1800):
                 log.flush()
                 if message in (0, 1, 10000):
                     errors.append(event)
-            except (ValueError, UnicodeError) as error:
+            except (ValueError, UnicodeError, OSError) as error:
                 errors.append({'callback_error': str(error)})
         try:
             if not lib.AsstSetUserDir(str(folder).encode()):

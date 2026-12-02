@@ -33,10 +33,11 @@ python -m maa_agent advance-stage 17-3 data/copilots/17-3-adapted.json
 ```
 
 流程会核对地图内部 ID、完整关卡编号、可识别的难度、当前理智与消耗；进入演习、核验结算三星，再重新检查关卡与理智并进入实战。
-执行参数固定关闭理智药，剧情交互只处理已识别的跳过按钮及其明确确认框。
+执行参数固定关闭理智药。剧情确认结合明确弹窗与官方勾选图标模板识别；战中 LOG 对话页按已识别的剧情控件或正文推进。
 未知状态、执行失败或演习结果待确认时，流程停止并返回具体证据路径。
 
-- `--zero-ap`：Agent 已确认目标为零耗关时使用；画面识别出的消耗还须为 0。
+- 默认逐关判断：消耗为 0 且当前页缺少演习按钮时直接执行；普通关继续演习。
+- `--zero-ap`：显式要求零耗关；画面识别出的消耗还须为 0。
 - `--no-practice-first`：本次授权包含直接实战、且已有适用演习结果时使用。
 - `--difficulty adverse`：明确选择险地；作业难度字段由 Agent 另行核对和调整。
 - `--no-formation`：沿用当前编队；默认自动编队使用第 4 编队。
@@ -50,8 +51,9 @@ python -m maa_agent advance-stage 17-3 data/copilots/17-3-adapted.json
 
 ```json
 [
-  {"stage": "17-3", "file": "../copilots/17-3-adapted.json"},
-  {"stage": "17-4", "file": "../copilots/17-4-adapted.json"}
+  {"stage": "17-13", "file": "../copilots/17-13-adapted.json", "zero_ap": false},
+  {"stage": "17-14", "file": "../copilots/17-14-adapted.json", "zero_ap": true},
+  {"stage": "17-15", "file": "../copilots/17-15-adapted.json", "zero_ap": false}
 ]
 ```
 
@@ -60,6 +62,7 @@ python -m maa_agent advance-chain data/plans/main.json
 ```
 
 文件路径相对于清单目录解析。整条链复用同一识别实例与设备锁；某关结果待确认时停在该关，Agent 可修改对应作业，再从剩余清单继续。
+每项可独立设置 `zero_ap`、`practice_first`、`difficulty`、`formation`、`skip_story` 和 `timeout`，覆盖整条链的默认值。
 
 ## Windows 短生命周期终端
 
@@ -78,13 +81,16 @@ python -m maa_agent run-copilot data/copilots/17-3-adapted.json --expected-stage
 python -m maa_agent observe --full
 python -m maa_agent observe --no-save --full
 python -m maa_agent gc
-python -m maa_agent gc --apply --keep 200 --max-mb 256
+python -m maa_agent gc --apply --screenshot-mb 1024 --log-mb 256
 ```
 
-默认观察保存 PNG 与 JSON，按配置滚动裁剪；`--no-save` 仅返回当前识别结果。
-关键任务画面另存于 `data/runs/`，保持任务结果引用有效。
-`gc` 默认预览，显式 `--apply` 后只处理观察图片、对应 JSON 和旧框架日志；当前框架日志、账号数据、作业及旧业务脚本保持保留。
-正在写入的框架日志可暂时超过容量预算，轮转后再裁剪。
+截图默认独立额度为 1024 MiB（1 GiB），按时间从旧到新清理。临时观察和对应识别 JSON、调试截图、`data/runs/` 中的历史任务图片参与该额度。
+任务请求、结果、养成清单、账号数据、作业和模型模板保留原样；历史图片清理后，查询结果的 `screenshot_available` 显示当前可用性。
+日志采用独立 256 MiB 额度，覆盖 `.runtime/`、`data/runs/`、项目 `debug/`、账号扫描日志和已配置 MAA 数据目录的 `debug/`。
+CLI、worker、Core 输出和回调日志采用最多 8 MiB 分段，任务运行期间每两秒检查总额度，结束后再整理。
+正在使用的文件受保护；外部原生当前日志继续采用其自身轮转，历史分段参与总额度。`gc` 报告保留文件及额度剩余情况。
+原生 `completion_events` 保存于任务结果中；`events` 表示当前保留的诊断回调，历史日志裁剪时会返回 `events_truncated:true`。
+`gc` 默认预览，显式 `--apply` 执行。`--keep N` 可额外手动限制截图数量；默认自动策略以容量为准。
 
 ## 旧部署更新
 

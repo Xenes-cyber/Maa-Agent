@@ -19,8 +19,11 @@ Records remain local under `data/accounts/KEY/`:
 - `elite2.json`: the Elite 2 subset.
 - `scan.json`: the complete operator observation.
 - `depot.json`: complete depot item IDs and quantities, with observation time.
-- `raising-plan.json` / `raising-plan.md`: actual training goals, written when
-  executing a training plan.
+- `raising-plan.md` and existing planning files: user-maintained priorities,
+  preserved by execution and synchronization.
+- `last-training-plan.json`: the most recent execution request; each task also
+  keeps its own `data/runs/RUN_ID/plan.json`.
+- `README.md`: regenerated roster/depot summary after synchronization or confirmed training.
 
 `--refresh-catalog` refreshes public PRTS operator metadata. Missing catalog data
 is fetched on first synchronization. Account keys are explicit user selections;

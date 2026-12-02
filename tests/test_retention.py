@@ -1,0 +1,137 @@
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import threading
+import tempfile
+import time
+import unittest
+from contextlib import ExitStack
+from unittest.mock import patch
+from maa_agent import storage
+from maa_agent.logio import BinaryLog, ProcessLog
+
+
+class RetentionTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.runtime = self.root / 'runtime'
+        self.runs = self.root / 'runs'
+        self.stack = ExitStack()
+        self.addCleanup(self.stack.close)
+        self.stack.enter_context(patch.object(storage, 'RUNTIME', self.runtime))
+        self.stack.enter_context(patch.object(storage, 'RUNS', self.runs))
+        self.stack.enter_context(patch.object(storage, 'ROOT', self.root))
+        self.stack.enter_context(patch.object(storage, 'DATA', self.root / 'data'))
+        self.stack.enter_context(patch('maa_agent.config.local_options', return_value={}))
+
+    def file(self, path, size=100, age=0):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b'x' * size)
+        os.utime(path, (100 + age, 100 + age))
+        return path
+
+    def test_defaults_are_independent_and_keep_count_is_optional(self):
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(storage.limits(), (1024, 256))
+        for i in range(205):
+            self.file(self.runtime / 'observations' / f'{i}.png', age=i)
+        result = storage.trim_cache()
+        self.assertEqual(result['retained_observations'], 205)
+
+    def test_screenshots_remove_oldest_across_temporary_and_task_images(self):
+        old = self.file(self.runtime / 'shots/old.png', 600000, 0)
+        new = self.file(self.runs / 'job/after.png', 600000, 1)
+        facts = self.file(self.runs / 'job/after.json', 20, 0)
+        result = storage.trim_cache(screenshot_mb=1, log_mb=1)
+        self.assertFalse(old.exists())
+        self.assertTrue(new.exists())
+        self.assertTrue(facts.exists())
+        self.assertLessEqual(result['screenshots']['after_bytes'], 1024**2)
+
+    def test_picture_budget_is_independent_from_logs_and_preview(self):
+        photo = self.file(self.runtime / 'shots/new.png', 700000, 2)
+        old = self.file(self.runs / 'job/cli.log', 700000, 0)
+        new = self.file(self.runs / 'job/core.log', 700000, 1)
+        preview = storage.trim_cache(screenshot_mb=1, log_mb=1, apply=False)
+        self.assertIn(str(old), preview['files'])
+        self.assertTrue(old.exists())
+        storage.trim_cache(screenshot_mb=1, log_mb=1)
+        self.assertTrue(photo.exists())
+        self.assertFalse(old.exists())
+        self.assertTrue(new.exists())
+
+    def test_models_scripts_and_account_records_are_retained(self):
+        model = self.file(self.runtime / 'vision/image/model.png', 700000)
+        script = self.file(self.runtime / 'tools/action.py')
+        facts = self.file(self.runs / 'job/result.json')
+        self.file(self.runtime / 'observations/old.png', 700000)
+        self.file(self.runtime / 'observations/new.png', 700000, 1)
+        storage.trim_cache(screenshot_mb=1, log_mb=1)
+        self.assertTrue(model.exists())
+        self.assertTrue(script.exists())
+        self.assertTrue(facts.exists())
+
+    def test_legacy_and_external_core_logs_share_log_budget(self):
+        external = self.root / 'maa/debug'
+        old = self.file(external / 'asst.bak.log', 600000)
+        newer = self.file(self.runtime / 'main_runs/cli-stage.log', 600000, 1)
+        current = self.file(external / 'asst.log', 20, 2)
+        storage.trim_cache(screenshot_mb=1, log_mb=1, maa_debug_dir=external)
+        self.assertFalse(old.exists())
+        self.assertTrue(newer.exists())
+        self.assertTrue(current.exists())
+
+    def test_finished_native_current_log_can_expire(self):
+        native = self.runs / 'job/native'
+        old = self.file(native / 'debug/asst.log', 700000)
+        (native / 'native-result.json').write_text('{"executor":"completed"}')
+        self.file(self.runs / 'next/core.log', 700000, 1)
+        storage.trim_cache(screenshot_mb=1, log_mb=1)
+        self.assertFalse(old.exists())
+
+    def test_active_managed_log_is_protected_and_segments_are_bounded(self):
+        path = self.runs / 'job/cli.log'
+        with BinaryLog(path, max_bytes=64) as output:
+            output.write(b'a' * 50)
+            output.write(b'b' * 50)
+            self.assertTrue(storage._busy(path))
+            self.assertLessEqual(path.stat().st_size, 64)
+        self.assertFalse(storage._busy(path))
+        self.assertEqual(len(list(path.parent.glob('cli*.log'))), 2)
+
+    def test_real_subprocess_output_is_drained_and_trimmed(self):
+        path = self.runs / 'job/cli.log'
+        with patch.dict(os.environ, {'MAA_AGENT_LOG_MB': '1'}):
+            with storage.retention_scope(interval=.01), ProcessLog(path) as output:
+                process = subprocess.Popen([sys.executable, '-c',
+                    'import sys;sys.stdout.write("x"*1500000+"DONE");sys.stdout.flush()'],
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                output.attach(process.stdout)
+                self.assertEqual(process.wait(10), 0)
+        self.assertTrue(path.read_bytes().endswith(b'DONE'))
+        self.assertLessEqual(sum(p.stat().st_size for p in path.parent.glob('*.log')), 1024**2)
+
+    def test_inherited_output_handle_keeps_executor_shutdown_bounded(self):
+        release = threading.Event()
+        entered = threading.Event()
+        class HeldPipe:
+            def __enter__(self): return self
+            def __exit__(self, *args): pass
+            def read(self, size):
+                entered.set()
+                release.wait(2)
+                return b''
+            read1 = read
+        output = ProcessLog(self.runs / 'job/core.log', drain_timeout=.01)
+        with output:
+            output.attach(HeldPipe())
+            self.assertTrue(entered.wait(1))
+        self.assertTrue(output.drain_incomplete)
+        release.set()
+        output.thread.join(1)
+        self.assertFalse(output.thread.is_alive())

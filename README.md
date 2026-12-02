@@ -51,7 +51,7 @@ Agent 在执行前创建适合你的 `17-3-adapted.json`；可直接编辑 JSON�
 作者要求默认保留，已评估的调整可显式执行并记录。作业 ID 只是语法示例，具体作业由目标关卡与练度决定。
 
 `advance-stage` 默认先演习验三星，再核对关卡和理智进入实战；`advance-chain` 用本地清单连续推进并复用识别实例。
-零消耗关使用显式 `--zero-ap`，已有适用演习结果时可用 `--no-practice-first`。
+零消耗关按关卡独立判断，也可用 `--zero-ap` 显式指定；已有适用演习结果时可用 `--no-practice-first`。
 新增剧情处理只点击已识别的剧情控件；关卡导航覆盖当前章节，目标章节由你或 Agent 先进入。
 完整参数和流程见 [工作流说明](docs/workflows.md)。
 
@@ -81,7 +81,7 @@ python -m maa_agent raise-operator data/plans/fang.json --account current
 | `resume --parent RUN_ID --actions FILE` | 沿用原有战斗续接接口 |
 | `sync-account` / `raise-operator FILE` | 账号事实同步 / 明确养成计划 |
 | `ui shot/clickword/click/swipe` | 使用公共设备锁的游戏画面交互 |
-| `gc [--apply] [--keep N] [--max-mb N]` | 缓存清理预览或执行 |
+| `gc [--apply] [--screenshot-mb N] [--log-mb N]` | 独立截图与日志额度的清理预览或执行 |
 
 `run-copilot` 默认修改第 4 编队、关闭理智药和助战。正常理智及养成材料按本次任务目标消耗；源石使用维持关闭。
 Agent 的权限与资源预算由你设定；项目自身只提供本地执行能力，模型服务由你现有 Agent 提供。
@@ -100,8 +100,12 @@ data/runs/             任务请求、结果、事件及关键画面
 .runtime/              临时观察、日志与模型缓存
 ```
 
-默认保存最近 200 次临时观察，容量预算为 256 MB，旧框架日志同时参与裁剪。
-`observe --no-save` 用于临时观察；关键任务画面独立保存于 `data/runs/`。
+截图默认独立保留 **1 GiB**，日志默认独立保留 **256 MiB**，超额后按文件时间从旧到新清理。
+截图范围包括临时观察、任务画面和调试截图；模型、模板、作业和账号资料继续保留。
+日志范围包括任务、原生、旧临时脚本、账号扫描与已配置 MAA 数据目录下的调试日志。
+任务期间定时整理，受管理的输出日志按最多 8 MiB 分段；正在使用的日志受保护，外部原生日志沿用其自身轮转。
+`observe --no-save` 用于临时观察；任务请求、结果与关键完成回调保存在 `data/runs/`，历史图片到期后可通过 `screenshot_available` 查看可用情况。
+`raising-plan.md` 和原有养成清单由用户维护，执行快照写入任务目录和 `last-training-plan.json`。
 旧 `.runtime/runs/` 继续兼容查询与取消；旧业务脚本保留原样。过渡期使用 `gc` 的明确清理范围。
 账号、机器路径、截图、日志与社区作业均保存在本地；公共知识见 [实战经验](docs/lessons.md)。
 

@@ -58,12 +58,17 @@ verified target. See [account setup](docs/onboarding.md) and [training](docs/tra
 - Local machine settings remain ignored.
 - Account facts and training plans live in `data/accounts/KEY`.
 - Downloaded/adapted strategies live in `data/copilots`.
-- Durable run results and key observations live in `data/runs`.
+- Durable run results and completion facts live in `data/runs`; picture files participate in screenshot retention.
 - Temporary images and rotated framework logs live in `.runtime`.
 
-`observe --no-save` supports transient observation. `gc` previews cache trimming;
-`gc --apply --keep 200 --max-mb 256` applies its defined scope. Active framework
-logs may temporarily exceed the budget. Existing `poll`, `cancel`, `resume` and
+`observe --no-save` supports transient observation. Screenshots have a separate
+1 GiB budget and logs have a 256 MiB budget, both trimmed oldest first.
+Use `gc --apply --screenshot-mb 1024 --log-mb 256` to apply explicit budgets.
+Task output is segmented at up to 8 MiB per file; active files are protected and
+external native current logs retain their own rotation behavior. Completed task
+records and essential callbacks survive diagnostic-log expiry. User-maintained
+`raising-plan.md` stays intact; execution snapshots use `last-training-plan.json`.
+Existing `poll`, `cancel`, `resume` and
 legacy `.runtime/runs` remain supported. Keep legacy business scripts during
 the transition to formal commands.
 

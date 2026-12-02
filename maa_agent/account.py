@@ -71,18 +71,22 @@ def sync_account(settings, key='current', refresh=False, timeout=1800):
             return {'error': 'Account scan executor failed; previous account files retained',
                     'detail': execution.get('error'),
                     'executor': execution['executor'], 'evidence_dir': str(folder)}
-        operators = latest(execution['events'], 'OperBoxInfo')
-        depot = depot_items(latest(execution['events'], 'DepotInfo'))
+        events = execution.get('completion_events', execution['events'])
+        operators = latest(events, 'OperBoxInfo')
+        depot = depot_items(latest(events, 'DepotInfo'))
         old_path = target / 'roster.json'
         previous = json.loads(old_path.read_text(encoding='utf-8')) if old_path.is_file() else None
         current = merge_roster(operators, catalog, previous, key)
-        current['evidence'] = {'events': str(folder / 'events.jsonl')}
+        current['evidence'] = {'events': str(folder / 'events.jsonl'),
+                               'completion_events': str(folder / 'native-result.json')}
         write_json(target / 'scan.json', operators)
         write_json(old_path, current)
         write_json(target / 'elite2.json', {**current, 'operators': [o for o in current['operators'] if o['elite'] == 2]})
-        write_json(target / 'depot.json', {'schema_version': 1, 'account': key,
+        inventory = {'schema_version': 1, 'account': key,
                    'observed_at': current['observed_at'], 'scan_complete': True,
-                   'items': depot, 'evidence': str(folder / 'events.jsonl')})
+                   'items': depot, 'evidence': str(folder / 'native-result.json')}
+        write_json(target / 'depot.json', inventory)
+        roster.write_summary(target, current, inventory)
         home = vision.home()
         return {'account': key, 'owned': len(current['operators']), 'depot_items': len(depot),
                 'directory': str(target), 'state': home['state'], 'evidence_dir': str(folder),

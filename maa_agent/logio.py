@@ -1,0 +1,142 @@
+"""Bounded log segments and subprocess output capture."""
+from contextlib import contextmanager, redirect_stdout, redirect_stderr
+from pathlib import Path
+import os
+import threading
+import time
+from .storage import limits, protect_log
+
+
+class BinaryLog:
+    def __init__(self, path, max_bytes=None):
+        self.path = Path(path)
+        self.limit = max_bytes or min(8, limits()[1]) * 1024**2
+        self.lock = threading.RLock()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.file = None
+
+    def __enter__(self):
+        with self.path.open('wb'):
+            pass
+        self._open()
+        return self
+
+    def _open(self):
+        self.file = self.path.open('ab')
+        protect_log(self.path)
+        if os.name == 'nt':
+            import msvcrt
+            self.file.seek(0)
+            msvcrt.locking(self.file.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(self.file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        self.file.seek(0, 2)
+
+    def _close(self, unprotect=True):
+        if self.file is not None:
+            self.file.close()
+            self.file = None
+        if unprotect:
+            protect_log(self.path, False)
+
+    def write(self, data):
+        with self.lock:
+            if len(data) > self.limit:
+                data = data[-self.limit:]
+            if self.file.tell() + len(data) > self.limit:
+                self._close(unprotect=False)
+                segment = self.path.with_name(f'{self.path.stem}.{time.time_ns()}{self.path.suffix}')
+                try:
+                    self.path.rename(segment)
+                except FileNotFoundError:
+                    pass
+                except PermissionError:
+                    with self.path.open('wb'):
+                        pass
+                self._open()
+            self.file.write(data)
+            self.file.flush()
+        return len(data)
+
+    def flush(self):
+        with self.lock:
+            self.file.flush()
+
+    def __exit__(self, *args):
+        with self.lock:
+            self._close()
+
+
+class TextLog:
+    encoding = 'utf-8'
+
+    def __init__(self, writer):
+        self.writer = writer
+
+    def write(self, text):
+        self.writer.write(text.encode('utf-8', errors='replace'))
+        return len(text)
+
+    def flush(self):
+        self.writer.flush()
+
+    def isatty(self):
+        return False
+
+
+@contextmanager
+def text_log(path):
+    with BinaryLog(path) as binary:
+        yield TextLog(binary)
+
+
+@contextmanager
+def worker_log(path):
+    with text_log(path) as output, redirect_stdout(output), redirect_stderr(output):
+        yield
+
+
+class ProcessLog:
+    def __init__(self, path, drain_timeout=2):
+        self.writer = BinaryLog(path)
+        self.thread = None
+        self.error = None
+        self.stop = threading.Event()
+        self.drain_timeout = drain_timeout
+        self.drain_incomplete = False
+
+    def __enter__(self):
+        self.writer.__enter__()
+        return self
+
+    def attach(self, pipe):
+        def consume():
+            try:
+                with pipe:
+                    read = getattr(pipe, 'read1', pipe.read)
+                    while True:
+                        data = read(65536)
+                        if not data or self.stop.is_set():
+                            break
+                        try:
+                            with self.writer.lock:
+                                if self.stop.is_set():
+                                    break
+                                self.writer.write(data)
+                        except OSError as error:
+                            self.error = error
+            except OSError as error:
+                self.error = error
+        self.thread = threading.Thread(target=consume, name='maa-log-output', daemon=True)
+        self.thread.start()
+
+    def __exit__(self, *args):
+        if self.thread is not None:
+            self.thread.join(self.drain_timeout)
+            if self.thread.is_alive():
+                self.drain_incomplete = True
+                self.stop.set()
+        self.writer.__exit__(*args)
+        if self.error is not None and args[0] is None:
+            raise self.error

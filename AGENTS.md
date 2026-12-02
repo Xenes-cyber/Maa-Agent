@@ -46,12 +46,16 @@ the handed-over step.
 
 Publish source, generalized rules, docs and task templates. Keep machine settings,
 account records and downloaded/adapted strategies local. Account facts live under
-data/accounts/KEY; actual training intent lives beside them. New durable task
-records and milestone images live under data/runs. Legacy .runtime/runs IDs
+data/accounts/KEY; user-maintained raising-plan.md remains separate from execution
+snapshots in last-training-plan.json and task plan.json. New durable task
+records live under data/runs. Milestone pictures share the independent 1 GiB
+screenshot quota; inspect screenshot_available before opening an old capture. Legacy .runtime/runs IDs
 remain readable by the existing CLI.
 
-Temporary observations and framework logs stay under .runtime. Use gc for its
-defined cache scope. Keep legacy business scripts and tasks until their actual
+Screenshots and logs use separate oldest-first quotas: 1 GiB and 256 MiB by default.
+Use gc for its defined cleanup scope, including configured MaaCore debug logs.
+Essential native completion_events stay in task results after diagnostic events
+expire; events_truncated reports retained-log coverage. Keep legacy business scripts and tasks until their actual
 callers have moved to formal commands. Rebuild temporary storage after all
 controllers have stopped and durable records have been retained.
 

@@ -11,7 +11,8 @@ import time
 from uuid import uuid4
 from .config import RUNTIME, RUNS, Settings, child_environment, write_json
 from .state import stage_matches
-from .storage import retain_observation
+from .storage import retain_observation, retention_scope
+from .logio import ProcessLog, worker_log
 
 
 def run_folder(run_id):
@@ -61,10 +62,11 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1):
     """Caller owns device_lock. No shell interpolation and bounded cancellation."""
     folder.mkdir(parents=True, exist_ok=True)
     write_json(folder / 'task.json', task)
-    with (folder / 'cli.log').open('wb') as log:
+    with retention_scope(settings.data / 'debug'), ProcessLog(folder / 'cli.log') as log:
         process = subprocess.Popen([str(settings.cli), 'run', str(folder / 'task.json'), '--batch', '-' + 'v' * verbosity, '-p', settings.profile, '-a', settings.device],
-                                   stdout=log, stderr=log, env=settings.cli_environment(),
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=settings.cli_environment(),
                                    creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+        log.attach(process.stdout)
         deadline = time.monotonic() + timeout
         reason = None
         next_tick = 0
@@ -92,6 +94,7 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1):
             process.wait()
     return {'executor': reason or ('completed' if process.returncode == 0 else 'failed'),
             'exit_code': process.returncode,
+            'log_capture_complete': not log.drain_incomplete,
             'game_result': 'unknown', 'game_stopped': False}
 
 
@@ -109,7 +112,8 @@ def start_job(task, context, timeout, sync=False):
     write_json(folder / 'request.json', {'task':task, 'context':context, 'timeout':timeout})
     write_json(folder / 'result.json', {'run_id':run_id,'executor':'queued','game_result':'unknown'})
     if sync:
-        worker(run_id)
+        with worker_log(folder / 'worker.log'):
+            worker(run_id)
         return poll(run_id)
     with (folder / 'worker.log').open('wb') as output:
         process = subprocess.Popen([sys.executable,'-m','maa_agent','_worker',run_id], stdout=output, stderr=output,
@@ -181,9 +185,18 @@ def worker(run_id):
 def poll(run_id):
     folder = run_folder(run_id)
     result = json.loads((folder / 'result.json').read_text(encoding='utf-8'))
-    if (folder / 'cli.log').exists():
-        with (folder / 'cli.log').open(encoding='utf-8', errors='replace') as log:
-            result['recent_events'] = [line.rstrip('\r\n') for line in deque(log, maxlen=12)]
+    candidates = [folder / 'cli.log'] + sorted(folder.glob('cli.[0-9]*.log'), reverse=True)
+    recent = []
+    for path in candidates:
+        try:
+            with path.open(encoding='utf-8', errors='replace') as log:
+                recent = [line.rstrip('\r\n') for line in deque(log, maxlen=12 - len(recent))] + recent
+        except FileNotFoundError:
+            continue
+        if len(recent) == 12:
+            break
+    if recent:
+        result['recent_events'] = recent
     result['evidence_dir'] = str(folder)
     if (folder / 'verification.json').exists():
         result['verification'] = json.loads((folder / 'verification.json').read_text(encoding='utf-8'))
@@ -207,6 +220,7 @@ def handoff_summary(folder, result):
         'cli.log', 'worker.log', 'verification.json', 'exit.json'
     ) if (folder / name).is_file()}
     screenshot = last_observation.get('screenshot')
+    screenshot_available = bool(screenshot and Path(screenshot).is_file())
     if screenshot:
         evidence['screenshot'] = screenshot
     executor = result.get('executor')
@@ -223,6 +237,7 @@ def handoff_summary(folder, result):
             'state': last_observation.get('state', 'unknown'),
             'observed_at': last_observation.get('observed_at'),
             'screenshot': screenshot,
+            'screenshot_available': screenshot_available,
         },
         'evidence': evidence,
         'next': next_action,

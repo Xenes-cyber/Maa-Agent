@@ -10,11 +10,13 @@ from .core import execute_core
 from .copilot import validate_screen_action
 from .runner import device_lock
 from .storage import retain_observation
+from .storage import retention_scope
+from .roster import write_summary
 
 
-def matching_words(observation, text, roi):
+def matching_words(observation, text, roi, threshold=.9):
     x, y, width, height = roi
-    return [w for w in observation.get('words', []) if w.get('score', 0) >= .9
+    return [w for w in observation.get('words', []) if w.get('score', 0) >= threshold
             and w.get('text', '').replace(' ', '') == str(text).replace(' ', '')
             and x <= w['box'][0] < x + width and y <= w['box'][1] < y + height]
 
@@ -23,6 +25,16 @@ def check_labels(observation, labels):
     for label in labels:
         if not matching_words(observation, label['text'], label['roi']):
             raise ValueError(f'Expected exact label {label["text"]} in region {label["roi"]}')
+
+
+def confirm_identity(vision, observation, name, roi):
+    if matching_words(observation, name, roi, threshold=.75):
+        return
+    for contrast in (False, True):
+        words = vision.read_words(roi, contrast=contrast)
+        if matching_words({'words': words}, name, roi, threshold=.6):
+            return
+    raise ValueError(f'Operator identity remains unknown: expected the complete name {name} in {roi}')
 
 
 def screen_action(vision, action):
@@ -86,10 +98,7 @@ def _train_locked(settings, plan, key='current', timeout=1800):
     target = account_folder(key)
     folder = RUNS / uuid4().hex
     write_json(folder / 'plan.json', plan)
-    write_json(target / 'raising-plan.json', plan)
-    target.joinpath('raising-plan.md').write_text(
-        '# 干员养成目标\n\n' + plan['operator'] + '\n\n```json\n' +
-        json.dumps(plan, ensure_ascii=False, indent=2) + '\n```\n', encoding='utf-8')
+    write_json(target / 'last-training-plan.json', plan)
     result = {'operator': plan['operator'], 'account': key, 'executor': 'running',
               'evidence_dir': str(folder), 'verified': {}, 'pending': {}, 'steps': []}
     write_json(folder / 'result.json', result)
@@ -100,7 +109,7 @@ def _train_locked(settings, plan, key='current', timeout=1800):
                 'plans': [{'name': plan['operator'], **native}]}}], folder / 'native', timeout)
             if core['executor'] != 'completed':
                 raise ValueError(f'Native training {core["executor"]}: {core.get("error", "inspect native/events.jsonl")}')
-            details = [e.get('body', {}).get('details', {}) for e in core['events']]
+            details = [e.get('body', {}).get('details', {}) for e in core.get('completion_events', core['events'])]
             for field, value in native.items():
                 if field == 'role':
                     continue
@@ -118,7 +127,7 @@ def _train_locked(settings, plan, key='current', timeout=1800):
             identity_roi = plan.get('identity_roi', [0, 380, 550, 300])
             for index, step in enumerate(plan['steps']):
                 observation = vision.observe(save=False)
-                check_labels(observation, [{'text': plan['operator'], 'roi': identity_roi}])
+                confirm_identity(vision, observation, plan['operator'], identity_roi)
                 check_labels(observation, step['before'])
                 screen_action(vision, step['action'])
                 selected = vision.observe(save=False)
@@ -157,6 +166,9 @@ def _train_locked(settings, plan, key='current', timeout=1800):
                     operator['training_evidence'] = str(folder)
                 write_json(roster_path, roster)
                 write_json(target / 'elite2.json', {**roster, 'operators': [o for o in roster['operators'] if o['elite'] == 2]})
+                depot_path = target / 'depot.json'
+                depot = json.loads(depot_path.read_text(encoding='utf-8')) if depot_path.is_file() else None
+                write_summary(target, roster, depot)
         write_json(folder / 'result.json', result)
     return result
 
@@ -168,7 +180,7 @@ def train(settings, source, key='current', timeout=1800):
         raise ValueError('A training batch requires at least one operator plan')
     for entry in plans:
         validate_plan(entry)
-    with device_lock():
+    with device_lock(), retention_scope(settings.data / 'debug'):
         results = []
         for entry in plans:
             result = _train_locked(settings, entry, key, timeout)
@@ -177,9 +189,7 @@ def train(settings, source, key='current', timeout=1800):
                 break
         if isinstance(plan, list):
             target = account_folder(key)
-            write_json(target / 'raising-plan.json', plan)
-            target.joinpath('raising-plan.md').write_text(
-                '# Training batch\n\n```json\n' + json.dumps(plan, ensure_ascii=False, indent=2) + '\n```\n', encoding='utf-8')
+            write_json(target / 'last-training-plan.json', plan)
             batch = {'operators': results, 'completed': len(results) == len(plans)
                      and all(r.get('training_status') == 'verified' for r in results)}
             if any(r.get('error') for r in results):

@@ -6,13 +6,17 @@ from uuid import uuid4
 from .config import RUNS, write_json
 from .copilot import copilot_request, stage_ids
 from .runner import device_lock, execute
-from .state import stage_matches, verdict
+from .state import stage_matches, verdict, button_matches
 from .storage import retain_observation
 
 
 def tap_text(vision, observation, text, min_x=0):
-    words = [w for w in observation.get('words', []) if w.get('score', 0) >= .85
-             and w['text'].replace(' ', '') == text and w['box'][0] >= min_x]
+    if text in ('开始行动', '演习'):
+        words = button_matches(observation.get('words', []), text)
+    else:
+        words = [w for w in observation.get('words', []) if w.get('score', 0) >= .85
+                 and w['text'].replace(' ', '') == text and w['box'][0] >= min_x]
+    words = [w for w in words if w['box'][0] + w['box'][2] / 2 >= min_x]
     if len(words) != 1:
         raise ValueError(f'Expected one visible {text} button; inspect the current game capture')
     vision.click_match(words[0])
@@ -28,7 +32,7 @@ def prepared_page(vision, folder, skip_story):
             return observation
         if observation['state'] == 'sanity_prompt':
             raise ValueError('sanity_prompt: inspect current sanity; medicine and stones remain disabled')
-        if skip_story and observation['state'] in ('story', 'story_confirm'):
+        if skip_story and observation['state'] in ('story', 'story_confirm', 'story_dialogue'):
             vision.story_step()
         else:
             time.sleep(1)
@@ -38,10 +42,10 @@ def prepared_page(vision, folder, skip_story):
 def settle(vision, folder, skip_story, seconds=90):
     deadline = time.monotonic() + seconds
     after = vision.observe(save=False)
-    while after['state'] in ('unknown', 'in_battle', 'story', 'story_confirm') and time.monotonic() < deadline:
+    while after['state'] in ('unknown', 'in_battle', 'story', 'story_confirm', 'story_dialogue') and time.monotonic() < deadline:
         if (folder / 'cancel').exists():
             raise InterruptedError('cancelled')
-        if skip_story and (after.get('story_available') or after['state'] == 'story_confirm'):
+        if skip_story and (after.get('story_available') or after['state'] in ('story_confirm', 'story_dialogue')):
             vision.story_step()
         time.sleep(2)
         after = vision.observe(save=False)
@@ -72,7 +76,7 @@ def verify_stage(observation, code, difficulty):
         raise ValueError(f'difficulty_mismatch: expected {difficulty}, observed {actual}')
 
 
-def advance_stage(settings, code, path, practice_first=True, zero_ap=False,
+def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
                   difficulty='standard', formation=True, skip_story=True, timeout=2400,
                   vision=None, owns_lock=False):
     from .vision import Vision
@@ -100,6 +104,9 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=False,
         before = vision.open_stage(code)
         verify_stage(before, code, difficulty)
         result['before'] = retain_observation(before, folder, 'before')
+        if zero_ap is None:
+            zero_ap = before.get('ap_cost') == 0 and not button_matches(before.get('words', []), '演习')
+            result['context']['zero_ap'] = zero_ap
         if zero_ap:
             if before.get('ap_cost') != 0:
                 raise ValueError('zero_ap_not_verified: explicitly confirmed zero cost is required')
@@ -153,8 +160,15 @@ def advance_chain(settings, manifest, **options):
         vision = Vision(settings)
         for entry in entries:
             path = Path(entry['file'])
+            stage_options = dict(options)
+            for key in ('practice_first', 'zero_ap', 'difficulty', 'formation', 'skip_story', 'timeout'):
+                if key in entry:
+                    stage_options[key] = entry[key]
+            for key in ('practice_first', 'zero_ap', 'formation', 'skip_story'):
+                if key in stage_options and stage_options[key] is not None and type(stage_options[key]) is not bool:
+                    raise ValueError(f'{key} requires a JSON boolean')
             result = advance_stage(settings, entry['stage'], path if path.is_absolute() else source.parent / path,
-                                   vision=vision, owns_lock=True, **options)
+                                   vision=vision, owns_lock=True, **stage_options)
             results.append(result)
             if result['executor'] != 'completed' or result['game_result'] != 'full_clear':
                 break

@@ -72,7 +72,10 @@ def main():
         if handled:
             pass
         elif args.command == '_worker':
-            worker(args.run_id)
+            from .logio import worker_log
+            from .storage import retention_scope
+            with worker_log(run_folder(args.run_id) / 'worker.log'), retention_scope():
+                worker(args.run_id)
             return
         elif args.command == '_core-worker':
             from .core import core_worker

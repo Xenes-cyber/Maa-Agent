@@ -15,6 +15,9 @@ class ConfigurationTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
+        self.project_root = patch('maa_agent.config.ROOT', self.root)
+        self.project_root.start()
+        self.addCleanup(self.project_root.stop)
         self.config = self.root / 'Application Support/maa/config'
         self.data = self.root / 'Application Support/maa'
         self.profiles = self.config / 'profiles'
@@ -116,6 +119,16 @@ class ConfigurationTests(unittest.TestCase):
             with self.subTest(profile=profile), patch.dict(os.environ, {'MAA_AGENT_PROFILE': profile}):
                 with self.assertRaisesRegex(ValueError, 'profile name'):
                     Settings.load()
+
+    def test_project_settings_are_local_to_the_selected_root(self):
+        self.profile()
+        local = self.root / 'config'
+        local.mkdir()
+        (local / 'agent.toml').write_text("profile='desktop'\nconfig_dir='" + str(self.config) + "'\n", encoding='utf-8')
+        (self.profiles / 'desktop.json').write_text((self.profiles / 'default.json').read_text(), encoding='utf-8')
+        self.assertEqual(Settings.load().profile, 'desktop')
+        with patch.dict(os.environ, {'MAA_AGENT_PROFILE': 'default'}):
+            self.assertEqual(Settings.load().profile, 'default')
 
 
 @unittest.skipIf(os.name == 'nt', 'POSIX process and flock checks')
