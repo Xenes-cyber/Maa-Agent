@@ -85,7 +85,7 @@ class RetentionTests(unittest.TestCase):
         old = self.file(self.runs / 'job/cli.log', 700000, 0)
         new = self.file(self.runs / 'job/core.log', 700000, 1)
         preview = storage.trim_cache(screenshot_mb=1, log_mb=1, apply=False)
-        self.assertIn(str(old), preview['files'])
+        self.assertIn(str(old.resolve()), preview['files'])
         self.assertTrue(old.exists())
         storage.trim_cache(screenshot_mb=1, log_mb=1)
         self.assertTrue(photo.exists())
