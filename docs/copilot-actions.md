@@ -31,6 +31,20 @@ still prohibit support units and sanity potions and enforce operator requirement
 `Command` actions remain rejected. Screen actions are not an unrestricted desktop
 control API and are not accepted by the battle-only `resume` interface.
 
+## Camera movement
+
+MAA v6 MoveCamera actions use a required distance vector in battlefield grid units:
+
+```json
+{"type":"MoveCamera", "distance":[4.5, -1]}
+```
+
+Both components are finite numbers; fractional and negative values are preserved.
+These are camera/grid offsets rather than 1280x720 screen rectangles. The shared
+validator accepts them for fetch, lint, adapted strategies and execution while
+retaining existing medicine/support restrictions. See the official
+[battle protocol](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/dev-v2/docs/zh-cn/protocol/copilot-schema.md).
+
 ## Validation and attribution
 
 On November 1, 2026, CN TL-10 completed with three stars using a screen-action

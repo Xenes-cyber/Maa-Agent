@@ -37,6 +37,10 @@ explanation of the substitution and relevant practice evidence.
    --from-formation asserts a caller-verified stage; --skip-story attaches the
    shared story handler. Optional practice formation reuse verifies squad 4,
    member count and complete names before skipping real-battle team rebuilding.
+   Renamed squads use selected-tab evidence and card/empty-slot evidence.
+   Video-resource prompts are separate from story confirmations; defer optional
+   video downloads through the recognized left-hand control, keeping downloads
+   under user control. Inspect unknown modal evidence before attributing a timeout.
 
 ## Train exact targets
 

@@ -6,8 +6,9 @@ import re
 import time
 from uuid import uuid4
 from .config import RUNTIME, option, write_json
-from .state import interpret, STAGE_CODE, stage_matches, story_skip_matches
+from .state import interpret, STAGE_CODE, stage_matches, story_skip_matches, defer_video_download
 from .resources import metadata
+from .formation import tab_evidence, cells, empty_card
 
 
 def wait(job, seconds=30):
@@ -77,7 +78,8 @@ class Vision:
                              'stars_3':'Battle/StageDrops/StageDrops-Stars-3.png',
                              'stars_2':'Battle/StageDrops/StageDrops-Stars-2.png',
                              'story_skip':'Battle/Plot/SkipThePreBattlePlot.png',
-                             'story_confirm':'Battle/Plot/SkipThePreBattlePlotConfirm.png'}.items():
+                             'story_confirm':'Battle/Plot/SkipThePreBattlePlotConfirm.png',
+                             'formation_card':'Battle/Formation/BattleFormationOCRNameFlag.png'}.items():
             original = self.resource_root / 'template' / source
             if original.is_file():
                 shutil.copy2(original, bundle / 'image' / f'{name}.png')
@@ -103,6 +105,8 @@ class Vision:
         from maa.pipeline import JTemplateMatch
         if name not in self.templates:
             return None
+        if name == 'formation_card':
+            return None
         regions = {'menu':(190,0,160,140), 'home_entry':(0,180,180,190), 'battle':(1100,0,180,100),
                    'stars_3':(50,270,250,100), 'stars_2':(50,270,250,100),
                    'story_skip':(1000,0,280,120), 'story_confirm':(640,300,560,350)}
@@ -117,7 +121,7 @@ class Vision:
             raise ValueError('Expected normalized 1280x720 capture; refusing coordinate assumptions')
         ocr = self.recognize('OCR', JOCR(roi=(0,0,1280,720), threshold=.6), image)
         words = ocr.raw_detail.get('all', [])
-        matches = {name:self.match(name,image) for name in self.templates}
+        matches = {name:self.match(name,image) for name in self.templates if name != 'formation_card'}
         result = interpret(words, {key:bool(value) for key,value in matches.items()})
         if result['state'] in ('stage_ready', 'story_ready'):
             if result.get('ap_cost') is None or result.get('sanity') is None:
@@ -138,6 +142,14 @@ class Vision:
                 result = interpret(words, {key: bool(value) for key, value in matches.items()})
                 if result.get('sanity') is not None:
                     break
+        if result['state'] == 'formation':
+            evidence, names = self.formation_evidence(image)
+            words.extend(names)
+            for field in ('formation_index', 'formation_count'):
+                if evidence.get(field) is None and result.get(field) is not None:
+                    evidence[field] = result[field]
+                    evidence[field + '_source'] = 'ocr'
+            result.update(evidence)
         if result['state'] == 'navigable_page':
             # Hard-stage red/black badges can disappear in full-screen OCR.
             # A second pass isolates their white text, retaining only full H codes.
@@ -172,6 +184,36 @@ class Vision:
             raise ValueError('No matched target')
         x,y,w,h = match['box']
         wait(self.controller.post_click(x+w//2,y+h//2))
+
+    def formation_evidence(self, image):
+        from maa.pipeline import JTemplateMatch, JOCR
+        evidence = tab_evidence(image)
+        occupied, empty, unknown, names = [], [], [], []
+        if 'formation_card' not in self.templates:
+            evidence.update(formation_count=None, formation_count_source='card_template_unavailable')
+            return evidence, names
+        for number, level_roi, name_roi in cells():
+            match = self.recognize('TemplateMatch', JTemplateMatch(
+                template=[self.templates['formation_card']], threshold=[.82], roi=level_roi), image)
+            if match.hit:
+                occupied.append(number)
+                detail = self.recognize('OCR', JOCR(roi=name_roi, threshold=.6), image)
+                found = detail.raw_detail.get('all', [])
+                names.extend(found)
+                line = sorted([w for w in found if w.get('score', 0) >= .6], key=lambda w: w['box'][0])
+                if len(line) > 1:
+                    names.append({'text': ''.join(w['text'].replace(' ', '') for w in line),
+                                  'score': min(w['score'] for w in line), 'box': list(name_roi),
+                                  'source': 'formation_name_region'})
+            elif empty_card(image, number):
+                empty.append(number)
+            else:
+                unknown.append(number)
+        evidence.update(formation_count=len(occupied) if not unknown else None,
+                        formation_count_source='card_markers_and_empty_slots' if not unknown else 'unconfirmed_slots',
+                        formation_occupied_slots=occupied, formation_empty_slots=empty,
+                        formation_unknown_slots=unknown)
+        return evidence, names
 
     def cost_words(self, image):
         from maa.pipeline import JOCR
@@ -208,6 +250,12 @@ class Vision:
         skips = story_skip_matches(observation.get('words', []))
         if observation['state'] == 'sanity_prompt':
             raise ValueError('sanity_prompt: medicine and stone consumption remain disabled')
+        if observation['state'] == 'video_resource_prompt':
+            choice = defer_video_download(observation.get('words', []))
+            if choice is not None:
+                self.click_match(choice)
+                return True
+            return False
         if observation['state'] == 'story_confirm':
             confirmed = observation.get('matches', {}).get('story_confirm')
             if confirmed:
