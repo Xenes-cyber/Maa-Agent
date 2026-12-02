@@ -1,121 +1,96 @@
 # macOS 部署（Apple Silicon + MuMu）
 
-使用原生 ARM64 Python 3.11+（推荐 3.12）、maa-cli 0.7.5、MaaFramework
-5.14.3，以及 MuMu 中的安卓明日方舟。系统自带的 `/usr/bin/python3`
-可能只有 3.9，不能用于本项目。当前观察器使用 ADB，尚不支持 PlayCover。
+使用原生 ARM64 Python 3.11+（推荐 3.12）、maa-cli 0.7.5、MaaFramework 5.14.3，以及 MuMu 中的安卓明日方舟。
+系统自带 Python 版本较早时，选择现有的兼容解释器。当前观察器通过 ADB 连接 MuMu。
 
-本机验证环境：macOS 26.6 / arm64、Python 3.12.14、maa-cli 0.7.5、
-MAA Core 6.21.1、MaaFramework 5.14.3。已验证 ADB 连接、1280×720 截图、
-中文 OCR、游戏首页识别、原生 MAA 干员/仓库扫描、基建、公招、商店、领奖和
-芯片关代理作战。尚未验证本框架的 Copilot 自动配队与完整战斗流程。
+原项目验证环境为 macOS 26.6 / arm64、Python 3.12.14、maa-cli 0.7.5、MAA Core 6.21.1、MaaFramework 5.14.3。
+已验证 ADB、1280×720 截图、中文 OCR、首页识别、原生 MAA 干员与仓库扫描、基建、公招、商店、领奖和芯片代理。
+Copilot 自动配队与完整战斗流程的 macOS 实机验证仍待开展；本分支新增工作流目前以离线检查为依据。
 
-## 安装
+## 复用现有工具
 
-如果缺少依赖，可按官方 [maa-cli 安装说明](https://docs.maa.plus/zh-cn/manual/cli/install.html)
-通过 Homebrew 安装；已经安装的依赖无需重复安装：
+先检查现有 `maa`、`adb`、Python 和可选 `uv`。需要补充工具时，按官方 [CLI 安装说明](https://docs.maa.plus/zh-cn/manual/cli/install.html) 选择安装方案：
 
 ```bash
 brew install MaaAssistantArknights/tap/maa-cli uv
 brew install --cask android-platform-tools
 ```
 
-在 MuMu 中启用 ADB 并启动安卓实例，然后在本仓库根目录运行：
+在 MuMu 中启用 ADB 并启动安卓实例，在源码根目录运行：
 
 ```bash
 bash scripts/setup_macos.sh
 ```
 
-脚本创建 `.venv`，安装项目依赖，在缺失时安装稳定版 MAA Core 及资源，
-读取正在运行的 MuMu 实例的真实 ADB 端口，创建 maa-cli 的 `default.json`
-并运行检查。不会覆盖同名的现有配置。多个实例运行时必须指定目标地址：
+脚本创建项目虚拟环境、安装项目依赖，按需安装稳定版 MAA Core 及资源，读取正在运行实例的真实 ADB 端口并创建配置。
+已有同名配置保留原样；多实例时明确选择目标地址：
 
 ```bash
 /Applications/MuMuPlayer.app/Contents/MacOS/mumutool info all
 bash scripts/setup_macos.sh 127.0.0.1:PORT
 ```
 
-`PORT` 替换成 `adb_port`，不能假定固定为 16384。
-已有配置需要改地址时，手动编辑 `$(maa dir config)/profiles/default.json`。
-显式传入地址而同名配置已存在时会报错，避免静默忽略地址。
-需要独立配置时，可先设置 `export MAA_AGENT_PROFILE=maa-agent`，后续命令沿用它。
-脚本要求 `maa`、`adb` 已安装；可通过 `MAA_AGENT_CLI` 指定 maa 可执行文件。
+`PORT` 使用实例返回的 `adb_port`。已有配置需要换地址时，编辑 `$(maa dir config)/profiles/default.json`。
+显式指定地址且同名配置已存在时，命令会提示你选择新 profile 或编辑原配置。
+可用 `MAA_AGENT_PROFILE` 指定独立 profile，使用 `MAA_AGENT_CLI` 指定现有 CLI。
 
-已有 Python 环境时，也可以直接调用输出 JSON 的配置命令：
+## 项目配置与诊断
+
+```bash
+.venv/bin/python -m maa_agent doctor
+.venv/bin/python -m maa_agent observe --full
+```
+
+登录目标账号并停在游戏首页后观察，正常首页返回 `state: home`；登录页可能返回 `unknown`，请结合截图理解状态。
+也可运行 `.venv/bin/maa-agent doctor`，或激活环境后省略虚拟环境路径。
+
+配置通过 `maa dir config` 与 `maa dir data` 自动发现，macOS 通常位于 `~/Library/Application Support/com.loong.maa/`。
+可用本地 `config/agent.toml` 或 `.env` 固定路径，覆盖关系见 [配置说明](configuration.md)。
+连接示例为 [profile.macos.json](../examples/profile.macos.json)，触控模式采用 MaaTouch。
+
+已有 Python 环境也可单独配置连接：
 
 ```bash
 .venv/bin/python -m maa_agent setup-macos
 .venv/bin/python -m maa_agent setup-macos --address 127.0.0.1:PORT
 ```
 
-MuMu 安装在其他位置时使用 `--mumutool /path/to/mumutool`。自动发现只接受唯一
-运行中的 MuMu 实例；发现失败不会猜测端口或选取其他 ADB 设备。配置命令不
-安装依赖、不启动模拟器、不登录游戏，也不发送游戏输入；已有配置原样保留。
+MuMu 位于其他目录时传 `--mumutool PATH`。配置命令仅负责连接配置与设备状态读取，游戏登录由你完成。
 
-## 检查和使用
+## 账号同步与工作流
 
 ```bash
-.venv/bin/python -m maa_agent doctor
-.venv/bin/python -m maa_agent observe
+.venv/bin/python -m maa_agent sync-account --account current
+.venv/bin/python -m maa_agent advance-stage 17-3 data/copilots/17-3-adapted.json
 ```
 
-`doctor` 检查配置、引擎、资源、ADB 与依赖，不发送游戏输入；`observe` 截图并运行 OCR。
-自行在模拟器内登录目标账号，并停在游戏首页，然后再次运行 `observe`。
-正常情况下首页返回 `state: "home"`，截图和识别证据保存在 `.runtime/observations/`。
-登录页目前可能返回 `unknown`，不表示部署失败。
-
-也可使用 `.venv/bin/maa-agent doctor`。无需修改全局 Python 或设置模型服务密钥。
-用 `source .venv/bin/activate` 激活环境后，可以省略 `.venv/bin/`。
-
-配置由 `maa dir config`、`maa dir data` 自动发现。macOS 默认位于
-`~/Library/Application Support/com.loong.maa/`，不是 Windows 的 AppData 目录。
-手动配置示例见 [profile.macos.json](../examples/profile.macos.json)，覆盖变量见
-[配置说明](configuration.md)。
-
-## 首次干员扫描
-
-登录并确认账号后，清除干员筛选条件，按 [初始化说明](onboarding.md) 建立完整档案。
-macOS 命令如下；扫描会操作游戏界面，请在需要建立档案时运行：
+账号初始化见 [说明](onboarding.md)，作业选择、修改与演习流程见 [工作流](workflows.md)，养成入口见 [计划协议](training.md)。
+原有单独扫描与导入入口继续保留：
 
 ```bash
 mkdir -p debug
 maa run "$PWD/tasks/scan-operators.json" --batch -vv --log-file=./debug/operators-new.log
 .venv/bin/python scripts/operator_roster.py refresh-catalog
 .venv/bin/python scripts/operator_roster.py import-scan debug/operators-new.log
-.venv/bin/python scripts/operator_roster.py query OPERATOR_NAME
 ```
 
-任务文件必须使用绝对路径；maa-cli 会把相对路径解释为其配置目录下的任务文件。
-若使用非默认 profile，给 `maa run` 加 `-p PROFILE`。直接运行 `maa` 时，
-用原生 `MAA_CONFIG_DIR` / `MAA_DATA_DIR` 选择自定义目录；`MAA_AGENT_*` 只供项目读取。
-扫描不包含技能、专精或模组。切换账号后重新建立对应档案。
+任务文件使用绝对路径。直接调用 `maa` 时以 `MAA_CONFIG_DIR` / `MAA_DATA_DIR` 选择目录，Agent 环境覆盖由项目转换为这些原生变量。
+切换游戏账号后选择对应账号数据目录；技能、专精和模组保留人工或明确任务结果确认的事实。
 
-## 常见问题
+## 常见情况
 
-- ADB 离线：确认 MuMu 正在运行，通过 `mumutool info all` 核对端口，再执行
-  `adb connect 127.0.0.1:PORT` 与 `adb -s 127.0.0.1:PORT get-state`。
-- 多条 ADB 地址可能指向同一台模拟器。配置使用 MuMu 返回的端口，避免自动选择错误实例。
-- 连接配置使用 `CompatMac`，触控使用 `MaaTouch`，不使用 PlayCover 的 `MacPlayTools`。
-- `doctor` 提示缺少 Core 或 OCR 模型：执行 `maa install stable --batch`；已有安装则用
-  `maa update`。首次下载较大，需保持网络可用。
-- 截图必须能归一化到 1280×720；建议模拟器保持 16:9 横屏。项目会拒绝不匹配的截图尺寸。
-- 原生库加载失败：用 `uname -m` 和 `.venv/bin/python -c 'import platform; print(platform.machine())'`
-  确认架构一致，避免混用 Rosetta Python 和 ARM64 库。
-- `doctor` 中只有 `adb_device` 失败：部署依赖可能正常，目标实例未运行或尚未连接。
-  先核对当前端口，再连接；不要因此重复安装 Python 或 MAA。
-- `unknown variant OperProgress`：这是执行前端的任务类型限制，不能据此判断
-  MaaCore 缺少训练能力。先核对所用 CLI 的任务 schema；本框架尚未提供正式的
-  Core API 后端，也没有开放干员养成命令。不要用一次临时 API 成功执行来宣称
-  框架已支持完整养成，也不要假定只更新 Core 或稳定版 CLI 就能解决。
+- ADB 离线：核对当前实例端口并授权，再执行 `adb connect 127.0.0.1:PORT` 与 `adb -s 127.0.0.1:PORT get-state`。
+- 多条地址指向同一模拟器时，使用 MuMu 实例报告的目标端口。
+- Core 或 OCR 模型缺失：修复现有官方 MAA 资源，再核对数据目录；下载和安装按你的环境管理约定执行。
+- 截图使用 16:9 横屏并归一化为 1280×720，屏幕坐标以该图像为准。
+- 原生库加载失败：核对 `uname -m` 与 Python 架构，保持 ARM64 工具一致。
+- CLI 提示 `unknown variant OperProgress`：该提示来自前端任务类型范围；使用本分支的 `raise-operator` Core 后端，实际任务能力由已安装 Core 决定。
+- 缓存管理使用 `gc`，关键任务结果保存于 `data/runs/`。旧部署的业务脚本与运行记录在过渡期间继续保留。
 
-## 开发验证
+## 开发检查
 
 ```bash
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-GitHub Actions 在 macOS 与 Windows 上运行单元测试；测试覆盖实例选择、配置
-保留、失败时不写配置、带空格的目录、子进程环境传递和 POSIX 设备锁。
-CI 不包含模拟器或真实游戏，不能代替实机验证。
-
-自动战斗仍遵循 [AGENTS.md](../AGENTS.md) 的关卡核验、干员检查和战果确认要求。
-部署、观察和原生代理验证不代表已验证框架的 Copilot 自动战斗。
+CI 沿用 macOS 与 Windows 的现有单元检查。模拟器、真实账号和游戏结果在对应设备上另行核对。

@@ -1,0 +1,156 @@
+"""Direct official MaaCore C API for tasks absent from the maa-cli schema.
+
+Interface: MaaAssistantArknights src/Python/asst/asst.py and include/AsstCaller.h.
+The caller owns device_lock, and all task callbacks remain local.
+"""
+import ctypes
+import json
+import os
+from pathlib import Path
+import platform
+import subprocess
+import sys
+import time
+from .config import ROOT, Settings, option, project_path, write_json
+
+
+def execute_core(settings, tasks, folder, timeout=1800):
+    """Keep native stdout and library lifetime inside a foreground child."""
+    folder.mkdir(parents=True, exist_ok=True)
+    fields = {name: str(getattr(settings, name)) for name in ('cli', 'data', 'adb', 'device', 'profile')}
+    fields['config'] = str(settings.config) if settings.config is not None else None
+    write_json(folder / 'core-request.json', {'settings': fields, 'tasks': tasks, 'timeout': timeout})
+    with (folder / 'core.log').open('wb') as log:
+        process = subprocess.Popen([sys.executable, '-m', 'maa_agent', '_core-worker', str(folder)],
+                                   cwd=str(ROOT), env=settings.cli_environment(), stdout=log, stderr=log,
+                                   creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        try:
+            process.wait(timeout=timeout + 30)
+        except subprocess.TimeoutExpired:
+            (folder / 'cancel').touch()
+            try:
+                process.wait(10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+            return {'executor': 'timed_out', 'events': [], 'evidence_dir': str(folder)}
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+    result_path = folder / 'native-result.json'
+    if not result_path.is_file():
+        raise RuntimeError(f'MaaCore worker exited {process.returncode}; inspect {folder / "core.log"}')
+    result = json.loads(result_path.read_text(encoding='utf-8'))
+    events = folder / 'events.jsonl'
+    result['events'] = [json.loads(line) for line in events.read_text(encoding='utf-8').splitlines()] if events.is_file() else []
+    return result
+
+
+def core_worker(folder):
+    folder = Path(folder)
+    request = json.loads((folder / 'core-request.json').read_text(encoding='utf-8'))
+    fields = request['settings']
+    for name in ('cli', 'data', 'adb', 'config'):
+        fields[name] = Path(fields[name]) if fields[name] is not None else None
+    try:
+        result = _execute_native(Settings(**fields), request['tasks'], folder, request['timeout'])
+        result.pop('events', None)
+    except Exception as error:
+        result = {'executor': 'error', 'error': str(error), 'evidence_dir': str(folder)}
+    write_json(folder / 'native-result.json', result)
+
+
+def _execute_native(settings, tasks, folder, timeout=1800):
+    folder.mkdir(parents=True, exist_ok=True)
+    write_json(folder / 'task.json', {'tasks': tasks})
+    lib_dir = project_path(option('MAA_AGENT_CORE_DIR', settings.data / 'lib'))
+    name = {'Windows': 'MaaCore.dll', 'Darwin': 'libMaaCore.dylib', 'Linux': 'libMaaCore.so'}[platform.system()]
+    path = lib_dir / name
+    if not path.is_file():
+        raise ValueError(f'Set core_dir in config/agent.toml to the installed MaaCore directory: {path}')
+    directory_handle = os.add_dll_directory(str(lib_dir)) if os.name == 'nt' else None
+    callback_type = ctypes.CFUNCTYPE(None, ctypes.c_int, ctypes.c_char_p, ctypes.c_void_p)
+    lib = (ctypes.WinDLL if os.name == 'nt' else ctypes.CDLL)(str(path))
+    ptr = ctypes.c_void_p
+    string = ctypes.c_char_p
+    definitions = {
+        'AsstSetUserDir': (ctypes.c_bool, [string]),
+        'AsstLoadResource': (ctypes.c_bool, [string]),
+        'AsstCreateEx': (ptr, [callback_type, ptr]),
+        'AsstDestroy': (None, [ptr]),
+        'AsstSetInstanceOption': (ctypes.c_bool, [ptr, ctypes.c_int, string]),
+        'AsstConnect': (ctypes.c_bool, [ptr, string, string, string]),
+        'AsstAppendTask': (ctypes.c_int, [ptr, string, string]),
+        'AsstStart': (ctypes.c_bool, [ptr]),
+        'AsstRunning': (ctypes.c_bool, [ptr]),
+        'AsstStop': (ctypes.c_bool, [ptr]),
+        'AsstGetVersion': (string, []),
+    }
+    for name, (restype, argtypes) in definitions.items():
+        function = getattr(lib, name)
+        function.restype, function.argtypes = restype, argtypes
+    events = []
+    errors = []
+    handle = None
+    with (folder / 'events.jsonl').open('w', encoding='utf-8') as log:
+        @callback_type
+        def callback(message, details, custom):
+            try:
+                body = json.loads(details.decode('utf-8')) if details else {}
+                event = {'message': message, 'body': body}
+                events.append(event)
+                log.write(json.dumps(event, ensure_ascii=False) + '\n')
+                log.flush()
+                if message in (0, 1, 10000):
+                    errors.append(event)
+            except (ValueError, UnicodeError) as error:
+                errors.append({'callback_error': str(error)})
+        try:
+            if not lib.AsstSetUserDir(str(folder).encode()):
+                raise RuntimeError('MaaCore rejected its local log directory')
+            roots = [settings.data]
+            incremental = settings.data / 'MaaResource'
+            if (incremental / 'resource').is_dir():
+                roots.append(incremental)
+            for root in roots:
+                if not lib.AsstLoadResource(str(root).encode()):
+                    raise RuntimeError(f'MaaCore resource load failed: {root}')
+            handle = lib.AsstCreateEx(callback, None)
+            if not handle:
+                raise RuntimeError('MaaCore instance creation failed')
+            profile = settings.profile_content()
+            touch = profile.get('instance_options', {}).get('touch_mode', 'MaaTouch')
+            touch = {'MaaTouch': 'maatouch', 'Minitouch': 'minitouch', 'Adb': 'adb', 'ADB': 'adb'}.get(touch, touch)
+            if not lib.AsstSetInstanceOption(handle, 2, str(touch).encode()):
+                raise RuntimeError('MaaCore rejected touch_mode')
+            connection = profile.get('connection', {}).get('config', 'General')
+            if not lib.AsstConnect(handle, str(settings.adb).encode(), settings.device.encode(), connection.encode()):
+                raise RuntimeError('MaaCore ADB connection failed')
+            for task in tasks:
+                if not lib.AsstAppendTask(handle, task['type'].encode(), json.dumps(task.get('params', {}), ensure_ascii=False).encode()):
+                    raise ValueError(f'Installed MaaCore rejected task {task["type"]}; inspect events.jsonl')
+            if not lib.AsstStart(handle):
+                raise RuntimeError('MaaCore task start failed')
+            deadline = time.monotonic() + timeout
+            executor = 'completed'
+            while lib.AsstRunning(handle):
+                if (folder / 'cancel').exists() or time.monotonic() > deadline:
+                    executor = 'cancelled' if (folder / 'cancel').exists() else 'timed_out'
+                    lib.AsstStop(handle)
+                    break
+                time.sleep(.25)
+            if errors and executor == 'completed':
+                executor = 'failed'
+            return {'executor': executor, 'core_version': lib.AsstGetVersion().decode(),
+                    'events': events, 'evidence_dir': str(folder)}
+        finally:
+            if handle:
+                lib.AsstStop(handle)
+                lib.AsstDestroy(handle)
+            if directory_handle:
+                directory_handle.close()

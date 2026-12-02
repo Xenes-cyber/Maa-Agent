@@ -1,0 +1,12 @@
+# Copy to config/agent.toml and choose your installed tools.
+# Environment variables take priority; relative paths start at the checkout.
+cli = "maa"
+profile = "default"
+# config_dir = "config"
+# data_dir = "C:/Users/YourName/AppData/Roaming/loong/maa/data"
+# core_dir = "C:/Users/YourName/AppData/Roaming/loong/maa/data/lib"
+runtime_dir = ".runtime"
+runs_dir = "data/runs"
+account_data_dir = "data"
+max_observations = 200
+cache_mb = 256

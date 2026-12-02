@@ -7,7 +7,46 @@ import subprocess
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
-RUNTIME = Path(os.environ.get('MAA_AGENT_RUNTIME_DIR', ROOT / '.runtime')).expanduser().resolve()
+
+
+def local_options():
+    """Read project settings as data. Environment variables retain precedence."""
+    values = {}
+    dotenv = ROOT / '.env'
+    if dotenv.is_file():
+        for line in dotenv.read_text(encoding='utf-8-sig').splitlines():
+            key, sep, value = line.strip().removeprefix('export ').partition('=')
+            if sep and key.startswith('MAA_'):
+                values[key] = value.strip().strip('\"\'')
+    source = Path(os.environ.get('MAA_AGENT_SETTINGS', ROOT / 'config/agent.toml'))
+    if source.is_file():
+        values.update({f'MAA_AGENT_{key.upper()}': str(value)
+                       for key, value in tomllib.loads(source.read_text(encoding='utf-8')).items()})
+    return values
+
+
+def option(name, default=None):
+    return os.environ.get(name, local_options().get(name, default))
+
+
+def project_path(value):
+    path = Path(os.path.expandvars(str(value))).expanduser()
+    return (path if path.is_absolute() else ROOT / path).resolve()
+
+
+RUNTIME = (Path(os.environ['MAA_AGENT_RUNTIME_DIR']).expanduser().resolve()
+           if 'MAA_AGENT_RUNTIME_DIR' in os.environ else project_path(option('MAA_AGENT_RUNTIME_DIR', '.runtime')))
+DATA = project_path(option('MAA_AGENT_ACCOUNT_DATA_DIR', 'data'))
+RUNS = project_path(option('MAA_AGENT_RUNS_DIR', DATA / 'runs'))
+
+
+def child_environment():
+    env = os.environ.copy()
+    env.update(MAA_AGENT_RUNTIME_DIR=str(RUNTIME), MAA_AGENT_RUNS_DIR=str(RUNS),
+               MAA_AGENT_ACCOUNT_DATA_DIR=str(DATA))
+    if env.get('MAA_AGENT_SETTINGS'):
+        env['MAA_AGENT_SETTINGS'] = str(Path(env['MAA_AGENT_SETTINGS']).resolve())
+    return env
 
 
 def executable(value, label):
@@ -45,8 +84,18 @@ class Settings:
     profile: str = 'default'
     config: Path | None = None
 
+    def profile_content(self):
+        if self.config is None:
+            raise ValueError('A resolved profile directory is required for the Core backend')
+        source = next((self.config / 'profiles' / f'{self.profile}.{ext}' for ext in ('json', 'toml')
+                       if (self.config / 'profiles' / f'{self.profile}.{ext}').is_file()), None)
+        if source is None:
+            raise ValueError('The resolved JSON/TOML profile is required')
+        text = source.read_text(encoding='utf-8')
+        return json.loads(text) if source.suffix == '.json' else tomllib.loads(text)
+
     def cli_environment(self):
-        env = os.environ.copy()
+        env = child_environment()
         if self.config is not None:
             env['MAA_CONFIG_DIR'] = str(self.config)
         env['MAA_DATA_DIR'] = str(self.data)
@@ -54,7 +103,11 @@ class Settings:
 
     @classmethod
     def load(cls):
-        cli_path = os.environ.get('MAA_AGENT_CLI') or shutil.which('maa')
+        local = local_options()
+        local_cli = local.get('MAA_AGENT_CLI')
+        if local_cli and ('/' in local_cli or '\\' in local_cli):
+            local_cli = str(project_path(local_cli))
+        cli_path = os.environ.get('MAA_AGENT_CLI') or local_cli or shutil.which('maa')
         if not cli_path and os.name == 'nt':
             cli_path = Path(os.environ.get('LOCALAPPDATA', Path.home() / 'AppData/Local')) / 'Programs/maa-cli/maa.exe'
         if not cli_path:
@@ -65,11 +118,16 @@ class Settings:
             env['MAA_CONFIG_DIR'] = str(Path(os.environ['MAA_AGENT_CONFIG_DIR']).expanduser().resolve())
         if os.environ.get('MAA_AGENT_DATA_DIR'):
             env['MAA_DATA_DIR'] = str(Path(os.environ['MAA_AGENT_DATA_DIR']).expanduser().resolve())
+        for name in ('CONFIG', 'DATA'):
+            if not env.get(f'MAA_{name}_DIR') and local.get(f'MAA_AGENT_{name}_DIR'):
+                env[f'MAA_{name}_DIR'] = str(project_path(local[f'MAA_AGENT_{name}_DIR']))
+        if not env.get('MAA_CONFIG_DIR') and (ROOT / 'config/profiles').is_dir():
+            env['MAA_CONFIG_DIR'] = str(ROOT / 'config')
         config = (Path(env['MAA_CONFIG_DIR']).expanduser().resolve() if env.get('MAA_CONFIG_DIR')
                   else cli_directory(cli, 'config', env))
         data = (Path(env['MAA_DATA_DIR']).expanduser().resolve() if env.get('MAA_DATA_DIR')
                 else cli_directory(cli, 'data', env))
-        profile = profile_name(os.environ.get('MAA_AGENT_PROFILE', 'default'))
+        profile = profile_name(option('MAA_AGENT_PROFILE', 'default'))
         # Match maa-cli's format precedence; YAML needs an explicit conversion.
         candidates = [config / 'profiles' / f'{profile}.{ext}' for ext in ('json', 'yaml', 'yml', 'toml')]
         source = next((path for path in candidates if path.is_file()), None)

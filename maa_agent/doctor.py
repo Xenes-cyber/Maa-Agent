@@ -3,7 +3,7 @@ import importlib.metadata
 import platform
 import subprocess
 import sys
-from .config import Settings
+from .config import Settings, RUNTIME, RUNS
 
 
 def diagnose(observe=False):
@@ -30,7 +30,8 @@ def diagnose(observe=False):
     if settings is not None:
         checks[-1]['detail'] = {'cli': str(settings.cli), 'config': str(settings.config),
                                 'data': str(settings.data), 'adb': str(settings.adb),
-                                'device': settings.device, 'profile': settings.profile}
+                                'device': settings.device, 'profile': settings.profile,
+                                'runtime': str(RUNTIME), 'runs': str(RUNS)}
         check('maa_core', lambda: command([settings.cli, 'version'], settings.cli_environment()),
               'Check that maa-cli can run and that MAA Core is installed in the configured data directory.')
 

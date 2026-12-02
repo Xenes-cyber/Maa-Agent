@@ -5,8 +5,8 @@ import shutil
 import re
 import time
 from uuid import uuid4
-from .config import RUNTIME, write_json
-from .state import interpret
+from .config import RUNTIME, option, write_json
+from .state import interpret, STAGE_CODE, stage_matches
 
 
 def wait(job, seconds=30):
@@ -104,7 +104,7 @@ class Vision:
         result = self.recognize('TemplateMatch', JTemplateMatch(template=[self.templates[name]], threshold=[.9], roi=regions[name]), image)
         return result.raw_detail.get('best') if result.hit else None
 
-    def observe(self):
+    def observe(self, save=True, evidence_dir=None):
         from maa.pipeline import JOCR
         from PIL import Image
         image = wait(self.controller.post_screencap()).get()
@@ -138,12 +138,20 @@ class Vision:
         result['matches'] = matches
         result['words'] = words
         result['observed_at'] = datetime.now(timezone.utc).isoformat()
-        folder = RUNTIME / 'observations'
+        if evidence_dir is None and int(option('MAA_AGENT_MAX_OBSERVATIONS', 200)) == 0:
+            save = False
+        if not save:
+            result['screenshot'] = None
+            return result
+        folder = evidence_dir or RUNTIME / 'observations'
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / f'{uuid4().hex}.png'
         Image.fromarray(image[:,:,::-1]).save(path)
         result['screenshot'] = str(path)
         write_json(path.with_suffix('.json'), result)
+        if evidence_dir is None:
+            from .storage import trim_cache
+            trim_cache(protected=(path,))
         return result
 
     def click_match(self, match):
@@ -152,22 +160,53 @@ class Vision:
         x,y,w,h = match['box']
         wait(self.controller.post_click(x+w//2,y+h//2))
 
+    def story_step(self):
+        """Advance only a recognized story button or its explicit confirmation."""
+        from maa.pipeline import JOCR
+        image = wait(self.controller.post_screencap()).get()
+        top = self.recognize('OCR', JOCR(roi=(1000, 15, 270, 90), threshold=.85), image)
+        skips = [w for w in top.raw_detail.get('all', [])
+                 if w.get('score', 0) >= .85 and w.get('text', '').replace(' ', '') == '跳过']
+        observation = self.observe(save=False)
+        if observation['state'] == 'sanity_prompt':
+            raise ValueError('sanity_prompt: medicine and stone consumption remain disabled')
+        if observation['state'] == 'story_confirm':
+            buttons = [w for w in observation['words'] if w.get('score', 0) >= .85
+                       and w['text'].replace(' ', '') in ('确认', '确定', '跳过', '确认跳过')
+                       and w['box'][0] >= 640 and w['box'][1] >= 300]
+            if len(buttons) == 1:
+                self.click_match(buttons[0])
+                return True
+        elif skips and observation.get('story_available'):
+            self.click_match(skips[0])
+            return True
+        return False
+
     def open_stage(self, code):
         """Open a stage within the current chapter; never press Start Operation."""
-        if not re.fullmatch(r'[A-Z]+\d*-\d+', code):
+        code = code.upper().strip()
+        if not re.fullmatch(STAGE_CODE, code):
             raise ValueError('Invalid stage code')
         direction = -1
         previous_codes = None
         repeated = 0
+        closed_drawer = False
+        clicked_candidate = False
         for attempt in range(18):
             observation = self.observe()
             if observation['state'] == 'stage_ready':
-                if any(re.search(re.escape(code) + r'(?!\d)', text) for text in observation['stage_text']):
+                if stage_matches(code, observation['stage_text']):
                     return {**observation, 'stage_verified':True}
-                raise ValueError('different_stage_open: return to chapter map before navigation')
+                if closed_drawer or clicked_candidate:
+                    raise ValueError('different_stage_open: close the stage drawer and inspect the map')
+                wait(self.controller.post_click(200, 200))
+                closed_drawer = True
+                time.sleep(1)
+                continue
             if observation['state'] in ('in_battle','formation','failure','settlement','battle_report'):
                 raise ValueError('unsafe_page_for_stage_navigation')
-            words = [w for w in observation['words'] if w.get('score',0) >= .85]
+            words = [w for w in observation['words'] if w.get('score',0) >= .85
+                     and '解锁' not in w.get('text', '') and '通关' not in w.get('text', '')]
             enter = next((w for w in words if w['text'] == '前往章节'),None)
             target = next((w for w in words if w['text'].replace(' ','') == code),None)
             # Stylized hard-stage badges sometimes OCR only the chapter prefix.
@@ -179,6 +218,7 @@ class Vision:
                 self.click_match(enter)
             elif target:
                 self.click_match(target)
+                clicked_candidate = True
             elif any(re.fullmatch(r'(?:[A-Z]+\d*|\d+)-\d+',w['text']) for w in words):
                 codes = tuple(sorted(w['text'] for w in words if re.fullmatch(r'(?:[A-Z]+\d*|\d+)-\d+',w['text'])))
                 repeated = repeated + 1 if codes == previous_codes else 0

@@ -1,0 +1,157 @@
+"""Community strategies remain editable data; execution uses one validator."""
+from copy import deepcopy
+import json
+from pathlib import Path
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+from .config import DATA, write_json
+
+ALLOWED = {'Deploy', 'Retreat', 'Skill', 'SkillUsage', 'SpeedUp', 'SwitchSpeed',
+           'BulletTime', 'Output', 'SkillDaemon', 'Click', 'Swipe'}
+
+
+def validate_screen_action(action):
+    for field in (('rect',) if action.get('type') == 'Click' else ('begin', 'end')):
+        rect = action.get(field)
+        if not isinstance(rect, list) or len(rect) != 4 or any(type(n) is not int for n in rect):
+            raise ValueError(f'{field} must be four integers [x, y, width, height]')
+        x, y, width, height = rect
+        if not (x >= 0 and y >= 0 and width > 0 and height > 0 and x + width <= 1280 and y + height <= 720):
+            raise ValueError(f'{field} must stay within the normalized 1280x720 game capture')
+    if action.get('type') == 'Swipe' and 'duration' in action:
+        if type(action['duration']) is not int or action['duration'] <= 0:
+            raise ValueError('Swipe duration must be a positive integer in milliseconds')
+
+
+def validate(content):
+    if not isinstance(content, dict) or not isinstance(content.get('stage_name'), str) or not content['stage_name'].strip():
+        raise ValueError('A copilot stage_name and actions are required')
+    if not isinstance(content.get('actions'), list) or not content['actions']:
+        raise ValueError('A copilot stage_name and actions are required')
+    for action in content['actions']:
+        if not isinstance(action, dict) or action.get('type', 'Deploy') not in ALLOWED:
+            raise ValueError('Unsupported action type; review this copilot before execution')
+        if action.get('type') in ('Click', 'Swipe'):
+            validate_screen_action(action)
+    return content
+
+
+class CopilotTask(dict):
+    """Carry the validated document in memory until the job owns its copy."""
+
+    def __init__(self, value, document):
+        super().__init__(value)
+        self.document = deepcopy(document)
+
+
+def copilot_request(path, formation=True, formation_index=4, document=None):
+    path = Path(path).resolve()
+    content = validate(document if document is not None else json.loads(path.read_text(encoding='utf-8')))
+    task = {'tasks': [{'name': 'AgentCopilot', 'type': 'Copilot', 'params': {
+        'filename': str(path), 'formation': formation, 'formation_index': formation_index,
+        'support_unit_usage': 0, 'ignore_requirements': False, 'use_sanity_potion': False}}]}
+    return CopilotTask(task, content), content['stage_name']
+
+
+def lint(content):
+    validate(content)
+    warnings = []
+    requirements = []
+    for operator in content.get('opers', []) + [o for g in content.get('groups', []) for o in g.get('opers', [])]:
+        if operator.get('requirements'):
+            requirements.append({'name': operator.get('name'), 'requirements': operator['requirements']})
+    for index, action in enumerate(content['actions']):
+        if action.get('type') == 'Skill' and 'location' in action and not any(k in action for k in ('costs', 'pre_delay')):
+            warnings.append({'action': index, 'message': 'Review device charge and skill timing for this location-based Skill'})
+        if action.get('cost_changes', 0) >= 90:
+            warnings.append({'action': index, 'message': 'Review the DP wait against the 99 DP cap'})
+    return {'valid': True, 'stage_id': content['stage_name'], 'requirements': requirements,
+            'difficulty': content.get('difficulty'), 'warnings': warnings}
+
+
+def metadata(settings):
+    result = []
+    for root in (settings.data / 'resource', settings.data / 'MaaResource/resource'):
+        path = root / 'Arknights-Tile-Pos/overview.json'
+        if path.is_file():
+            result.extend({**value, 'stageId': value.get('stageId', key)}
+                          for key, value in json.loads(path.read_text(encoding='utf-8')).items())
+    return result
+
+
+def stage_ids(settings, code):
+    ids = {m['stageId'] for m in metadata(settings) if m.get('code', '').upper() == code.upper() and m.get('stageId')}
+    if not ids:
+        raise ValueError(f'Stage {code} is absent from installed MAA map metadata')
+    return ids
+
+
+def request(endpoint, params=None):
+    url = 'https://prts.maa.plus/copilot/' + endpoint
+    if params:
+        url += '?' + urlencode(params)
+    with urlopen(Request(url, headers={'User-Agent': 'Maa-Agent/0.2'}), timeout=30) as response:
+        result = json.load(response)
+    if result.get('status_code') != 200:
+        raise ValueError(f'PRTS request failed: {result.get("status_code")}')
+    return result['data']
+
+
+def search(settings, code, page=1, limit=20):
+    ids = stage_ids(settings, code)
+    candidates = []
+    for internal in sorted(ids):
+        result = request('query', {'levelKeyword': internal, 'page': page, 'limit': limit})
+        for row in result.get('data', []):
+            content = json.loads(row['content'])
+            if content.get('stage_name') in ids:
+                candidates.append({'id': row['id'], 'stage_id': content['stage_name'],
+                                   'doc': content.get('doc'), 'opers': content.get('opers', []),
+                                   'groups': content.get('groups', []), 'difficulty': content.get('difficulty')})
+    return {'stage': code, 'page': page, 'candidates': candidates}
+
+
+def fetch(copilot_id, output=None):
+    if type(copilot_id) is not int or copilot_id <= 0:
+        raise ValueError('Copilot ID must be a positive integer')
+    row = request(f'get/{copilot_id}')
+    content = validate(json.loads(row['content']))
+    output = Path(output) if output else DATA / 'copilots' / f'{copilot_id}.json'
+    if output.exists():
+        raise ValueError(f'Output already exists: {output}; choose a new path to retain local edits')
+    write_json(output, content)
+    return {'file': str(output.resolve()), 'source': f'https://prts.plus/copilot/{copilot_id}', **lint(content)}
+
+
+def adapt(path, output, replacements=(), actions=None, difficulty=None, relax=False, note=None):
+    original = json.loads(Path(path).read_text(encoding='utf-8'))
+    content = deepcopy(original)
+    changes = []
+    for value in replacements:
+        old, sep, new = value.partition('=')
+        if not sep or not old or not new:
+            raise ValueError('Operator replacements use OLD=NEW')
+        for operator in content.get('opers', []) + [o for g in content.get('groups', []) for o in g.get('opers', [])]:
+            if operator.get('name') == old:
+                operator['name'] = new
+        for action in content['actions']:
+            if action.get('name') == old:
+                action['name'] = new
+        changes.append({'replace': [old, new]})
+    if actions is not None:
+        content['actions'] = actions
+        changes.append({'actions': 'replaced'})
+    if difficulty is not None:
+        content['difficulty'] = difficulty
+        changes.append({'difficulty': [original.get('difficulty'), difficulty]})
+    if relax:
+        requirements = []
+        for operator in content.get('opers', []) + [o for g in content.get('groups', []) for o in g.get('opers', [])]:
+            if 'requirements' in operator:
+                requirements.append({'name': operator.get('name'), 'requirements': operator.pop('requirements')})
+        changes.append({'relaxed_requirements': requirements})
+    validate(content)
+    content.setdefault('maa_agent_adaptations', []).append({'source_file': str(Path(path).resolve()),
+                                                           'changes': changes, 'note': note})
+    write_json(Path(output), content)
+    return {'file': str(Path(output).resolve()), 'changes': changes, **lint(content)}

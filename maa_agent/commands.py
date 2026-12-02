@@ -1,0 +1,114 @@
+"""High-level CLI commands, kept separate from the existing entry points."""
+import json
+import argparse
+from pathlib import Path
+from .config import Settings
+
+
+def add_commands(sub):
+    copilot = sub.add_parser('copilot', help='Search, fetch, lint and adapt editable community strategies')
+    operations = copilot.add_subparsers(dest='operation', required=True)
+    search = operations.add_parser('search')
+    search.add_argument('stage')
+    search.add_argument('--page', type=int, default=1)
+    search.add_argument('--limit', type=int, default=20)
+    fetch = operations.add_parser('fetch')
+    fetch.add_argument('id', type=int)
+    fetch.add_argument('--output', type=Path)
+    lint = operations.add_parser('lint')
+    lint.add_argument('file', type=Path)
+    adapt = operations.add_parser('adapt')
+    adapt.add_argument('file', type=Path)
+    adapt.add_argument('--output', required=True, type=Path)
+    adapt.add_argument('--replace', action='append', default=[], metavar='OLD=NEW')
+    adapt.add_argument('--actions', type=Path)
+    adapt.add_argument('--difficulty', type=int)
+    adapt.add_argument('--relax-requirements', action='store_true')
+    adapt.add_argument('--note')
+    for name in ('advance-stage', 'advance-chain'):
+        parser = sub.add_parser(name, help='Verified practice-to-real workflow; zero medicine and stones')
+        if name == 'advance-stage':
+            parser.add_argument('stage')
+            parser.add_argument('file', type=Path)
+        else:
+            parser.add_argument('manifest', type=Path)
+        parser.add_argument('--practice-first', action=argparse.BooleanOptionalAction, default=True)
+        parser.add_argument('--zero-ap', action='store_true', help='Explicitly allow a verified zero-cost stage to run directly')
+        parser.add_argument('--difficulty', choices=['standard', 'adverse'], default='standard')
+        parser.add_argument('--formation', action=argparse.BooleanOptionalAction, default=True)
+        parser.add_argument('--skip-story', action=argparse.BooleanOptionalAction, default=True)
+        parser.add_argument('--timeout', type=int, default=2400)
+    sync = sub.add_parser('sync-account', help='Scan owned operators and depot through the installed MaaCore')
+    sync.add_argument('--account', default='current')
+    sync.add_argument('--refresh-catalog', action='store_true')
+    sync.add_argument('--timeout', type=int, default=1800)
+    raising = sub.add_parser('raise-operator', help='Execute an explicit native or identity-checked screen training plan')
+    raising.add_argument('plan', type=Path)
+    raising.add_argument('--account', default='current')
+    raising.add_argument('--timeout', type=int, default=1800)
+    gc = sub.add_parser('gc', help='Preview or trim only observation caches and rotated framework logs')
+    gc.add_argument('--apply', action='store_true')
+    gc.add_argument('--keep', type=int)
+    gc.add_argument('--max-mb', type=int)
+    ui = sub.add_parser('ui', help='Shared-lock interaction in normalized game coordinates')
+    ui.add_argument('action', choices=['shot', 'clickword', 'click', 'swipe'])
+    ui.add_argument('values', nargs='*')
+
+
+def dispatch(args):
+    if args.command == 'copilot':
+        from . import copilot
+        if args.operation == 'search':
+            result = copilot.search(Settings.load(), args.stage, args.page, args.limit)
+        elif args.operation == 'fetch':
+            result = copilot.fetch(args.id, args.output)
+        elif args.operation == 'lint':
+            result = copilot.lint(json.loads(args.file.read_text(encoding='utf-8')))
+        else:
+            actions = json.loads(args.actions.read_text(encoding='utf-8')) if args.actions else None
+            result = copilot.adapt(args.file, args.output, args.replace, actions, args.difficulty,
+                                   args.relax_requirements, args.note)
+        return True, result
+    if args.command in ('advance-stage', 'advance-chain'):
+        from .workflow import advance_stage, advance_chain
+        options = {key: getattr(args, key) for key in
+                   ('practice_first', 'zero_ap', 'difficulty', 'formation', 'skip_story', 'timeout')}
+        if args.command == 'advance-stage':
+            result = advance_stage(Settings.load(), args.stage, args.file, **options)
+        else:
+            result = advance_chain(Settings.load(), args.manifest, **options)
+        return True, result
+    if args.command == 'sync-account':
+        from .account import sync_account
+        return True, sync_account(Settings.load(), args.account, args.refresh_catalog, args.timeout)
+    if args.command == 'raise-operator':
+        from .training import train
+        return True, train(Settings.load(), args.plan, args.account, args.timeout)
+    if args.command == 'gc':
+        from .storage import trim_cache
+        return True, trim_cache(args.keep, args.max_mb, args.apply)
+    if args.command == 'ui':
+        from .vision import Vision
+        from .runner import device_lock
+        from .training import screen_action
+        from .workflow import tap_text
+        if args.action == 'shot':
+            return True, Vision(Settings.load()).observe()
+        with device_lock():
+            vision = Vision(Settings.load())
+            if args.action == 'clickword':
+                if len(args.values) != 1:
+                    raise ValueError('ui clickword requires one exact word')
+                tap_text(vision, vision.observe(save=False), args.values[0])
+            elif args.action in ('click', 'swipe'):
+                values = [int(value) for value in args.values]
+                if args.action == 'click' and len(values) == 2:
+                    action = {'type': 'Click', 'rect': values + [1, 1]}
+                elif args.action == 'swipe' and len(values) in (4, 5):
+                    action = {'type': 'Swipe', 'begin': values[:2] + [1, 1],
+                              'end': values[2:4] + [1, 1], 'duration': values[4] if len(values) == 5 else 500}
+                else:
+                    raise ValueError('Use ui click X Y or ui swipe X1 Y1 X2 Y2 [MILLISECONDS]')
+                screen_action(vision, action)
+            return True, vision.observe()
+    return False, None

@@ -10,3 +10,6 @@ dist/
 build/
 .env*
 *.local.*
+config/agent.toml
+config/profiles/
+scripts/local/

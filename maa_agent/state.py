@@ -2,6 +2,20 @@
 import re
 
 
+STAGE_CODE = r'(?:[A-Z]+\d*|\d+)(?:-[A-Z]+)*-\d+'
+
+
+def stage_matches(expected, texts):
+    expected = re.sub(r'\s+', '', expected or '').upper()
+    if not expected:
+        return False
+    if re.fullmatch(STAGE_CODE, expected):
+        left = r'(?<![0-9-])' if expected[0].isalpha() else r'(?<![A-Z0-9-])'
+        pattern = left + re.escape(expected) + r'(?![0-9-])'
+        return any(re.search(pattern, re.sub(r'\s+', '', t).upper()) for t in texts)
+    return any(expected == re.sub(r'\s+', '', t).upper() for t in texts)
+
+
 def interpret(words, flags=None):
     flags = flags or {}
     words = [w for w in words if w.get('score', 0) >= .75 and w.get('text')]
@@ -32,18 +46,30 @@ def interpret(words, flags=None):
         state = 'in_battle'
     elif flags.get('stars_3') or flags.get('stars_2'):
         state = 'settlement'
-    elif all(t in compact for t in ['公开招募', '干员寻访', '仓库']) or themed_home:
-        state = 'home'
-    elif '开始行动' in compact and ('敌方情报' in compact or '地图' in compact):
-        state = 'stage_ready'
-    elif '快捷编队' in compact and '开始行动' in compact:
-        state = 'formation'
     elif '收起' in compact and '首页' in compact:
         state = 'quick_menu'
+    elif '快捷编队' in compact and any(t in compact for t in ('开始行动', '助战干员', 'SUPPORTUNIT')):
+        state = 'formation'
+    elif '悖论模拟' in compact and '开始模拟' in compact:
+        state = 'paradox_ready'
+    elif '开始行动' in compact and ('敌方情报' in compact or '地图' in compact):
+        state = 'stage_ready'
+    elif all(t in compact for t in ['公开招募', '干员寻访', '仓库']) or themed_home:
+        state = 'home'
     elif '资源收集' in compact or '剿灭作战' in compact and '开始行动' not in compact:
         state = 'terminal'
     if state == 'unknown' and flags.get('menu'):
         state = 'navigable_page'
+    skip = [w for w in words if w.get('score', 0) >= .85 and '跳过' in w['text']
+            and w['box'][0] >= 1000 and w['box'][1] < 110]
+    story_confirmation = ('跳过' in compact and ('剧情' in compact or '故事' in compact)
+                          and ('是否' in compact or '确认' in compact))
+    if story_confirmation:
+        state = 'story_confirm'
+    elif skip and state in ('unknown', 'navigable_page'):
+        state = 'story'
+    if ('恢复理智' in compact or '补充理智' in compact) and any(t in compact for t in ('源石', '理智药', '应急理智')):
+        state = 'sanity_prompt'
 
     def report_number(label):
         for word in words:
@@ -66,6 +92,26 @@ def interpret(words, flags=None):
               'remaining_life': None, 'auto_deploy_unlocked': True if '可以使用代理指挥了' in compact else None,
               'stage_text': [w['text'] for w in words if w['box'][0] > 750 and w['box'][1] < 180],
               'recognized_text': text}
+    result['story_available'] = bool(skip)
+    result['sanity'] = None
+    result['sanity_capacity'] = None
+    result['ap_cost'] = None
+    result['difficulty'] = None
+    if state == 'stage_ready':
+        for w in words:
+            x, y, width, height = w['box']
+            match = re.fullmatch(r'(\d+)\s*/\s*(\d+)', w['text'])
+            if match and x > 850 and y < 100:
+                result['sanity'], result['sanity_capacity'] = map(int, match.groups())
+        costs = {int(w['text'].strip().lstrip('-')) for w in words
+                 if w.get('score', 0) >= .9 and w['box'][0] >= 1020 and w['box'][1] >= 650
+                 and re.fullmatch(r'-?\d+', w['text'].strip())}
+        if len(costs) == 1:
+            result['ap_cost'] = costs.pop()
+        if '标准作战' in compact and '险地作战' not in compact:
+            result['difficulty'] = 'adverse'
+        elif '险地作战' in compact and '标准作战' not in compact:
+            result['difficulty'] = 'standard'
     if state == 'battle_report':
         result.update(kills=report_number('已歼灭'), leaks=report_number('已攻入敌方数'), remaining_life=report_number('剩余防御点数'))
     elif state == 'failure':
