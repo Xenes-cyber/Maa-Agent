@@ -1,6 +1,7 @@
 """Community strategies remain editable data; execution uses one validator."""
 from copy import deepcopy
 import json
+import math
 from pathlib import Path
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -8,7 +9,7 @@ from .config import DATA, write_json
 from .resources import metadata
 
 ALLOWED = {'Deploy', 'Retreat', 'Skill', 'SkillUsage', 'SpeedUp', 'SwitchSpeed',
-           'BulletTime', 'Output', 'SkillDaemon', 'Click', 'Swipe'}
+           'BulletTime', 'Output', 'SkillDaemon', 'Click', 'Swipe', 'MoveCamera'}
 
 
 def validate_screen_action(action):
@@ -34,6 +35,12 @@ def validate(content):
             raise ValueError('Unsupported action type; review this copilot before execution')
         if action.get('type') in ('Click', 'Swipe'):
             validate_screen_action(action)
+        if action.get('type') == 'MoveCamera':
+            distance = action.get('distance')
+            if not isinstance(distance, list) or len(distance) != 2 or any(
+                    type(value) not in (int, float) or (type(value) is float and not math.isfinite(value))
+                    for value in distance):
+                raise ValueError('MoveCamera distance requires two finite numbers in game-grid units')
     return content
 
 

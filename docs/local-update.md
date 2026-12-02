@@ -4,19 +4,19 @@
 
 ## 本地存在临时热修
 
-本次实战临时热修涉及 `maa_agent/workflow.py` 与 `maa_agent/vision.py`。
-正式版本已覆盖结算过渡等待和合并剧情按钮处理；更新前先对照这两处文件，确认保留其他独立修改。
+实战临时热修涉及 `maa_agent/workflow.py`、`maa_agent/vision.py` 及 `maa_agent/copilot.py` 中的 MoveCamera 白名单。
+正式版本已覆盖结算过渡、剧情入口和镜头移动兼容；更新前先对照这些文件，确认保留其他独立修改。
 
 已有 Git 可用时，在实际源码目录查看修改：
 
 ```powershell
-git diff -- maa_agent/workflow.py maa_agent/vision.py
+git diff -- maa_agent/workflow.py maa_agent/vision.py maa_agent/copilot.py
 ```
 
-确认内容仅为上述临时修复后，可将这两个文件交回当前已提交版本，再拉取正式修复：
+确认内容仅为上述临时修复后，可将对应文件交回当前已提交版本，再拉取正式修复：
 
 ```powershell
-git restore --source=HEAD -- maa_agent/workflow.py maa_agent/vision.py
+git restore --source=HEAD -- maa_agent/workflow.py maa_agent/vision.py maa_agent/copilot.py
 git pull --ff-only
 ```
 

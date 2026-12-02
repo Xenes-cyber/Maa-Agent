@@ -39,6 +39,21 @@ def story_skip_matches(words):
     return matches
 
 
+def video_resource_prompt(words):
+    body = ''.join(w.get('text', '') for w in words if w.get('score', 0) >= .65
+                   and 180 <= w['box'][1] <= 420 and 200 <= w['box'][0] <= 1100)
+    return all(term in body for term in ('视频资源', '热更新', '下载'))
+
+
+def defer_video_download(words):
+    if not video_resource_prompt(words):
+        return None
+    choices = [w for w in words if w.get('score', 0) >= .75
+               and w.get('text', '').replace(' ', '').startswith(('暂', '稍后', '以后'))
+               and '下载' in w['text'] and 250 <= w['box'][0] <= 600 and 420 <= w['box'][1] <= 580]
+    return choices[0] if len(choices) == 1 else None
+
+
 def stage_matches(expected, texts):
     expected = re.sub(r'\s+', '', expected or '').upper()
     if not expected:
@@ -112,6 +127,8 @@ def interpret(words, flags=None):
         state = 'story_dialogue'
     if ('恢复理智' in compact or '补充理智' in compact) and any(t in compact for t in ('源石', '理智药', '应急理智')):
         state = 'sanity_prompt'
+    elif video_resource_prompt(raw_words):
+        state = 'video_resource_prompt'
     elif any(
             any(t in w['text'] for t in ('获得物资', '首次通关奖励', '获得奖励'))
             and 350 <= w['box'][0] + w['box'][2] / 2 <= 930 and w['box'][1] <= 450

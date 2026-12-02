@@ -32,7 +32,7 @@ def prepared_page(vision, folder, skip_story, allow_battle=False):
             return observation
         if observation['state'] == 'sanity_prompt':
             raise ValueError('sanity_prompt: inspect current sanity; medicine and stones remain disabled')
-        if skip_story and observation['state'] in ('story', 'story_confirm', 'story_dialogue'):
+        if skip_story and observation['state'] in ('story', 'story_confirm', 'story_dialogue', 'video_resource_prompt'):
             vision.story_step()
         time.sleep(1)
     raise ValueError('formation_not_verified: inspect the game before starting a Copilot')
@@ -56,7 +56,7 @@ def dismiss_settlement(vision, folder, skip_story, timeout=60, require_transitio
         if state in ('stage_ready', 'story_ready', 'navigable_page') and transitioned:
             write_json(folder / 'return.json', {'after': observation, 'states': trace})
             return observation
-        if state in ('story', 'story_confirm', 'story_dialogue'):
+        if state in ('story', 'story_confirm', 'story_dialogue', 'video_resource_prompt'):
             if not skip_story:
                 raise ValueError('story_waiting_for_user: finish the story before continuing the chain')
             vision.story_step()
@@ -90,10 +90,10 @@ def formation_reusable(document, observation):
 def settle(vision, folder, skip_story, seconds=90):
     deadline = time.monotonic() + seconds
     after = vision.observe(save=False)
-    while after['state'] in ('unknown', 'in_battle', 'story', 'story_confirm', 'story_dialogue') and time.monotonic() < deadline:
+    while after['state'] in ('unknown', 'in_battle', 'story', 'story_confirm', 'story_dialogue', 'video_resource_prompt') and time.monotonic() < deadline:
         if (folder / 'cancel').exists():
             raise InterruptedError('cancelled')
-        if skip_story and (after.get('story_available') or after['state'] in ('story_confirm', 'story_dialogue')):
+        if skip_story and (after.get('story_available') or after['state'] in ('story_confirm', 'story_dialogue', 'video_resource_prompt')):
             vision.story_step()
         time.sleep(2)
         after = vision.observe(save=False)
