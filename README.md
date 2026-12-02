@@ -9,7 +9,7 @@
 基于 maa-cli、MaaFramework 与官方 MaaCore API 的明日方舟 Agent 工具集
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
-![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-0078D4)
+![Platform](https://img.shields.io/badge/Platform-Windows-0078D4)
 ![Status](https://img.shields.io/badge/Status-Alpha-orange)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-blue)](./LICENSE)
 
@@ -29,7 +29,7 @@ Maa-Agent 为具备本地终端能力的 Agent 提供观察游戏、管理账号
 
 > 本仓库是基于 [TURLEing/Maa-Agent](https://github.com/TURLEing/Maa-Agent) 的持续改进分支，代码继续沿用 [AGPL-3.0-only](./LICENSE) 与原项目署名。
 >
-> 项目仍处于 **Alpha** 阶段：原有验证版本为 Windows（maa-cli 0.7.5 / MAA Core 6.20.1 / MaaFramework 5.14.3）与 macOS（maa-cli 0.7.5 / MAA Core 6.21.1 / MaaFramework 5.14.3）。本分支新增工作流与修复均已覆盖离线回归测试，实际游戏识别表现仍需结合你本机安装的 Core、资源版本、账号与游戏画面核对。
+> 项目仍处于 **Alpha** 阶段：原有 Windows + MuMu 国服验证版本为 maa-cli 0.7.5 / MAA Core 6.20.1 / MaaFramework 5.14.3。本分支新增工作流与修复均已覆盖离线回归测试，实际游戏识别表现仍需结合你本机安装的 Core、资源版本、账号与游戏画面核对。
 
 ## 核心特性与近期更新
 
@@ -68,8 +68,6 @@ Maa-Agent 为具备本地终端能力的 Agent 提供观察游戏、管理账号
 
 ### 2. 安装与环境诊断
 
-**Windows**：
-
 ```powershell
 git clone https://github.com/Xenes-cyber/Maa-Agent.git
 cd Maa-Agent
@@ -77,14 +75,6 @@ python -m venv .venv
 .venv\Scripts\python.exe -m pip install -e .
 .venv\Scripts\python.exe -m maa_agent doctor
 .venv\Scripts\python.exe -m maa_agent observe --full
-```
-
-**macOS（Apple Silicon + MuMu）**：参照 [macOS 部署指南](./docs/macos.md) 运行：
-
-```bash
-bash scripts/setup_macos.sh
-.venv/bin/python -m maa_agent doctor
-.venv/bin/python -m maa_agent observe --full
 ```
 
 - 已有部署可继续沿用原虚拟环境、根目录启动器与连接配置；新的受追踪 Windows 包装入口位于 [scripts/maa-agent.cmd](./scripts/maa-agent.cmd)。
@@ -181,7 +171,6 @@ python -m maa_agent gc --apply --screenshot-mb 1024 --log-mb 256
 | --- | --- |
 | `doctor [--observe] [--activity ID]` | 检查配置、资源版本、活动地图、ADB 与依赖；`--observe` 额外验证截图与 OCR |
 | `sync-resources --from DIR` | 从本地已更新 MAA 资源目录同步到有效资源目录 |
-| `setup-macos [--address ADDRESS]` | 发现 macOS MuMu 实例并创建连接配置（保留已有配置） |
 | `observe [--full] [--no-save]` / `verify` | 观察当前页面 / 核验战果与剿灭击杀数 |
 | `home` / `stage CODE` | 返回首页 / 在当前章节导航关卡（支持数字主线编号） |
 | `annihilation --expected-stage NAME` | 进入并核对剿灭关卡 |
@@ -206,7 +195,7 @@ maa_agent/             正式业务模块与 CLI 入口
 docs/                  使用说明、配置指南与泛化实战经验
 config/                配置模板（本地 agent.toml / profiles/ 保持忽略）
 tasks/                 通用 MAA 任务模板
-scripts/               Windows/macOS 包装入口与干员目录脚本
+scripts/               Windows 包装入口与干员目录脚本
 data/accounts/         本地账号事实（roster / depot / raising-plan.md 等）
 data/copilots/         本地下载及适配后的作业文件
 data/runs/             任务请求、结果、关键完成回调与关键画面
@@ -230,7 +219,6 @@ data/runs/             任务请求、结果、关键完成回调与关键画面
 | [docs/lessons.md](./docs/lessons.md) | 从实战中沉淀的泛化页面识别与控制经验 |
 | [docs/battle-exit.md](./docs/battle-exit.md) | 停止执行器并退出战斗、核验返回关卡页的流程说明 |
 | [docs/copilot-actions.md](./docs/copilot-actions.md) | 作业与屏幕步骤支持的动作协议 |
-| [docs/macos.md](./docs/macos.md) | macOS Apple Silicon + MuMu 部署指南 |
 
 ## 当前进展
 

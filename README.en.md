@@ -9,7 +9,7 @@
 An Arknights agent toolkit built on maa-cli, MaaFramework, and the official MaaCore C API
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
-![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-0078D4)
+![Platform](https://img.shields.io/badge/Platform-Windows-0078D4)
 ![Status](https://img.shields.io/badge/Status-Alpha-orange)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-blue)](./LICENSE)
 
@@ -29,7 +29,7 @@ Maa-Agent gives any local terminal-capable agent a JSON CLI for observing Arknig
 
 > This fork builds on [TURLEing/Maa-Agent](https://github.com/TURLEing/Maa-Agent) and retains its [AGPL-3.0-only](./LICENSE) license and upstream attribution.
 >
-> Status is **Alpha**. Original baseline validation used maa-cli 0.7.5 / MaaFramework 5.14.3 with MaaCore 6.20.1 (Windows) and 6.21.1 (macOS). New workflows and fixes include offline regression coverage; live recognition depends on your installed Core, resource version, account, and game screens.
+> Status is **Alpha**. Original baseline validation on Windows + MuMu (CN) used maa-cli 0.7.5 / MaaCore 6.20.1 / MaaFramework 5.14.3. New workflows and fixes include offline regression coverage; live recognition depends on your installed Core, resource version, account, and game screens.
 
 ## Key Enhancements in This Fork
 
@@ -63,8 +63,6 @@ Install Python 3.11+, an emulator with Arknights logged in, ADB, official [maa-c
 
 ### 2. Install and Diagnose
 
-**Windows**:
-
 ```powershell
 git clone https://github.com/Xenes-cyber/Maa-Agent.git
 cd Maa-Agent
@@ -72,14 +70,6 @@ python -m venv .venv
 .venv\Scripts\python.exe -m pip install -e .
 .venv\Scripts\python.exe -m maa_agent doctor
 .venv\Scripts\python.exe -m maa_agent observe --full
-```
-
-**macOS (Apple Silicon + MuMu)** — see [macOS deployment](./docs/macos.md):
-
-```bash
-bash scripts/setup_macos.sh
-.venv/bin/python -m maa_agent doctor
-.venv/bin/python -m maa_agent observe --full
 ```
 
 - Existing installations can keep their virtual environment, local profiles, and root launchers; the tracked Windows wrapper is [scripts/maa-agent.cmd](./scripts/maa-agent.cmd).
@@ -130,7 +120,6 @@ Run `python -m maa_agent --help` for full options.
 | --- | --- |
 | `doctor [--observe] [--activity ID]` | Check settings, resources, activity maps, ADB, and dependencies |
 | `sync-resources --from DIR` | Copy an updated local MAA resource tree into the effective CLI resource dir |
-| `setup-macos [--address ADDRESS]` | Discover macOS MuMu and create a profile without overwriting existing config |
 | `observe [--full] [--no-save]` / `verify` | Capture page state / verify settlement or annihilation kill counts |
 | `home` / `stage CODE` | Return home / open a stage in the current chapter |
 | `annihilation --expected-stage NAME` | Navigate to and verify an annihilation stage |
@@ -153,7 +142,7 @@ maa_agent/             Core Python package and CLI
 docs/                  User guides, configuration, and generalized field lessons
 config/                Config templates (local agent.toml & profiles stay ignored)
 tasks/                 Reusable MAA task templates
-scripts/               Windows/macOS wrappers and roster helper scripts
+scripts/               Windows wrapper and roster helper scripts
 data/accounts/         Local account facts (roster, depot, raising-plan.md, etc.)
 data/copilots/         Downloaded and adapted strategies
 data/runs/             Durable task requests, results, callbacks, and key captures
@@ -174,7 +163,6 @@ data/runs/             Durable task requests, results, callbacks, and key captur
 - [docs/lessons.md](./docs/lessons.md) — Generalized field recognition and control lessons
 - [docs/battle-exit.md](./docs/battle-exit.md) — Verified combat exit flow
 - [docs/copilot-actions.md](./docs/copilot-actions.md) — Supported action schema
-- [docs/macos.md](./docs/macos.md) — macOS Apple Silicon + MuMu guide
 
 ## Validation & License
 
