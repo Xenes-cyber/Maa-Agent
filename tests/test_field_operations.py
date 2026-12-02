@@ -85,7 +85,7 @@ class FieldOperationTests(unittest.TestCase):
         self.assertEqual(roster['operators'][0]['skill_level'], 7)
 
     def test_native_zero_mastery_goals_preserve_other_known_values(self):
-        with patch.object(training, 'execute_core', return_value=self.native_training(skill_mastery=[0, 0, 3])):
+        with patch.object(training, 'execute_core', return_value=self.native_training('AlreadySatisfied', skill_mastery=[0, 0, 3])):
             training._train_locked(self.settings, {'operator': 'Fang', 'native': {'skill_mastery': [0, 0, 3]}})
         roster = json.loads((self.target / 'roster.json').read_text(encoding='utf-8-sig'))
         self.assertEqual(roster['operators'][0]['masteries'], [2, None, 3])

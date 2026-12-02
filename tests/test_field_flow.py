@@ -224,10 +224,12 @@ class FieldFlowTests(unittest.TestCase):
         self.assertEqual(vision.story_step.call_count, 2)
 
     def test_from_formation_is_opt_in_and_story_hook_is_attached(self):
+        self.index({'map': {'code': 'DS-1'}})
         folder = self.root / 'job'
         folder.mkdir()
+        source = self.write(folder / 'copilot.json', {'stage_name': 'map', 'actions': [{'type': 'SkillDaemon'}]})
         request = {'context': {'kind': 'copilot', 'stage_id': 'map', 'expected_stage': 'DS-1',
-                               'from_formation': True, 'skip_story': True}, 'task': {}, 'timeout': 30}
+                               'from_formation': True, 'skip_story': True}, 'task': copilot.copilot_request(source)[0], 'timeout': 30}
         self.write(folder / 'request.json', request)
         with patch.object(runner, 'run_folder', return_value=folder), \
              patch.object(runner.Settings, 'load', return_value=self.settings), \

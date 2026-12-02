@@ -48,6 +48,9 @@ def main():
     run.add_argument('--formation', action=argparse.BooleanOptionalAction, default=True)
     run.add_argument('--from-formation', action='store_true', help='Caller has already confirmed the stage and entered its formation page')
     run.add_argument('--skip-story', action='store_true')
+    run.add_argument('--activity')
+    run.add_argument('--stage-id', dest='selected_stage_id')
+    run.add_argument('--difficulty', choices=['standard', 'adverse'])
     resume = sub.add_parser('resume')
     resume.add_argument('--parent',required=True)
     resume.add_argument('--actions',required=True,type=Path)
@@ -126,7 +129,9 @@ def main():
             task,stage_id = copilot_request(args.file, formation=args.formation)
             result = start_job(task, {'kind':'copilot','expected_stage':args.expected_stage,
                 'stage_id':stage_id,'expected_kills':args.expected_kills,
-                'from_formation': args.from_formation, 'skip_story': args.skip_story}, args.timeout, sync=args.sync)
+                'from_formation': args.from_formation, 'skip_story': args.skip_story,
+                'activity': args.activity, 'selected_stage_id': args.selected_stage_id,
+                'difficulty': args.difficulty}, args.timeout, sync=args.sync)
         elif args.command == 'resume':
             parent = json.loads((run_folder(args.parent) / 'request.json').read_text(encoding='utf-8-sig'))
             actions = json.loads(args.actions.read_text(encoding='utf-8-sig'))
@@ -162,7 +167,10 @@ def main():
                         if not result['stage_verified']:
                             result['error'] = 'navigation_not_verified: do not start battle'
         print(json.dumps(result if getattr(args, 'full', False) else compact(result),ensure_ascii=False,indent=2))
-        if result.get('error'):
+        task_command = args.command in ('advance-stage', 'advance-chain', 'raise-operator', 'fight', 'farm', 'ui', 'run-copilot', 'resume')
+        execution_failed = task_command and result.get('executor') in ('failed', 'cancelled', 'timed_out', 'error')
+        battle_failed = args.command == 'run-copilot' and result.get('game_result') in ('failed', 'partial_clear')
+        if result.get('error') or execution_failed or battle_failed:
             sys.exit(1)
     except Exception as error:
         print(json.dumps({'error':str(error),'next':'inspect_evidence'},ensure_ascii=False))

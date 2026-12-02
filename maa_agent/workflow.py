@@ -150,7 +150,7 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
                 time.sleep(1)
         before = vision.open_stage(code)
         verify_stage(before, code, difficulty)
-        if internal not in stage_ids(settings, code, activity=activity, stage_id=stage_id, observation=before):
+        if internal not in stage_ids(settings, code, activity=activity, stage_id=stage_id, observation=before, difficulty=difficulty):
             raise ValueError(f'Copilot stage {internal} differs from the selected activity/stage ID for {code}')
         result['before'] = retain_observation(before, folder, 'before')
         if before.get('ap_cost') is None and not button_matches(before.get('words', []), '演习'):
@@ -198,6 +198,8 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
         result.update(real=real, executor=real['executor'], game_result=real['game_result'], after=real.get('after'))
         if real.get('error'):
             result['error'] = real['error']
+        elif real['game_result'] != 'full_clear':
+            result['error'] = f'real_result_not_verified: {real["game_result"]}; inspect or adapt the strategy'
     except InterruptedError:
         result.update(executor='cancelled', game_stopped=False)
     except Exception as error:

@@ -77,12 +77,21 @@ def lint(content):
             'difficulty': content.get('difficulty'), 'warnings': warnings}
 
 
-def stage_ids(settings, code, activity=None, stage_id=None, observation=None):
-    rows = [m for m in metadata(settings) if m.get('code', '').upper() == code.upper() and m.get('stageId')]
+def stage_ids(settings, code, activity=None, stage_id=None, observation=None, difficulty=None):
+    expected = ''.join(code.split()).upper()
+    rows = [m for m in metadata(settings) if m.get('stageId') and expected in
+            (''.join((m.get('code') or '').split()).upper(), ''.join((m.get('name') or '').split()).upper())]
     if activity:
         rows = [m for m in rows if m['stageId'] == activity or m['stageId'].startswith(activity + '_')]
     if stage_id:
         rows = [m for m in rows if m['stageId'] == stage_id]
+    if not stage_id:
+        modes = {m['stageId'].split('_', 1)[0] for m in rows} & {'easy', 'main', 'tough'}
+        if len(modes) > 1:
+            selected = difficulty or (observation or {}).get('difficulty') or 'standard'
+            prefix = {'standard': 'main', 'adverse': 'tough'}.get(selected)
+            rows = [m for m in rows if m['stageId'].split('_', 1)[0] not in modes
+                    or (prefix and m['stageId'].startswith(prefix + '_'))]
     ids = {m['stageId'] for m in rows}
     if not ids:
         raise ValueError(f'Stage {code} is absent from installed MAA map metadata')
@@ -92,10 +101,18 @@ def stage_ids(settings, code, activity=None, stage_id=None, observation=None):
                  and m['name'].replace(' ', '') in title}
         if len(named) == 1:
             ids = named
-    if len(ids) > 1:
+    families = {(m['stageId'].split('#', 1)[0], m.get('levelId')) for m in rows if m['stageId'] in ids}
+    if len(families) > 1:
         choices = [{'id': m['stageId'], 'name': m.get('name')} for m in rows]
         raise ValueError(f'Ambiguous stage {code}: {choices}; select --activity or --stage-id')
     return ids
+
+
+def verify_stage_id(settings, code, internal, observation=None, **selection):
+    candidates = stage_ids(settings, code, observation=observation, **selection)
+    if internal not in candidates:
+        raise ValueError(f'Copilot stage {internal} differs from the selected activity/stage ID for {code}')
+    return {'stage_id': internal, 'allowed_stage_ids': sorted(candidates)}
 
 
 def request(endpoint, params=None):
@@ -109,8 +126,8 @@ def request(endpoint, params=None):
     return result['data']
 
 
-def search(settings, code, page=1, limit=20, activity=None, stage_id=None, account=None, owned_only=False):
-    ids = stage_ids(settings, code, activity=activity, stage_id=stage_id)
+def search(settings, code, page=1, limit=20, activity=None, stage_id=None, account=None, owned_only=False, difficulty='standard'):
+    ids = stage_ids(settings, code, activity=activity, stage_id=stage_id, difficulty=difficulty)
     roster = None
     if account is not None or owned_only:
         from .account import account_folder
@@ -118,12 +135,13 @@ def search(settings, code, page=1, limit=20, activity=None, stage_id=None, accou
         roster = json.loads((account_folder(key) / 'roster.json').read_text(encoding='utf-8-sig'))
         if owned_only and roster.get('scan_complete') is not True:
             raise ValueError('owned-only requires a complete roster scan for the selected account')
-    candidates = []
+    candidates, seen = [], set()
     for internal in sorted(ids):
         result = request('query', {'levelKeyword': internal, 'page': page, 'limit': limit})
         for row in result.get('data', []):
             content = json.loads(row['content'])
-            if content.get('stage_name') in ids:
+            if content.get('stage_name') in ids and row['id'] not in seen:
+                seen.add(row['id'])
                 candidate = {'id': row['id'], 'stage_id': content['stage_name'],
                                    'doc': content.get('doc'), 'opers': content.get('opers', []),
                                    'groups': content.get('groups', []), 'difficulty': content.get('difficulty')}
