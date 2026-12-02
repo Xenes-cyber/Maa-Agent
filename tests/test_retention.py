@@ -53,6 +53,33 @@ class RetentionTests(unittest.TestCase):
         self.assertTrue(facts.exists())
         self.assertLessEqual(result['screenshots']['after_bytes'], 1024**2)
 
+    def test_runtime_directory_alias_uses_resolved_root_for_asset_checks(self):
+        old = self.file(self.runtime / 'shots/old.png', 600000, 0)
+        new = self.file(self.runtime / 'shots/new.png', 600000, 1)
+        model = self.file(self.runtime / 'vision/image/template.png', 700000)
+        link = self.root / 'runtime-link'
+        target = self.runtime.resolve()
+        self.assertTrue(link.parent.resolve().is_relative_to(self.root.resolve()))
+        if os.name == 'nt':
+            environment = dict(os.environ, MAA_TEST_JUNCTION=str(link), MAA_TEST_TARGET=str(target))
+            subprocess.run(['powershell.exe', '-NoProfile', '-Command',
+                'New-Item -ItemType Junction -Path $env:MAA_TEST_JUNCTION -Target $env:MAA_TEST_TARGET | Out-Null'],
+                env=environment, check=True, capture_output=True, text=True,
+                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        else:
+            link.symlink_to(target, target_is_directory=True)
+        def remove_alias():
+            self.assertEqual(link.resolve(), target)
+            self.assertTrue(link.parent.resolve().is_relative_to(self.root.resolve()))
+            os.rmdir(link) if os.name == 'nt' else link.unlink()
+        self.addCleanup(remove_alias)
+        with patch.object(storage, 'RUNTIME', link):
+            result = storage.trim_cache(screenshot_mb=1, log_mb=1)
+        self.assertFalse(old.exists())
+        self.assertTrue(new.exists())
+        self.assertTrue(model.exists())
+        self.assertLessEqual(result['screenshots']['after_bytes'], 1024**2)
+
     def test_picture_budget_is_independent_from_logs_and_preview(self):
         photo = self.file(self.runtime / 'shots/new.png', 700000, 2)
         old = self.file(self.runs / 'job/cli.log', 700000, 0)
