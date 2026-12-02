@@ -45,6 +45,12 @@ def video_resource_prompt(words):
     return all(term in body for term in ('视频资源', '热更新', '下载'))
 
 
+def base_exit_prompt(words):
+    body = ''.join(w.get('text', '') for w in words if w.get('score', 0) >= .7
+                   and 180 <= w['box'][1] <= 420 and 180 <= w['box'][0] <= 1100)
+    return '基建' in body and any(term in body for term in ('离开', '退出'))
+
+
 def defer_video_download(words):
     if not video_resource_prompt(words):
         return None
@@ -129,6 +135,8 @@ def interpret(words, flags=None):
         state = 'sanity_prompt'
     elif video_resource_prompt(raw_words):
         state = 'video_resource_prompt'
+    elif base_exit_prompt(raw_words):
+        state = 'base_exit_confirm'
     elif any(
             any(t in w['text'] for t in ('获得物资', '首次通关奖励', '获得奖励'))
             and 350 <= w['box'][0] + w['box'][2] / 2 <= 930 and w['box'][1] <= 450

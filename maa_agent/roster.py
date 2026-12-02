@@ -137,21 +137,21 @@ def write_summary(account, roster, depot=None):
 
 def import_scan(log_path, account_dir=None):
     account = Path(account_dir) if account_dir else ACCOUNT
-    text = log_path.read_text(encoding='utf-8')
+    text = log_path.read_text(encoding='utf-8-sig')
     event = completed_scan(text)
     stamps = re.findall(r'\[([^\]]+) INFO \] OperBox:', text)
     stamp = stamps[-1] if stamps else datetime.now(timezone.utc).isoformat()
-    catalog = json.loads(CATALOG.read_text(encoding='utf-8'))
+    catalog = json.loads(CATALOG.read_text(encoding='utf-8-sig'))
     roster = build_roster(event, catalog, stamp + ' (host local time)')
     if (account / 'roster.json').exists():
-        previous = json.loads((account / 'roster.json').read_text(encoding='utf-8'))
+        previous = json.loads((account / 'roster.json').read_text(encoding='utf-8-sig'))
         roster['account'] = previous.get('account', roster['account'])
         if len(roster['operators']) < len(previous['operators']):
             raise ValueError('Reduced scan coverage (possibly active filters); refusing to replace full roster')
         retained = {o['id']: o for o in previous['operators']}
         for operator in roster['operators']:
             old = retained.get(operator['id'], {})
-            for field in ('skill_level', 'masteries', 'modules'):
+            for field in ('skill_level', 'masteries', 'modules', 'detail_observations', 'training_verified_at', 'training_evidence'):
                 if old.get(field) is not None:
                     operator[field] = old[field]
     roster['evidence'] = {'cli_log': str(log_path.resolve()),
@@ -191,8 +191,8 @@ def main():
     elif args.command == 'import-scan':
         import_scan(args.log)
     else:
-        roster = json.loads((ACCOUNT / 'roster.json').read_text(encoding='utf-8'))
-        event = json.loads((ACCOUNT / 'scan.json').read_text(encoding='utf-8'))
+        roster = json.loads((ACCOUNT / 'roster.json').read_text(encoding='utf-8-sig'))
+        event = json.loads((ACCOUNT / 'scan.json').read_text(encoding='utf-8-sig'))
         print(json.dumps(lookup(roster, event['details']['all_opers'], args.name), ensure_ascii=True, indent=2))
 
 

@@ -55,6 +55,18 @@ def add_commands(sub):
     raising.add_argument('plan', type=Path)
     raising.add_argument('--account', default='current')
     raising.add_argument('--timeout', type=int, default=1800)
+    farm = sub.add_parser('fight', aliases=['farm'], help='Native auto-deploy farming with zero medicine and stones')
+    farm.add_argument('stage')
+    farm.add_argument('--times', type=int, required=True)
+    farm.add_argument('--series', type=int, default=0)
+    farm.add_argument('--drops', action='append', default=[], metavar='ITEM_ID=COUNT')
+    farm.add_argument('--timeout', type=int, default=7200)
+    record = sub.add_parser('record-operator', help='Record explicitly inspected operator details in the local account')
+    record.add_argument('name')
+    record.add_argument('--facts', type=Path, required=True)
+    record.add_argument('--evidence', type=Path, required=True)
+    record.add_argument('--account', default='current')
+    record.add_argument('--operator-id')
     gc = sub.add_parser('gc', help='Preview or trim screenshots and logs using independent budgets')
     gc.add_argument('--apply', action='store_true')
     gc.add_argument('--keep', type=int)
@@ -63,8 +75,9 @@ def add_commands(sub):
     gc.add_argument('--log-mb', type=int)
     gc.add_argument('--maa-debug-dir', type=Path)
     ui = sub.add_parser('ui', help='Shared-lock interaction in normalized game coordinates')
-    ui.add_argument('action', choices=['shot', 'clickword', 'click', 'swipe'])
+    ui.add_argument('action', choices=['shot', 'clickword', 'click', 'swipe', 'batch'])
     ui.add_argument('values', nargs='*')
+    ui.add_argument('--full', action='store_true')
 
 
 def dispatch(args):
@@ -77,9 +90,9 @@ def dispatch(args):
         elif args.operation == 'fetch':
             result = copilot.fetch(args.id, args.output)
         elif args.operation == 'lint':
-            result = copilot.lint(json.loads(args.file.read_text(encoding='utf-8')))
+            result = copilot.lint(json.loads(args.file.read_text(encoding='utf-8-sig')))
         else:
-            actions = json.loads(args.actions.read_text(encoding='utf-8')) if args.actions else None
+            actions = json.loads(args.actions.read_text(encoding='utf-8-sig')) if args.actions else None
             result = copilot.adapt(args.file, args.output, args.replace, actions, args.difficulty,
                                    args.relax_requirements, args.note)
         return True, result
@@ -102,6 +115,12 @@ def dispatch(args):
     if args.command == 'raise-operator':
         from .training import train
         return True, train(Settings.load(), args.plan, args.account, args.timeout)
+    if args.command in ('fight', 'farm'):
+        from .farming import fight
+        return True, fight(Settings.load(), args.stage, args.times, args.series, args.drops, args.timeout)
+    if args.command == 'record-operator':
+        from .account import record_operator
+        return True, record_operator(args.name, args.facts, args.evidence, args.account, args.operator_id)
     if args.command == 'gc':
         from .storage import trim_cache
         debug = args.maa_debug_dir
@@ -122,6 +141,11 @@ def dispatch(args):
         from .runner import device_lock
         from .training import screen_action
         from .workflow import tap_text
+        if args.action == 'batch':
+            from .ui import batch
+            if len(args.values) != 1:
+                raise ValueError('Use ui batch FILE.json')
+            return True, batch(Settings.load(), args.values[0])
         if args.action == 'shot':
             return True, Vision(Settings.load()).observe()
         with device_lock():
@@ -132,13 +156,7 @@ def dispatch(args):
                 tap_text(vision, vision.observe(save=False), args.values[0])
             elif args.action in ('click', 'swipe'):
                 values = [int(value) for value in args.values]
-                if args.action == 'click' and len(values) == 2:
-                    action = {'type': 'Click', 'rect': values + [1, 1]}
-                elif args.action == 'swipe' and len(values) in (4, 5):
-                    action = {'type': 'Swipe', 'begin': values[:2] + [1, 1],
-                              'end': values[2:4] + [1, 1], 'duration': values[4] if len(values) == 5 else 500}
-                else:
-                    raise ValueError('Use ui click X Y or ui swipe X1 Y1 X2 Y2 [MILLISECONDS]')
-                screen_action(vision, action)
+                from .ui import coordinate_action
+                screen_action(vision, coordinate_action(args.action, values))
             return True, vision.observe()
     return False, None

@@ -1,17 +1,15 @@
 """Native promotion/skills and observation-driven level/module operations."""
 import json
-from datetime import datetime, timezone
 from pathlib import Path
 import time
 from uuid import uuid4
-from .account import account_folder
+from .account import account_folder, update_operator_facts
 from .config import RUNS, write_json
 from .core import execute_core
 from .copilot import validate_screen_action
 from .runner import device_lock
 from .storage import retain_observation
 from .storage import retention_scope
-from .roster import write_summary
 
 
 def matching_words(observation, text, roi, threshold=.9):
@@ -100,7 +98,7 @@ def _train_locked(settings, plan, key='current', timeout=1800):
     write_json(folder / 'plan.json', plan)
     write_json(target / 'last-training-plan.json', plan)
     result = {'operator': plan['operator'], 'account': key, 'executor': 'running',
-              'evidence_dir': str(folder), 'verified': {}, 'pending': {}, 'steps': []}
+              'evidence_dir': str(folder), 'verified': {}, 'confirmed_facts': {}, 'pending': {}, 'steps': []}
     write_json(folder / 'result.json', result)
     try:
         native = plan.get('native', {})
@@ -117,6 +115,9 @@ def _train_locked(settings, plan, key='current', timeout=1800):
                        and d.get('result') == 'Success'
                        and d.get('result_detail') in ('Completed', 'AlreadySatisfied') for d in details):
                     result['verified'][field] = value
+                    if any(d.get('name') == plan['operator'] and d.get(field) == value
+                           and d.get('result') == 'Success' and d.get('result_detail') == 'Completed' for d in details):
+                        result['confirmed_facts']['masteries' if field == 'skill_mastery' else field] = value
                 elif field == 'skill_mastery' and any(d.get('name') == plan['operator']
                         and d.get('result_detail') == 'PrerequisiteTraining' for d in details):
                     result['pending'][field] = value
@@ -144,37 +145,30 @@ def _train_locked(settings, plan, key='current', timeout=1800):
     except Exception as error:
         result.update(executor='error', error=str(error))
     finally:
-        roster_path = target / 'roster.json'
-        if roster_path.is_file():
-            roster = json.loads(roster_path.read_text(encoding='utf-8'))
-            operators = [o for o in roster['operators'] if o.get('name') == plan['operator']
-                         and (not plan.get('operator_id') or o.get('id') == plan['operator_id'])]
-            if len(operators) == 1:
-                operator = operators[0]
-                for field, value in result['verified'].items():
-                    operator['masteries' if field == 'skill_mastery' else field] = value
-                for step in result['steps']:
-                    if step['kind'] == 'level':
-                        operator['level'] = step['target']
-                    elif step['kind'] == 'skill':
-                        operator['skill_level'] = step['target']
-                    elif step['kind'] == 'module' and isinstance(operator.get('modules'), (dict, type(None))):
-                        operator.setdefault('modules', None)
-                        operator['modules'] = {**(operator['modules'] or {}), step['module']: step['target']}
-                if result['verified'] or result['steps']:
-                    operator['training_verified_at'] = datetime.now(timezone.utc).isoformat()
-                    operator['training_evidence'] = str(folder)
-                write_json(roster_path, roster)
-                write_json(target / 'elite2.json', {**roster, 'operators': [o for o in roster['operators'] if o['elite'] == 2]})
-                depot_path = target / 'depot.json'
-                depot = json.loads(depot_path.read_text(encoding='utf-8')) if depot_path.is_file() else None
-                write_summary(target, roster, depot)
         write_json(folder / 'result.json', result)
+        try:
+            facts = dict(result['confirmed_facts'])
+            for step in result['steps']:
+                if step['kind'] == 'module':
+                    facts.setdefault('modules', {})[step['module']] = step['target']
+                else:
+                    facts['level' if step['kind'] == 'level' else 'skill_level'] = step['target']
+            # Native zero mastery entries leave those skills untouched.
+            if 'masteries' in facts:
+                facts['masteries'] = [v if v > 0 else None for v in facts['masteries']]
+            result['account_update'] = update_operator_facts(
+                key, plan['operator'], facts, str(folder), plan.get('operator_id'), training=True) if facts else {'status': 'unchanged'}
+        except Exception as error:
+            result['account_update'] = {'status': 'failed', 'error': str(error),
+                                        'next': 'Repair account JSON and record the confirmed facts; retain the completed game action'}
+            result.setdefault('error', f'Account refresh failed after executor {result["executor"]}: {error}')
+        finally:
+            write_json(folder / 'result.json', result)
     return result
 
 
 def train(settings, source, key='current', timeout=1800):
-    plan = json.loads(Path(source).read_text(encoding='utf-8'))
+    plan = json.loads(Path(source).read_text(encoding='utf-8-sig'))
     plans = plan if isinstance(plan, list) else [plan]
     if not plans:
         raise ValueError('A training batch requires at least one operator plan')
@@ -191,7 +185,7 @@ def train(settings, source, key='current', timeout=1800):
             target = account_folder(key)
             write_json(target / 'last-training-plan.json', plan)
             batch = {'operators': results, 'completed': len(results) == len(plans)
-                     and all(r.get('training_status') == 'verified' for r in results)}
+                     and all(r.get('training_status') == 'verified' and not r.get('error') for r in results)}
             if any(r.get('error') for r in results):
                 batch['error'] = 'Training batch stopped; inspect the last operator result'
             return batch

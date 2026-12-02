@@ -22,7 +22,7 @@ def local_options():
     source = Path(os.environ.get('MAA_AGENT_SETTINGS', ROOT / 'config/agent.toml'))
     if source.is_file():
         values.update({f'MAA_AGENT_{key.upper()}': str(value)
-                       for key, value in tomllib.loads(source.read_text(encoding='utf-8')).items()})
+                       for key, value in tomllib.loads(source.read_text(encoding='utf-8-sig')).items()})
     return values
 
 
@@ -103,7 +103,7 @@ class Settings:
                        if (self.config / 'profiles' / f'{self.profile}.{ext}').is_file()), None)
         if source is None:
             raise ValueError('The resolved JSON/TOML profile is required')
-        text = source.read_text(encoding='utf-8')
+        text = source.read_text(encoding='utf-8-sig')
         return json.loads(text) if source.suffix == '.json' else tomllib.loads(text)
 
     def cli_environment(self):
@@ -147,7 +147,7 @@ class Settings:
             raise ValueError(f'MAA profile not found: {config / "profiles" / profile}; create a JSON or TOML profile')
         if source.suffix in ('.yaml', '.yml'):
             raise ValueError(f'YAML profiles are not supported by Maa-Agent; convert {source} to JSON or TOML')
-        text = source.read_text(encoding='utf-8')
+        text = source.read_text(encoding='utf-8-sig')
         content = json.loads(text) if source.suffix == '.json' else tomllib.loads(text)
         if content.get('version', 1) != 1:
             raise ValueError('Unsupported profile version; use a maa-cli 0.7.x profile')

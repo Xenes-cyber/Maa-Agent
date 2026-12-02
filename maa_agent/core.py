@@ -51,7 +51,7 @@ def execute_core(settings, tasks, folder, timeout=1800):
     result_path = folder / 'native-result.json'
     if not result_path.is_file():
         raise RuntimeError(f'MaaCore worker exited {process.returncode}; inspect {folder / "core.log"}')
-    result = json.loads(result_path.read_text(encoding='utf-8'))
+    result = json.loads(result_path.read_text(encoding='utf-8-sig'))
     result['log_capture_complete'] = not log.drain_incomplete
     result['events'] = []
     partial = False
@@ -60,7 +60,7 @@ def execute_core(settings, tasks, folder, timeout=1800):
         segments.append(folder / 'events.jsonl')
     for path in segments:
         try:
-            with path.open(encoding='utf-8', errors='replace') as events:
+            with path.open(encoding='utf-8-sig', errors='replace') as events:
                 for line in events:
                     try:
                         result['events'].append(json.loads(line))
@@ -74,7 +74,7 @@ def execute_core(settings, tasks, folder, timeout=1800):
 
 def core_worker(folder):
     folder = Path(folder)
-    request = json.loads((folder / 'core-request.json').read_text(encoding='utf-8'))
+    request = json.loads((folder / 'core-request.json').read_text(encoding='utf-8-sig'))
     fields = request['settings']
     for name in ('cli', 'data', 'adb', 'config', 'resources'):
         if name not in fields:
@@ -87,7 +87,7 @@ def core_worker(folder):
         result['completion_events'] = [e for e in events if
             (e.get('body', {}).get('what') in ('OperBoxInfo', 'DepotInfo')
              and e['body'].get('details', {}).get('done') is True)
-            or e.get('body', {}).get('what') == 'OperProgressDetail'
+            or e.get('body', {}).get('what') in ('OperProgressDetail', 'StageDrops', 'FightTimes', 'SanityBeforeStage')
             or e.get('message') in (0, 1, 10000)]
     except Exception as error:
         result = {'executor': 'error', 'error': str(error), 'evidence_dir': str(folder)}

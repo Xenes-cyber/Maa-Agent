@@ -128,8 +128,8 @@ def main():
                 'stage_id':stage_id,'expected_kills':args.expected_kills,
                 'from_formation': args.from_formation, 'skip_story': args.skip_story}, args.timeout, sync=args.sync)
         elif args.command == 'resume':
-            parent = json.loads((run_folder(args.parent) / 'request.json').read_text(encoding='utf-8'))
-            actions = json.loads(args.actions.read_text(encoding='utf-8'))
+            parent = json.loads((run_folder(args.parent) / 'request.json').read_text(encoding='utf-8-sig'))
+            actions = json.loads(args.actions.read_text(encoding='utf-8-sig'))
             if not isinstance(actions,list) or not actions:
                 raise ValueError('Actions must be a nonempty JSON array')
             if any(a.get('type') not in {'Deploy','Retreat','Skill','SkillUsage','SkillDaemon'} for a in actions):

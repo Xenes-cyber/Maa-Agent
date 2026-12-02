@@ -57,5 +57,13 @@ Agent 先用 `observe --full` 或 `ui shot` 查看当前干员详情和操作面
 专精回调为 `PrerequisiteTraining` 时表示训练已启动，返回 `pending` 与 `waiting_for_training`；训练结束后再核对目标，账号专精事实保持原有值。
 `sync-account` 更新拥有、精英阶段、等级与库存，保留已有人工确认的技能、专精和模组字段。
 
+本地 JSON 读取统一接受 UTF-8 BOM，写入统一使用纯 UTF-8。游戏执行终态先写入 `result.json`，账号刷新单独返回 `account_update`。
+账号刷新失败时保留 `executor`、`verified`、`confirmed_facts` 与步骤证据；修复账号文件后按已确认事实补录，已完成的游戏操作继续视为完成。
+`verified` 表示目标已满足；`AlreadySatisfied` 仅确认目标达标，原有精确练度继续保留。`Completed` 对应本次明确完成的值才进入 `confirmed_facts`。
+原生专精计划中的 `0` 表示该技能维持现状；回写时保留该位置原有值。实际巡检确认专精为零时，可通过补录入口记录精确的零。
+
+巡检补录使用 `record-operator NAME --facts FILE --evidence PATH --account current`。事实文件可含 `skill_level`、三项 `masteries` 和模组代号映射 `modules`；专精数组中的 `null` 保留对应旧值。
+具体命令、批量截图和部分字段合并示例见 [刷材料与批量巡检](farming-and-inspection.md)。
+
 接口依据：官方 [OperProgressTask](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/dev-v2/src/MaaCore/Task/Interface/OperProgressTask.cpp) 和 [Python C API 绑定](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/dev-v2/src/Python/asst/asst.py)。
 本分支的离线检查覆盖参数与控制流程；真实游戏中的任务支持范围以所用 Core、资源和页面识别结果为准。

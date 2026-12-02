@@ -39,6 +39,30 @@ def process_paths(owners):
         return [{**owner, 'path_status': str(error)} for owner in owners]
 
 
+def adb_paths(configured):
+    detail = {'configured': str(configured), 'processes': [], 'status': 'unavailable'}
+    if os.name != 'nt':
+        detail['reason'] = 'Windows process-path query applies on Windows deployments'
+        return detail
+    command = "[Console]::OutputEncoding=[Text.UTF8Encoding]::new(); Get-CimInstance Win32_Process -Filter \"Name='adb.exe'\" | Select-Object ProcessId,ExecutablePath | ConvertTo-Json -Compress"
+    try:
+        result = subprocess.run(['powershell.exe', '-NoProfile', '-Command', command],
+                                capture_output=True, text=True, encoding='utf-8-sig', timeout=5,
+                                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        if result.returncode:
+            raise ValueError(result.stderr.strip())
+        rows = json.loads(result.stdout.strip() or '[]')
+        rows = rows if isinstance(rows, list) else [rows]
+        detail['processes'] = [{'pid': row['ProcessId'], 'path': row.get('ExecutablePath')} for row in rows]
+        paths = [row.get('ExecutablePath') for row in rows if row.get('ExecutablePath')]
+        detail['status'] = 'mismatch' if any(
+            os.path.normcase(str(Path(path).resolve())) != os.path.normcase(str(Path(configured).resolve()))
+            for path in paths) else 'aligned' if paths else 'unavailable'
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        detail['reason'] = str(error)
+    return detail
+
+
 @contextmanager
 def device_lock():
     RUNTIME.mkdir(parents=True, exist_ok=True)
@@ -144,7 +168,7 @@ def worker(run_id):
     from .vision import Vision
     from .state import verdict
     folder = run_folder(run_id)
-    request = json.loads((folder / 'request.json').read_text(encoding='utf-8'))
+    request = json.loads((folder / 'request.json').read_text(encoding='utf-8-sig'))
     result = {'run_id':run_id,'executor':'starting','game_result':'unknown',
               'context':request.get('context', {})}
     try:
@@ -164,7 +188,7 @@ def worker(run_id):
                 if not confirmed_formation and (before['state'] != 'stage_ready' or not stage_matches(context['expected_stage'], before['stage_text'])):
                     raise ValueError('precondition_failed: expected stage must be visible on stage-ready page')
             elif context['kind'] == 'resume':
-                parent = json.loads((run_folder(context['parent']) / 'request.json').read_text(encoding='utf-8'))
+                parent = json.loads((run_folder(context['parent']) / 'request.json').read_text(encoding='utf-8-sig'))
                 parent_result = poll(context['parent'])
                 if not parent_result.get('preflight_passed') or parent_result['executor'] not in ('completed','failed','cancelled','timed_out'):
                     raise ValueError('precondition_failed: parent must have passed preflight and stopped its executor')
@@ -210,12 +234,12 @@ def worker(run_id):
 
 def poll(run_id):
     folder = run_folder(run_id)
-    result = json.loads((folder / 'result.json').read_text(encoding='utf-8'))
+    result = json.loads((folder / 'result.json').read_text(encoding='utf-8-sig'))
     candidates = [folder / 'cli.log'] + sorted(folder.glob('cli.[0-9]*.log'), reverse=True)
     recent = []
     for path in candidates:
         try:
-            with path.open(encoding='utf-8', errors='replace') as log:
+            with path.open(encoding='utf-8-sig', errors='replace') as log:
                 recent = [line.rstrip('\r\n') for line in deque(log, maxlen=12 - len(recent))] + recent
         except FileNotFoundError:
             continue
@@ -225,7 +249,7 @@ def poll(run_id):
         result['recent_events'] = recent
     result['evidence_dir'] = str(folder)
     if (folder / 'verification.json').exists():
-        result['verification'] = json.loads((folder / 'verification.json').read_text(encoding='utf-8'))
+        result['verification'] = json.loads((folder / 'verification.json').read_text(encoding='utf-8-sig'))
     result['handoff'] = handoff_summary(folder, result)
     return result
 
@@ -236,7 +260,7 @@ def handoff_summary(folder, result):
     warnings = []
     if context is None:
         try:
-            context = json.loads((folder / 'request.json').read_text(encoding='utf-8')).get('context', {})
+            context = json.loads((folder / 'request.json').read_text(encoding='utf-8-sig')).get('context', {})
         except (OSError, ValueError, AttributeError) as error:
             context = {}
             warnings.append(f'Request unavailable: {error}')

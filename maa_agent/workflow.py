@@ -231,7 +231,7 @@ def advance_story(settings, code, vision, skip_story=True, timeout=120, **option
 def advance_chain(settings, manifest, **options):
     from .vision import Vision
     source = Path(manifest).resolve()
-    entries = json.loads(source.read_text(encoding='utf-8'))
+    entries = json.loads(source.read_text(encoding='utf-8-sig'))
     if not isinstance(entries, list) or not entries:
         raise ValueError('A chain is a nonempty array of {stage, file} entries')
     results = []
