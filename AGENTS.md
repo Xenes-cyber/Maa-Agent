@@ -18,8 +18,14 @@ explanation of the substitution and relevant practice evidence.
    Confirmed skills, masteries and modules survive scans; unknown values stay unknown.
 3. Use copilot search CODE and copilot fetch ID to obtain full actions.
    Validate the internal stage ID against installed map resources.
+   Select --activity or --stage-id for reused event display codes; inspect
+   doctor --activity ID and use sync-resources --from DIR for updated local assets.
+   --account KEY --owned-only filters ownership while keeping training gaps visible.
 4. Use copilot lint FILE, then advance-stage CODE FILE for practice-to-real work.
    advance-chain MANIFEST reuses the same controller and recognizes each target.
+   Story-only entries use type: story. Tutorial direct-battle entries can use
+   zero_ap:true with formation:false. Settlement dismissal waits for recognized
+   return pages rather than assuming a fixed loading time.
 5. Keep medicine and stone parameters at zero. Use explicit zero-AP or direct-real
    options only when justified by the current task and verified game state.
 6. Use full-clear settlement evidence to report a clear, independently of the
@@ -28,6 +34,9 @@ explanation of the substitution and relevant practice evidence.
    exit-battle handles abandoning combat when that is the intended action.
 8. For short-lived Windows command hosts, use run-copilot --sync. Keep the host
    running until the synchronous task finishes.
+   --from-formation asserts a caller-verified stage; --skip-story attaches the
+   shared story handler. Optional practice formation reuse verifies squad 4,
+   member count and complete names before skipping real-battle team rebuilding.
 
 ## Train exact targets
 

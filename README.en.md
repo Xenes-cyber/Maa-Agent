@@ -35,6 +35,11 @@ See [configuration](docs/configuration.md) and [macOS deployment](docs/macos.md)
 - `advance-stage CODE FILE`: practice to three stars, recheck the stage and
   sanity, execute the real battle and verify settlement.
 - `advance-chain MANIFEST`: run a local stage/file list with one vision session.
+- Activity/stage-ID selectors distinguish reused display codes. Account ownership
+  filtering retains requirement differences for agent-led adaptation.
+- Chains accept story-only entries and direct-battle zero-cost tutorials. Settlement
+  dismissal waits for loading, story and reward transitions.
+- Optional practice formation reuse verifies squad 4, member count and names.
 - `run-copilot FILE --expected-stage CODE --sync`: preserve the original entry
   point while keeping the worker in the foreground on short-lived Windows hosts.
 

@@ -55,6 +55,10 @@ Agent 在执行前创建适合你的 `17-3-adapted.json`；可直接编辑 JSON�
 新增剧情处理只点击已识别的剧情控件；关卡导航覆盖当前章节，目标章节由你或 Agent 先进入。
 完整参数和流程见 [工作流说明](docs/workflows.md)。
 
+活动推图支持按 `--activity` / `--stage-id` 区分同名关卡；`copilot search --account current --owned-only` 可筛选已拥有的队伍并显示练度差异。
+连续清单可混排普通战斗、教学零耗关和 `type: story` 的纯剧情项。结算返回等待真实页面，容纳加载、剧情和奖励。
+同一关可选 `--reuse-practice-formation`，核对后复用演习编队。
+
 ## 账号同步与养成
 
 ```powershell
@@ -71,6 +75,7 @@ python -m maa_agent raise-operator data/plans/fang.json --account current
 | 命令 | 用途 |
 | --- | --- |
 | `doctor [--observe]` | 配置、资源、设备与依赖检查 |
+| `doctor --activity ID` / `sync-resources --from DIR` | 活动地图与资源版本诊断 / 从本地已更新资源同步 |
 | `observe [--full] [--no-save]` / `verify` | 当前页面与战果观察 |
 | `home` / `stage CODE` | 返回首页 / 当前章节导航，支持数字主线编号 |
 | `copilot search/fetch/lint/adapt` | 作业搜索、完整下载、检查与自主调整 |
@@ -108,6 +113,7 @@ data/runs/             任务请求、结果、事件及关键画面
 `raising-plan.md` 和原有养成清单由用户维护，执行快照写入任务目录和 `last-training-plan.json`。
 旧 `.runtime/runs/` 继续兼容查询与取消；旧业务脚本保留原样。过渡期使用 `gc` 的明确清理范围。
 账号、机器路径、截图、日志与社区作业均保存在本地；公共知识见 [实战经验](docs/lessons.md)。
+源码更新与本地临时热修的衔接方式见 [本地更新说明](docs/local-update.md)。
 
 ## 开发与许可
 

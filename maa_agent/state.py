@@ -7,7 +7,8 @@ STAGE_CODE = r'(?:[A-Z]+\d*|\d+)(?:-[A-Z]+)*-\d+'
 
 def button_matches(words, label):
     """Recognize merged or cropped labels only inside their game controls."""
-    aliases = {'开始行动': ('开始行动', '开始行', '行动开始'), '演习': ('演习',)}
+    aliases = {'开始行动': ('开始行动', '开始行', '行动开始'), '演习': ('演习',),
+               '开始剧情': ('开始剧情', '开始剧')}
     matches = []
     for word in words:
         text = re.sub(r'\s+', '', word.get('text', ''))
@@ -24,6 +25,17 @@ def button_matches(words, label):
                 matches.append(word)
             elif word.get('score', 0) > matches[duplicate].get('score', 0):
                 matches[duplicate] = word
+    return matches
+
+
+def story_skip_matches(words):
+    matches = []
+    for word in words:
+        text = re.sub(r'\s+', '', word.get('text', ''))
+        x, y, width, height = word['box']
+        if word.get('score', 0) >= .7 and '跳过' in text and x + width / 2 >= 1000 and y < 110:
+            offset = round(width * text.index('跳过') / max(1, len(text)))
+            matches.append({**word, 'box': [x + offset, y, max(1, width - offset), height]})
     return matches
 
 
@@ -75,6 +87,8 @@ def interpret(words, flags=None):
         state = 'formation'
     elif '悖论模拟' in compact and '开始模拟' in compact:
         state = 'paradox_ready'
+    elif button_matches(raw_words, '开始剧情') and any(t in compact.upper() for t in ('STORY', 'REC')):
+        state = 'story_ready'
     elif button_matches(raw_words, '开始行动') and ('敌方情报' in compact or '地图' in compact):
         state = 'stage_ready'
     elif all(t in compact for t in ['公开招募', '干员寻访', '仓库']) or themed_home:
@@ -83,8 +97,7 @@ def interpret(words, flags=None):
         state = 'terminal'
     if state == 'unknown' and flags.get('menu'):
         state = 'navigable_page'
-    skip = [w for w in words if w.get('score', 0) >= .85 and '跳过' in w['text']
-            and w['box'][0] >= 1000 and w['box'][1] < 110]
+    skip = story_skip_matches(raw_words)
     prompt_text = ''.join(w['text'] for w in raw_words if w.get('score', 0) >= .6
                           and 180 <= w['box'][1] <= 620)
     story_confirmation = ('跳过' in prompt_text and ('剧情' in prompt_text or '故事' in prompt_text)
@@ -99,6 +112,11 @@ def interpret(words, flags=None):
         state = 'story_dialogue'
     if ('恢复理智' in compact or '补充理智' in compact) and any(t in compact for t in ('源石', '理智药', '应急理智')):
         state = 'sanity_prompt'
+    elif any(
+            any(t in w['text'] for t in ('获得物资', '首次通关奖励', '获得奖励'))
+            and 350 <= w['box'][0] + w['box'][2] / 2 <= 930 and w['box'][1] <= 450
+            for w in words) and not flags.get('battle'):
+        state = 'reward'
 
     def report_number(label):
         for word in words:
@@ -121,23 +139,46 @@ def interpret(words, flags=None):
               'remaining_life': None, 'auto_deploy_unlocked': True if '可以使用代理指挥了' in compact else None,
               'stage_text': [w['text'] for w in words if w['box'][0] > 750 and w['box'][1] < 180],
               'recognized_text': text}
-    result['story_available'] = bool(skip)
+    result['story_available'] = bool(skip or flags.get('story_skip'))
     result['sanity'] = None
     result['sanity_capacity'] = None
     result['ap_cost'] = None
     result['difficulty'] = None
-    if state == 'stage_ready':
+    result['formation_index'] = None
+    result['formation_count'] = None
+    if state == 'formation':
+        selected = {int(match[1]) for w in words if w['box'][1] < 180
+                    for match in [re.search(r'(?:当前编队[:：]?|编队)([1-4])', w['text'].replace(' ', ''))] if match}
+        if len(selected) == 1:
+            result['formation_index'] = selected.pop()
+        counts = {int(match[1]) for w in words
+                  for match in [re.search(r'(\d{1,2})\s*/\s*(?:12|13)', w['text'])] if match}
+        if len(counts) == 1:
+            result['formation_count'] = counts.pop()
+    if state in ('stage_ready', 'home'):
         sanity_words = [w for w in raw_words if w.get('source') == 'stage_sanity_ocr'] or raw_words
         for w in sanity_words:
             x, y, width, height = w['box']
-            match = re.search(r'(\d+)\s*/\s*(\d+)', w['text'])
-            if match and w.get('score', 0) >= .65 and x + width / 2 > 850 and y < 100:
+            match = re.search(r'(\d+)\s*(?:理智)?\s*/\s*(\d+)', w['text'])
+            nearby_label = any('理智' in label.get('text', '') and abs(label['box'][1] - y) < 120
+                               and abs(label['box'][0] - x) < 300 for label in raw_words)
+            valid_region = x + width / 2 > 850 and y < 100 if state == 'stage_ready' else ('理智' in w['text'] or nearby_label)
+            if match and w.get('score', 0) >= .6 and valid_region:
                 result['sanity'], result['sanity_capacity'] = map(int, match.groups())
+            elif state == 'home' and '理智' in w['text']:
+                capacity = re.search(r'理智\s*/\s*(\d+)', w['text'])
+                nearby = [n for n in raw_words if n.get('score', 0) >= .6 and re.fullmatch(r'\d+', n['text'].strip())
+                          and abs(n['box'][0] - x) < 180 and abs(n['box'][1] - y) < 100]
+                if capacity and len(nearby) == 1:
+                    result['sanity'], result['sanity_capacity'] = int(nearby[0]['text']), int(capacity[1])
+    if state == 'stage_ready':
         costs = set()
-        cost_words = [w for w in raw_words if w.get('source') == 'stage_ap_ocr'] or raw_words
+        cost_words = ([w for w in raw_words if w.get('source') == 'stage_ap_zoom_ocr']
+                      or [w for w in raw_words if w.get('source') == 'stage_ap_ocr'] or raw_words)
         for w in cost_words:
             x, y, width, height = w['box']
-            if w.get('score', 0) < .65 or x + width / 2 < 1020 or y + height / 2 < 620:
+            threshold = .55 if w.get('source') == 'stage_ap_zoom_ocr' else .65
+            if w.get('score', 0) < threshold or x + width / 2 < 1020 or y + height / 2 < 620:
                 continue
             text = re.sub(r'\s+', '', w['text']).replace('−', '-').replace('–', '-')
             if re.fullmatch(r'-?\d{1,3}', text):

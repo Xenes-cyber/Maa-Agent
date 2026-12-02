@@ -21,6 +21,8 @@ def execute_core(settings, tasks, folder, timeout=1800):
     folder.mkdir(parents=True, exist_ok=True)
     fields = {name: str(getattr(settings, name)) for name in ('cli', 'data', 'adb', 'device', 'profile')}
     fields['config'] = str(settings.config) if settings.config is not None else None
+    resolved = settings.resources or settings.__dict__.get('_discovered_resources')
+    fields['resources'] = str(resolved) if resolved is not None else None
     write_json(folder / 'core-request.json', {'settings': fields, 'tasks': tasks, 'timeout': timeout})
     (folder / 'native-result.json').unlink(missing_ok=True)
     with retention_scope(settings.data / 'debug'), ProcessLog(folder / 'core.log') as log:
@@ -74,7 +76,9 @@ def core_worker(folder):
     folder = Path(folder)
     request = json.loads((folder / 'core-request.json').read_text(encoding='utf-8'))
     fields = request['settings']
-    for name in ('cli', 'data', 'adb', 'config'):
+    for name in ('cli', 'data', 'adb', 'config', 'resources'):
+        if name not in fields:
+            continue
         fields[name] = Path(fields[name]) if fields[name] is not None else None
     try:
         result = _execute_native(Settings(**fields), request['tasks'], folder, request['timeout'])
@@ -138,10 +142,7 @@ def _execute_native(settings, tasks, folder, timeout=1800):
         try:
             if not lib.AsstSetUserDir(str(folder).encode()):
                 raise RuntimeError('MaaCore rejected its local log directory')
-            roots = [settings.data]
-            incremental = settings.data / 'MaaResource'
-            if (incremental / 'resource').is_dir():
-                roots.append(incremental)
+            roots = [settings.resource_root().parent]
             for root in roots:
                 if not lib.AsstLoadResource(str(root).encode()):
                     raise RuntimeError(f'MaaCore resource load failed: {root}')

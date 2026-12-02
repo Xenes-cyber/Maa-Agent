@@ -14,6 +14,17 @@ python -m maa_agent copilot lint data/copilots/17-3-original.json
 `fetch` 取得完整动作，输出路径已存在时请另选文件名，保留你已有的调整。
 作业 ID 只是语法示例；实际选择还需结合作者说明、难度和账号练度。
 
+活动代号重复时明确选择活动或内部 ID，例如：
+
+```powershell
+python -m maa_agent copilot search DS-1 --activity act56side --account current --owned-only
+python -m maa_agent copilot search DS-1 --stage-id act56side_01
+```
+
+多个内部 ID 同时命中时，搜索会列出候选 ID 与名称，等待明确选择。
+`--owned-only` 要求对应账号完成完整扫描，按必需干员与干员组的任一可用成员判断持有情况。
+练度、技能、专精及模组差异会单独标注，继续留给 Agent 评估与适配。
+
 Agent 可以直接编辑本地 JSON，也可以使用适配命令：
 
 ```powershell
@@ -38,10 +49,17 @@ python -m maa_agent advance-stage 17-3 data/copilots/17-3-adapted.json
 
 - 默认逐关判断：消耗为 0 且当前页缺少演习按钮时直接执行；普通关继续演习。
 - `--zero-ap`：显式要求零耗关；画面识别出的消耗还须为 0。
+- 教学关费用单字符漏读时，系统补充费用小区域放大与二值化识别。显式 `--zero-ap`、教学编号或零费用地图数据、以及演习入口缺失可交叉确认零耗。
+- `--no-formation --zero-ap` 支持教学关直接进入战斗的页面流程。
 - `--no-practice-first`：本次授权包含直接实战、且已有适用演习结果时使用。
 - `--difficulty adverse`：明确选择险地；作业难度字段由 Agent 另行核对和调整。
 - `--no-formation`：沿用当前编队；默认自动编队使用第 4 编队。
 - `--no-skip-story`：由你处理剧情。
+- `--activity act56side` / `--stage-id act56side_01`：绑定本次活动或精确内部 ID。多义代号也可结合画面上的中文标题唯一定位。
+- `--reuse-practice-formation`：同一关演习三星后，核对第 4 编队、人数与完整干员名单，再省去实战重复编队；证据待确认时重新编队，并在结果中说明原因。
+
+演习结算与关间衔接使用公共返回流程：等待加载结束，处理剧情和已识别的奖励弹窗，再进入已确认的地图或关卡页。
+本版继续按场次启动 maa-cli；编队复用减少自动搜索和选人开销，长期 Core 会话留待后续单独优化。
 
 关卡导航限当前章节。返回 `game_result: full_clear` 表示结算证据确认通关；执行器结束和战斗通关分别报告。
 
@@ -51,9 +69,9 @@ python -m maa_agent advance-stage 17-3 data/copilots/17-3-adapted.json
 
 ```json
 [
-  {"stage": "17-13", "file": "../copilots/17-13-adapted.json", "zero_ap": false},
-  {"stage": "17-14", "file": "../copilots/17-14-adapted.json", "zero_ap": true},
-  {"stage": "17-15", "file": "../copilots/17-15-adapted.json", "zero_ap": false}
+  {"stage": "DS-1", "file": "../copilots/act56side/DS-1.json", "activity": "act56side"},
+  {"stage": "DS-TR-1", "file": "../copilots/act56side/DS-TR-1.json", "zero_ap": true, "formation": false},
+  {"stage": "DS-ST-2", "type": "story"}
 ]
 ```
 
@@ -62,7 +80,8 @@ python -m maa_agent advance-chain data/plans/main.json
 ```
 
 文件路径相对于清单目录解析。整条链复用同一识别实例与设备锁；某关结果待确认时停在该关，Agent 可修改对应作业，再从剩余清单继续。
-每项可独立设置 `zero_ap`、`practice_first`、`difficulty`、`formation`、`skip_story` 和 `timeout`，覆盖整条链的默认值。
+每项可独立设置 `zero_ap`、`practice_first`、`difficulty`、`formation`、`skip_story`、`timeout`、`activity`、`stage_id` 和 `reuse_practice_formation`，覆盖整条链的默认值。
+纯剧情项只需 `stage` 和 `type: story`；流程核对剧情页、点击开始剧情并返回地图，使用 `story_result: completed` 报告流程完成，战斗星数为 `not_applicable`。
 
 ## Windows 短生命周期终端
 
@@ -73,7 +92,20 @@ python -m maa_agent run-copilot data/copilots/17-3-adapted.json --expected-stage
 ```
 
 `advance-stage`、`advance-chain`、`sync-account` 和 `raise-operator` 本身采用同步执行。运行期间保持终端存活。
-其他控制器应先结束其当前任务，再由同一套 ADB 接管。设备占用提示会列出命中的 MAA/maa-cli 进程名与 PID。
+低阶入口可额外指定 `--from-formation`，表示调用方已确认目标关卡且已进入编队页；默认入口仍核对关卡准备页。
+`run-copilot --skip-story` 为运行期间及结算阶段接入相同剧情处理。
+其他控制器应先结束其当前任务，再由同一套 ADB 接管。设备占用提示会列出命中的 MAA/maa-cli 进程名、PID 和可读取的执行路径，方便辨认空载桌面窗口。
+
+## 新活动资源诊断与本地同步
+
+```powershell
+python -m maa_agent doctor --activity act56side
+python -m maa_agent sync-resources --from "E:\Game\Auto\Maa\resource"
+```
+
+资源目录以 `maa dir resource` 的实际结果为准，`doctor` 显示路径、更新时间和活动信息。指定活动 ID 后还会检查对应地图是否存在。
+只有主索引缺失时，地图读取才使用旧 `MaaResource/resource`；两套索引分别使用，旧条目维持隔离。
+同步命令从已更新的本地 MAA 资源目录复制到有效资源目录。先停止执行器并关闭占用设备的桌面 MAA；本命令保持工具安装与网络配置原样。
 
 ## 观察与缓存
 
@@ -101,3 +133,4 @@ CLI、worker、Core 输出和回调日志采用最多 8 MiB 分段，任务运�
 将正在使用的旧脚本逐项替换为正式命令后，临时缓存才适合在任务全部停止后整体重建。
 
 部署更新采用 GitHub 分支拉取，具体分支以交付链接为准。主分支合并后可继续沿用常规 `git pull`。
+本地已有热修时，更新前参照 [本地源码更新](local-update.md)，对照正式版本处理对应源码文件，并保留账号、作业和清单。

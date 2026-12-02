@@ -3,11 +3,13 @@ import importlib.metadata
 import platform
 import subprocess
 import sys
-from .config import Settings, RUNTIME, RUNS
+from .config import ROOT, Settings, RUNTIME, RUNS
+from .resources import summary, metadata
 
 
-def diagnose(observe=False):
+def diagnose(observe=False, activity=None):
     checks = []
+    resource_info = None
 
     def check(name, operation, fix):
         try:
@@ -36,7 +38,9 @@ def diagnose(observe=False):
               'Check that maa-cli can run and that MAA Core is installed in the configured data directory.')
 
         def resources():
-            root = settings.data / 'resource'
+            nonlocal resource_info
+            root = settings.resource_root()
+            resource_info = summary(settings)
             required = ['PaddleOCR/det/inference.onnx', 'PaddleOCR/rec/inference.onnx',
                         'PaddleOCR/rec/keys.txt', 'template/QuickSwitch/Menu.png',
                         'template/QuickSwitch/Home.png',
@@ -46,7 +50,11 @@ def diagnose(observe=False):
             missing = [path for path in required if not (root / path).is_file()]
             if missing:
                 raise ValueError(f'Missing MAA resources in {root}: {", ".join(missing)}; run maa install')
-            return str(root)
+            detail = dict(resource_info)
+            if activity and not any(m['stageId'].startswith(activity + '_') for m in metadata(settings)):
+                raise ValueError(f'Activity {activity} is absent from {root}; sync updated resources before navigation')
+            detail['requested_activity'] = activity
+            return detail
 
         check('resources', resources, 'Repair MAA resources with maa install or correct MAA_AGENT_DATA_DIR.')
 
@@ -76,7 +84,7 @@ def diagnose(observe=False):
                        'detail': 'Repair failed environment checks before capturing the game.'})
     result = {'ok': ok, 'system': platform.system(), 'architecture': platform.machine(),
               'python': sys.version.split()[0], 'python_executable': sys.executable,
-              'checks': checks}
+              'project_root': str(ROOT), 'checks': checks, 'resource_info': resource_info}
     if not ok:
         result['error'] = 'Deployment checks failed; inspect checks for details'
     return result

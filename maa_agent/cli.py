@@ -27,6 +27,7 @@ def main():
     sub = parser.add_subparsers(dest='command',required=True)
     doctor = sub.add_parser('doctor', help='Check deployment, resources and ADB without game inputs')
     doctor.add_argument('--observe', action='store_true', help='Also capture the game and check OCR')
+    doctor.add_argument('--activity', help='Check whether map metadata contains this activity ID')
     setup = sub.add_parser('setup-macos', help='Create a MuMu ADB profile without overwriting existing configuration')
     setup.add_argument('--address', help='Explicit ADB address for the desired MuMu instance')
     setup.add_argument('--mumutool', default='/Applications/MuMuPlayer.app/Contents/MacOS/mumutool')
@@ -45,6 +46,8 @@ def main():
     run.add_argument('--timeout',type=int,default=2400)
     run.add_argument('--sync', action='store_true', help='Keep execution in the foreground on short-lived terminals')
     run.add_argument('--formation', action=argparse.BooleanOptionalAction, default=True)
+    run.add_argument('--from-formation', action='store_true', help='Caller has already confirmed the stage and entered its formation page')
+    run.add_argument('--skip-story', action='store_true')
     resume = sub.add_parser('resume')
     resume.add_argument('--parent',required=True)
     resume.add_argument('--actions',required=True,type=Path)
@@ -86,7 +89,7 @@ def main():
             result = setup(args.address, args.mumutool)
         elif args.command == 'doctor':
             from .doctor import diagnose
-            result = diagnose(observe=args.observe)
+            result = diagnose(observe=args.observe, activity=args.activity)
         elif args.command == 'poll':
             result = poll(args.run_id)
             if args.observe:
@@ -122,7 +125,8 @@ def main():
         elif args.command == 'run-copilot':
             task,stage_id = copilot_request(args.file, formation=args.formation)
             result = start_job(task, {'kind':'copilot','expected_stage':args.expected_stage,
-                'stage_id':stage_id,'expected_kills':args.expected_kills}, args.timeout, sync=args.sync)
+                'stage_id':stage_id,'expected_kills':args.expected_kills,
+                'from_formation': args.from_formation, 'skip_story': args.skip_story}, args.timeout, sync=args.sync)
         elif args.command == 'resume':
             parent = json.loads((run_folder(args.parent) / 'request.json').read_text(encoding='utf-8'))
             actions = json.loads(args.actions.read_text(encoding='utf-8'))

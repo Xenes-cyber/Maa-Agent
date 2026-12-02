@@ -38,6 +38,7 @@ Agent config/data overrides reach child processes as native `MAA_CONFIG_DIR` and
 | MAA_AGENT_PROFILE | Profile name; default default |
 | MAA_AGENT_DATA_DIR | MAA data directory containing resource/ |
 | MAA_AGENT_CORE_DIR | Installed MaaCore library directory; default MAA data/lib |
+| MAA_AGENT_RESOURCE_DIR | Explicit resource tree override; otherwise the effective maa dir resource result |
 | MAA_AGENT_RUNTIME_DIR | Temporary cache/log directory; default .runtime |
 | MAA_AGENT_RUNS_DIR | Durable task directory; default data/runs |
 | MAA_AGENT_ACCOUNT_DATA_DIR | Local account/catalog/copilot data root; default data |
@@ -63,6 +64,15 @@ Use one installed ADB server for controllers sharing a device. `doctor` reports
 the effective executable, profile, config/data directories, ADB, device, runtime
 and durable run paths. Native `sync-account` / `raise-operator` also consume the
 resolved profile's connection config and touch mode.
+The effective resource directory is resolved once per Settings instance. Vision,
+map metadata, native Core and resource diagnostics use the same tree. Only a
+missing primary overview index enables the legacy MaaResource index fallback.
+
+`doctor --activity ID` displays resource_info (last_updated and activity) and
+checks for the requested map prefix. It reports observable resource information
+rather than guessing freshness from an arbitrary age threshold.
+`sync-resources --from DIR` copies a previously updated local resource tree;
+source and destination must be separate. Stop other device controllers first.
 
 ## Existing deployments
 

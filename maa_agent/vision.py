@@ -6,7 +6,8 @@ import re
 import time
 from uuid import uuid4
 from .config import RUNTIME, option, write_json
-from .state import interpret, STAGE_CODE, stage_matches
+from .state import interpret, STAGE_CODE, stage_matches, story_skip_matches
+from .resources import metadata
 
 
 def wait(job, seconds=30):
@@ -29,10 +30,10 @@ def stage_header_evidence(words, metadata):
     prefixes = set()
     for word in header:
         text = word['text'].translate(str.maketrans({'—':'-', '–':'-'}))
-        prefix = re.match(r'([A-Z]+\d*|\d+)-', text)
+        prefix = re.match(r'((?:[A-Z]+\d*|\d+)(?:-[A-Z]+)*)-', text)
         if prefix:
             prefixes.add(prefix[1])
-        if word['score'] >= .8 and re.fullmatch(r'(?:[A-Z]+\d*|\d+)-[\d|Il]+', text):
+        if word['score'] >= .8 and re.fullmatch(r'(?:[A-Z]+\d*|\d+)(?:-[A-Z]+)*-[\d|Il]+', text):
             start, _, suffix = text.rpartition('-')
             code = start + '-' + suffix.translate(str.maketrans({'|':'1','I':'1','l':'1'}))
             direct_codes.add(code)
@@ -60,11 +61,12 @@ class Vision:
         from maa.define import LoggingLevelEnum
         Tasker.set_stdout_level(LoggingLevelEnum.Off)
         self.settings = settings
+        self.resource_root = settings.resource_root()
         bundle = RUNTIME / 'vision'
         model = bundle / 'model/ocr'
         model.mkdir(parents=True, exist_ok=True)
         for src, name in [('det/inference.onnx','det.onnx'), ('rec/inference.onnx','rec.onnx'), ('rec/keys.txt','keys.txt')]:
-            source = settings.data / 'resource/PaddleOCR' / src
+            source = self.resource_root / 'PaddleOCR' / src
             target = model / name
             if not target.exists() or target.stat().st_mtime < source.stat().st_mtime:
                 shutil.copy2(source, target)
@@ -76,7 +78,7 @@ class Vision:
                              'stars_2':'Battle/StageDrops/StageDrops-Stars-2.png',
                              'story_skip':'Battle/Plot/SkipThePreBattlePlot.png',
                              'story_confirm':'Battle/Plot/SkipThePreBattlePlotConfirm.png'}.items():
-            original = settings.data / 'resource/template' / source
+            original = self.resource_root / 'template' / source
             if original.is_file():
                 shutil.copy2(original, bundle / 'image' / f'{name}.png')
                 self.templates[name] = f'{name}.png'
@@ -117,22 +119,25 @@ class Vision:
         words = ocr.raw_detail.get('all', [])
         matches = {name:self.match(name,image) for name in self.templates}
         result = interpret(words, {key:bool(value) for key,value in matches.items()})
-        if result['state'] == 'stage_ready':
+        if result['state'] in ('stage_ready', 'story_ready'):
             if result.get('ap_cost') is None or result.get('sanity') is None:
                 for roi, source in (((900,580,380,140), 'stage_ap_ocr'), ((850,0,430,100), 'stage_sanity_ocr')):
                     detail = self.recognize('OCR', JOCR(roi=roi, threshold=.6), image)
                     words.extend({**w, 'source': source} for w in detail.raw_detail.get('all', []))
             header = self.recognize('OCR',JOCR(roi=(750,65,500,100),threshold=.8),image)
             if not hasattr(self, '_stage_metadata'):
-                overview = {}
-                for root in (self.settings.data / 'resource', self.settings.data / 'MaaResource/resource'):
-                    try:
-                        overview.update(json.loads((root / 'Arknights-Tile-Pos/overview.json').read_text(encoding='utf-8')))
-                    except (OSError, ValueError):
-                        pass  # OCR remains available when optional map metadata is absent.
-                self._stage_metadata = list(overview.values())
+                self._stage_metadata = metadata(self.settings)
             words.extend(stage_header_evidence(words + header.raw_detail.get('all', []), self._stage_metadata))
             result = interpret(words,{key:bool(value) for key,value in matches.items()})
+            if result['state'] == 'stage_ready' and result.get('ap_cost') is None:
+                words.extend(self.cost_words(image))
+                result = interpret(words, {key: bool(value) for key, value in matches.items()})
+        if result['state'] == 'home' and result.get('sanity') is None:
+            for contrast in (False, True):
+                words.extend(self.read_words((600, 0, 680, 350), contrast=contrast))
+                result = interpret(words, {key: bool(value) for key, value in matches.items()})
+                if result.get('sanity') is not None:
+                    break
         if result['state'] == 'navigable_page':
             # Hard-stage red/black badges can disappear in full-screen OCR.
             # A second pass isolates their white text, retaining only full H codes.
@@ -168,6 +173,26 @@ class Vision:
         x,y,w,h = match['box']
         wait(self.controller.post_click(x+w//2,y+h//2))
 
+    def cost_words(self, image):
+        from maa.pipeline import JOCR
+        from PIL import Image
+        import numpy as np
+        crop = image[645:720, 1020:1280]
+        enlarged = np.asarray(Image.fromarray(crop).resize((780, 225)))
+        grey = enlarged.mean(axis=2)
+        filtered = np.repeat(((grey > 150) * 255).astype('uint8')[:, :, None], 3, axis=2)
+        result = []
+        for view in (enlarged, filtered):
+            detail = self.recognize('OCR', JOCR(roi=(0, 0, 780, 225), threshold=.55), view)
+            for word in detail.raw_detail.get('all', []):
+                text = word.get('text', '').strip()
+                if re.fullmatch(r'[-−]?\d{1,3}', text):
+                    x, y, width, height = word['box']
+                    result.append({**word, 'box': [1020 + x // 3, 645 + y // 3,
+                                                  max(1, width // 3), max(1, height // 3)],
+                                   'source': 'stage_ap_zoom_ocr'})
+        return result
+
     def read_words(self, roi, contrast=False):
         from maa.pipeline import JOCR
         image = wait(self.controller.post_screencap()).get()
@@ -179,12 +204,8 @@ class Vision:
 
     def story_step(self):
         """Advance only a recognized story button or its explicit confirmation."""
-        from maa.pipeline import JOCR
-        image = wait(self.controller.post_screencap()).get()
-        top = self.recognize('OCR', JOCR(roi=(1000, 15, 270, 90), threshold=.85), image)
-        skips = [w for w in top.raw_detail.get('all', [])
-                 if w.get('score', 0) >= .85 and w.get('text', '').replace(' ', '') == '跳过']
         observation = self.observe(save=False)
+        skips = story_skip_matches(observation.get('words', []))
         if observation['state'] == 'sanity_prompt':
             raise ValueError('sanity_prompt: medicine and stone consumption remain disabled')
         if observation['state'] == 'story_confirm':
@@ -193,7 +214,7 @@ class Vision:
                 self.click_match(confirmed)
                 return True
             buttons = [w for w in observation['words'] if w.get('score', 0) >= .85
-                       and w['text'].replace(' ', '') in ('确认', '确定', '跳过', '确认跳过')
+                       and w['text'].replace(' ', '') in ('确认', '确定', '跳过', '确认跳过', '✓', '√', '✔')
                        and w['box'][0] >= 640 and w['box'][1] >= 300]
             if len(buttons) == 1:
                 self.click_match(buttons[0])
@@ -224,7 +245,7 @@ class Vision:
         clicked_candidate = False
         for attempt in range(18):
             observation = self.observe()
-            if observation['state'] == 'stage_ready':
+            if observation['state'] in ('stage_ready', 'story_ready'):
                 if stage_matches(code, observation['stage_text']):
                     return {**observation, 'stage_verified':True}
                 if closed_drawer or clicked_candidate:
@@ -235,6 +256,9 @@ class Vision:
                 continue
             if observation['state'] in ('in_battle','formation','failure','settlement','battle_report'):
                 raise ValueError('unsafe_page_for_stage_navigation')
+            if observation['state'] == 'unknown':
+                time.sleep(.5)
+                continue
             words = [w for w in observation['words'] if w.get('score',0) >= .85
                      and '解锁' not in w.get('text', '') and '通关' not in w.get('text', '')]
             enter = next((w for w in words if w['text'] == '前往章节'),None)
@@ -249,8 +273,8 @@ class Vision:
             elif target:
                 self.click_match(target)
                 clicked_candidate = True
-            elif any(re.fullmatch(r'(?:[A-Z]+\d*|\d+)-\d+',w['text']) for w in words):
-                codes = tuple(sorted(w['text'] for w in words if re.fullmatch(r'(?:[A-Z]+\d*|\d+)-\d+',w['text'])))
+            elif any(re.fullmatch(STAGE_CODE,w['text']) for w in words):
+                codes = tuple(sorted(w['text'] for w in words if re.fullmatch(STAGE_CODE,w['text'])))
                 repeated = repeated + 1 if codes == previous_codes else 0
                 previous_codes = codes
                 if direction == -1 and (repeated >= 2 or attempt >= 7):
