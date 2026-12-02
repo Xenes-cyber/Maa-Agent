@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from functools import cached_property
 import json
 import os
 from pathlib import Path
@@ -60,7 +61,7 @@ def executable(value, label):
 def cli_directory(cli, name, env):
     try:
         output = subprocess.run([str(cli), 'dir', name], env=env, check=True,
-                                capture_output=True, text=True, timeout=10)
+                                capture_output=True, text=True, encoding='utf-8', timeout=10)
     except (OSError, subprocess.SubprocessError) as error:
         raise ValueError(f'Cannot discover maa-cli {name} directory: {error}') from error
     path = output.stdout.strip()
@@ -83,6 +84,17 @@ class Settings:
     device: str
     profile: str = 'default'
     config: Path | None = None
+    resources: Path | None = None
+
+    def resource_root(self):
+        if self.resources is not None:
+            return self.resources
+        return self._discovered_resources
+
+    @cached_property
+    def _discovered_resources(self):
+        configured = option('MAA_AGENT_RESOURCE_DIR')
+        return project_path(configured) if configured else cli_directory(self.cli, 'resource', self.cli_environment())
 
     def profile_content(self):
         if self.config is None:

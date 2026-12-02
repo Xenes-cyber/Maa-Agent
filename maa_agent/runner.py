@@ -23,6 +23,22 @@ def run_folder(run_id):
     return legacy if legacy.is_dir() and not current.exists() else current
 
 
+def process_paths(owners):
+    command = "[Console]::OutputEncoding=[Text.UTF8Encoding]::new(); Get-CimInstance Win32_Process -Filter \"Name='maa.exe'\" | Select-Object ProcessId,ExecutablePath | ConvertTo-Json -Compress"
+    try:
+        result = subprocess.run(['powershell.exe', '-NoProfile', '-Command', command],
+                                capture_output=True, text=True, encoding='utf-8-sig', timeout=5,
+                                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        if result.returncode:
+            raise ValueError(result.stderr.strip())
+        rows = json.loads(result.stdout or '[]')
+        rows = rows if isinstance(rows, list) else [rows]
+        paths = {str(row['ProcessId']): row.get('ExecutablePath') for row in rows}
+        return [{**owner, 'path': paths.get(owner['pid'])} for owner in owners]
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        return [{**owner, 'path_status': str(error)} for owner in owners]
+
+
 @contextmanager
 def device_lock():
     RUNTIME.mkdir(parents=True, exist_ok=True)
@@ -50,7 +66,8 @@ def device_lock():
                 owners = [{'image': row[0], 'pid': row[1]} for row in csv.reader(output.splitlines())
                           if len(row) > 1 and row[0].lower() == 'maa.exe']
                 if owners:
-                    raise ValueError(f'device_busy: external MAA/maa-cli processes: {owners}; stop the other controller first')
+                    owners = process_paths(owners)
+                    raise ValueError(f'device_busy: external MAA/maa-cli processes: {owners}; close an idle desktop MAA window or stop the other controller first')
             yield
         finally:
             if os.name == 'nt':
@@ -142,7 +159,9 @@ def worker(run_id):
             result.update(before=before, context=context, preflight_passed=False)
             write_json(folder / 'result.json', result)
             if context['kind'] == 'copilot':
-                if before['state'] != 'stage_ready' or not stage_matches(context['expected_stage'], before['stage_text']):
+                confirmed_formation = (context.get('from_formation') and before['state'] == 'formation'
+                                       and bool(context.get('expected_stage', '').strip()))
+                if not confirmed_formation and (before['state'] != 'stage_ready' or not stage_matches(context['expected_stage'], before['stage_text'])):
                     raise ValueError('precondition_failed: expected stage must be visible on stage-ready page')
             elif context['kind'] == 'resume':
                 parent = json.loads((run_folder(context['parent']) / 'request.json').read_text(encoding='utf-8'))
@@ -156,8 +175,15 @@ def worker(run_id):
             if (folder / 'cancel').exists():
                 result.update(executor='cancelled', game_stopped=False)
                 return
-            result.update(execute(settings, request['task'], folder, request['timeout']))
-            after = retain_observation(vision.observe(evidence_dir=folder), folder, 'after')
+            if context.get('skip_story'):
+                result.update(execute(settings, request['task'], folder, request['timeout'], on_tick=vision.story_step))
+            else:
+                result.update(execute(settings, request['task'], folder, request['timeout']))
+            if context.get('skip_story') and result['executor'] == 'completed':
+                from .workflow import settle
+                after = settle(vision, folder, True)
+            else:
+                after = retain_observation(vision.observe(evidence_dir=folder), folder, 'after')
             result['after'] = after
             write_json(folder / 'result.json', {**result, 'executor': 'running'})
             # A successful CLI can exit during the black transition before settlement.

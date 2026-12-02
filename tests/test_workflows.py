@@ -82,7 +82,8 @@ class WorkflowTests(unittest.TestCase):
         with patch.object(workflow, 'device_lock', return_value=nullcontext()), \
              patch('maa_agent.vision.Vision'), patch('maa_agent.vision.wait'), \
              patch.object(workflow.time, 'sleep'), \
-             patch.object(workflow, 'advance_stage', return_value={'executor': 'completed', 'game_result': 'full_clear'}) as advance:
+             patch.object(workflow, 'dismiss_settlement'), \
+             patch.object(workflow, 'advance_stage', return_value={'executor': 'completed', 'game_result': 'full_clear', 'evidence_dir': str(self.root)}) as advance:
             result = workflow.advance_chain(Mock(), source)
         self.assertTrue(result['completed'])
         self.assertEqual([call.kwargs['zero_ap'] for call in advance.call_args_list], [False, True, False])
@@ -103,6 +104,7 @@ class WorkflowTests(unittest.TestCase):
              patch('maa_agent.vision.Vision', return_value=vision), patch('maa_agent.vision.wait'), \
              patch.object(workflow, 'stage_ids', return_value={'map'}), \
              patch.object(workflow, 'tap_text'), patch.object(workflow.time, 'sleep'), \
+             patch.object(workflow, 'dismiss_settlement'), \
              patch.object(workflow, 'run_phase', return_value=phase) as run:
             result = workflow.advance_chain(Mock(), source, skip_story=False)
         self.assertTrue(result['completed'])

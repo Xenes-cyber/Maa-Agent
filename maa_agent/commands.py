@@ -12,6 +12,10 @@ def add_commands(sub):
     search.add_argument('stage')
     search.add_argument('--page', type=int, default=1)
     search.add_argument('--limit', type=int, default=20)
+    search.add_argument('--activity')
+    search.add_argument('--stage-id')
+    search.add_argument('--account')
+    search.add_argument('--owned-only', action='store_true')
     fetch = operations.add_parser('fetch')
     fetch.add_argument('id', type=int)
     fetch.add_argument('--output', type=Path)
@@ -38,6 +42,11 @@ def add_commands(sub):
         parser.add_argument('--formation', action=argparse.BooleanOptionalAction, default=True)
         parser.add_argument('--skip-story', action=argparse.BooleanOptionalAction, default=True)
         parser.add_argument('--timeout', type=int, default=2400)
+        parser.add_argument('--activity')
+        parser.add_argument('--stage-id')
+        parser.add_argument('--reuse-practice-formation', action='store_true')
+    resources = sub.add_parser('sync-resources', help='Copy an updated local MAA resource tree into the effective CLI resource directory')
+    resources.add_argument('--from', dest='source', type=Path, required=True)
     sync = sub.add_parser('sync-account', help='Scan owned operators and depot through the installed MaaCore')
     sync.add_argument('--account', default='current')
     sync.add_argument('--refresh-catalog', action='store_true')
@@ -62,7 +71,9 @@ def dispatch(args):
     if args.command == 'copilot':
         from . import copilot
         if args.operation == 'search':
-            result = copilot.search(Settings.load(), args.stage, args.page, args.limit)
+            result = copilot.search(Settings.load(), args.stage, args.page, args.limit,
+                                    activity=args.activity, stage_id=args.stage_id,
+                                    account=args.account, owned_only=args.owned_only)
         elif args.operation == 'fetch':
             result = copilot.fetch(args.id, args.output)
         elif args.operation == 'lint':
@@ -75,12 +86,16 @@ def dispatch(args):
     if args.command in ('advance-stage', 'advance-chain'):
         from .workflow import advance_stage, advance_chain
         options = {key: getattr(args, key) for key in
-                   ('practice_first', 'zero_ap', 'difficulty', 'formation', 'skip_story', 'timeout')}
+                   ('practice_first', 'zero_ap', 'difficulty', 'formation', 'skip_story', 'timeout',
+                    'activity', 'stage_id', 'reuse_practice_formation')}
         if args.command == 'advance-stage':
             result = advance_stage(Settings.load(), args.stage, args.file, **options)
         else:
             result = advance_chain(Settings.load(), args.manifest, **options)
         return True, result
+    if args.command == 'sync-resources':
+        from .resources import sync_resources
+        return True, sync_resources(Settings.load(), args.source)
     if args.command == 'sync-account':
         from .account import sync_account
         return True, sync_account(Settings.load(), args.account, args.refresh_catalog, args.timeout)

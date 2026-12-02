@@ -12,7 +12,7 @@ from maa_agent import cli, doctor, runner
 class DiagnosticsTests(unittest.TestCase):
     def test_doctor_observe_uses_read_only_observer(self):
         observation = {'state': 'in_battle', 'screenshot': 'capture.png'}
-        settings = doctor.Settings(Path('maa'), Path('data'), Path('adb'), 'test-device')
+        settings = doctor.Settings(Path('maa'), Path('data'), Path('adb'), 'test-device', resources=Path('data/resource'))
         with patch.object(doctor.Settings, 'load', return_value=settings), \
              patch.object(Path, 'is_file', return_value=True), \
              patch.object(doctor.subprocess, 'run') as run, \
