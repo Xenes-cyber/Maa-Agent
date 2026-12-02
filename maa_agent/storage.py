@@ -116,6 +116,7 @@ def trim_cache(keep=None, max_mb=None, apply=True, protected=(), *,
     seen = set()
     pictures, logs = [], []
     for root, exclude, include_images in roots:
+        root = Path(root).resolve()
         for path in _files(root, exclude):
             resolved = path.resolve()
             if resolved in seen:
