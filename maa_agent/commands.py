@@ -33,7 +33,7 @@ def add_commands(sub):
         else:
             parser.add_argument('manifest', type=Path)
         parser.add_argument('--practice-first', action=argparse.BooleanOptionalAction, default=True)
-        parser.add_argument('--zero-ap', action='store_true', help='Explicitly allow a verified zero-cost stage to run directly')
+        parser.add_argument('--zero-ap', action='store_true', default=None, help='Require a verified zero-cost stage; otherwise detect each stage independently')
         parser.add_argument('--difficulty', choices=['standard', 'adverse'], default='standard')
         parser.add_argument('--formation', action=argparse.BooleanOptionalAction, default=True)
         parser.add_argument('--skip-story', action=argparse.BooleanOptionalAction, default=True)
@@ -46,10 +46,13 @@ def add_commands(sub):
     raising.add_argument('plan', type=Path)
     raising.add_argument('--account', default='current')
     raising.add_argument('--timeout', type=int, default=1800)
-    gc = sub.add_parser('gc', help='Preview or trim only observation caches and rotated framework logs')
+    gc = sub.add_parser('gc', help='Preview or trim screenshots and logs using independent budgets')
     gc.add_argument('--apply', action='store_true')
     gc.add_argument('--keep', type=int)
-    gc.add_argument('--max-mb', type=int)
+    gc.add_argument('--max-mb', type=int, help='Legacy alias for --log-mb')
+    gc.add_argument('--screenshot-mb', type=int)
+    gc.add_argument('--log-mb', type=int)
+    gc.add_argument('--maa-debug-dir', type=Path)
     ui = sub.add_parser('ui', help='Shared-lock interaction in normalized game coordinates')
     ui.add_argument('action', choices=['shot', 'clickword', 'click', 'swipe'])
     ui.add_argument('values', nargs='*')
@@ -86,7 +89,19 @@ def dispatch(args):
         return True, train(Settings.load(), args.plan, args.account, args.timeout)
     if args.command == 'gc':
         from .storage import trim_cache
-        return True, trim_cache(args.keep, args.max_mb, args.apply)
+        debug = args.maa_debug_dir
+        unavailable = None
+        if debug is None:
+            try:
+                debug = Settings.load().data / 'debug'
+            except (ValueError, OSError) as error:
+                unavailable = str(error)
+        result = trim_cache(args.keep, args.max_mb, args.apply, screenshot_mb=args.screenshot_mb,
+                            log_mb=args.log_mb, maa_debug_dir=debug)
+        if unavailable:
+            result['maa_debug_status'] = {'status': 'unconfigured', 'detail': unavailable,
+                                           'fix': 'Set the MAA configuration or pass --maa-debug-dir PATH'}
+        return True, result
     if args.command == 'ui':
         from .vision import Vision
         from .runner import device_lock

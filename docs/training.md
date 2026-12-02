@@ -42,6 +42,7 @@ Agent 先用 `observe --full` 或 `ui shot` 查看当前干员详情和操作面
 
 每个文字条件格式为 `{"text": "60", "roi": [x, y, width, height]}`。区域和动作坐标由当前 1280×720 游戏截图确定。
 顶层 `identity_roi` 可指定详情页干员名区域，默认 `[0, 380, 550, 300]`；每一步开始前都精确核对 `operator`。
+全屏识别含 L2D 噪点时，会在该区域重新截图识别，并补充高对比识别；完整姓名始终作为身份依据。
 列表选卡、进入详情、选择具体模组可由 Agent 先通过共享设备锁的 `ui clickword` / `ui click` / `ui swipe` 完成。
 
 选择值超过目标时会停在确认之前。例如目标 60，画面选到 61，条件检查即报告差异，由 Agent 调整选择。
@@ -50,7 +51,8 @@ Agent 先用 `observe --full` 或 `ui shot` 查看当前干员详情和操作面
 
 ## 结果与账号事实
 
-计划保存在对应账号目录的 `raising-plan.json` 和 `raising-plan.md`；执行结果、事件和关键画面保存在 `data/runs/`。
+用户维护的 `raising-plan.md` 及既有规划文件保持原内容。实际执行计划写入任务目录的 `plan.json`，账号目录仅更新 `last-training-plan.json`。
+执行结果和关键完成回调保存在 `data/runs/`；图片与诊断日志分别按独立容量额度保留。
 原生回调明确确认的值、步骤前后核对通过的值才更新账号档案。执行中途失败时，已确认部分与剩余目标分别保留。
 专精回调为 `PrerequisiteTraining` 时表示训练已启动，返回 `pending` 与 `waiting_for_training`；训练结束后再核对目标，账号专精事实保持原有值。
 `sync-account` 更新拥有、精英阶段、等级与库存，保留已有人工确认的技能、专精和模组字段。

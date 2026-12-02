@@ -5,6 +5,28 @@ import re
 STAGE_CODE = r'(?:[A-Z]+\d*|\d+)(?:-[A-Z]+)*-\d+'
 
 
+def button_matches(words, label):
+    """Recognize merged or cropped labels only inside their game controls."""
+    aliases = {'开始行动': ('开始行动', '开始行', '行动开始'), '演习': ('演习',)}
+    matches = []
+    for word in words:
+        text = re.sub(r'\s+', '', word.get('text', ''))
+        x, y, width, height = word['box']
+        if word.get('score', 0) < .65 or x + width / 2 < 900 or y + height / 2 < 500:
+            continue
+        if label == '演习' and '券' in text:
+            continue
+        if any(alias in text for alias in aliases.get(label, (label,))):
+            duplicate = next((i for i, old in enumerate(matches)
+                              if abs(x + width / 2 - old['box'][0] - old['box'][2] / 2) < 80
+                              and abs(y + height / 2 - old['box'][1] - old['box'][3] / 2) < 50), None)
+            if duplicate is None:
+                matches.append(word)
+            elif word.get('score', 0) > matches[duplicate].get('score', 0):
+                matches[duplicate] = word
+    return matches
+
+
 def stage_matches(expected, texts):
     expected = re.sub(r'\s+', '', expected or '').upper()
     if not expected:
@@ -18,6 +40,7 @@ def stage_matches(expected, texts):
 
 def interpret(words, flags=None):
     flags = flags or {}
+    raw_words = list(words)
     words = [w for w in words if w.get('score', 0) >= .75 and w.get('text')]
     text = '\n'.join(w['text'] for w in words)
     compact = re.sub(r'\s', '', text)
@@ -52,7 +75,7 @@ def interpret(words, flags=None):
         state = 'formation'
     elif '悖论模拟' in compact and '开始模拟' in compact:
         state = 'paradox_ready'
-    elif '开始行动' in compact and ('敌方情报' in compact or '地图' in compact):
+    elif button_matches(raw_words, '开始行动') and ('敌方情报' in compact or '地图' in compact):
         state = 'stage_ready'
     elif all(t in compact for t in ['公开招募', '干员寻访', '仓库']) or themed_home:
         state = 'home'
@@ -62,12 +85,18 @@ def interpret(words, flags=None):
         state = 'navigable_page'
     skip = [w for w in words if w.get('score', 0) >= .85 and '跳过' in w['text']
             and w['box'][0] >= 1000 and w['box'][1] < 110]
-    story_confirmation = ('跳过' in compact and ('剧情' in compact or '故事' in compact)
-                          and ('是否' in compact or '确认' in compact))
+    prompt_text = ''.join(w['text'] for w in raw_words if w.get('score', 0) >= .6
+                          and 180 <= w['box'][1] <= 620)
+    story_confirmation = ('跳过' in prompt_text and ('剧情' in prompt_text or '故事' in prompt_text)
+                          and any(t in prompt_text for t in ('是否', '确认', '确定')))
     if story_confirmation:
         state = 'story_confirm'
-    elif skip and state in ('unknown', 'navigable_page'):
+    elif (skip or flags.get('story_skip')) and state in ('unknown', 'navigable_page'):
         state = 'story'
+    dialogue_log = any(w.get('score', 0) >= .7 and w.get('text', '').strip().upper() == 'LOG'
+                       and w['box'][0] < 220 and w['box'][1] < 120 for w in raw_words)
+    if dialogue_log and not flags.get('battle') and state in ('unknown', 'navigable_page', 'story'):
+        state = 'story_dialogue'
     if ('恢复理智' in compact or '补充理智' in compact) and any(t in compact for t in ('源石', '理智药', '应急理智')):
         state = 'sanity_prompt'
 
@@ -98,14 +127,25 @@ def interpret(words, flags=None):
     result['ap_cost'] = None
     result['difficulty'] = None
     if state == 'stage_ready':
-        for w in words:
+        sanity_words = [w for w in raw_words if w.get('source') == 'stage_sanity_ocr'] or raw_words
+        for w in sanity_words:
             x, y, width, height = w['box']
-            match = re.fullmatch(r'(\d+)\s*/\s*(\d+)', w['text'])
-            if match and x > 850 and y < 100:
+            match = re.search(r'(\d+)\s*/\s*(\d+)', w['text'])
+            if match and w.get('score', 0) >= .65 and x + width / 2 > 850 and y < 100:
                 result['sanity'], result['sanity_capacity'] = map(int, match.groups())
-        costs = {int(w['text'].strip().lstrip('-')) for w in words
-                 if w.get('score', 0) >= .9 and w['box'][0] >= 1020 and w['box'][1] >= 650
-                 and re.fullmatch(r'-?\d+', w['text'].strip())}
+        costs = set()
+        cost_words = [w for w in raw_words if w.get('source') == 'stage_ap_ocr'] or raw_words
+        for w in cost_words:
+            x, y, width, height = w['box']
+            if w.get('score', 0) < .65 or x + width / 2 < 1020 or y + height / 2 < 620:
+                continue
+            text = re.sub(r'\s+', '', w['text']).replace('−', '-').replace('–', '-')
+            if re.fullmatch(r'-?\d{1,3}', text):
+                costs.add(abs(int(text)))
+            elif button_matches([w], '开始行动'):
+                match = re.search(r'-(\d{1,3})(?!\d)', text) or re.search(r'(\d{1,3})$', text)
+                if match:
+                    costs.add(int(match[1]))
         if len(costs) == 1:
             result['ap_cost'] = costs.pop()
         if '标准作战' in compact and '险地作战' not in compact:

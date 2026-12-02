@@ -73,7 +73,9 @@ class Vision:
         for name, source in {'menu':'QuickSwitch/Menu.png', 'home_entry':'QuickSwitch/Home.png',
                              'battle':'Battle/BattleFlag/BattleOfficiallyBegin.png',
                              'stars_3':'Battle/StageDrops/StageDrops-Stars-3.png',
-                             'stars_2':'Battle/StageDrops/StageDrops-Stars-2.png'}.items():
+                             'stars_2':'Battle/StageDrops/StageDrops-Stars-2.png',
+                             'story_skip':'Battle/Plot/SkipThePreBattlePlot.png',
+                             'story_confirm':'Battle/Plot/SkipThePreBattlePlotConfirm.png'}.items():
             original = settings.data / 'resource/template' / source
             if original.is_file():
                 shutil.copy2(original, bundle / 'image' / f'{name}.png')
@@ -100,7 +102,8 @@ class Vision:
         if name not in self.templates:
             return None
         regions = {'menu':(190,0,160,140), 'home_entry':(0,180,180,190), 'battle':(1100,0,180,100),
-                   'stars_3':(50,270,250,100), 'stars_2':(50,270,250,100)}
+                   'stars_3':(50,270,250,100), 'stars_2':(50,270,250,100),
+                   'story_skip':(1000,0,280,120), 'story_confirm':(640,300,560,350)}
         result = self.recognize('TemplateMatch', JTemplateMatch(template=[self.templates[name]], threshold=[.9], roi=regions[name]), image)
         return result.raw_detail.get('best') if result.hit else None
 
@@ -110,11 +113,15 @@ class Vision:
         image = wait(self.controller.post_screencap()).get()
         if image is None or image.shape[:2] != (720,1280):
             raise ValueError('Expected normalized 1280x720 capture; refusing coordinate assumptions')
-        ocr = self.recognize('OCR', JOCR(roi=(0,0,1280,720), threshold=.75), image)
+        ocr = self.recognize('OCR', JOCR(roi=(0,0,1280,720), threshold=.6), image)
         words = ocr.raw_detail.get('all', [])
         matches = {name:self.match(name,image) for name in self.templates}
         result = interpret(words, {key:bool(value) for key,value in matches.items()})
         if result['state'] == 'stage_ready':
+            if result.get('ap_cost') is None or result.get('sanity') is None:
+                for roi, source in (((900,580,380,140), 'stage_ap_ocr'), ((850,0,430,100), 'stage_sanity_ocr')):
+                    detail = self.recognize('OCR', JOCR(roi=roi, threshold=.6), image)
+                    words.extend({**w, 'source': source} for w in detail.raw_detail.get('all', []))
             header = self.recognize('OCR',JOCR(roi=(750,65,500,100),threshold=.8),image)
             if not hasattr(self, '_stage_metadata'):
                 overview = {}
@@ -138,10 +145,12 @@ class Vision:
         result['matches'] = matches
         result['words'] = words
         result['observed_at'] = datetime.now(timezone.utc).isoformat()
-        if evidence_dir is None and int(option('MAA_AGENT_MAX_OBSERVATIONS', 200)) == 0:
+        if evidence_dir is None and str(option('MAA_AGENT_MAX_OBSERVATIONS', '')) == '0':
             save = False
         if not save:
             result['screenshot'] = None
+            from .storage import trim_cache
+            trim_cache(maa_debug_dir=self.settings.data / 'debug')
             return result
         folder = evidence_dir or RUNTIME / 'observations'
         folder.mkdir(parents=True, exist_ok=True)
@@ -149,9 +158,8 @@ class Vision:
         Image.fromarray(image[:,:,::-1]).save(path)
         result['screenshot'] = str(path)
         write_json(path.with_suffix('.json'), result)
-        if evidence_dir is None:
-            from .storage import trim_cache
-            trim_cache(protected=(path,))
+        from .storage import trim_cache
+        trim_cache(protected=(path,), maa_debug_dir=self.settings.data / 'debug')
         return result
 
     def click_match(self, match):
@@ -159,6 +167,15 @@ class Vision:
             raise ValueError('No matched target')
         x,y,w,h = match['box']
         wait(self.controller.post_click(x+w//2,y+h//2))
+
+    def read_words(self, roi, contrast=False):
+        from maa.pipeline import JOCR
+        image = wait(self.controller.post_screencap()).get()
+        if contrast:
+            import numpy as np
+            white = (image.min(axis=2) > 150) & ((image.max(axis=2).astype(int) - image.min(axis=2)) < 80)
+            image = np.repeat((white * 255).astype('uint8')[:, :, None], 3, axis=2)
+        return self.recognize('OCR', JOCR(roi=tuple(roi), threshold=.6), image).raw_detail.get('all', [])
 
     def story_step(self):
         """Advance only a recognized story button or its explicit confirmation."""
@@ -171,15 +188,28 @@ class Vision:
         if observation['state'] == 'sanity_prompt':
             raise ValueError('sanity_prompt: medicine and stone consumption remain disabled')
         if observation['state'] == 'story_confirm':
+            confirmed = observation.get('matches', {}).get('story_confirm')
+            if confirmed:
+                self.click_match(confirmed)
+                return True
             buttons = [w for w in observation['words'] if w.get('score', 0) >= .85
                        and w['text'].replace(' ', '') in ('确认', '确定', '跳过', '确认跳过')
                        and w['box'][0] >= 640 and w['box'][1] >= 300]
             if len(buttons) == 1:
                 self.click_match(buttons[0])
                 return True
-        elif skips and observation.get('story_available'):
+        elif observation.get('matches', {}).get('story_skip') and observation['state'] in ('story', 'story_dialogue'):
+            self.click_match(observation['matches']['story_skip'])
+            return True
+        elif skips and (observation.get('story_available') or observation['state'] == 'story_dialogue'):
             self.click_match(skips[0])
             return True
+        elif observation['state'] == 'story_dialogue':
+            dialogue = [w for w in observation['words'] if w.get('score', 0) >= .7
+                        and w['box'][1] >= 380 and w['box'][2] >= 150]
+            if dialogue:
+                self.click_match(max(dialogue, key=lambda w: w['box'][2]))
+                return True
         return False
 
     def open_stage(self, code):

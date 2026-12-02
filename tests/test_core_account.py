@@ -1,0 +1,123 @@
+import io
+import json
+import os
+from pathlib import Path
+import platform
+import tempfile
+import unittest
+from contextlib import ExitStack, nullcontext
+from unittest.mock import Mock, patch
+from maa_agent import account, core, roster, runner, storage
+from maa_agent.config import Settings
+
+
+class CoreAccountTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.stack = ExitStack()
+        self.addCleanup(self.stack.close)
+        for module, name, path in ((storage, 'RUNTIME', 'runtime'), (storage, 'RUNS', 'runs'),
+                                   (storage, 'ROOT', 'project'), (storage, 'DATA', 'data'),
+                                   (account, 'DATA', 'data'), (account, 'RUNS', 'runs'),
+                                   (roster, 'CATALOG', 'catalog.json')):
+            self.stack.enter_context(patch.object(module, name, self.root / path))
+        self.settings = Settings(self.root / 'maa', self.root / 'maa-data', self.root / 'adb', '127.0.0.1:16384')
+
+    def test_core_worker_preserves_completion_facts_outside_rotating_logs(self):
+        folder = self.root / 'native'
+        folder.mkdir()
+        fields = {name: str(getattr(self.settings, name)) for name in ('cli', 'data', 'adb', 'device', 'profile')}
+        fields['config'] = None
+        (folder / 'core-request.json').write_text(json.dumps({'settings': fields, 'tasks': [], 'timeout': 1}))
+        complete = {'message': 20003, 'body': {'what': 'OperBoxInfo', 'details': {'done': True}}}
+        progress = {'message': 20003, 'body': {'what': 'OperBoxInfo', 'details': {'done': False}}}
+        with patch.object(core, '_execute_native', return_value={'executor': 'completed', 'events': [progress, complete]}):
+            core.core_worker(folder)
+        result = json.loads((folder / 'native-result.json').read_text())
+        self.assertEqual(result['completion_events'], [complete])
+        self.assertEqual(result['event_count'], 2)
+        self.assertNotIn('events', result)
+
+    def test_parent_reads_retained_segments_and_marks_truncation(self):
+        folder = self.root / 'native'
+        folder.mkdir()
+        complete = {'message': 20003, 'body': {'what': 'DepotInfo', 'details': {'done': True, 'data': '{}'}}}
+        payload = {'executor': 'completed', 'event_count': 3, 'completion_events': [complete]}
+        (folder / 'native-result.json').write_text('{"executor":"stale"}')
+        (folder / 'events.1.jsonl').write_text('partial json\n')
+        (folder / 'events.jsonl').write_text(json.dumps(complete) + '\n')
+        process = Mock(stdout=io.BytesIO(b'native diagnostics\n'), returncode=0)
+        process.poll.return_value = 0
+        process.wait.side_effect = lambda *a, **kw: (folder / 'native-result.json').write_text(json.dumps(payload))
+        with patch.object(core.subprocess, 'Popen', return_value=process):
+            result = core.execute_core(self.settings, [], folder, timeout=1)
+        self.assertTrue(result['events_truncated'])
+        self.assertEqual(result['completion_events'], [complete])
+        self.assertIn('native diagnostics', (folder / 'core.log').read_text())
+
+    def test_native_api_callback_contract_and_touch_mode(self):
+        folder = self.root / 'native'
+        library = self.root / 'lib'
+        library.mkdir()
+        name = {'Windows': 'MaaCore.dll', 'Darwin': 'libMaaCore.dylib', 'Linux': 'libMaaCore.so'}[platform.system()]
+        (library / name).touch()
+        api = Mock()
+        api.AsstCreateEx.return_value = 1
+        api.AsstRunning.return_value = False
+        api.AsstGetVersion.return_value = b'fixture'
+        settings = Mock(data=self.root, adb=self.root / 'adb', device='device')
+        settings.profile_content.return_value = {'connection': {'config': 'General'},
+                                                 'instance_options': {'touch_mode': 'MaaTouch'}}
+        loader = 'WinDLL' if os.name == 'nt' else 'CDLL'
+        with patch.object(core, 'option', return_value=library), patch.object(core.ctypes, loader, return_value=api):
+            result = core._execute_native(settings, [{'type': 'OperBox', 'params': {}}], folder, 1)
+        self.assertEqual(result['executor'], 'completed')
+        self.assertEqual(api.AsstSetInstanceOption.call_args.args[2], b'maatouch')
+
+    def test_sync_updates_summary_and_preserves_manual_facts_and_plan(self):
+        target = account.account_folder('current')
+        target.mkdir(parents=True)
+        original = {'id': 'a', 'name': '芬', 'own': True, 'elite': 2, 'level': 30, 'rarity': 3,
+                    'skill_level': 7, 'masteries': [0, 0, 0], 'modules': {'X': 1}}
+        (target / 'roster.json').write_text(json.dumps({'operators': [original]}))
+        (target / 'raising-plan.md').write_text('# P0-P3 manual plan')
+        roster.CATALOG.write_text(json.dumps({'source': 'fixture', 'retrieved_at': 'now', 'operators': {}}))
+        operator_event = {'body': {'what': 'OperBoxInfo', 'details': {'done': True,
+                          'own_opers': [{**original, 'level': 40}], 'all_opers': []}}}
+        depot_event = {'body': {'what': 'DepotInfo', 'details': {'done': True, 'data': '{"4001":42}'}}}
+        execution = {'executor': 'completed', 'events': [], 'completion_events': [operator_event, depot_event]}
+        with patch.object(account, 'device_lock', return_value=nullcontext()), \
+             patch('maa_agent.vision.Vision') as vision, patch.object(account, 'execute_core', return_value=execution):
+            vision.return_value.home.return_value = {'state': 'home'}
+            result = account.sync_account(self.settings)
+        self.assertEqual(result['owned'], 1)
+        updated = json.loads((target / 'roster.json').read_text(encoding='utf-8'))['operators'][0]
+        self.assertEqual(updated['level'], 40)
+        self.assertEqual(updated['skill_level'], 7)
+        self.assertEqual(updated['modules'], {'X': 1})
+        summary = (target / 'README.md').read_text(encoding='utf-8')
+        self.assertIn('精二 1', summary)
+        self.assertIn('物品种类：1', summary)
+        self.assertEqual((target / 'raising-plan.md').read_text(), '# P0-P3 manual plan')
+
+    def test_executor_captures_output_without_shell_interpolation(self):
+        process = Mock(stdout=io.BytesIO(b'run complete\n'), returncode=0)
+        process.poll.return_value = 0
+        folder = self.root / 'runs/one'
+        with patch.object(runner.subprocess, 'Popen', return_value=process) as launch:
+            result = runner.execute(self.settings, {'tasks': []}, folder, timeout=1)
+        self.assertEqual(result['executor'], 'completed')
+        self.assertEqual((folder / 'cli.log').read_text(), 'run complete\n')
+        self.assertIsInstance(launch.call_args.args[0], list)
+
+    def test_poll_includes_recent_lines_across_log_segments(self):
+        folder = self.root / 'runs/one'
+        folder.mkdir(parents=True)
+        (folder / 'result.json').write_text('{"executor":"running","context":{},"game_result":"unknown"}')
+        (folder / 'cli.100.log').write_text('\n'.join(str(i) for i in range(10)) + '\n')
+        (folder / 'cli.log').write_text('10\n11\n')
+        with patch.object(runner, 'run_folder', return_value=folder):
+            result = runner.poll('abc')
+        self.assertEqual(result['recent_events'], [str(i) for i in range(12)])

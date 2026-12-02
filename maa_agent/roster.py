@@ -118,6 +118,23 @@ def lookup(roster, all_opers, name):
     return {'status': 'unknown', 'name': name}
 
 
+def write_summary(account, roster, depot=None):
+    elite = [o for o in roster['operators'] if o['elite'] >= 2]
+    lines = ['# 当前账号精二干员', '', f'扫描时间：{roster["observed_at"]}。精二 {len(elite)} 名；已拥有 {len(roster["operators"])} 名。',
+             '', '等级和精英阶段来自 MAA 识别；技能、专精和模组以 roster.json 中已确认记录为准。']
+    if depot is not None:
+        lines.extend(['', f'仓库同步时间：{depot.get("observed_at", "待确认")}；物品种类：{len(depot.get("items", {}))}。'])
+    lines.extend(['', '| 干员 | 星级 | 等级 | 职业 | 分支 |', '|---|---:|---:|---|---|'])
+    for operator in elite:
+        lines.append(f'| {operator["name"]} | {operator["rarity"]} | 精二 {operator["level"]} | '
+                     f'{operator.get("profession") or "待确认"} | {operator.get("branch") or "待确认"} |')
+    lines.extend(['', '完整持有名单见 roster.json，精二子集见 elite2.json，仓库事实见 depot.json。',
+                  '战术替换须比较技能、射程、阻挡、费用和时序。',
+                  '', f'资料来源：[PRTS 干员一览]({SOURCE})。流程见 docs/onboarding.md。'])
+    Path(account).mkdir(parents=True, exist_ok=True)
+    (Path(account) / 'README.md').write_text('\n'.join(lines) + '\n', encoding='utf-8')
+
+
 def import_scan(log_path, account_dir=None):
     account = Path(account_dir) if account_dir else ACCOUNT
     text = log_path.read_text(encoding='utf-8')
