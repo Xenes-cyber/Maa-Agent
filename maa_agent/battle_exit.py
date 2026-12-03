@@ -41,7 +41,7 @@ def exit_battle(vision, timeout=90):
     last_click = None
     observation = {}
     while time.monotonic() < deadline:
-        observation = vision.observe()
+        observation = vision.observe(detail='state')
         action, point = exit_action(observation)
         trace.append({'state': observation['state'], 'action': action,
                       'screenshot': observation.get('screenshot')})

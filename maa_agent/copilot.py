@@ -155,6 +155,9 @@ def search(settings, code, page=1, limit=20, activity=None, stage_id=None, accou
 
 def assess_roster(content, roster):
     owned = {o['name']: o for o in roster['operators']}
+    for operator in roster.get('owned_without_details', []):
+        if operator.get('own') is True:
+            owned.setdefault(operator['name'], {'name': operator['name']})
 
     def inspect(spec):
         actual = owned.get(spec.get('name'))

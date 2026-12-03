@@ -65,7 +65,13 @@ class CoreAccountTests(unittest.TestCase):
         (library / name).touch()
         api = Mock()
         api.AsstCreateEx.return_value = 1
+        api.AsstAppendTask.return_value = 1
         api.AsstRunning.return_value = False
+        def start(handle):
+            callback = api.AsstCreateEx.call_args.args[0]
+            callback(3, b'{"finished_tasks":[1]}', None)
+            return True
+        api.AsstStart.side_effect = start
         api.AsstGetVersion.return_value = b'fixture'
         settings = Mock(data=self.root, adb=self.root / 'adb', device='device')
         settings.profile_content.return_value = {'connection': {'config': 'General'},

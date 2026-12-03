@@ -16,6 +16,8 @@ explanation of the substitution and relevant practice evidence.
 1. Observe the current game and establish the intended account.
 2. Use sync-account --account KEY for complete operator and depot observations.
    Confirmed skills, masteries and modules survive scans; unknown values stay unknown.
+   Account sync publishes run IDs for poll/cancel. Owned-with-unknown-details
+   entries stay owned while their training requirements remain unconfirmed.
 3. Use copilot search CODE and copilot fetch ID to obtain full actions.
    Validate the internal stage ID against installed map resources.
    Select --activity or --stage-id for reused event display codes; inspect
@@ -52,6 +54,10 @@ mastery level. Combine individual skill callbacks and preserve completed facts
 even when another target fails. Promotion resets the observed level to 1.
 Use observation-derived, exact identity/module/target checks for level and module
 screen operations. Update account facts from confirmed results.
+Pure-native batches reuse a batch-scoped foreground worker and connection;
+confirm each operator before submitting the next. Mixed screen plans retain
+per-operator execution. Native callbacks are separated by task IDs and terminal
+notifications. Connection/idle diagnostics live in the native session directory.
 
 Prefer native MAA batch execution for routine farming, base management,
 recruitment and rewards. Let the agent handle planning, substitutions, exceptions
@@ -92,6 +98,11 @@ remain readable by the existing CLI.
 
 Screenshots and logs use separate oldest-first quotas: 1 GiB and 256 MiB by default.
 Use gc for its defined cleanup scope, including configured MaaCore debug logs.
+Nested task operations share one retention maintainer. Keep full observe()
+behavior available; internal state/story observations select only their required
+recognition work. Regional OCR reuses the original frame. Save named milestones
+directly rather than duplicating each frame. Check cancellation after recognition
+and immediately before game input, including settlement and story handling.
 Essential native completion_events stay in task results after diagnostic events
 expire; events_truncated reports retained-log coverage. Keep legacy business scripts and tasks until their actual
 callers have moved to formal commands. Rebuild temporary storage after all

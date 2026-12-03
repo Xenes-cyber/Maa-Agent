@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tomllib
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -27,7 +28,7 @@ def local_options():
 
 
 def option(name, default=None):
-    return os.environ.get(name, local_options().get(name, default))
+    return os.environ[name] if name in os.environ else local_options().get(name, default)
 
 
 def project_path(value):
@@ -167,4 +168,12 @@ def write_json(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix('.tmp')
     tmp.write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-    tmp.replace(path)
+    deadline = time.monotonic() + 2
+    while True:
+        try:
+            tmp.replace(path)
+            return
+        except PermissionError as error:
+            if os.name != 'nt' or getattr(error, 'winerror', None) not in (5, 32, 33) or time.monotonic() >= deadline:
+                raise
+            time.sleep(.02)

@@ -8,6 +8,7 @@ from .runner import device_lock
 from .storage import retention_scope
 from .training import screen_action, check_labels
 from .workflow import tap_text
+from .cancellation import check_cancel
 
 
 def coordinate_action(action, values):
@@ -47,15 +48,14 @@ def batch(settings, source):
         try:
             vision = Vision(settings)
             for index, step in enumerate(steps):
-                if (folder / 'cancel').exists():
-                    result['executor'] = 'cancelled'
-                    break
+                check_cancel((folder / 'cancel',))
                 action = step['action']
-                before = vision.observe(save=action == 'shot', evidence_dir=folder)
+                before = vision.observe(save=action == 'shot', evidence_dir=folder, name=f'step-{index}')
                 latest = before
                 if step.get('expect_state') and before['state'] != step['expect_state']:
                     raise ValueError(f'Step {index}: expected {step["expect_state"]}, observed {before["state"]}')
                 check_labels(before, step.get('before', []))
+                check_cancel((folder / 'cancel',))
                 if action == 'clickword':
                     tap_text(vision, before, step['text'])
                 elif action in ('click', 'swipe'):
@@ -67,6 +67,8 @@ def batch(settings, source):
                 write_json(folder / 'result.json', result)
             else:
                 result['executor'] = 'completed'
+        except InterruptedError:
+            result.update(executor='cancelled', last_observation=latest)
         except Exception as error:
             result.update(executor='error', error=str(error), failed_step=len(result['steps']), last_observation=latest)
         finally:

@@ -42,8 +42,10 @@ python -m maa_agent ui batch data/plans/inspect-steps.json --full
 仅在当前页面确有该文字入口时使用该示例。坐标操作格式为 `{"action":"click","values":[x,y]}`，滑动为 `{"action":"swipe","values":[x1,y1,x2,y2,500]}`，均使用 1280×720 坐标。
 可添加 `expect_state` 检查动作前页面，以及 `before` / `after` 精确文字条件，格式为 `{"text":"目标文字","roi":[x,y,width,height]}`。条件失败即停在该步，结果提供 `failed_step` 与已完成观察。
 整个批次仅初始化一个 `Vision`，持有同一设备锁；每步重新观察。`shot` 保存截图，其他步骤保留识别结果，输出位于任务目录。
+识别结束后、输入动作前会再次检查取消，取消的最后一步保持停止状态。步骤图片直接使用 `step-N.png`，保留单份画面。
 
 Python 接口使用 `device_lock()` 和 `Vision(settings).observe(save=False)`。`observe()` 本身返回完整识别对象；`--full` 属于 CLI 输出格式选项。
+内部心跳可选 `observe(save=False, detail='story')`；页面等待可选 `detail='state'`。完整识别仍是默认行为，区域补读始终复用当前帧。
 干员列表排序、职业栏与分支浮层的操作要点见 [实战经验](lessons.md)。
 
 ## 把巡检确认的练度写回账号

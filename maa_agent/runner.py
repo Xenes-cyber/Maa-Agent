@@ -178,12 +178,12 @@ def worker(run_id):
               'context':request.get('context', {})}
     try:
         settings = Settings.load()
-        with device_lock():
+        with device_lock(), retention_scope(settings.data / 'debug'):
             if (folder / 'cancel').exists():
                 result.update(executor='cancelled', game_stopped=False)
                 return
             vision = Vision(settings)
-            before = retain_observation(vision.observe(evidence_dir=folder), folder, 'before')
+            before = retain_observation(vision.observe(evidence_dir=folder, name='before'), folder, 'before')
             context = request['context']
             result.update(before=before, context=context, preflight_passed=False)
             write_json(folder / 'result.json', result)
@@ -216,14 +216,15 @@ def worker(run_id):
                 result.update(executor='cancelled', game_stopped=False)
                 return
             if context.get('skip_story'):
-                result.update(execute(settings, request['task'], folder, request['timeout'], on_tick=vision.story_step))
+                result.update(execute(settings, request['task'], folder, request['timeout'],
+                                      on_tick=lambda: vision.story_step(cancel_paths=(folder / 'cancel',))))
             else:
                 result.update(execute(settings, request['task'], folder, request['timeout']))
             if context.get('skip_story') and result['executor'] == 'completed':
                 from .workflow import settle
                 after = settle(vision, folder, True)
             else:
-                after = retain_observation(vision.observe(evidence_dir=folder), folder, 'after')
+                after = retain_observation(vision.observe(evidence_dir=folder, name='after'), folder, 'after')
             result['after'] = after
             write_json(folder / 'result.json', {**result, 'executor': 'running'})
             # A successful CLI can exit during the black transition before settlement.
@@ -231,7 +232,7 @@ def worker(run_id):
                 if result['executor'] != 'completed' or after['state'] != 'unknown':
                     break
                 time.sleep(2)
-                after = retain_observation(vision.observe(evidence_dir=folder), folder, 'after')
+                after = retain_observation(vision.observe(evidence_dir=folder, name='after'), folder, 'after')
                 result['after'] = after
                 write_json(folder / 'result.json', {**result, 'executor': 'running'})
             result['after'] = after
@@ -242,6 +243,8 @@ def worker(run_id):
                 result['next'] = 'observe_or_verify'
             else:
                 result['next'] = 'review_result'
+    except InterruptedError:
+        result.update(executor='cancelled', game_stopped=False, next='observe_or_verify')
     except Exception as error:
         result.update(executor='error', error=str(error), next='inspect_evidence')
     finally:

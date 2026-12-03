@@ -7,6 +7,8 @@ from .config import DATA, RUNS, write_json
 from . import roster
 from .runner import device_lock
 from .core import execute_core
+from .cancellation import check_cancel
+from .storage import retention_scope, retain_observation
 
 
 def account_folder(key='current'):
@@ -119,35 +121,58 @@ def sync_account(settings, key='current', refresh=False, timeout=1800):
     from .vision import Vision
     folder = RUNS / uuid4().hex
     target = account_folder(key)
-    if refresh or not roster.CATALOG.is_file():
-        roster.refresh_catalog()
-    catalog = json.loads(roster.CATALOG.read_text(encoding='utf-8-sig'))
-    with device_lock():
-        vision = Vision(settings)
-        vision.home()
-        execution = execute_core(settings, [{'type': 'OperBox', 'params': {'enable': True}},
-                                            {'type': 'Depot', 'params': {'enable': True}}], folder, timeout)
-        if execution['executor'] != 'completed':
-            return {'error': 'Account scan executor failed; previous account files retained',
-                    'detail': execution.get('error'),
-                    'executor': execution['executor'], 'evidence_dir': str(folder)}
-        events = execution.get('completion_events', execution['events'])
-        operators = latest(events, 'OperBoxInfo')
-        depot = depot_items(latest(events, 'DepotInfo'))
-        old_path = target / 'roster.json'
-        previous = json.loads(old_path.read_text(encoding='utf-8-sig')) if old_path.is_file() else None
-        current = merge_roster(operators, catalog, previous, key)
-        current['evidence'] = {'events': str(folder / 'events.jsonl'),
-                               'completion_events': str(folder / 'native-result.json')}
-        write_json(target / 'scan.json', operators)
-        write_json(old_path, current)
-        write_json(target / 'elite2.json', {**current, 'operators': [o for o in current['operators'] if o['elite'] == 2]})
-        inventory = {'schema_version': 1, 'account': key,
-                   'observed_at': current['observed_at'], 'scan_complete': True,
-                   'items': depot, 'evidence': str(folder / 'native-result.json')}
-        write_json(target / 'depot.json', inventory)
-        roster.write_summary(target, current, inventory)
-        home = vision.home()
-        return {'account': key, 'owned': len(current['operators']), 'depot_items': len(depot),
-                'directory': str(target), 'state': home['state'], 'evidence_dir': str(folder),
-                'skills_masteries_modules': 'Existing confirmed values retained; scan leaves unknown fields unchanged'}
+    cancellations = (folder / 'cancel',)
+    tasks = [{'type': 'OperBox', 'params': {'enable': True}}, {'type': 'Depot', 'params': {'enable': True}}]
+    context = {'kind': 'account-sync', 'account': key}
+    write_json(folder / 'request.json', {'context': context, 'tasks': tasks, 'timeout': timeout})
+    result = {'run_id': folder.name, 'context': context, 'account': key, 'executor': 'running',
+              'evidence_dir': str(folder)}
+    write_json(folder / 'result.json', result)
+    try:
+        check_cancel(cancellations)
+        if refresh or not roster.CATALOG.is_file():
+            roster.refresh_catalog()
+        catalog = json.loads(roster.CATALOG.read_text(encoding='utf-8-sig'))
+        check_cancel(cancellations)
+        with device_lock(), retention_scope(settings.data / 'debug'):
+            vision = Vision(settings)
+            result['before'] = retain_observation(vision.home(evidence_dir=folder, name='before',
+                                                              cancel_paths=cancellations), folder, 'before')
+            check_cancel(cancellations)
+            execution = execute_core(settings, tasks, folder, timeout)
+            result['native_executor'] = execution['executor']
+            if execution['executor'] == 'cancelled':
+                raise InterruptedError('cancelled')
+            if execution['executor'] != 'completed':
+                result.update(executor=execution['executor'], detail=execution.get('error'))
+                raise ValueError('Account scan executor failed; previous account files retained')
+            check_cancel(cancellations)
+            events = execution.get('completion_events', execution.get('events', []))
+            operators = latest(events, 'OperBoxInfo')
+            depot = depot_items(latest(events, 'DepotInfo'))
+            old_path = target / 'roster.json'
+            previous = json.loads(old_path.read_text(encoding='utf-8-sig')) if old_path.is_file() else None
+            current = merge_roster(operators, catalog, previous, key)
+            current['evidence'] = {'events': str(folder / 'events.jsonl'),
+                                   'completion_events': str(folder / 'native-result.json')}
+            write_json(target / 'scan.json', operators)
+            write_json(old_path, current)
+            write_json(target / 'elite2.json', {**current, 'operators': [o for o in current['operators'] if o['elite'] == 2]})
+            inventory = {'schema_version': 1, 'account': key, 'observed_at': current['observed_at'],
+                         'scan_complete': True, 'items': depot, 'evidence': str(folder / 'native-result.json')}
+            write_json(target / 'depot.json', inventory)
+            roster.write_summary(target, current, inventory)
+            result.update(owned=len(current['operators']), depot_items=len(depot), directory=str(target),
+                          skills_masteries_modules='Existing confirmed values retained; scan leaves unknown fields unchanged')
+            home = retain_observation(vision.home(evidence_dir=folder, name='after',
+                                                 cancel_paths=cancellations), folder, 'after')
+            result.update(after=home, state=home['state'], executor='completed')
+    except InterruptedError:
+        result.update(executor='cancelled', game_stopped=False)
+    except Exception as error:
+        if result['executor'] == 'running':
+            result['executor'] = 'error'
+        result['error'] = str(error)
+    finally:
+        write_json(folder / 'result.json', result)
+    return result

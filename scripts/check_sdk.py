@@ -1,0 +1,77 @@
+"""Exercise the installed SDK with a synthetic frame and an offline controller."""
+import json
+from pathlib import Path
+import sys
+import tempfile
+import subprocess
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+
+def run(root):
+    import numpy as np
+    from PIL import Image
+    from maa.controller import CustomController
+    from maa.define import LoggingLevelEnum
+    from maa.library import Library
+    from maa.pipeline import JTemplateMatch
+    from maa.resource import Resource
+    from maa.tasker import Tasker
+    from maa.toolkit import Toolkit
+    from maa_agent.config import write_json
+    from maa_agent.vision import Vision, wait
+
+    template = np.random.default_rng(7).integers(0, 256, (24, 32, 3), dtype=np.uint8)
+    frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+    frame[200:224, 300:332] = template
+
+    class OfflineController(CustomController):
+        def connect(self):
+            return True
+
+        def request_uuid(self):
+            return 'maa-agent-offline-sdk-check'
+
+        def screencap(self):
+            return frame.copy()
+
+    Toolkit.init_option(str(root / 'framework'))
+    Tasker.set_stdout_level(LoggingLevelEnum.Off)
+    (root / 'bundle/image').mkdir(parents=True)
+    Image.fromarray(template[:, :, ::-1]).save(root / 'bundle/image/sdk-template.png')
+    write_json(root / 'bundle/pipeline/observe.json', {'Observe': {'recognition': 'DirectHit', 'action': 'DoNothing'}})
+    resource = Resource()
+    wait(resource.post_bundle(root / 'bundle'))
+    controller = OfflineController()
+    wait(controller.post_connection())
+    tasker = Tasker()
+    if not tasker.bind(resource, controller) or not tasker.inited:
+        raise RuntimeError('Offline SDK initialization failed')
+    observer = Vision.__new__(Vision)
+    observer.tasker = tasker
+    captured = wait(controller.post_screencap()).get()
+    match = observer.recognize('TemplateMatch', JTemplateMatch(
+        template=['sdk-template.png'], threshold=[.99], roi=(250, 150, 150, 150)), captured)
+    if not match.hit or match.raw_detail['best']['box'][:2] != [300, 200]:
+        raise RuntimeError(f'Offline template recognition failed: {match.raw_detail}')
+    print(json.dumps({'sdk_version': Library.version(), 'capture_shape': list(captured.shape),
+                      'template_box': match.raw_detail['best']['box'], 'offline': True}))
+    tasker.post_stop().wait()
+    del observer, tasker, controller, resource
+
+
+def main():
+    if len(sys.argv) == 3 and sys.argv[1] == '--worker':
+        run(Path(sys.argv[2]))
+        return
+    cache = Path(__file__).resolve().parents[1] / '.runtime/sdk-checks'
+    cache.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=cache) as temp:
+        root = Path(temp).resolve()
+        if not root.is_relative_to(cache.resolve()):
+            raise ValueError('SDK temporary directory must stay inside the project cache')
+        subprocess.run([sys.executable, str(Path(__file__).resolve()), '--worker', str(root)], check=True)
+
+
+if __name__ == '__main__':
+    main()

@@ -69,6 +69,8 @@ def main():
     hidden.add_argument('run_id')
     native = sub.add_parser('_core-worker', help=argparse.SUPPRESS)
     native.add_argument('folder')
+    session = sub.add_parser('_core-session', help=argparse.SUPPRESS)
+    session.add_argument('folder')
     from .commands import add_commands
     add_commands(sub)
     args = parser.parse_args()
@@ -86,6 +88,10 @@ def main():
         elif args.command == '_core-worker':
             from .core import core_worker
             core_worker(args.folder)
+            return
+        elif args.command == '_core-session':
+            from .core import core_session_worker
+            core_session_worker(args.folder)
             return
         elif args.command == 'setup-macos':
             from .macos import setup
