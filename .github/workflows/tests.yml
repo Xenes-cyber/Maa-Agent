@@ -1,12 +1,17 @@
 name: Unit tests
 
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   unit:
+    name: Unit tests (${{ matrix.os }}, Python ${{ matrix.python }})
+    timeout-minutes: 10
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -22,6 +27,7 @@ jobs:
       - run: python -m unittest discover -s tests -v
 
   sdk:
+    name: Offline MaaFramework SDK
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
