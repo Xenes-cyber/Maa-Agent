@@ -1,0 +1,173 @@
+# 从找作业到验证通关
+
+让 Agent 阅读 `AGENTS.md`，说明目标关卡、资源预算和练度，然后由它找作业、修改战术并验证结果。正式命令负责执行控制，战术选择仍交给 Agent。
+
+## 找到作业，保留自主调整能力
+
+```powershell
+python -m maa_agent copilot search 17-3
+python -m maa_agent copilot fetch 91713 --output data/copilots/17-3-original.json
+python -m maa_agent copilot lint data/copilots/17-3-original.json
+```
+
+搜索先从已安装 MAA 地图资料解析内部关卡 ID，再核对 PRTS 返回的 `stage_name`。
+`fetch` 取得完整动作，输出路径已存在时请另选文件名，保留你已有的调整。
+作业 ID 只是语法示例；实际选择还需结合作者说明、难度和账号练度。
+
+活动代号重复时明确选择活动或内部 ID，例如：
+
+```powershell
+python -m maa_agent copilot search DS-1 --activity act56side --account current --owned-only
+python -m maa_agent copilot search DS-1 --stage-id act56side_01
+```
+
+同一逻辑关卡、同一地图资源的变体可共同参与搜索；作业中的精确内部 ID 继续保留。主线的普通与险地模式分别筛选：默认普通，险地搜索使用 `copilot search CODE --difficulty adverse`。
+跨活动重名或独立地图仍会列出候选 ID 与名称，等待明确选择；`--stage-id` 可绑定精确条目。
+`--owned-only` 要求对应账号完成完整扫描，按必需干员与干员组的任一可用成员判断持有情况。
+`owned_without_details` 中已确认持有的干员也参与筛选，其精英、等级等未知字段继续标为待确认。
+练度、技能、专精及模组差异会单独标注，继续留给 Agent 评估与适配。
+
+Agent 可以直接编辑本地 JSON，也可以使用适配命令：
+
+```powershell
+python -m maa_agent copilot adapt data/copilots/17-3-original.json --output data/copilots/17-3-adapted.json --replace "克洛丝=能天使" --note "结合技能与射程调整，并以演习验证"
+```
+
+`--actions FILE` 用新动作数组调整部署、时序和技能。`--difficulty N` 显式调整作业难度字段。
+作者要求默认保留；Agent 已评估替换与练度差异时，可使用 `--relax-requirements`。
+适配结果记录改动及原要求，方便下一次分析失败原因。上述干员替换仅展示命令语法，具体战术由当前作业决定。
+
+## 演习三星后再实战
+
+在目标章节地图或关卡准备页运行：
+
+```powershell
+python -m maa_agent advance-stage 17-3 data/copilots/17-3-adapted.json
+```
+
+流程会核对地图内部 ID、完整关卡编号、可识别的难度、当前理智与消耗；进入演习、核验结算三星，再重新检查关卡与理智并进入实战。
+执行参数固定关闭理智药。剧情确认结合明确弹窗与官方勾选图标模板识别；战中 LOG 对话页按已识别的剧情控件或正文推进。
+未知状态、执行失败或演习结果待确认时，流程停止并返回具体证据路径。
+
+- 默认逐关判断：消耗为 0 且当前页缺少演习按钮时直接执行；普通关继续演习。
+- `--zero-ap`：显式要求零耗关；画面识别出的消耗还须为 0。
+- 教学关费用单字符漏读时，系统补充费用小区域放大与二值化识别。显式 `--zero-ap`、教学编号或零费用地图数据、以及演习入口缺失可交叉确认零耗。
+- `--no-formation --zero-ap` 支持教学关直接进入战斗的页面流程。
+- `--no-practice-first`：本次授权包含直接实战、且已有适用演习结果时使用。
+- `--difficulty adverse`：明确选择险地；作业难度字段由 Agent 另行核对和调整。
+- `--no-formation`：沿用当前编队；默认自动编队使用第 4 编队。
+- `--no-skip-story`：由你处理剧情。
+- `--activity act56side` / `--stage-id act56side_01`：绑定本次活动或精确内部 ID。多义代号也可结合画面上的中文标题唯一定位。
+- `--reuse-practice-formation`：同一关演习三星后，核对第 4 编队、人数与完整干员名单，再省去实战重复编队；证据待确认时重新编队，并在结果中说明原因。
+
+演习结算与关间衔接使用公共返回流程：等待加载结束，处理剧情和已识别的奖励弹窗，再进入已确认的地图或关卡页。
+本版继续按场次启动 maa-cli；编队复用减少自动搜索和选人开销，长期 Core 会话留待后续单独优化。
+
+编队页支持自定义队名：通过底部选中页签的位置确认编号，结合官方 LV 卡片标记和灰底加号空位统计人数，并对卡片姓名区域补充 OCR。
+12 个卡槽中仍有待确认位置时，`formation_count` 保持未知，结果列出 `formation_unknown_slots`，继续重新编队。
+视频资源热更新提示作为独立的 `video_resource_prompt` 识别；启用剧情处理时选择延后下载，资源下载仍由用户在设置中控制。
+该处理针对已有日志确认的战前阻断点，原生等待开战的超时规则保持原样。
+
+关卡导航限当前章节。返回 `game_result: full_clear` 表示结算证据确认通关；执行器结束和战斗通关分别报告。
+
+## 连续推进，复用识别实例
+
+在本地创建关卡清单，例如 `data/plans/main.json`：
+
+```json
+[
+  {"stage": "DS-1", "file": "../copilots/act56side/DS-1.json", "activity": "act56side"},
+  {"stage": "DS-TR-1", "file": "../copilots/act56side/DS-TR-1.json", "zero_ap": true, "formation": false},
+  {"stage": "DS-ST-2", "type": "story"}
+]
+```
+
+```powershell
+python -m maa_agent advance-chain data/plans/main.json
+```
+
+文件路径相对于清单目录解析。整条链复用同一识别实例与设备锁；某关结果待确认时停在该关，Agent 可修改对应作业，再从剩余清单继续。
+每项可独立设置 `zero_ap`、`practice_first`、`difficulty`、`formation`、`skip_story`、`timeout`、`activity`、`stage_id` 和 `reuse_practice_formation`，覆盖整条链的默认值。
+纯剧情项只需 `stage` 和 `type: story`；流程核对剧情页、点击开始剧情并返回地图，使用 `story_result: completed` 报告流程完成，战斗星数为 `not_applicable`。
+
+## Windows 短生命周期终端
+
+已有入口继续支持后台 `run_id`。宿主会在命令结束时回收进程的环境，请使用同步模式：
+
+```powershell
+python -m maa_agent run-copilot data/copilots/17-3-adapted.json --expected-stage 17-3 --sync
+```
+
+`advance-stage`、`advance-chain`、`sync-account` 和 `raise-operator` 本身采用同步执行。运行期间保持终端存活。
+低阶入口可额外指定 `--from-formation`，表示调用方已确认目标关卡且已进入编队页；默认入口仍核对关卡准备页。
+两种入口都会将实际作业的 `stage_name` 与所选关卡资源关联；中文关卡标题继续可用于 `--expected-stage`。
+`run-copilot` 也接受 `--activity`、`--stage-id` 和可选 `--difficulty`，用于活动重名、指定资源条目与明确模式。
+`run-copilot --skip-story` 为运行期间及结算阶段接入相同剧情处理。
+其他控制器应先结束其当前任务，再由同一套 ADB 接管。设备占用提示会列出命中的 MAA/maa-cli 进程名、PID 和可读取的执行路径，方便辨认空载桌面窗口。
+
+共享控制锁位于当前用户的统一目录，所有更新后的仓库副本共用同一把锁，`device_lock()` 继续采用无参调用；每个用户同时由一个 Maa-Agent 控制器操作游戏。
+参与控制的副本请统一更新。旧版本沿用各自的锁规则，更新前先结束其任务。
+
+## 退出码与结果分别阅读
+
+`advance-stage` 要求实战三星；失败、部分通关或结算待确认时返回非零退出码，保留 `executor` 和 `game_result` 的实际值。
+任务命令的执行器失败、超时或取消也返回非零。`run-copilot --sync` 观察到失败或部分通关时返回非零；执行器结束后仍在战斗的交接状态继续通过 JSON 的 `next` 指引后续操作。
+`poll` 和 `verify` 属于查询，成功读取结果时返回零，即使其读取的是历史失败结果。养成返回 `waiting_for_training` 表示训练已启动，后续完成情况按养成文档核对。
+
+## 新活动资源诊断与本地同步
+
+```powershell
+python -m maa_agent doctor --activity act56side
+python -m maa_agent sync-resources --from "E:\Game\Auto\Maa\resource"
+```
+
+资源目录以 `maa dir resource` 的实际结果为准，`doctor` 显示路径、更新时间和活动信息。指定活动 ID 后还会检查对应地图是否存在。
+只有主索引缺失时，地图读取才使用旧 `MaaResource/resource`；两套索引分别使用，旧条目维持隔离。
+同步命令从已更新的本地 MAA 资源目录复制到有效资源目录。先停止执行器并关闭占用设备的桌面 MAA；本命令保持工具安装与网络配置原样。
+
+## 观察与缓存
+
+```powershell
+python -m maa_agent observe --full
+python -m maa_agent observe --no-save --full
+python -m maa_agent gc
+python -m maa_agent gc --apply --screenshot-mb 1024 --log-mb 256
+```
+
+截图默认独立额度为 1024 MiB（1 GiB），按时间从旧到新清理。临时观察和对应识别 JSON、调试截图、`data/runs/` 中的历史任务图片参与该额度。
+任务请求、结果、养成清单、账号数据、作业和模型模板保留原样；历史图片清理后，查询结果的 `screenshot_available` 显示当前可用性。
+日志采用独立 256 MiB 额度，覆盖 `.runtime/`、`data/runs/`、项目 `debug/`、账号扫描日志和已配置 MAA 数据目录的 `debug/`。
+CLI、worker、Core 输出和回调日志采用最多 8 MiB 分段，任务运行期间每两秒检查总额度，结束后再整理。
+定时清理由任务统一维护，嵌套操作复用同一维护线程；连续观察复用该维护过程。独立 Python 截图按间隔检查额度，显式 `gc` 继续即时执行。
+里程碑画面直接写入 `before.png`、`after.png` 或步骤图片，同一帧只保留一份图片及对应识别记录。
+正在使用的文件受保护；外部原生当前日志继续采用其自身轮转，历史分段参与总额度。`gc` 报告保留文件及额度剩余情况。
+原生 `completion_events` 保存于任务结果中；`events` 表示当前保留的诊断回调，历史日志裁剪时会返回 `events_truncated:true`。
+`gc` 默认预览，显式 `--apply` 执行。`--keep N` 可额外手动限制截图数量；默认自动策略以容量为准。
+
+Python 的 `observe()` 默认保持完整识别；`detail='state'` 用于等待状态，`detail='story'` 用于剧情和弹窗心跳。编队完整取证继续用于显式观察与编队复用核验。
+区域补读复用同一张截图，`observed_at` 对应截帧时间。`name='before'` 配合 `evidence_dir` 可直接保存到既有里程碑路径。
+CLI 的 `--full` 仍只控制 JSON 输出字段。取消标记会在识别之后、输入之前再次核对，并覆盖结算等待与剧情操作。
+首页理智通过容量文字锚点定位其上方数字区，避开左侧闪电图标，并在同一帧补读数字。全屏读数与数字区有分歧时保持未知；合法溢出值经一致确认后保留原值。
+
+## 离线 SDK 验证
+
+安装项目依赖后，可在项目虚拟环境运行：
+
+```powershell
+.venv\Scripts\python.exe scripts/check_sdk.py
+```
+
+该命令通过虚拟控制器截取合成画面，并使用真实 MaaFramework 完成模板定位，全程保持游戏与桌面输入原样。原生库在前台子进程结束后释放日志句柄，临时验证素材随之清理。
+CI 的标准库单测在 Windows 上覆盖 Python 3.11、3.12、3.13，另有 Windows 3.13 真实依赖验证。OCR 模型和 MaaCore 游戏操作仍在各自部署环境核对。
+新增上游组合检查以 Core 6.23.3／CLI 0.7.8 的官方 Windows 发行包为目标，验证实际版本、资源加载、任务参数及 CLI dry-run；设备连接与任务启动保持关闭。
+
+## 旧部署更新
+
+从你的仓库拉取改进分支后，原有根目录启动器、机器配置、账号数据和 `.runtime/tools/` 继续保留。
+新入口位于 `scripts/maa-agent.cmd`，已有启动器也可继续调用相同 Python 模块。
+新任务写入 `data/runs/`；旧 `.runtime/runs/` 仍支持 `poll`、`cancel` 和 `resume`。
+旧 `.runtime/` 中仍含业务脚本和作业时，清理请使用 `gc` 的明确范围。
+将正在使用的旧脚本逐项替换为正式命令后，临时缓存才适合在任务全部停止后整体重建。
+
+部署更新采用 GitHub 分支拉取，具体分支以交付链接为准。主分支合并后可继续沿用常规 `git pull`。
+本地已有热修时，更新前参照 [本地源码更新](local-update.md)，对照正式版本处理对应源码文件，并保留账号、作业和清单。

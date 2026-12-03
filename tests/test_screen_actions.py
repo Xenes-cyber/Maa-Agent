@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from maa_agent.cli import copilot_request
+from maa_agent.copilot import validate
 
 
 class ScreenActionTests(unittest.TestCase):
@@ -44,3 +45,17 @@ class ScreenActionTests(unittest.TestCase):
     def test_command_stays_forbidden(self):
         with self.assertRaises(ValueError):
             self.request({'type':'Command','command':'echo unwanted'})
+
+    def test_move_camera_preserves_fractional_signed_grid_distance(self):
+        for distance in ([4.5, 0], [-1, 1], [0, -2.5]):
+            action = {'type': 'MoveCamera', 'distance': distance}
+            document = {'stage_name': 'main_17-17', 'actions': [action]}
+            self.assertEqual(validate(document)['actions'][0]['distance'], distance)
+            params = self.request(action)
+            self.assertFalse(params['use_sanity_potion'])
+            self.assertEqual(params['support_unit_usage'], 0)
+
+    def test_move_camera_checks_the_official_vector_shape(self):
+        for distance in (None, [], [1], [1, 2, 3], [True, 0], ['1', 0], [float('inf'), 0]):
+            with self.subTest(distance=distance), self.assertRaisesRegex(ValueError, 'MoveCamera distance'):
+                self.request({'type': 'MoveCamera', 'distance': distance})

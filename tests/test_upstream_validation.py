@@ -1,0 +1,69 @@
+import io
+import json
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+from contextlib import redirect_stdout
+from urllib.request import urlopen
+import tomllib
+
+from scripts import check_upstream
+
+
+class UpstreamValidationTests(unittest.TestCase):
+    def test_offline_validation_checks_versions_and_parameters_without_starting_tasks(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            resources = root / 'resource'
+            resources.mkdir()
+            args = SimpleNamespace(work_dir=root / 'work', core_dir=root, resource_dir=resources,
+                                   cli=root / 'maa.exe', cli_version='0.7.8', core_version='6.23.3')
+            calls = []
+            def command(arguments, **kwargs):
+                calls.append(arguments)
+                if arguments[1] == 'version':
+                    output = 'maa-cli v0.7.8\nMaaCore v6.23.3'
+                elif arguments[1] == 'dir':
+                    output = str(resources)
+                else:
+                    self.assertIn('--dry-run', arguments)
+                    self.assertIn('--batch', arguments)
+                    configuration = tomllib.loads((args.work_dir / 'config/cli.toml').read_text())
+                    url = configuration['hot_update']['api_url']
+                    self.assertTrue(url.startswith('http://127.0.0.1:'))
+                    with urlopen(url + '/gui/StageActivityV2.json') as response:
+                        self.assertEqual(json.load(response), {})
+                    self.assertFalse(configuration['resource']['auto_update'])
+                    output = ''
+                return SimpleNamespace(returncode=0, stdout=output, stderr='')
+            with patch('maa_agent.core._NativeSession') as factory, \
+                 patch.object(check_upstream.subprocess, 'run', side_effect=command), \
+                 redirect_stdout(io.StringIO()) as output, \
+                 patch.dict(check_upstream.os.environ, {}, clear=False):
+                native = factory.return_value.__enter__.return_value
+                native.lib.AsstGetVersion.return_value = b'v6.23.3'
+                native.lib.AsstAppendTask.return_value = 1
+                native.lib.AsstRunning.return_value = False
+                check_upstream.validate(args)
+                self.assertFalse(factory.call_args.kwargs['connect'])
+                native.lib.AsstConnect.assert_not_called()
+                native.lib.AsstStart.assert_not_called()
+            result = json.loads(output.getvalue())
+            self.assertEqual(result['tasks_accepted'], ['Copilot', 'Fight', 'OperBox', 'Depot', 'OperProgress'])
+            self.assertFalse(result['device_connected'])
+            self.assertFalse(result['tasks_started'])
+            self.assertEqual(len(calls), 3)
+
+    def test_version_mismatch_stops_before_loading_or_parsing_tasks(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            args = SimpleNamespace(work_dir=root, core_dir=root, resource_dir=root, cli=root / 'maa.exe',
+                                   cli_version='0.7.8', core_version='6.23.3')
+            with patch('maa_agent.core._NativeSession') as native, \
+                 patch.object(check_upstream.subprocess, 'run', return_value=SimpleNamespace(
+                     returncode=0, stdout='maa-cli v0.7.5\nMaaCore v6.20.1', stderr='')), \
+                 patch.dict(check_upstream.os.environ, {}, clear=False), self.assertRaisesRegex(RuntimeError, 'Expected CLI'):
+                check_upstream.validate(args)
+            native.assert_not_called()

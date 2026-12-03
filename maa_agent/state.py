@@ -2,8 +2,128 @@
 import re
 
 
+STAGE_CODE = r'(?:[A-Z]+\d*|\d+)(?:-[A-Z]+)*-\d+'
+
+
+def button_matches(words, label):
+    """Recognize merged or cropped labels only inside their game controls."""
+    aliases = {'开始行动': ('开始行动', '开始行', '行动开始'), '演习': ('演习',),
+               '开始剧情': ('开始剧情', '开始剧')}
+    matches = []
+    for word in words:
+        text = re.sub(r'\s+', '', word.get('text', ''))
+        x, y, width, height = word['box']
+        if word.get('score', 0) < .65 or x + width / 2 < 900 or y + height / 2 < 500:
+            continue
+        if label == '演习' and '券' in text:
+            continue
+        if any(alias in text for alias in aliases.get(label, (label,))):
+            duplicate = next((i for i, old in enumerate(matches)
+                              if abs(x + width / 2 - old['box'][0] - old['box'][2] / 2) < 80
+                              and abs(y + height / 2 - old['box'][1] - old['box'][3] / 2) < 50), None)
+            if duplicate is None:
+                matches.append(word)
+            elif word.get('score', 0) > matches[duplicate].get('score', 0):
+                matches[duplicate] = word
+    return matches
+
+
+def story_skip_matches(words):
+    matches = []
+    for word in words:
+        text = re.sub(r'\s+', '', word.get('text', ''))
+        x, y, width, height = word['box']
+        if word.get('score', 0) >= .7 and '跳过' in text and x + width / 2 >= 1000 and y < 110:
+            offset = round(width * text.index('跳过') / max(1, len(text)))
+            matches.append({**word, 'box': [x + offset, y, max(1, width - offset), height]})
+    return matches
+
+
+def video_resource_prompt(words):
+    body = ''.join(w.get('text', '') for w in words if w.get('score', 0) >= .65
+                   and 180 <= w['box'][1] <= 420 and 200 <= w['box'][0] <= 1100)
+    return all(term in body for term in ('视频资源', '热更新', '下载'))
+
+
+def base_exit_prompt(words):
+    body = ''.join(w.get('text', '') for w in words if w.get('score', 0) >= .7
+                   and 180 <= w['box'][1] <= 420 and 180 <= w['box'][0] <= 1100)
+    return '基建' in body and any(term in body for term in ('离开', '退出'))
+
+
+def defer_video_download(words):
+    if not video_resource_prompt(words):
+        return None
+    choices = [w for w in words if w.get('score', 0) >= .75
+               and w.get('text', '').replace(' ', '').startswith(('暂', '稍后', '以后'))
+               and '下载' in w['text'] and 250 <= w['box'][0] <= 600 and 420 <= w['box'][1] <= 580]
+    return choices[0] if len(choices) == 1 else None
+
+
+def stage_matches(expected, texts):
+    expected = re.sub(r'\s+', '', expected or '').upper()
+    if not expected:
+        return False
+    if re.fullmatch(STAGE_CODE, expected):
+        left = r'(?<![0-9-])' if expected[0].isalpha() else r'(?<![A-Z0-9-])'
+        pattern = left + re.escape(expected) + r'(?![0-9-])'
+        return any(re.search(pattern, re.sub(r'\s+', '', t).upper()) for t in texts)
+    return any(expected == re.sub(r'\s+', '', t).upper() for t in texts)
+
+
+def home_sanity_labels(words):
+    return [(word, int(match[1])) for word in words if word.get('score', 0) >= .6
+            for match in [re.fullmatch(r'理智\s*/\s*(\d+)', word.get('text', '').strip())] if match]
+
+
+def home_sanity_roi(words):
+    labels = home_sanity_labels(words)
+    if len({capacity for _, capacity in labels}) != 1:
+        return None
+    label = max(labels, key=lambda item: item[0].get('score', 0))[0]
+    x, y, width, height = label['box']
+    # The value is above the caption's right side; exclude its lightning diamond.
+    left = round(x + width * .27)
+    right, top, bottom = min(1280, x + width + 4), max(0, y - height * 3), max(0, y - 6)
+    return [left, top, right - left, bottom - top] if right > left and bottom > top else None
+
+
+def home_sanity(words, checked=False):
+    labels = home_sanity_labels(words)
+    capacities = {capacity for _, capacity in labels}
+    if not capacities:
+        return None
+    if len(capacities) != 1:
+        return None, None
+    capacity = capacities.pop()
+    broad = set()
+    for word in words:
+        if word.get('score', 0) < .6 or word.get('source') == 'home_sanity_value_ocr':
+            continue
+        text = word.get('text', '').strip()
+        if not re.fullmatch(r'\d+', text):
+            continue
+        x, y, width, height = word['box']
+        for label, _ in labels:
+            lx, ly, lw, lh = label['box']
+            if x + width >= lx and x <= lx + lw and ly - 180 <= y and y + height <= ly + 8:
+                broad.add(int(text))
+    numeric = {int(word['text'].strip()) for word in words if word.get('source') == 'home_sanity_value_ocr'
+               and word.get('score', 0) >= .6 and re.fullmatch(r'\d+', word.get('text', '').strip())}
+    if checked:
+        if len(numeric) == 1:
+            value = next(iter(numeric))
+            if not broad or value in broad:
+                return value, capacity
+        return None, capacity
+    if len(broad) == 1 and next(iter(broad)) < capacity:
+        return next(iter(broad)), capacity
+    return None, capacity
+
+
 def interpret(words, flags=None):
     flags = flags or {}
+    raw_words = list(words)
     words = [w for w in words if w.get('score', 0) >= .75 and w.get('text')]
     text = '\n'.join(w['text'] for w in words)
     compact = re.sub(r'\s', '', text)
@@ -32,18 +152,46 @@ def interpret(words, flags=None):
         state = 'in_battle'
     elif flags.get('stars_3') or flags.get('stars_2'):
         state = 'settlement'
-    elif all(t in compact for t in ['公开招募', '干员寻访', '仓库']) or themed_home:
-        state = 'home'
-    elif '开始行动' in compact and ('敌方情报' in compact or '地图' in compact):
-        state = 'stage_ready'
-    elif '快捷编队' in compact and '开始行动' in compact:
-        state = 'formation'
     elif '收起' in compact and '首页' in compact:
         state = 'quick_menu'
+    elif '快捷编队' in compact and any(t in compact for t in ('开始行动', '助战干员', 'SUPPORTUNIT')):
+        state = 'formation'
+    elif '悖论模拟' in compact and '开始模拟' in compact:
+        state = 'paradox_ready'
+    elif button_matches(raw_words, '开始剧情') and any(t in compact.upper() for t in ('STORY', 'REC')):
+        state = 'story_ready'
+    elif button_matches(raw_words, '开始行动') and ('敌方情报' in compact or '地图' in compact):
+        state = 'stage_ready'
+    elif all(t in compact for t in ['公开招募', '干员寻访', '仓库']) or themed_home:
+        state = 'home'
     elif '资源收集' in compact or '剿灭作战' in compact and '开始行动' not in compact:
         state = 'terminal'
     if state == 'unknown' and flags.get('menu'):
         state = 'navigable_page'
+    skip = story_skip_matches(raw_words)
+    prompt_text = ''.join(w['text'] for w in raw_words if w.get('score', 0) >= .6
+                          and 180 <= w['box'][1] <= 620)
+    story_confirmation = ('跳过' in prompt_text and ('剧情' in prompt_text or '故事' in prompt_text)
+                          and any(t in prompt_text for t in ('是否', '确认', '确定')))
+    if story_confirmation:
+        state = 'story_confirm'
+    elif (skip or flags.get('story_skip')) and state in ('unknown', 'navigable_page'):
+        state = 'story'
+    dialogue_log = any(w.get('score', 0) >= .7 and w.get('text', '').strip().upper() == 'LOG'
+                       and w['box'][0] < 220 and w['box'][1] < 120 for w in raw_words)
+    if dialogue_log and not flags.get('battle') and state in ('unknown', 'navigable_page', 'story'):
+        state = 'story_dialogue'
+    if ('恢复理智' in compact or '补充理智' in compact) and any(t in compact for t in ('源石', '理智药', '应急理智')):
+        state = 'sanity_prompt'
+    elif video_resource_prompt(raw_words):
+        state = 'video_resource_prompt'
+    elif base_exit_prompt(raw_words):
+        state = 'base_exit_confirm'
+    elif any(
+            any(t in w['text'] for t in ('获得物资', '首次通关奖励', '获得奖励'))
+            and 350 <= w['box'][0] + w['box'][2] / 2 <= 930 and w['box'][1] <= 450
+            for w in words) and not flags.get('battle'):
+        state = 'reward'
 
     def report_number(label):
         for word in words:
@@ -66,6 +214,65 @@ def interpret(words, flags=None):
               'remaining_life': None, 'auto_deploy_unlocked': True if '可以使用代理指挥了' in compact else None,
               'stage_text': [w['text'] for w in words if w['box'][0] > 750 and w['box'][1] < 180],
               'recognized_text': text}
+    result['story_available'] = bool(skip or flags.get('story_skip'))
+    result['sanity'] = None
+    result['sanity_capacity'] = None
+    result['ap_cost'] = None
+    result['difficulty'] = None
+    result['formation_index'] = None
+    result['formation_count'] = None
+    if state == 'formation':
+        selected = {int(match[1]) for w in words if w['box'][1] < 180
+                    for match in [re.search(r'(?:当前编队[:：]?|编队)([1-4])', w['text'].replace(' ', ''))] if match}
+        if len(selected) == 1:
+            result['formation_index'] = selected.pop()
+        counts = {int(match[1]) for w in words
+                  for match in [re.search(r'(\d{1,2})\s*/\s*(?:12|13)', w['text'])] if match}
+        if len(counts) == 1:
+            result['formation_count'] = counts.pop()
+    if state in ('stage_ready', 'home'):
+        sanity_words = [w for w in raw_words if w.get('source') == 'stage_sanity_ocr'] or raw_words
+        for w in sanity_words:
+            x, y, width, height = w['box']
+            match = re.search(r'(\d+)\s*(?:理智)?\s*/\s*(\d+)', w['text'])
+            nearby_label = any('理智' in label.get('text', '') and abs(label['box'][1] - y) < 120
+                               and abs(label['box'][0] - x) < 300 for label in raw_words)
+            valid_region = x + width / 2 > 850 and y < 100 if state == 'stage_ready' else ('理智' in w['text'] or nearby_label)
+            if match and w.get('score', 0) >= .6 and valid_region:
+                result['sanity'], result['sanity_capacity'] = map(int, match.groups())
+            elif state == 'home' and '理智' in w['text']:
+                capacity = re.search(r'理智\s*/\s*(\d+)', w['text'])
+                nearby = [n for n in raw_words if n.get('score', 0) >= .6 and re.fullmatch(r'\d+', n['text'].strip())
+                          and abs(n['box'][0] - x) < 180 and abs(n['box'][1] - y) < 100]
+                if capacity and len(nearby) == 1:
+                    result['sanity'], result['sanity_capacity'] = int(nearby[0]['text']), int(capacity[1])
+        if state == 'home':
+            home_value = home_sanity(raw_words, flags.get('home_sanity_checked', False))
+            if home_value is not None:
+                result['sanity'], result['sanity_capacity'] = home_value
+                result['sanity_source'] = 'home_numeric_region' if flags.get('home_sanity_checked') else 'home_caption_evidence'
+    if state == 'stage_ready':
+        costs = set()
+        cost_words = ([w for w in raw_words if w.get('source') == 'stage_ap_zoom_ocr']
+                      or [w for w in raw_words if w.get('source') == 'stage_ap_ocr'] or raw_words)
+        for w in cost_words:
+            x, y, width, height = w['box']
+            threshold = .55 if w.get('source') == 'stage_ap_zoom_ocr' else .65
+            if w.get('score', 0) < threshold or x + width / 2 < 1020 or y + height / 2 < 620:
+                continue
+            text = re.sub(r'\s+', '', w['text']).replace('−', '-').replace('–', '-')
+            if re.fullmatch(r'-?\d{1,3}', text):
+                costs.add(abs(int(text)))
+            elif button_matches([w], '开始行动'):
+                match = re.search(r'-(\d{1,3})(?!\d)', text) or re.search(r'(\d{1,3})$', text)
+                if match:
+                    costs.add(int(match[1]))
+        if len(costs) == 1:
+            result['ap_cost'] = costs.pop()
+        if '标准作战' in compact and '险地作战' not in compact:
+            result['difficulty'] = 'adverse'
+        elif '险地作战' in compact and '标准作战' not in compact:
+            result['difficulty'] = 'standard'
     if state == 'battle_report':
         result.update(kills=report_number('已歼灭'), leaks=report_number('已攻入敌方数'), remaining_life=report_number('剩余防御点数'))
     elif state == 'failure':

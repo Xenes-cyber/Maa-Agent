@@ -12,7 +12,7 @@ from maa_agent import cli, doctor, runner
 class DiagnosticsTests(unittest.TestCase):
     def test_doctor_observe_uses_read_only_observer(self):
         observation = {'state': 'in_battle', 'screenshot': 'capture.png'}
-        settings = doctor.Settings(Path('maa'), Path('data'), Path('adb'), 'test-device')
+        settings = doctor.Settings(Path('maa'), Path('data'), Path('adb'), 'test-device', resources=Path('data/resource'))
         with patch.object(doctor.Settings, 'load', return_value=settings), \
              patch.object(Path, 'is_file', return_value=True), \
              patch.object(doctor.subprocess, 'run') as run, \
@@ -66,13 +66,17 @@ class DiagnosticsTests(unittest.TestCase):
     def test_worker_retains_last_observation_when_later_capture_fails(self):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)
-            request = {'context': {'kind': 'copilot', 'expected_stage': 'JT8-3'}, 'task': {}, 'timeout': 30}
+            source = folder / 'copilot.json'
+            source.write_text(json.dumps({'stage_name': 'map', 'actions': [{'type': 'SkillDaemon'}]}), encoding='utf-8')
+            request = {'context': {'kind': 'copilot', 'expected_stage': 'JT8-3'},
+                       'task': cli.copilot_request(source)[0], 'timeout': 30}
             (folder / 'request.json').write_text(json.dumps(request), encoding='utf-8')
             before = {'state': 'stage_ready', 'stage_text': ['JT8-3']}
             transition = {'state': 'unknown', 'screenshot': 'transition.png', 'observed_at': 'saved-time'}
             with patch.object(runner, 'run_folder', return_value=folder), \
                  patch.object(runner.Settings, 'load'), \
                  patch.object(runner, 'device_lock', return_value=nullcontext()), \
+                 patch('maa_agent.copilot.metadata', return_value=[{'code': 'JT8-3', 'stageId': 'map'}]), \
                  patch('maa_agent.vision.Vision') as vision, \
                  patch.object(runner, 'execute', return_value={'executor': 'completed'}), \
                  patch.object(runner.time, 'sleep'):

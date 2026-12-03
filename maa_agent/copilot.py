@@ -1,0 +1,233 @@
+"""Community strategies remain editable data; execution uses one validator."""
+from copy import deepcopy
+import json
+import math
+from pathlib import Path
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+from .config import DATA, write_json
+from .resources import metadata
+
+ALLOWED = {'Deploy', 'Retreat', 'Skill', 'SkillUsage', 'SpeedUp', 'SwitchSpeed',
+           'BulletTime', 'Output', 'SkillDaemon', 'Click', 'Swipe', 'MoveCamera'}
+
+
+def validate_screen_action(action):
+    for field in (('rect',) if action.get('type') == 'Click' else ('begin', 'end')):
+        rect = action.get(field)
+        if not isinstance(rect, list) or len(rect) != 4 or any(type(n) is not int for n in rect):
+            raise ValueError(f'{field} must be four integers [x, y, width, height]')
+        x, y, width, height = rect
+        if not (x >= 0 and y >= 0 and width > 0 and height > 0 and x + width <= 1280 and y + height <= 720):
+            raise ValueError(f'{field} must stay within the normalized 1280x720 game capture')
+    if action.get('type') == 'Swipe' and 'duration' in action:
+        if type(action['duration']) is not int or action['duration'] <= 0:
+            raise ValueError('Swipe duration must be a positive integer in milliseconds')
+
+
+def validate(content):
+    if not isinstance(content, dict) or not isinstance(content.get('stage_name'), str) or not content['stage_name'].strip():
+        raise ValueError('A copilot stage_name and actions are required')
+    if not isinstance(content.get('actions'), list) or not content['actions']:
+        raise ValueError('A copilot stage_name and actions are required')
+    for action in content['actions']:
+        if not isinstance(action, dict) or action.get('type', 'Deploy') not in ALLOWED:
+            raise ValueError('Unsupported action type; review this copilot before execution')
+        if action.get('type') in ('Click', 'Swipe'):
+            validate_screen_action(action)
+        if action.get('type') == 'MoveCamera':
+            distance = action.get('distance')
+            if not isinstance(distance, list) or len(distance) != 2 or any(
+                    type(value) not in (int, float) or (type(value) is float and not math.isfinite(value))
+                    for value in distance):
+                raise ValueError('MoveCamera distance requires two finite numbers in game-grid units')
+    return content
+
+
+class CopilotTask(dict):
+    """Carry the validated document in memory until the job owns its copy."""
+
+    def __init__(self, value, document):
+        super().__init__(value)
+        self.document = deepcopy(document)
+
+
+def copilot_request(path, formation=True, formation_index=4, document=None):
+    path = Path(path).resolve()
+    content = validate(document if document is not None else json.loads(path.read_text(encoding='utf-8-sig')))
+    task = {'tasks': [{'name': 'AgentCopilot', 'type': 'Copilot', 'params': {
+        'filename': str(path), 'formation': formation, 'formation_index': formation_index,
+        'support_unit_usage': 0, 'ignore_requirements': False, 'use_sanity_potion': False}}]}
+    return CopilotTask(task, content), content['stage_name']
+
+
+def lint(content):
+    validate(content)
+    warnings = []
+    requirements = []
+    for operator in content.get('opers', []) + [o for g in content.get('groups', []) for o in g.get('opers', [])]:
+        if operator.get('requirements'):
+            requirements.append({'name': operator.get('name'), 'requirements': operator['requirements']})
+    for index, action in enumerate(content['actions']):
+        if action.get('type') == 'Skill' and 'location' in action and not any(k in action for k in ('costs', 'pre_delay')):
+            warnings.append({'action': index, 'message': 'Review device charge and skill timing for this location-based Skill'})
+        if action.get('cost_changes', 0) >= 90:
+            warnings.append({'action': index, 'message': 'Review the DP wait against the 99 DP cap'})
+    return {'valid': True, 'stage_id': content['stage_name'], 'requirements': requirements,
+            'difficulty': content.get('difficulty'), 'warnings': warnings}
+
+
+def stage_ids(settings, code, activity=None, stage_id=None, observation=None, difficulty=None):
+    expected = ''.join(code.split()).upper()
+    rows = [m for m in metadata(settings) if m.get('stageId') and expected in
+            (''.join((m.get('code') or '').split()).upper(), ''.join((m.get('name') or '').split()).upper())]
+    if activity:
+        rows = [m for m in rows if m['stageId'] == activity or m['stageId'].startswith(activity + '_')]
+    if stage_id:
+        rows = [m for m in rows if m['stageId'] == stage_id]
+    if not stage_id:
+        modes = {m['stageId'].split('_', 1)[0] for m in rows} & {'easy', 'main', 'tough'}
+        if len(modes) > 1:
+            selected = difficulty or (observation or {}).get('difficulty') or 'standard'
+            prefix = {'standard': 'main', 'adverse': 'tough'}.get(selected)
+            rows = [m for m in rows if m['stageId'].split('_', 1)[0] not in modes
+                    or (prefix and m['stageId'].startswith(prefix + '_'))]
+    ids = {m['stageId'] for m in rows}
+    if not ids:
+        raise ValueError(f'Stage {code} is absent from installed MAA map metadata')
+    if len(ids) > 1 and observation:
+        title = ''.join(observation.get('stage_text', [])).replace(' ', '')
+        named = {m['stageId'] for m in rows if len(m.get('name', '')) > 1
+                 and m['name'].replace(' ', '') in title}
+        if len(named) == 1:
+            ids = named
+    families = {(m['stageId'].split('#', 1)[0], m.get('levelId')) for m in rows if m['stageId'] in ids}
+    if len(families) > 1:
+        choices = [{'id': m['stageId'], 'name': m.get('name')} for m in rows]
+        raise ValueError(f'Ambiguous stage {code}: {choices}; select --activity or --stage-id')
+    return ids
+
+
+def verify_stage_id(settings, code, internal, observation=None, **selection):
+    candidates = stage_ids(settings, code, observation=observation, **selection)
+    if internal not in candidates:
+        raise ValueError(f'Copilot stage {internal} differs from the selected activity/stage ID for {code}')
+    return {'stage_id': internal, 'allowed_stage_ids': sorted(candidates)}
+
+
+def request(endpoint, params=None):
+    url = 'https://prts.maa.plus/copilot/' + endpoint
+    if params:
+        url += '?' + urlencode(params)
+    with urlopen(Request(url, headers={'User-Agent': 'Maa-Agent/0.2'}), timeout=30) as response:
+        result = json.load(response)
+    if result.get('status_code') != 200:
+        raise ValueError(f'PRTS request failed: {result.get("status_code")}')
+    return result['data']
+
+
+def search(settings, code, page=1, limit=20, activity=None, stage_id=None, account=None, owned_only=False, difficulty='standard'):
+    ids = stage_ids(settings, code, activity=activity, stage_id=stage_id, difficulty=difficulty)
+    roster = None
+    if account is not None or owned_only:
+        from .account import account_folder
+        key = account or 'current'
+        roster = json.loads((account_folder(key) / 'roster.json').read_text(encoding='utf-8-sig'))
+        if owned_only and roster.get('scan_complete') is not True:
+            raise ValueError('owned-only requires a complete roster scan for the selected account')
+    candidates, seen = [], set()
+    for internal in sorted(ids):
+        result = request('query', {'levelKeyword': internal, 'page': page, 'limit': limit})
+        for row in result.get('data', []):
+            content = json.loads(row['content'])
+            if content.get('stage_name') in ids and row['id'] not in seen:
+                seen.add(row['id'])
+                candidate = {'id': row['id'], 'stage_id': content['stage_name'],
+                                   'doc': content.get('doc'), 'opers': content.get('opers', []),
+                                   'groups': content.get('groups', []), 'difficulty': content.get('difficulty')}
+                if roster is not None:
+                    candidate['account'] = assess_roster(content, roster)
+                    if owned_only and not candidate['account']['all_owned']:
+                        continue
+                candidates.append(candidate)
+    return {'stage': code, 'page': page, 'candidates': candidates}
+
+
+def assess_roster(content, roster):
+    owned = {o['name']: o for o in roster['operators']}
+    for operator in roster.get('owned_without_details', []):
+        if operator.get('own') is True:
+            owned.setdefault(operator['name'], {'name': operator['name']})
+
+    def inspect(spec):
+        actual = owned.get(spec.get('name'))
+        differences = []
+        for field, required in spec.get('requirements', {}).items():
+            if field in ('elite', 'level', 'skill_level'):
+                value = actual.get(field) if actual else None
+                if field == 'skill_level' and required > 7 and value == 7:
+                    mastery = actual.get('masteries')
+                    index = spec.get('skill', 1) - 1
+                    value = 7 + mastery[index] if isinstance(mastery, list) and 0 <= index < len(mastery) and mastery[index] is not None else None
+                if value is None or value < required:
+                    differences.append({'field': field, 'required': required, 'actual': value,
+                                        'status': 'unknown' if value is None else 'below_requirement'})
+            elif field == 'module' and required >= 0:
+                differences.append({'field': field, 'required': required,
+                                    'actual': actual.get('modules') if actual else None, 'status': 'review_branch'})
+        return {'name': spec.get('name'), 'owned': actual is not None,
+                'elite': actual.get('elite') if actual else None, 'level': actual.get('level') if actual else None,
+                'differences': differences}
+
+    operators = [inspect(spec) for spec in content.get('opers', [])]
+    groups = [{'name': group.get('name'), 'alternatives': [inspect(spec) for spec in group.get('opers', [])]}
+              for group in content.get('groups', [])]
+    return {'all_owned': all(o['owned'] for o in operators)
+            and all(any(o['owned'] for o in group['alternatives']) for group in groups),
+            'operators': operators, 'groups': groups}
+
+
+def fetch(copilot_id, output=None):
+    if type(copilot_id) is not int or copilot_id <= 0:
+        raise ValueError('Copilot ID must be a positive integer')
+    row = request(f'get/{copilot_id}')
+    content = validate(json.loads(row['content']))
+    output = Path(output) if output else DATA / 'copilots' / f'{copilot_id}.json'
+    if output.exists():
+        raise ValueError(f'Output already exists: {output}; choose a new path to retain local edits')
+    write_json(output, content)
+    return {'file': str(output.resolve()), 'source': f'https://prts.plus/copilot/{copilot_id}', **lint(content)}
+
+
+def adapt(path, output, replacements=(), actions=None, difficulty=None, relax=False, note=None):
+    original = json.loads(Path(path).read_text(encoding='utf-8-sig'))
+    content = deepcopy(original)
+    changes = []
+    for value in replacements:
+        old, sep, new = value.partition('=')
+        if not sep or not old or not new:
+            raise ValueError('Operator replacements use OLD=NEW')
+        for operator in content.get('opers', []) + [o for g in content.get('groups', []) for o in g.get('opers', [])]:
+            if operator.get('name') == old:
+                operator['name'] = new
+        for action in content['actions']:
+            if action.get('name') == old:
+                action['name'] = new
+        changes.append({'replace': [old, new]})
+    if actions is not None:
+        content['actions'] = actions
+        changes.append({'actions': 'replaced'})
+    if difficulty is not None:
+        content['difficulty'] = difficulty
+        changes.append({'difficulty': [original.get('difficulty'), difficulty]})
+    if relax:
+        requirements = []
+        for operator in content.get('opers', []) + [o for g in content.get('groups', []) for o in g.get('opers', [])]:
+            if 'requirements' in operator:
+                requirements.append({'name': operator.get('name'), 'requirements': operator.pop('requirements')})
+        changes.append({'relaxed_requirements': requirements})
+    validate(content)
+    content.setdefault('maa_agent_adaptations', []).append({'source_file': str(Path(path).resolve()),
+                                                           'changes': changes, 'note': note})
+    write_json(Path(output), content)
+    return {'file': str(Path(output).resolve()), 'changes': changes, **lint(content)}

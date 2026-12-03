@@ -175,7 +175,10 @@ class StateTests(unittest.TestCase):
     def worker_case(self, visible_stage, after_state, expected_result, starts, transition=False):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)
-            request = {'context':{'kind':'copilot','expected_stage':'灰石剧场'},'task':{},'timeout':30}
+            source = folder / 'copilot.json'
+            source.write_text(json.dumps({'stage_name': 'map', 'actions': [{'type': 'SkillDaemon'}]}), encoding='utf-8')
+            request = {'context':{'kind':'copilot','expected_stage':'灰石剧场'},
+                       'task':copilot_request(source)[0],'timeout':30}
             (folder/'request.json').write_text(json.dumps(request),encoding='utf-8')
             before = {'state':'stage_ready','stage_text':[visible_stage]}
             after = {'state':after_state,'kills':400,'leaks':None}
@@ -184,6 +187,7 @@ class StateTests(unittest.TestCase):
             with patch.object(runner,'run_folder',return_value=folder), \
                  patch.object(runner.Settings,'load'), \
                  patch.object(runner,'device_lock',return_value=nullcontext()), \
+                 patch('maa_agent.copilot.metadata', return_value=[{'code': 'JT8-3', 'name': '灰石剧场', 'stageId': 'map'}]), \
                  patch('maa_agent.vision.Vision') as vision, \
                  patch.object(runner,'execute',return_value={'executor':'completed'}) as execute, \
                  patch.object(runner.time,'sleep'):

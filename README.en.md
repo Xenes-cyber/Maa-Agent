@@ -4,132 +4,197 @@
 
 # Maa-Agent
 
-**Help your agent understand the battle and work with your roster.**
-
-An Arknights agent toolkit built on maa-cli and MaaFramework
+A local Arknights CLI toolkit for AI agents, built on maa-cli, MaaFramework, and the official MaaCore C API.
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
-![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-0078D4)
+![Platform](https://img.shields.io/badge/Platform-Windows-0078D4)
+[![Windows CI](https://github.com/Xenes-cyber/Maa-Agent/actions/workflows/tests.yml/badge.svg)](https://github.com/Xenes-cyber/Maa-Agent/actions/workflows/tests.yml)
 ![Status](https://img.shields.io/badge/Status-Alpha-orange)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-blue)](./LICENSE)
 
 [简体中文](./README.md) | **English**
 
-[Quick start](#quick-start) · [Roster setup](./docs/onboarding.md) · [Agent guide](./AGENTS.md) · [Issues](https://github.com/TURLEing/Maa-Agent/issues)
+[Setup](#setup) · [Features](#what-it-does) · [Examples](#common-examples) · [Commands](#command-reference) · [Agent Guide](./AGENTS.md)
 
 </div>
 
 ## About
 
-Maa-Agent gives agents with local command access tools to observe Arknights, maintain operator records, run battle scripts, and verify outcomes. The agent interprets tasks, selects strategies, and investigates problems; maa-cli executes automation; MaaFramework provides screenshots, recognition, and additional interaction.
+When you ask a terminal-capable AI agent (like Codex or Claude Code) to help clear Arknights stages, farm materials, or train operators, clicking the screen by hand through screenshots is slow and easy to mess up.
 
-Our ultimate vision is to adapt strategies to your own roster, complete event stages autonomously, clear Integrated Strategies through situational decisions, and reach the summit of Contingency Contract! This project is currently in **Alpha**; those goals are not all implemented.
+Maa-Agent wraps common Arknights workflows into a JSON CLI:
 
-## Features
+- Your agent decides the plan: check your roster, pick community strategies, swap operators, tweak skill timing, and adjust if a run fails.
+- The tool handles execution: validate strategy files, check the exact stage and map, drive the emulator, skip stories, and check real settlement screens for 3-star clears.
+- Everything runs over ADB, MaaFramework, and MaaCore in the background, so your mouse, keyboard, and window focus stay untouched.
 
-- **Environment diagnostics** — check configuration, MAA, recognition resources, and device connectivity with actionable repair hints. Optionally validate capture and OCR.
-- **Recovery evidence** — polling includes task context, parent run, the last saved observation, and log paths to help agents handle interruptions.
-- **Game observation**: screenshots, OCR, and page classification help agents inspect the game before acting.
-- **Operator records**: scan owned operators through MAA and combine PRTS metadata with names, levels, elite phases, classes, and subclasses. Retain both the full roster and an Elite 2 list.
-- **Community strategies**: let your agent find strategies on community websites, adapt their teams and battle plans to your operator roster, and execute them in-game.
-- **Outcome verification**: distinguish executor completion from a game clear using evidence such as settlement stars and annihilation kill counts. Uncertain outcomes remain unknown.
-- **Agent integration**: JSON CLI output and [AGENTS.md](./AGENTS.md) document strategy search, requirement checks, and operator substitution reasoning.
+> This repo is a fork of [TURLEing/Maa-Agent](https://github.com/TURLEing/Maa-Agent), keeping its [AGPL-3.0-only](./LICENSE) license and attribution.
+>
+> Still in **Alpha**. Live testing so far is on **Windows + MuMu (CN)** with maa-cli 0.7.5, MaaCore 6.20.1, and MaaFramework 5.14.3. Actual recognition and native task behavior depend on your installed Core, game resources, and screens.
 
-## Quick start
+## What It Does
 
-### 1. Prepare your environment
+### Search, Edit, and Clear Stages
 
-Install Python (tested with 3.13), an emulator and the game, ADB, and official [maa-cli](https://github.com/MaaAssistantArknights/maa-cli) with MAA Core resources. Log into the game yourself. Configure maa-cli's `default` JSON profile and verify emulator connectivity.
+- **Filter strategies by your roster**: search PRTS strategies by stage, event (`--activity`), internal map ID (`--stage-id`), and difficulty (`--difficulty`). Filter down to operators you own (including operator groups) while seeing where your levels, skills, masteries, or modules fall short.
+- **Edit strategies freely**: download full JSONs, swap operators, change actions or difficulty, and use MAA v6 `MoveCamera` grid offsets plus `Click`/`Swipe` screen actions. Changes are saved with notes so you can see what was adjusted.
+- **Practice before spending sanity**: `advance-stage` runs practice first until 3 stars are confirmed, then rechecks the stage, difficulty, and sanity before the real run. With `--reuse-practice-formation`, it checks squad 4 (including custom squad names) and skips rebuilding the team if everything matches, falling back to a fresh build whenever anything looks unsure.
+- **Run full chapter or event chains**: `advance-chain` takes a JSON list that can mix regular battles, zero-cost direct-battle tutorials, and story-only entries. Between stages it waits out loading screens, clears reward popups, skips story dialogs, and defers pre-battle video download prompts so the run does not hang.
 
-Validated on **Windows + MuMu + the Chinese game client**, with deployment support
-for **macOS Apple Silicon + MuMu**. Tested versions: maa-cli 0.7.5, MaaFramework
-5.14.3, and MAA Core 6.20.1 (Windows) / 6.21.1 (macOS). See the
-[macOS guide](./docs/macos.md) for validation scope and [configuration](./docs/configuration.md)
-for profile fields and path overrides.
+### Auto-Deploy Farming
 
-### 2. Install and observe
+- Use `fight` (alias `farm`) on auto-deploy stages via official MaaCore `Fight`, with max runs (`--times`), consecutive runs (`--series`), and drop targets (`--drops ITEM_ID=COUNT`, stopping as soon as any target hits).
+- Sanity medicines (including expiring ones), Originite Prime, and drop uploads stay off. Executor status is reported separately from `progress.goal_status` and `completed_times`.
 
-On **macOS (Apple Silicon + MuMu)**, see the [deployment guide](./docs/macos.md).
-From the checkout root:
+### Account Sync, Inspection, and Operator Training
 
-```bash
-bash scripts/setup_macos.sh
-.venv/bin/python -m maa_agent doctor
-.venv/bin/python -m maa_agent observe
-```
+- **Scan roster & depot**: `sync-account` uses your installed MaaCore to scan operators and depot items into local JSON files and a summary. Previously recorded skills, masteries, and modules are kept on later scans.
+- **Batch screen inspection**: `ui batch` runs multiple `shot` / `clickword` / `click` / `swipe` steps in one `Vision` session with page/text checks, and `record-operator` writes verified skills, masteries, and modules back to your account files.
+- **Single or batch training**:
+  - Promotion, skills, and masteries use official MaaCore `OperProgress`. Pure-native batches share one foreground MaaCore session so it doesn't restart for every operator, saving each result before moving on and stopping right away on error or cancel.
+  - Starting a mastery training room (`Completed` / `PrerequisiteTraining`) is recorded as pending rather than already finished; confirmed promotions reset the stored level to 1.
+  - Levels and modules use screen steps that verify the exact operator name and target number before confirming, stopping early if the selected number doesn't match.
+  - Your hand-written `raising-plan.md` is left alone; run snapshots go to `data/runs/<run_id>/plan.json` and `last-training-plan.json`.
 
-On **Windows**:
+### Day-to-Day Quality of Life
+
+- **Resource defaults**: sanity potions, support units, and Originite Prime stay off by default; only normal sanity and training materials for the requested task are used.
+- **Shared lock & clean cancellation**: local checkouts share one user-level device lock, and conflicts report the competing MAA / `maa-cli` process name, PID, and path. Strategy runs, farming, account sync, and training all have run IDs for `poll`, `cancel` (checked before clicks and transitions), and `exit-battle`.
+- **Automatic cleanup**: screenshots cap at **1 GiB** and logs at **256 MiB** by default (oldest deleted first, active files left alone, managed logs split at 8 MiB), while account data, strategies, models, requests, and results stay intact.
+- **Simple Windows config**: put custom paths and quotas in `config/agent.toml`, check new event maps or ADB path mismatches with `doctor --activity`, copy updated local MAA assets with `sync-resources`, and work smoothly with UTF-8 BOM JSON files, brief Windows file-lock retries, and directory junctions.
+
+## Setup
+
+### 1. Prerequisites
+
+On Windows, install and set up:
+- **Python 3.11+** (tested on 3.11 / 3.12 / 3.13)
+- **Emulator + Arknights** (logged into your account)
+- **ADB**, official **[maa-cli](https://github.com/MaaAssistantArknights/maa-cli)**, and **MAA Core resources**, with a working `default` JSON or TOML profile
+
+### 2. Install & Check
 
 ```powershell
-git clone https://github.com/TURLEing/Maa-Agent.git
+git clone https://github.com/Xenes-cyber/Maa-Agent.git
 cd Maa-Agent
 python -m venv .venv
 .venv\Scripts\python.exe -m pip install -e .
 .venv\Scripts\python.exe -m maa_agent doctor
-.venv\Scripts\python.exe -m maa_agent observe
+.venv\Scripts\python.exe -m maa_agent observe --full
 ```
 
-This alpha supports installation and execution from a source checkout. Standalone wheel installation is not yet supported. MAA models, templates, game assets, community battle scripts, and player account data are not bundled.
+- Copy [config/agent.example.toml](./config/agent.example.toml) to `config/agent.toml` if you want custom paths or cleanup quotas (see [configuration](./docs/configuration.md)).
+- Updating an existing local folder with custom edits? Check [local update guide](./docs/local-update.md). A Windows wrapper script is at [scripts/maa-agent.cmd](./scripts/maa-agent.cmd).
 
-### 3. Initialize your roster first
+### 3. Sync Your Account
 
-**Complete [roster setup](./docs/onboarding.md) before selecting your first team.** Scan all owned operators, not just Elite 2 operators, to distinguish an unowned operator from one that has not been raised yet. Skills, masteries, and modules are not scanned and need separate verification.
-
-Setup currently takes multiple commands. Rebuild the appropriate roster after switching accounts; automatic account binding is not implemented.
-
-### 4. Connect your agent
-
-Ask an agent with local terminal access to read [AGENTS.md](./AGENTS.md), then give it a concrete task, for example:
-
-> Observe the game and check my roster first. Find an H8-1 strategy suitable for my owned operators, verify its stage and skill/level requirements, then execute it and confirm a three-star clear from the settlement screen. Do not spend Originite Prime.
-
-Maa-Agent does not include a model or require model-provider credentials. Bring your own agent. Have your agent read this README and the [agent guide](./AGENTS.md), and it will know how to get started!
-
-## Usage
-
-Run `python -m maa_agent --help` for full arguments.
-
-| Command | Purpose |
-| --- | --- |
-| `doctor [--observe]` | Check the environment with repair hints; `--observe` also checks capture and OCR |
-| `observe` / `verify` | Observe the page / verify the outcome |
-| `home` / `stage CODE` | Return home / find a stage on the current chapter map |
-| `annihilation --expected-stage NAME` | Open and check an annihilation stage |
-| `run-copilot FILE --expected-stage NAME` | Execute a local battle script |
-| `poll RUN_ID --observe` | Poll a run and observe the game |
-| `cancel RUN_ID` | Stop the executor; does not retreat from battle |
-| `exit-battle --run-id RUN_ID --expected-stage CODE` | Stop execution, exit combat, and verify the returned stage page; [details (Chinese)](./docs/battle-exit.md) |
-| `resume --parent RUN_ID --actions FILE` | Resume actions when the parent executor has stopped and battle is still active |
-
-`run-copilot` modifies squad slot 4 and may consume normal sanity. Support units and sanity potions are disabled. Stage navigation starts from the current chapter map; arbitrary chapter selection is not supported. Run evidence defaults to `.runtime/`. Keep account records, screenshots, logs, and local configuration out of commits.
-
-## Progress
-
-- [x] Environment diagnostics with per-check repair hints
-- [x] Recovery evidence summaries and incremental observation persistence
-- [x] Game screenshots, OCR, and page recognition
-- [x] Operator scanning, roster records, and an Elite 2 list
-- [x] Agent-led online strategy search and roster-based team and strategy adjustments
-- [x] Strategy execution, polling, cancellation, and conditional battle resumption
-- [x] Continuous battle exit and verification of the returned stage page
-- [x] Outcome verification using settlement screens
-- [ ] One-command roster setup and account binding
-- [ ] Automated strategy matching and operator substitution evaluation tools
-- [ ] Operator training tasks
-- [ ] Event stage planning and consecutive clears
-- [ ] Situational analysis and autonomous decisions in Integrated Strategies
-- [ ] Contingency Contract
-
-## Contributing
-
-Report issues through [GitHub Issues](https://github.com/TURLEing/Maa-Agent/issues) or submit a pull request. Include tool versions, game state, and relevant commands; remove account and personal information from evidence.
+From the Arknights homepage:
 
 ```powershell
-.venv\Scripts\python.exe -m unittest discover -s tests -v
+python -m maa_agent sync-account --account current
 ```
 
-Simplified Chinese is the primary documentation language. The English version is available in [README.en.md](./README.en.md).
+### 4. Let Your AI Agent Run It
 
-## Acknowledgments and license
+Maa-Agent has no built-in LLM and needs no API keys. Point your agent to [AGENTS.md](./AGENTS.md) and ask it plainly, e.g.:
 
-Thanks to [MAA](https://github.com/MaaAssistantArknights/MaaAssistantArknights), [maa-cli](https://github.com/MaaAssistantArknights/maa-cli), [MaaFramework](https://github.com/MaaXYZ/MaaFramework), [PRTS Wiki](https://prts.wiki/), [PRTS Copilot](https://prts.plus/), and their contributors. Maa-Agent is an independent community project licensed under [GNU AGPL v3.0 (AGPL-3.0-only)](./LICENSE). Third-party dependencies, data, battle scripts, and game-related artwork remain subject to their respective rights and terms. See [third-party notices](./THIRD_PARTY_NOTICES.md).
+> "Check the current screen and my roster, find an `act56side` `DS-1` strategy using operators I own, swap operators if needed, practice to 3 stars first, then run the real stage with no sanity potions or Originite Prime."
+
+## Common Examples
+
+```powershell
+# Search, download, check, adapt, and run practice-to-real
+python -m maa_agent copilot search DS-1 --activity act56side --account current --owned-only
+python -m maa_agent copilot fetch 91713 --output data/copilots/DS-1-original.json
+python -m maa_agent copilot lint data/copilots/DS-1-original.json
+python -m maa_agent copilot adapt data/copilots/DS-1-original.json --output data/copilots/DS-1-adapted.json --replace "克洛丝=能天使" --note "Adapted for current roster"
+python -m maa_agent advance-stage DS-1 data/copilots/DS-1-adapted.json --activity act56side --reuse-practice-formation
+
+# Mixed event chain (regular stages, zero-cost tutorials, story-only entries)
+python -m maa_agent advance-chain data/plans/act56side.json
+
+# Native farming & batch UI inspection
+python -m maa_agent fight PR-D-1 --times 4
+python -m maa_agent farm 1-7 --times 12 --series 0 --drops 30012=6
+python -m maa_agent ui batch data/plans/inspect-steps.json --full
+python -m maa_agent record-operator "OperatorName" --facts data/plans/observed-details.json --evidence .runtime/observations/recent.json --account current
+
+# Single or batch operator training
+python -m maa_agent raise-operator data/plans/fang.json --account current
+
+# Check event maps, sync local resources, and trim cache
+python -m maa_agent doctor --activity act56side
+python -m maa_agent sync-resources --from "<path-to-MAA>\resource"
+python -m maa_agent gc --apply --screenshot-mb 1024 --log-mb 256
+```
+
+## Command Reference
+
+Run `python -m maa_agent --help` for full flags.
+
+| Command | What it does |
+| --- | --- |
+| `doctor [--observe] [--activity ID]` | Check config, resources, event maps, ADB paths, and device connection |
+| `sync-resources --from DIR` | Copy an updated local MAA resource directory into the active resource path |
+| `observe [--full] [--no-save]` / `verify` | Screenshot & recognize current page / check clear stars or annihilation kills |
+| `home` / `stage CODE` | Return home (handling base exit prompts) / open a stage in the current chapter |
+| `annihilation --expected-stage NAME` | Navigate to and verify an annihilation stage |
+| `copilot search/fetch/lint/adapt` | Search (activity/difficulty/ownership filters), download, check, and edit strategies |
+| `advance-stage CODE FILE` / `advance-chain FILE` | Single stage or manifest chain (practice-first, tutorials, story-only, squad reuse) |
+| `run-copilot FILE --expected-stage CODE [--sync]` | Low-level strategy runner (`--sync`, `--from-formation`, `--skip-story`, `--activity`, `--stage-id`, `--difficulty`) |
+| `fight STAGE --times N` / `farm ...` | Native auto-deploy farming (`--series`, `--drops`; no potions or stones) |
+| `poll RUN_ID [--observe]` / `cancel RUN_ID` | Check task progress & evidence / cancel a running task |
+| `exit-battle [--run-id RUN_ID] [--expected-stage CODE]` | Stop executor, retreat from combat, and verify return to the stage screen |
+| `resume --parent RUN_ID --actions FILE` | Continue battle actions after an executor stop |
+| `sync-account [--account KEY] [--refresh-catalog]` | Scan owned operators and depot via installed MaaCore |
+| `record-operator NAME --facts FILE --evidence PATH` | Save verified skills, masteries, and modules into local account files |
+| `raise-operator PLAN [--account KEY]` | Run single/batch `OperProgress` or screen-verified training plans |
+| `ui shot\|clickword\|click\|swipe\|batch ...` | Shared-lock single or batch UI actions in 1280×720 coordinates |
+| `gc [--apply] [--screenshot-mb N] [--log-mb N]` | Preview or trim screenshots and logs under independent budgets |
+
+## Folder Layout
+
+```text
+maa_agent/             Core Python package and CLI (tracked)
+.agents/rules/         Shared agent rules (tracked)
+docs/                  Guides and field notes (tracked)
+config/                Config templates (local agent.toml & profiles stay ignored)
+tasks/                 Reusable MAA task templates (tracked)
+scripts/               Windows wrapper, roster helpers, and offline SDK check
+
+data/                  Local data (ignored by Git)
+  accounts/            Roster, depot, and your own raising-plan.md
+  copilots/            Downloaded and edited strategies
+  runs/                Task requests, results, callbacks, and key captures
+
+.runtime/              Temporary cache (trimmed automatically; safe to clear when idle)
+```
+
+Screenshots cap at **1 GiB** and logs at **256 MiB** by default (oldest removed first, active files untouched). Account files, strategies, models, task requests, and results stay intact. Old `.runtime/runs` IDs still work with `poll`, `cancel`, and `resume`.
+
+## Docs
+
+- [AGENTS.md](./AGENTS.md) — Agent operating guide
+- [docs/workflows.md](./docs/workflows.md) — Strategy adaptation, progression chains, and cache workflows
+- [docs/farming-and-inspection.md](./docs/farming-and-inspection.md) — Native farming (`fight`/`farm`), `ui batch`, and `record-operator`
+- [docs/configuration.md](./docs/configuration.md) — Settings precedence, profiles, and resource resolution
+- [docs/onboarding.md](./docs/onboarding.md) — Account sync and legacy scan import
+- [docs/training.md](./docs/training.md) — Native `OperProgress` batch sessions and screen-step training
+- [docs/local-update.md](./docs/local-update.md) — Updating existing local checkouts with custom edits
+- [docs/lessons.md](./docs/lessons.md) — Field notes on screen recognition and control
+- [docs/battle-exit.md](./docs/battle-exit.md) — Combat exit flow
+- [docs/copilot-actions.md](./docs/copilot-actions.md) — Supported action schema (including `MoveCamera`)
+
+## Testing & License
+
+```powershell
+# Offline unit tests (stdlib + mocks)
+python -m unittest discover -s tests -v
+
+# Offline MaaFramework SDK check (requires installed dependencies)
+python scripts/check_sdk.py
+```
+
+Windows CI runs 189 offline unit tests on Python 3.11 / 3.12 / 3.13, an offline MaaFramework SDK check, and a Windows Core 6.23.3 / maa-cli 0.7.8 compatibility check (also triggerable manually from Actions). Live emulator and native Core runs still need local testing. Simplified Chinese ([README.md](./README.md)) is the primary documentation.
+
+Thanks to [TURLEing/Maa-Agent](https://github.com/TURLEing/Maa-Agent), [MAA](https://github.com/MaaAssistantArknights/MaaAssistantArknights), [maa-cli](https://github.com/MaaAssistantArknights/maa-cli), [MaaFramework](https://github.com/MaaXYZ/MaaFramework), [PRTS Wiki](https://prts.wiki/), and [PRTS Plus](https://prts.plus/) contributors. Licensed under [AGPL-3.0-only](./LICENSE); see [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).

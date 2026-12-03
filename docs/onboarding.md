@@ -1,28 +1,58 @@
-# Initialize your roster
+# Synchronize the account you are using
 
-Log into the intended account and ensure no other MAA task is running. Clear all
-operator filters before scanning. The first release exposes the steps separately;
-a single initialize-roster command and automatic account binding are not implemented.
-
-From the checkout root, using your configured maa-cli:
+Log into the intended game account and choose an account key. Keep `current` for
+existing records, or supply a separate key after switching accounts.
 
 ```powershell
-New-Item -ItemType Directory -Force debug | Out-Null
+python -m maa_agent sync-account --account current
+```
+
+The command starts from the homepage, scans `OperBox` and `Depot` through the
+installed official MaaCore API, imports complete callback data, and returns home.
+Operator scans update ownership, elite phase and level. Existing confirmed skills,
+masteries, modules and account identity metadata are retained. Partial/reduced
+operator coverage leaves the previous roster in place and reports the reason.
+
+Each synchronization publishes a `run_id`, `request.json` and `result.json` under
+`data/runs/`. Use `poll RUN_ID` or `cancel RUN_ID` from another terminal while it
+is active. Cancellation reaches native scanning and homepage navigation; complete
+account facts are published after both scans finish. Failed/incomplete scans
+retain the existing account records.
+
+Owned operators whose training details remain unknown are included in ownership
+filtering through `owned_without_details`; missing training values remain unknown.
+
+Records remain local under `data/accounts/KEY/`:
+
+- `roster.json`: all observed owned operators and confirmed training facts.
+- `elite2.json`: the Elite 2 subset.
+- `scan.json`: the complete operator observation.
+- `depot.json`: complete depot item IDs and quantities, with observation time.
+- `raising-plan.md` and existing planning files: user-maintained priorities,
+  preserved by execution and synchronization.
+- `last-training-plan.json`: the most recent execution request; each task also
+  keeps its own `data/runs/RUN_ID/plan.json`.
+- `README.md`: regenerated roster/depot summary after synchronization or confirmed training.
+
+`--refresh-catalog` refreshes public PRTS operator metadata. Missing catalog data
+is fetched on first synchronization. Account keys are explicit user selections;
+automatic UID detection is still separate from this command.
+
+Ensure operator filters are clear before the scan. Return-to-home behavior gives
+subsequent workflows a common entry page; agents should recognize current controls
+rather than reuse coordinates from a previous list layout.
+
+## Existing scan/import commands
+
+The original source entry point remains usable:
+
+```powershell
 maa run "$((Get-Location).Path)/tasks/scan-operators.json" --batch -vv --log-file=./debug/operators-new.log
 .venv\Scripts\python.exe scripts/operator_roster.py refresh-catalog
 .venv\Scripts\python.exe scripts/operator_roster.py import-scan debug/operators-new.log
 .venv\Scripts\python.exe scripts/operator_roster.py query OPERATOR_NAME
 ```
 
-For macOS, use the equivalent Bash commands in [macOS deployment](macos.md#首次干员扫描).
-Pass an absolute task path: maa-cli resolves relative paths under its own config
-directory, not the current checkout.
-
-The catalog is downloaded from PRTS. Its content remains upstream material.
-Import accepts a complete scan and rejects reduced coverage. Results are local:
-data/accounts/current/{roster,elite2,scan}.json. Review counts before using them.
-All owned operators are retained, not only elite-two operators.
-
-Keep separate checkouts/data backups for different accounts in this alpha; the
-script currently uses a single current account directory. Do not overwrite one
-account's roster with another account. Skills, masteries and modules are not scanned.
+Create `debug/` before directing the CLI log there. Task paths are absolute because
+maa-cli resolves relative task paths under its own configuration directory.
+Training and module goals are documented in [training](training.md).

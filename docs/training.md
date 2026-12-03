@@ -1,0 +1,89 @@
+# 养成目标交给 Agent，执行交给明确计划
+
+晋升、技能升级和专精优先采用已安装 MaaCore 的 `OperProgress`，绕开 maa-cli 对任务类型的覆盖差异。
+等级和模组使用当前画面生成的操作步骤，精确核对身份、选择值和执行结果。
+
+## 晋升与技能
+
+先根据库存和目标准备本地计划。例如希望芬达到精一、技能 7：
+
+```json
+{
+  "operator": "芬",
+  "native": {"elite": 1, "skill_level": 7}
+}
+```
+
+保存为 `data/plans/fang.json`，然后运行：
+
+```powershell
+python -m maa_agent raise-operator data/plans/fang.json --account current
+```
+
+运行会消耗达成计划所需的游戏材料。执行前由 Agent 核对库存、前置等级及本次授权。
+批量养成可将多个计划对象放入同一 JSON 数组，仍使用相同命令；执行持有同一设备锁，遇到具体失败时停在对应干员。
+多个纯原生计划复用同一个批次前台子进程、资源与 ADB 连接。每项结束后，父进程先解释回调与账号写回结果，再提交下一项；失败与取消都结束当前批次。
+含屏幕步骤的混合批次沿用逐项执行，保持原有页面核验。批次结果的 `native_session` 指向共享原生诊断目录；各项的 `events.jsonl` 与 `native-result.json` 继续保留独立回调和结果。
+共享标准输出仍在采集时，单项 `log_capture_complete` 为 `null`；批次结束后的 `session_log_capture_complete` 报告共享日志采集是否完整。连接和空闲回调保留在共享目录的 `connection-events.jsonl`。
+可用原生字段为 `elite`（1–2）、`skill_level`（2–7）、`skill_mastery`（三个 0–3 的专精目标）和可选 `role`。
+具体支持情况由已安装 Core 的任务参数接口决定，拒绝参数时会提供本地事件路径，原有流程保持可用。
+原生接口并未提供等级和模组字段，这两类操作使用下方步骤计划。
+
+## 精确等级和模组
+
+Agent 先用 `observe --full` 或 `ui shot` 查看当前干员详情和操作面板，再编写 `steps` 数组。
+每个步骤包含：
+
+- `kind`：`level`、`skill` 或 `module`。
+- `target`：明确目标值，例如等级 60 或模组等级 3。
+- `module`：模组步骤指定具体代号，例如 `X`、`Y` 或画面上的完整代码。
+- `before`：操作前应出现的精确文字和区域。
+- `action`：一次 `Click` 或 `Swipe`，坐标格式沿用 [作业动作协议](copilot-actions.md)。
+- `selected`：确认消耗前应出现的文字和区域，必须含精确目标数值；模组步骤还须包含模组代号。
+- `confirm`：页面核对通过后执行的确认动作。
+- `after`：执行后的精确目标文字和区域。
+
+每个文字条件格式为 `{"text": "60", "roi": [x, y, width, height]}`。区域和动作坐标由当前 1280×720 游戏截图确定。
+顶层 `identity_roi` 可指定详情页干员名区域，默认 `[0, 380, 550, 300]`；每一步开始前都精确核对 `operator`。
+全屏识别含 L2D 噪点时，会在该区域重新截图识别，并补充高对比识别；完整姓名始终作为身份依据。
+列表选卡、进入详情、选择具体模组可由 Agent 先通过共享设备锁的 `ui clickword` / `ui click` / `ui swipe` 完成。
+
+选择值超过目标时会停在确认之前。例如目标 60，画面选到 61，条件检查即报告差异，由 Agent 调整选择。
+页面未知或出现意外跳转时，检查具体失败条件和截图，再更新步骤。
+使用当前画面生成计划，代替跨账号、跨布局复用历史固定坐标。
+
+## 结果与账号事实
+
+用户维护的 `raising-plan.md` 及既有规划文件保持原内容。实际执行计划写入任务目录的 `plan.json`，账号目录仅更新 `last-training-plan.json`。
+执行结果和关键完成回调保存在 `data/runs/`；图片与诊断日志分别按独立容量额度保留。
+原生回调明确确认的值、步骤前后核对通过的值才更新账号档案。执行中途失败时，已确认部分与剩余目标分别保留。
+专精回调中的 `Completed` 与 `PrerequisiteTraining` 都按训练启动处理，返回 `pending` 与 `waiting_for_training`，账号专精事实继续保留已观察值。
+MAA 6.20.1 在启动目标级专精时也会返回 `Completed`；实际等级在训练结束后再确认。重新执行同一目标，若返回 `AlreadySatisfied`，才将该次观察到的专精值写回档案。
+多技能目标按逐技能回调合并。`mastery_progress` 中的 `verified` 表示已确认达标，`training` 表示本级正在训练，`deferred` 表示等待训练室释放后的后续目标；各项保留技能编号、目标值和本次启动等级。
+`sync-account` 更新拥有、精英阶段、等级与库存，保留已有人工确认的技能、专精和模组字段。
+
+本地 JSON 读取统一接受 UTF-8 BOM，写入统一使用纯 UTF-8。游戏执行终态先写入 `result.json`，账号刷新单独返回 `account_update`。
+账号刷新失败时保留 `executor`、`verified`、`confirmed_facts` 与步骤证据；修复账号文件后按已确认事实补录，已完成的游戏操作继续视为完成。
+Windows 下短暂读取共享冲突会在原子替换阶段限时重试；持续权限问题仍明确返回错误，已有 JSON 内容保留。
+`verified` 表示目标已满足。晋升和通用技能的 `AlreadySatisfied` 保留已有精确值；其 `Completed` 记录明确完成值。晋升成功时等级按游戏规则回到 1，后续已核对的等级操作可继续更新。
+专精的 `AlreadySatisfied` 携带该技能当前观察值；专精的训练启动回调仅记录进行中状态。每个回调先独立解释，再汇总结果，因此计划字段顺序和后续失败都保留已确认的升级成果。
+原生专精计划中的 `0` 表示该技能维持现状；回写时保留该位置原有值。实际巡检确认专精为零时，可通过补录入口记录精确的零。
+
+巡检补录使用 `record-operator NAME --facts FILE --evidence PATH --account current`。事实文件可含 `skill_level`、三项 `masteries` 和模组代号映射 `modules`；专精数组中的 `null` 保留对应旧值。
+具体命令、批量截图和部分字段合并示例见 [刷材料与批量巡检](farming-and-inspection.md)。
+既有专精记录请结合近期详情页核对，再用该补录入口更新；`sync-account` 继续保留专精字段，手工养成清单也继续保留原内容。
+
+## 查询与取消养成
+
+单个和批量养成都创建 `request.json`、`result.json` 与 `run_id`。运行期间可从 `data/runs/` 对应任务的结果文件取得 ID，在另一个终端运行：
+
+```powershell
+python -m maa_agent poll RUN_ID
+python -m maa_agent cancel RUN_ID
+```
+
+单个任务的取消传递到原生子进程；批量任务的取消同时结束当前执行器并停止后续干员。批次中的单个干员也有独立 ID，取消该项同样结束当前批次。
+取消保留已确认的游戏操作和正在进行的专精；游戏内训练继续按游戏计时。`executor: cancelled` 表示控制器已结束，账号事实由已有完成证据更新。
+
+接口依据：官方 [OperProgressTask](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/dev-v2/src/MaaCore/Task/Interface/OperProgressTask.cpp)、[6.20.1 专精启动及回调](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.20.1/src/MaaCore/Task/OperProgress/OperProgressProcessTask.cpp#L609-L651) 和 [Python C API 绑定](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/dev-v2/src/Python/asst/asst.py)。
+本分支的离线检查覆盖参数与控制流程；真实游戏中的任务支持范围以所用 Core、资源和页面识别结果为准。

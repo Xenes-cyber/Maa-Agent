@@ -22,3 +22,8 @@ Users install upstream tools/resources separately; their licenses still apply.
 Runtime observation copies selected models/templates from the user's installed
 MAA resources into local cache. Do not publish that cache as project-owned assets.
 This provenance list does not relicense any upstream material.
+
+Windows upstream-compatibility CI downloads official MaaCore/maa-cli release
+archives into its temporary runner storage. Their original license, README and
+additional user notices remain applicable. These archives are verification
+inputs, separate from this repository's source distribution.

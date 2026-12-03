@@ -1,0 +1,73 @@
+# 刷材料与批量巡检
+
+## 用正式命令刷芯片和材料
+
+已解锁代理指挥的关卡可交给原生 MaaCore `Fight`：
+
+```powershell
+python -m maa_agent fight PR-D-1 --times 4
+python -m maa_agent farm PR-D-1 --times 4 --series 0
+python -m maa_agent fight 1-7 --times 12 --drops 30012=6
+```
+
+`--times` 是本次最多战斗次数；`--series 0` 由 Core 自动调整连续代理次数，也可指定 `1`–`10`，具体范围由已安装 Core 和关卡界面决定。
+`--drops ITEM_ID=COUNT` 可重复给出，数量指本次任务累计掉落，沿用原生规则：任意一个掉落目标达到即结束。次数与掉落条件谁先达到，任务就先结束。
+理智耗尽或代理条件欠缺也可能提前结束。`progress.goal_status` 区分 `reached`、`partial` 和 `unknown`；`completed_times` 来自明确回调，证据欠缺时为 `null`。
+`settlement_stars` 保存已观察结算的星级；`executor=completed` 表示执行器结束，目标完成情况单独阅读 `progress`。
+
+命令持有共享设备锁，固定 `medicine=0`、`medicine_expire_days=0`、旧字段 `expiring_medicine=0`、`stone=0`；掉落上报保持关闭。
+进入原生任务前复用 `home`：处理已确认的基建退出弹窗，并等待加载页；游戏正在战斗时保留当前战斗。
+结果、请求和原生完成回调写入 `data/runs/<run_id>/`。可用 `poll <run_id>` 查看记录，`cancel <run_id>` 请求结束原生任务。
+
+接口依据：官方 [FightTask](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/dev-v2/src/MaaCore/Task/Interface/FightTask.cpp)、[FightTimesTaskPlugin](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/dev-v2/src/MaaCore/Task/Fight/FightTimesTaskPlugin.cpp) 与 [StageDropsTaskPlugin](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/dev-v2/src/MaaCore/Task/Fight/StageDropsTaskPlugin.cpp)。
+
+## 多步操作共享一次初始化
+
+将当前画面上确定的步骤写入本地 JSON 数组，再执行：
+
+```powershell
+python -m maa_agent ui batch data/plans/inspect-steps.json --full
+```
+
+每步选择 `shot`、`clickword`、`click` 或 `swipe`。例如查看当前页、点击明确文字并保存下一帧：
+
+```json
+[
+  {"action": "shot"},
+  {"action": "clickword", "text": "技能"},
+  {"action": "shot"}
+]
+```
+
+仅在当前页面确有该文字入口时使用该示例。坐标操作格式为 `{"action":"click","values":[x,y]}`，滑动为 `{"action":"swipe","values":[x1,y1,x2,y2,500]}`，均使用 1280×720 坐标。
+可添加 `expect_state` 检查动作前页面，以及 `before` / `after` 精确文字条件，格式为 `{"text":"目标文字","roi":[x,y,width,height]}`。条件失败即停在该步，结果提供 `failed_step` 与已完成观察。
+整个批次仅初始化一个 `Vision`，持有同一设备锁；每步重新观察。`shot` 保存截图，其他步骤保留识别结果，输出位于任务目录。
+识别结束后、输入动作前会再次检查取消，取消的最后一步保持停止状态。步骤图片直接使用 `step-N.png`，保留单份画面。
+
+Python 接口使用 `device_lock()` 和 `Vision(settings).observe(save=False)`。`observe()` 本身返回完整识别对象；`--full` 属于 CLI 输出格式选项。
+内部心跳可选 `observe(save=False, detail='story')`；页面等待可选 `detail='state'`。完整识别仍是默认行为，区域补读始终复用当前帧。
+干员列表排序、职业栏与分支浮层的操作要点见 [实战经验](lessons.md)。
+
+## 把巡检确认的练度写回账号
+
+先从近期截图或观察 JSON 核对完整干员名与技能、专精、模组值，再保存事实文件。例如只补充技能 7、第三技能专三与一个模组等级：
+
+```json
+{"skill_level":7,"masteries":[null,null,3],"modules":{"X":2}}
+```
+
+```powershell
+python -m maa_agent record-operator "干员完整姓名" --facts data/plans/observed-details.json --evidence .runtime/observations/近期观察.json --account current
+```
+
+`--operator-id` 可进一步指定干员 ID；姓名与可选 ID 必须唯一命中当前账号。先运行 `sync-account` 建立完整名单，再补录详情。
+显式给出的字段更新，其他字段保留；专精 `null` 保留旧值，数字 `0` 记录实际零专精；模组按代号合并。
+更新同时刷新 `roster.json`、`elite2.json` 和账号 `README.md`，保留图证路径与观察时间。当前命令接收已核对事实，识别未知值继续保持未知。
+养成执行后的明确完成值也走同一写回路径；手工 `raising-plan.md` 保持原内容。
+
+## ADB 路径差异只作提示
+
+`doctor` 展示配置的 ADB 路径与 Windows 当前 `adb.exe` 进程路径。路径差异作为 warning，设备可用性由单独的 `get-state` 结果判断。
+当前游戏会话沿用现有服务。控制器全部结束后，再选择一份 ADB 并统一 CLI profile 与桌面 MAA 设置；本命令只读取路径信息。
+
+本地 JSON，包括账号档案、计划、作业、资源索引与运行记录，统一采用 `utf-8-sig` 读取；PowerShell 生成的 UTF-8 BOM 文件可直接使用。写入继续采用纯 UTF-8。
