@@ -100,6 +100,26 @@ Maa-Agent has no built-in LLM and needs no API keys. Point your agent to [AGENTS
 
 > "Check the current screen and my roster, find an `act56side` `DS-1` strategy using operators I own, swap operators if needed, practice to 3 stars first, then run the real stage with no sanity potions or Originite Prime."
 
+## Agent Skills and Battle Review
+
+Install the portable skill bundle into your client's existing skill directory:
+
+```powershell
+python scripts/install_skills.py --target "$HOME/.agents/skills"
+```
+
+Codex uses the user directory above; Claude Code can use `$HOME/.claude/skills`. Reload skill discovery and ask your agent to use `maa-agent`. Four focused skills cover routing, battle adaptation, account work, and diagnostics. See [integration](./docs/agent-integration.md).
+
+Failure evidence, `why` log facts, optional low-frequency frames, local map/enemy/range intelligence, keyword-plus-stage search, system entity classification, and explicit training-gap bands support the practice feedback loop. Screenshot/OCR clients disable input services and can observe an active long-running task. Old activities support stopped-native-session navigation, and optional currency reconciliation runs at complete account-observation boundaries.
+
+```powershell
+python -m maa_agent advance-stage 4-3 data/copilots/4-3.json --record-frames 5
+python -m maa_agent why RUN_ID
+python -m maa_agent review-battle-frames RUN_ID --limit 8
+```
+
+Read [battle analysis](./docs/battle-analysis.md) for evidence semantics, static-check scope, navigation routes, currency checks, and design sources.
+
 ## Common Examples
 
 ```powershell
@@ -139,7 +159,7 @@ Run `python -m maa_agent --help` for full flags.
 | `observe [--full] [--no-save]` / `verify` | Screenshot & recognize current page / check clear stars or annihilation kills |
 | `home` / `stage CODE` | Return home (handling base exit prompts) / open a stage in the current chapter |
 | `annihilation --expected-stage NAME` | Navigate to and verify an annihilation stage |
-| `copilot search/fetch/lint/adapt` | Search (activity/difficulty/ownership filters), download, check, and edit strategies |
+| `copilot search/fetch/lint/adapt/strip` | Search (activity/difficulty/ownership filters), download, check, and edit strategies |
 | `advance-stage CODE FILE` / `advance-chain FILE` | Single stage or manifest chain (practice-first, tutorials, story-only, squad reuse) |
 | `run-copilot FILE --expected-stage CODE [--sync]` | Low-level strategy runner (`--sync`, `--from-formation`, `--skip-story`, `--activity`, `--stage-id`, `--difficulty`) |
 | `fight STAGE --times N` / `farm ...` | Native auto-deploy farming (`--series`, `--drops`; no potions or stones) |
@@ -149,7 +169,12 @@ Run `python -m maa_agent --help` for full flags.
 | `sync-account [--account KEY] [--refresh-catalog]` | Scan owned operators and depot via installed MaaCore |
 | `record-operator NAME --facts FILE --evidence PATH` | Save verified skills, masteries, and modules into local account files |
 | `raise-operator PLAN [--account KEY]` | Run single/batch `OperProgress` or screen-verified training plans |
-| `ui shot\|clickword\|click\|swipe\|batch ...` | Shared-lock single or batch UI actions in 1280×720 coordinates |
+| `ui shot\|clickword\|click\|swipe\|batch ...` | Read-only captures; shared-lock input and batch actions in 1280×720 coordinates |
+| `why [RUN_ID]` / `review-battle-frames RUN_ID` | Local log facts and saved battle frame selection |
+| `intel sync` / `intel stage CODE` | Fetch game tables and generate stage intelligence |
+| `navigate CODE [--event NAME] [--route FILE] [--startup]` | Separate old-event navigation from native execution |
+| `guard record/check/status/acknowledge` | Reconcile observed premium currencies at account scan boundaries |
+| `policy export --output DIR` | Export optional Claude/Codex command approval templates |
 | `gc [--apply] [--screenshot-mb N] [--log-mb N]` | Preview or trim screenshots and logs under independent budgets |
 
 ## Folder Layout
@@ -157,6 +182,7 @@ Run `python -m maa_agent --help` for full flags.
 ```text
 maa_agent/             Core Python package and CLI (tracked)
 .agents/rules/         Shared agent rules (tracked)
+skills/                Portable, progressively loaded Agent Skills
 docs/                  Guides and field notes (tracked)
 config/                Config templates (local agent.toml & profiles stay ignored)
 tasks/                 Reusable MAA task templates (tracked)
@@ -174,6 +200,8 @@ Screenshots cap at **1 GiB** and logs at **256 MiB** by default (oldest removed 
 
 ## Docs
 
+- [docs/agent-integration.md](./docs/agent-integration.md) — Skill installation, JSON results, and client permissions
+- [docs/battle-analysis.md](./docs/battle-analysis.md) — Evidence, log facts, frames, intelligence, navigation, and reconciliation
 - [AGENTS.md](./AGENTS.md) — Agent operating guide
 - [docs/workflows.md](./docs/workflows.md) — Strategy adaptation, progression chains, and cache workflows
 - [docs/farming-and-inspection.md](./docs/farming-and-inspection.md) — Native farming (`fight`/`farm`), `ui batch`, and `record-operator`

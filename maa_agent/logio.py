@@ -2,6 +2,7 @@
 from contextlib import contextmanager, redirect_stdout, redirect_stderr
 from pathlib import Path
 import os
+import re
 import threading
 import time
 from .storage import limits, protect_log
@@ -105,6 +106,8 @@ class ProcessLog:
         self.stop = threading.Event()
         self.drain_timeout = drain_timeout
         self.drain_incomplete = False
+        self.failure_seen = threading.Event()
+        self.pending_line = b''
 
     def __enter__(self):
         self.writer.__enter__()
@@ -119,6 +122,10 @@ class ProcessLog:
                         data = read(65536)
                         if not data or self.stop.is_set():
                             break
+                        lines = (self.pending_line + data).split(b'\n')
+                        self.pending_line = lines.pop()[-65536:]
+                        if any(re.search(rb'\b(?:TaskChainError|SubTaskError|ERROR|ERR)\b', line) for line in lines):
+                            self.failure_seen.set()
                         try:
                             with self.writer.lock:
                                 if self.stop.is_set():

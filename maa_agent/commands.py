@@ -17,11 +17,18 @@ def add_commands(sub):
     search.add_argument('--account')
     search.add_argument('--owned-only', action='store_true')
     search.add_argument('--difficulty', choices=['standard', 'adverse'], default='standard')
+    search.add_argument('--keyword', help='Full-text title/notes filter combined with the selected stage')
     fetch = operations.add_parser('fetch')
     fetch.add_argument('id', type=int)
     fetch.add_argument('--output', type=Path)
     lint = operations.add_parser('lint')
     lint.add_argument('file', type=Path)
+    lint.add_argument('--intel', type=Path, help='Local stage intelligence JSON for tile and range checks')
+    lint.add_argument('--game-data', type=Path)
+    strip = operations.add_parser('strip', help='Create a new local strategy with author training requirements removed')
+    strip.add_argument('file', type=Path)
+    strip.add_argument('--output', required=True, type=Path)
+    strip.add_argument('--note')
     adapt = operations.add_parser('adapt')
     adapt.add_argument('file', type=Path)
     adapt.add_argument('--output', required=True, type=Path)
@@ -46,6 +53,52 @@ def add_commands(sub):
         parser.add_argument('--activity')
         parser.add_argument('--stage-id')
         parser.add_argument('--reuse-practice-formation', action='store_true')
+        parser.add_argument('--record-frames', dest='frame_interval', type=float, default=0, metavar='SECONDS')
+        parser.add_argument('--navigation', type=Path, help='Inspected navigation route before opening the first stage')
+        parser.add_argument('--startup', action='store_true', help='Finish and stop native StartUp before navigation')
+        parser.add_argument('--event', help='Old activity name in the terminal score collection')
+    why = sub.add_parser('why', help='Read local run/MAA logs as structured facts; device access stays off')
+    why.add_argument('run_id', nargs='?')
+    why.add_argument('--log-dir', type=Path)
+    why.add_argument('--since')
+    why.add_argument('--until')
+    why.add_argument('--limit', type=int, default=100)
+    frames = sub.add_parser('review-battle-frames', help='Select saved battle frames for multimodal review')
+    frames.add_argument('run_id')
+    frames.add_argument('--since', type=float, default=0)
+    frames.add_argument('--until', type=float)
+    frames.add_argument('--limit', type=int, default=12)
+    intel = sub.add_parser('intel', help='Local game tables and map/enemy/range facts')
+    intel_ops = intel.add_subparsers(dest='operation', required=True)
+    sync_intel = intel_ops.add_parser('sync')
+    sync_intel.add_argument('--from', dest='source', type=Path)
+    sync_intel.add_argument('--game-data', type=Path)
+    stage_intel = intel_ops.add_parser('stage')
+    stage_intel.add_argument('stage')
+    stage_intel.add_argument('--activity')
+    stage_intel.add_argument('--stage-id')
+    stage_intel.add_argument('--game-data', type=Path)
+    stage_intel.add_argument('--refresh', action='store_true')
+    navigation = sub.add_parser('navigate', help='Separate startup and inspected old-activity navigation from Copilot')
+    navigation.add_argument('stage')
+    navigation.add_argument('--route', type=Path)
+    navigation.add_argument('--startup', action='store_true')
+    navigation.add_argument('--event')
+    policy = sub.add_parser('policy', help='Export optional Claude/Codex command approval templates')
+    policy.add_argument('operation', choices=['export'])
+    policy.add_argument('--output', required=True, type=Path)
+    guard = sub.add_parser('guard', help='Reconcile observed premium currency; halt inputs on an unexplained decrease')
+    guard_ops = guard.add_subparsers(dest='operation', required=True)
+    for operation in ('record', 'check'):
+        child = guard_ops.add_parser(operation)
+        child.add_argument('--account', default='current')
+        child.add_argument('--from-depot', type=Path)
+        if operation == 'check':
+            child.add_argument('--allow-originite', type=int, default=0)
+            child.add_argument('--allow-orundum', type=int, default=0)
+    guard_ops.add_parser('status')
+    acknowledgement = guard_ops.add_parser('acknowledge')
+    acknowledgement.add_argument('--reason', required=True)
     resources = sub.add_parser('sync-resources', help='Copy an updated local MAA resource tree into the effective CLI resource directory')
     resources.add_argument('--from', dest='source', type=Path, required=True)
     sync = sub.add_parser('sync-account', help='Scan owned operators and depot through the installed MaaCore')
@@ -87,11 +140,18 @@ def dispatch(args):
         if args.operation == 'search':
             result = copilot.search(Settings.load(), args.stage, args.page, args.limit,
                                     activity=args.activity, stage_id=args.stage_id,
-                                    account=args.account, owned_only=args.owned_only, difficulty=args.difficulty)
+                                    account=args.account, owned_only=args.owned_only, difficulty=args.difficulty, keyword=args.keyword)
         elif args.operation == 'fetch':
             result = copilot.fetch(args.id, args.output)
         elif args.operation == 'lint':
-            result = copilot.lint(json.loads(args.file.read_text(encoding='utf-8-sig')))
+            document = json.loads(args.file.read_text(encoding='utf-8-sig'))
+            result = copilot.lint(document)
+            if args.intel:
+                from .intel import lint_map
+                result['map_check'] = lint_map(document, args.intel, args.game_data)
+                result['valid'] = result['map_check']['valid']
+        elif args.operation == 'strip':
+            result = copilot.strip(args.file, args.output, args.note)
         else:
             actions = json.loads(args.actions.read_text(encoding='utf-8-sig')) if args.actions else None
             result = copilot.adapt(args.file, args.output, args.replace, actions, args.difficulty,
@@ -102,11 +162,36 @@ def dispatch(args):
         options = {key: getattr(args, key) for key in
                    ('practice_first', 'zero_ap', 'difficulty', 'formation', 'skip_story', 'timeout',
                     'activity', 'stage_id', 'reuse_practice_formation')}
+        options.update({key: getattr(args, key) for key in ('frame_interval', 'navigation', 'startup', 'event')})
         if args.command == 'advance-stage':
             result = advance_stage(Settings.load(), args.stage, args.file, **options)
         else:
             result = advance_chain(Settings.load(), args.manifest, **options)
         return True, result
+    if args.command == 'why':
+        from .diagnostics import explain
+        return True, explain(args.run_id, args.log_dir, args.since, args.until, args.limit)
+    if args.command == 'review-battle-frames':
+        from .diagnostics import review_frames
+        return True, review_frames(args.run_id, args.since, args.until, args.limit)
+    if args.command == 'intel':
+        from . import intel
+        return True, (intel.sync(args.source, args.game_data) if args.operation == 'sync' else
+                      intel.stage(args.stage, activity=args.activity, stage_id=args.stage_id,
+                                  directory=args.game_data, refresh=args.refresh))
+    if args.command == 'navigate':
+        from .navigation import navigate
+        return True, navigate(Settings.load(), args.stage, args.route, args.startup, event=args.event)
+    if args.command == 'policy':
+        from .policy import export
+        return True, export(args.output)
+    if args.command == 'guard':
+        from . import guard
+        if args.operation == 'record':
+            return True, guard.record(args.account, args.from_depot)
+        if args.operation == 'check':
+            return True, guard.check(args.account, args.from_depot, args.allow_originite, args.allow_orundum)
+        return True, guard.status() if args.operation == 'status' else guard.acknowledge(args.reason)
     if args.command == 'sync-resources':
         from .resources import sync_resources
         return True, sync_resources(Settings.load(), args.source)
@@ -148,7 +233,7 @@ def dispatch(args):
                 raise ValueError('Use ui batch FILE.json')
             return True, batch(Settings.load(), args.values[0])
         if args.action == 'shot':
-            return True, Vision(Settings.load()).observe()
+            return True, Vision(Settings.load(), readonly=True).observe()
         with device_lock():
             vision = Vision(Settings.load())
             if args.action == 'clickword':

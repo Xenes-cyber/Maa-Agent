@@ -1,0 +1,23 @@
+---
+name: maa-agent-account
+description: 使用 Maa-Agent 同步明日方舟干员与仓库、代理刷材料、执行明确养成计划，并按实机证据补录技能专精模组和核对货币。
+license: AGPL-3.0-only
+---
+
+# 让账号事实跟上实机
+
+先通过同目录 `project.json` 定位项目，或从仓库 `skills/` 定位根目录。使用项目虚拟环境；通用执行约定见 `maa-agent/SKILL.md`。
+
+- `sync-account --account KEY` 同步干员和仓库。完整扫描保留既有已确认技能、专精和模组；已拥有而练度待核对的条目继续计为持有。
+- 代理刷本使用 `fight STAGE --times N`。读取 `progress.completed_times` 与 `goal_status`；多掉落目标按原生 Core 任一目标达成即停。药物与源石参数均为零。
+- `raise-operator PLAN --account KEY` 执行明确目标。原生 `Completed` 或 `PrerequisiteTraining` 可能表示专精训练刚开始；以详细回调和实际训练结束证据确认等级。批次中的每位结果分别保留。
+- 批量巡检用 `ui batch` 复用一次初始化。先核对干员列表排序、职业栏和浮层，再选择卡片。`record-operator` 仅回写当前截图确认的技能、专精和模组。
+- 芯片需求按合成关系计算：四个双芯片需要八个对应芯片组及四个芯片助剂。库存与实机晋升条件共同决定材料计划。
+
+## 启用货币对账
+
+完成一次新鲜账号扫描后，`guard record --account KEY` 记录当前源石和合成玉。后续完整 `sync-account` 会自动核对；也可对更新后的 Depot 文件运行 `guard check`。
+
+出现超出明确额度的减少时，后续设备输入停止。先核对实机顶栏和读数精度，再向用户呈现事实；取得认可后使用 `guard acknowledge --reason ...`。批准的花费可在手动 `guard check` 中提供一次性额度。货币缺项或观察时间相同会要求补充证据。
+
+对账发生在完整库存观察边界。连续任务期间仍由原生零药零石参数约束消耗；需要逐段核对时，把账号扫描安排在段间。

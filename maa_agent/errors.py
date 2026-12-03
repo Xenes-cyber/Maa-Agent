@@ -1,0 +1,43 @@
+"""Stable CLI exit meanings while keeping game outcomes separate from queries."""
+
+
+def error_code(error):
+    text = str(error)
+    lowered = text.lower()
+    if 'device_busy' in lowered:
+        return 'device_busy', 4
+    if 'upstream_format' in lowered:
+        return 'upstream_format', 5
+    if lowered.startswith('not_found:'):
+        return 'not_found', 2
+    if any(word in lowered for word in ('currency_', 'unknown_page', 'not_verified', 'precondition_failed',
+                                       'story_waiting_for_user', 'battle_active', 'ambiguous stage')):
+        return 'intervention_required', 3
+    if isinstance(error, (OSError, ImportError)) or any(word in lowered for word in
+            ('game_data_missing', 'not found:', 'core_dir', 'resource load failed', 'adb connection failed',
+             'maa_agent_profile', 'profile not', 'configure', 'configuration')):
+        return 'environment', 5
+    if isinstance(error, (ValueError, TypeError)):
+        return 'bad_arguments', 2
+    return 'execution_failed', 1
+
+
+def result_exit(result, command):
+    if command in ('poll', 'why', 'review-battle-frames', 'observe', 'verify'):
+        return 0
+    if command == 'doctor' and result.get('ok') is False:
+        result.setdefault('error_code', 'environment')
+        return 5
+    if result.get('valid') is False:
+        result.setdefault('error_code', 'invalid_copilot')
+        return 2
+    if result.get('game_result') in ('failed', 'partial_clear'):
+        result.setdefault('error_code', 'execution_failed')
+        return 1
+    failed = (result.get('error') or result.get('executor') in ('failed', 'cancelled', 'timed_out', 'error')
+              or (command == 'run-copilot' and result.get('game_result') in ('failed', 'partial_clear')))
+    if failed:
+        code, status = error_code(RuntimeError(str(result.get('error', 'execution_failed'))))
+        result.setdefault('error_code', code)
+        return status
+    return 0

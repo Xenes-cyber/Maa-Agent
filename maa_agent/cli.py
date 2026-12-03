@@ -19,11 +19,17 @@ def compact(value):
 from .copilot import copilot_request, validate_screen_action
 
 
+class JSONParser(argparse.ArgumentParser):
+    def error(self, message):
+        print(json.dumps({'error': message, 'error_code': 'bad_arguments', 'next': 'check_command_help'}, ensure_ascii=False))
+        self.exit(2)
+
+
 def main():
     # Windows' default code page must not corrupt Chinese OCR in JSON clients.
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8')
-    parser = argparse.ArgumentParser(description='Evidence-based MAA tools. Outputs JSON; never uses computer-use.')
+    parser = JSONParser(description='Evidence-based MAA tools. Outputs JSON; never uses computer-use.')
     sub = parser.add_subparsers(dest='command',required=True)
     doctor = sub.add_parser('doctor', help='Check deployment, resources and ADB without game inputs')
     doctor.add_argument('--observe', action='store_true', help='Also capture the game and check OCR')
@@ -48,6 +54,7 @@ def main():
     run.add_argument('--activity')
     run.add_argument('--stage-id', dest='selected_stage_id')
     run.add_argument('--difficulty', choices=['standard', 'adverse'])
+    run.add_argument('--record-frames', dest='frame_interval', type=float, default=0, metavar='SECONDS')
     resume = sub.add_parser('resume')
     resume.add_argument('--parent',required=True)
     resume.add_argument('--actions',required=True,type=Path)
@@ -97,7 +104,7 @@ def main():
             result = poll(args.run_id)
             if args.observe:
                 from .vision import Vision
-                current = Vision(Settings.load()).observe()
+                current = Vision(Settings.load(), readonly=True).observe()
                 current['outcome'] = verdict(current,result.get('context',{}).get('expected_kills',400))
                 result['current_observation'] = current
         elif args.command == 'cancel':
@@ -131,7 +138,7 @@ def main():
                 'stage_id':stage_id,'expected_kills':args.expected_kills,
                 'from_formation': args.from_formation, 'skip_story': args.skip_story,
                 'activity': args.activity, 'selected_stage_id': args.selected_stage_id,
-                'difficulty': args.difficulty}, args.timeout, sync=args.sync)
+                'difficulty': args.difficulty, 'frame_interval': args.frame_interval}, args.timeout, sync=args.sync)
         elif args.command == 'resume':
             parent = json.loads((run_folder(args.parent) / 'request.json').read_text(encoding='utf-8-sig'))
             actions = json.loads(args.actions.read_text(encoding='utf-8-sig'))
@@ -149,7 +156,8 @@ def main():
             settings = Settings.load()
             if args.command in ('observe','verify'):
                 # Read-only capture can run while our CLI worker is active.
-                result = Vision(settings).observe(save=False) if getattr(args, 'no_save', False) else Vision(settings).observe()
+                vision = Vision(settings, readonly=True)
+                result = vision.observe(save=False) if getattr(args, 'no_save', False) else vision.observe()
                 if args.command == 'verify':
                     result['outcome'] = verdict(result,args.expected_kills)
             else:
@@ -166,15 +174,16 @@ def main():
                         result['stage_verified'] = result['state'] == 'stage_ready' and stage_matches(args.expected_stage, result['stage_text'])
                         if not result['stage_verified']:
                             result['error'] = 'navigation_not_verified: do not start battle'
+        from .errors import result_exit
+        status = result_exit(result, args.command)
         print(json.dumps(result if getattr(args, 'full', False) else compact(result),ensure_ascii=False,indent=2))
-        task_command = args.command in ('advance-stage', 'advance-chain', 'raise-operator', 'fight', 'farm', 'ui', 'run-copilot', 'resume')
-        execution_failed = task_command and result.get('executor') in ('failed', 'cancelled', 'timed_out', 'error')
-        battle_failed = args.command == 'run-copilot' and result.get('game_result') in ('failed', 'partial_clear')
-        if result.get('error') or execution_failed or battle_failed:
-            sys.exit(1)
+        if status:
+            sys.exit(status)
     except Exception as error:
-        print(json.dumps({'error':str(error),'next':'inspect_evidence'},ensure_ascii=False))
-        sys.exit(1)
+        from .errors import error_code
+        code, status = error_code(error)
+        print(json.dumps({'error':str(error), 'error_code':code, 'next':'inspect_evidence'},ensure_ascii=False))
+        sys.exit(status)
 
 
 if __name__ == '__main__':

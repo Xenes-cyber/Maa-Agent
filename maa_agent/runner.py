@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from collections import deque
 import csv
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -69,6 +70,8 @@ def adb_paths(configured):
 @contextmanager
 def device_lock():
     """One active controller per user, shared across checkout/runtime locations."""
+    from .guard import assert_clear
+    assert_clear()
     RUNTIME.mkdir(parents=True, exist_ok=True)
     LOCK_DIRECTORY.mkdir(parents=True, exist_ok=True)
     with (LOCK_DIRECTORY / 'device.lock').open('a+b') as file:
@@ -104,10 +107,17 @@ def device_lock():
                 msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
 
 
-def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1):
+def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, capture=None, frame_interval=0):
     """Caller owns device_lock. No shell interpolation and bounded cancellation."""
     folder.mkdir(parents=True, exist_ok=True)
     write_json(folder / 'task.json', task)
+    from .diagnostics import now, failure_evidence
+    if not math.isfinite(frame_interval) or (frame_interval != 0 and frame_interval < 2):
+        raise ValueError('frame_interval requires at least two seconds')
+    window = {'started_at': now(), 'debug_dir': str(settings.data / 'debug')}
+    write_json(folder / 'execution-window.json', window)
+    evidence, frames = None, []
+    started, next_frame = time.monotonic(), 0
     with retention_scope(settings.data / 'debug'), ProcessLog(folder / 'cli.log') as log:
         process = subprocess.Popen([str(settings.cli), 'run', str(folder / 'task.json'), '--batch', '-' + 'v' * verbosity, '-p', settings.profile, '-a', settings.device],
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=settings.cli_environment(),
@@ -118,14 +128,26 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1):
         next_tick = 0
         try:
             while process.poll() is None:
+                if log.failure_seen.is_set() and evidence is None:
+                    evidence = failure_evidence(settings, folder, window['started_at'], capture)
                 if (folder / 'cancel').exists() or time.monotonic() > deadline:
                     reason = 'cancelled' if (folder / 'cancel').exists() else 'timed_out'
+                    if reason == 'timed_out' and evidence is None:
+                        evidence = failure_evidence(settings, folder, window['started_at'], capture)
                     process.terminate()
                     try:
                         process.wait(10)
                     except subprocess.TimeoutExpired:
                         process.kill()
                     break
+                if frame_interval and capture is not None and time.monotonic() >= next_frame:
+                    try:
+                        frame = capture(folder / 'frames' / f'{len(frames):05d}.png')
+                        frames.append({**frame, 'elapsed_seconds': round(time.monotonic() - started, 3)})
+                    except Exception as error:
+                        frames.append({'path': '', 'elapsed_seconds': round(time.monotonic() - started, 3), 'capture_error': str(error)})
+                    write_json(folder / 'frames.json', {'time_base': 'executor_wall_seconds', 'frames': frames})
+                    next_frame = time.monotonic() + frame_interval
                 if on_tick is not None and time.monotonic() >= next_tick:
                     on_tick()
                     next_tick = time.monotonic() + 3
@@ -138,13 +160,23 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1):
                 except subprocess.TimeoutExpired:
                     process.kill()
             process.wait()
-    return {'executor': reason or ('completed' if process.returncode == 0 else 'failed'),
+            window['ended_at'] = now()
+            write_json(folder / 'execution-window.json', window)
+    if (log.failure_seen.is_set() or process.returncode) and evidence is None and reason != 'cancelled':
+        evidence = failure_evidence(settings, folder, window['started_at'], capture)
+    result = {'executor': reason or ('completed' if process.returncode == 0 else 'failed'),
             'exit_code': process.returncode,
             'log_capture_complete': not log.drain_incomplete,
             'game_result': 'unknown', 'game_stopped': False}
+    if evidence is not None:
+        result['evidence'] = evidence
+    return result
 
 
 def start_job(task, context, timeout, sync=False):
+    interval = context.get('frame_interval', 0)
+    if not math.isfinite(interval) or (interval != 0 and interval < 2):
+        raise ValueError('record-frames uses zero (disabled) or an interval of at least two seconds')
     run_id = uuid4().hex
     folder = run_folder(run_id)
     if context['kind'] == 'copilot':
@@ -217,9 +249,11 @@ def worker(run_id):
                 return
             if context.get('skip_story'):
                 result.update(execute(settings, request['task'], folder, request['timeout'],
-                                      on_tick=lambda: vision.story_step(cancel_paths=(folder / 'cancel',))))
+                                      on_tick=lambda: vision.story_step(cancel_paths=(folder / 'cancel',)), capture=vision.capture,
+                                      frame_interval=context.get('frame_interval', 0)))
             else:
-                result.update(execute(settings, request['task'], folder, request['timeout']))
+                result.update(execute(settings, request['task'], folder, request['timeout'], capture=vision.capture,
+                                      frame_interval=context.get('frame_interval', 0)))
             if context.get('skip_story') and result['executor'] == 'completed':
                 from .workflow import settle
                 after = settle(vision, folder, True)

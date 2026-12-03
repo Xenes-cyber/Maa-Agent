@@ -27,3 +27,22 @@ Windows upstream-compatibility CI downloads official MaaCore/maa-cli release
 archives into its temporary runner storage. Their original license, README and
 additional user notices remain applicable. These archives are verification
 inputs, separate from this repository's source distribution.
+
+## Design references for the agent feedback loop
+
+The following repositories informed the independently integrated CLI features:
+
+- mansicer/MaaPilot: https://github.com/mansicer/MaaPilot (AGPL-3.0).
+  Failure evidence, log facts, strategy stripping, system-entity classification,
+  progressive skills and generated harness policy ideas.
+- github19155/arknights-auto-try: https://github.com/github19155/arknights-auto-try
+  (AGPL-3.0). Map/range intelligence and battle-frame review ideas.
+- OriginiumLab/MAA-PRTS: https://github.com/OriginiumLab/MAA-PRTS (MIT;
+  Copyright (c) 2026 MAA-PRTS contributors). Combined keyword/stage queries,
+  account-fit categories and stopped-native-session navigation ideas.
+
+Game tables are fetched on explicit request from
+https://github.com/Kengxxiao/ArknightsGameData into ignored local data storage.
+Game data and artwork remain with their respective rights holders. The project
+source distribution includes neither downloaded tables nor gameplay recordings.
+The upstream repositories' license files remain authoritative for their material.
