@@ -27,7 +27,7 @@ def result_exit(result, command):
         return 0
     if command == 'doctor' and result.get('ok') is False:
         result.setdefault('error_code', 'environment')
-        return 5
+        return 1
     if result.get('valid') is False:
         result.setdefault('error_code', 'invalid_copilot')
         return 2
