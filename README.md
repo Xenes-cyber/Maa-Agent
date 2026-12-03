@@ -107,6 +107,26 @@ python -m maa_agent sync-account --account current
 
 > “按 `data/plans/fang.json` 把里面的干员练一下，练完更新本地档案。”
 
+## Agent 接入与失败复盘
+
+已有本地终端能力的客户端，可安装按场景加载的 Skills：
+
+```powershell
+python scripts/install_skills.py --target "$HOME/.agents/skills"
+```
+
+Codex 使用上面的用户技能目录；Claude Code 可改为 `$HOME/.claude/skills`。安装后刷新技能发现，直接让 Agent 使用 `maa-agent`。细节见 [接入说明](./docs/agent-integration.md)。
+
+这轮增加了失败即时留图、`why` 日志事实抽取、低频战斗帧、地图/敌人/射程情报、联合关键词检索、召唤物识别和账号差距分档。旧活动可拆分登录、停止原生会话、自导航与 Copilot；货币对账在完整账号观察边界启用。
+
+```powershell
+python -m maa_agent advance-stage 4-3 data/copilots/4-3.json --record-frames 5
+python -m maa_agent why RUN_ID
+python -m maa_agent review-battle-frames RUN_ID --limit 8
+```
+
+详见 [失败复盘与战术情报](./docs/battle-analysis.md)。截图/OCR 使用关闭输入服务的只读连接，可以在长期任务执行时查看当前画面。自主改作业、演习验星和现有独立容量限额继续沿用。
+
 ## 常用示例
 
 这些命令平时都是 AI 自己调，你也可以在终端里手敲。
@@ -202,7 +222,7 @@ python -m maa_agent gc --apply --screenshot-mb 1024 --log-mb 256
 | `observe [--full] [--no-save]` / `verify` | 截屏看当前页面 / 看结算星数或剿灭击杀数 |
 | `home` / `stage CODE` | 回首页（顺便处理基建退出弹窗）/ 在当前章节里点开指定关卡 |
 | `annihilation --expected-stage NAME` | 进剿灭并核对关卡 |
-| `copilot search/fetch/lint/adapt` | 搜作业（支持活动、难度、账号筛选）、下载、检查和改作业 |
+| `copilot search/fetch/lint/adapt/strip` | 搜作业（支持活动、难度、账号筛选）、下载、检查和改作业 |
 | `advance-stage CODE FILE` / `advance-chain FILE` | 单关或清单连推：先演习三星再实战，支持教学零耗、纯剧情和编队复用 |
 | `run-copilot FILE --expected-stage CODE [--sync]` | 底层跑作业入口；支持 `--sync`、`--from-formation`、`--skip-story`、`--activity`、`--stage-id`、`--difficulty` |
 | `fight STAGE --times N` / `farm ...` | 原生代理刷芯片和材料（支持 `--series`、`--drops`；不吃药不碎石） |
@@ -212,7 +232,12 @@ python -m maa_agent gc --apply --screenshot-mb 1024 --log-mb 256
 | `sync-account [--account KEY] [--refresh-catalog]` | 用 MaaCore 扫干员、精二列表和仓库 |
 | `record-operator NAME --facts FILE --evidence PATH` | 把核对过的技能、专精、模组写回本地档案 |
 | `raise-operator PLAN [--account KEY]` | 跑单个或批量养成计划（纯原生批量共用会话） |
-| `ui shot\|clickword\|click\|swipe\|batch ...` | 带设备锁的截图、点字、点坐标、滑动或批量多步操作 |
+| `ui shot\|clickword\|click\|swipe\|batch ...` | 只读截图，或持共享锁进行点击、滑动与批量操作 |
+| `why [RUN_ID]` / `review-battle-frames RUN_ID` | 只读抽取日志事实与选择现存战斗帧 |
+| `intel sync` / `intel stage CODE` | 拉取游戏表、生成本地地图/敌人/射程情报 |
+| `navigate CODE [--event NAME] [--route FILE] [--startup]` | 独立旧活动导航与关卡核对 |
+| `guard record/check/status/acknowledge` | 在账号观察边界核对货币并处理停止状态 |
+| `policy export --output DIR` | 从单一分类导出 Claude/Codex 权限模板 |
 | `gc [--apply] [--screenshot-mb N] [--log-mb N]` | 预览或按独立额度清截图和日志缓存 |
 
 ## 目录结构
@@ -222,6 +247,7 @@ python -m maa_agent gc --apply --screenshot-mb 1024 --log-mb 256
 ```text
 ├── maa_agent/          代码和命令行入口（随仓库更新）
 ├── .agents/rules/      给 AI 看的公共规则（随仓库更新）
+├── skills/             标准 Agent Skills 接入包（按场景加载）
 ├── docs/               详细说明和实战经验（随仓库更新）
 ├── config/             配置模板（你自己的 agent.toml 和 profiles/ 只放本地）
 ├── tasks/              通用 MAA 任务模板
@@ -243,6 +269,8 @@ python -m maa_agent gc --apply --screenshot-mb 1024 --log-mb 256
 
 | 文档 | 内容 |
 | --- | --- |
+| [docs/agent-integration.md](./docs/agent-integration.md) | Skills 安装、JSON 结果与客户端权限模板 |
+| [docs/battle-analysis.md](./docs/battle-analysis.md) | 失败取证、日志事实、战斗帧、地图情报和对账 |
 | [AGENTS.md](./AGENTS.md) | 给 AI 看的操作规范 |
 | [docs/workflows.md](./docs/workflows.md) | 找作业、改作业、演习到实战、连推和清缓存详解 |
 | [docs/farming-and-inspection.md](./docs/farming-and-inspection.md) | 代理刷本（`fight`/`farm`）、批量巡检（`ui batch`）和补录（`record-operator`） |

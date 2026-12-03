@@ -1,0 +1,231 @@
+"""Local log facts and time-scoped MAA evidence, independent of device access."""
+from datetime import datetime, timezone, timedelta
+import json
+from pathlib import Path
+import re
+from .config import RUNS, write_json
+
+STAMP = re.compile(r'^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)?)\]')
+CALLBACK = re.compile(r'append_callback\s*\|\s*(\w+)\s+(\{.*)')
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def timestamp(value):
+    if value is None:
+        return None
+    value = datetime.fromisoformat(value.replace('Z', '+00:00'))
+    return value.astimezone(timezone.utc)
+
+
+def maa_shots(root, since, until, limit=12):
+    root = Path(root)
+    start, end = timestamp(since), timestamp(until)
+    shots = []
+    for path in root.rglob('*_raw.png') if root.is_dir() else ():
+        if path.is_symlink():
+            continue
+        try:
+            observed = datetime.strptime(path.name.removesuffix('_raw.png'), '%Y.%m.%d-%H.%M.%S.%f').astimezone(timezone.utc)
+        except ValueError:
+            observed = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
+        if start <= observed <= end:
+            shots.append({'path': str(path.resolve()), 'observed_at': observed.isoformat(), 'source': 'maa_debug'})
+    return sorted(shots, key=lambda row: row['observed_at'])[-limit:]
+
+
+def failure_evidence(settings, folder, since, capture=None):
+    """Capture first, then list native captures; capture errors stay diagnostic."""
+    folder = Path(folder)
+    result = {'observed_at': now(), 'shot_now': None, 'maa_shots': []}
+    try:
+        if capture is None:
+            from .vision import ReadOnlyCapture
+            capture = ReadOnlyCapture(settings).capture
+        shot = capture(folder / 'failure.png')
+        if not isinstance(shot, dict) or not isinstance(shot.get('path'), str):
+            raise ValueError('Screenshot result requires a path and observation time')
+        result['shot_now'] = shot
+    except Exception as error:
+        result['capture_error'] = str(error)
+    for root in (folder / 'debug', settings.data / 'debug'):
+        try:
+            result['maa_shots'].extend(maa_shots(root, since, now()))
+        except OSError as error:
+            result.setdefault('native_capture_errors', []).append(str(error))
+    write_json(folder / 'failure-evidence.json', result)
+    return result
+
+
+def _event(message, body, at, source):
+    return {'event': message, 'body': body, 'at': at, 'source': source}
+
+
+def explain(run_id=None, log_dir=None, since=None, until=None, limit=100):
+    if type(limit) is not int or not 1 <= limit <= 2000:
+        raise ValueError('limit uses 1..2000')
+    if run_id:
+        from .runner import run_folder
+        folder = run_folder(run_id)
+    elif log_dir is None:
+        choices = sorted(RUNS.glob('*/result.json'), key=lambda p: p.stat().st_mtime, reverse=True)
+        folder = None
+        for candidate in choices:
+            row = json.loads(candidate.read_text(encoding='utf-8-sig'))
+            if row.get('error') or row.get('executor') in ('failed', 'error', 'timed_out') or row.get('game_result') in ('failed', 'partial_clear'):
+                folder = candidate.parent
+                break
+        if folder is None:
+            raise ValueError('Select a run ID or --log-dir PATH')
+    else:
+        folder = None
+    roots, windows = [], []
+    if folder:
+        if not folder.is_dir():
+            raise ValueError('Unknown run')
+        roots.append(folder)
+        for path in folder.rglob('execution-window.json'):
+            row = json.loads(path.read_text(encoding='utf-8-sig'))
+            windows.append(row)
+            if row.get('debug_dir'):
+                roots.append(Path(row['debug_dir']))
+    if log_dir:
+        log_dir = Path(log_dir).expanduser().resolve()
+        if not log_dir.is_dir():
+            raise ValueError(f'not_found: log directory {log_dir}')
+        roots.append(log_dir)
+    start = timestamp(since) if since else min((timestamp(w['started_at']) for w in windows), default=None)
+    end = timestamp(until) if until else max((timestamp(w.get('ended_at') or now()) for w in windows), default=None)
+    if start and end and start > end:
+        raise ValueError('until must follow since')
+    facts = {key: [] for key in ('steps', 'tried', 'ocr', 'waits', 'screencap_failures', 'errors', 'taskchains')}
+    facts.update(last_match=None)
+    files, seen, total_bytes, truncated = [], set(), 0, False
+    budget = 16 * 1024**2
+    records = []
+    for root in roots:
+        paths = sorted((p for p in root.rglob('*') if p.is_file() and p.suffix in ('.log', '.jsonl')),
+                       key=lambda p: p.stat().st_mtime, reverse=True) if root.is_dir() else []
+        for path in paths:
+            if path.is_symlink() or path.resolve() in seen:
+                continue
+            seen.add(path.resolve())
+            remaining = budget - total_bytes
+            if remaining <= 0:
+                truncated = True
+                break
+            size = path.stat().st_size
+            with path.open('rb') as file:
+                offset = max(0, size - remaining)
+                file.seek(offset)
+                if offset:
+                    file.readline()
+                data = file.read(remaining)
+            total_bytes += len(data)
+            truncated |= offset > 0
+            files.append({'path': str(path.resolve()), 'bytes_read': len(data), 'tail_only': bool(offset)})
+            for number, line in enumerate(data.decode('utf-8-sig', errors='replace').splitlines(), 1):
+                match = STAMP.match(line)
+                at = timestamp(match[1]) if match else None
+                parsed = None
+                if line.startswith('{'):
+                    try:
+                        parsed = json.loads(line)
+                        at = timestamp(parsed.get('observed_at')) or at
+                    except ValueError:
+                        pass
+                if at and ((start and at < start - timedelta(seconds=3)) or (end and at > end + timedelta(seconds=5))):
+                    continue
+                records.append((at, len(records), line, parsed, {'path': str(path.resolve()), 'line': number, 'tail_offset': offset}))
+    records.sort(key=lambda r: (r[0] or datetime.min.replace(tzinfo=timezone.utc), r[1]))
+    ocr_seen = {}
+    for at, _, line, parsed, source in records:
+        stamp = at.isoformat() if at else None
+        callback = CALLBACK.search(line)
+        if callback:
+            try:
+                body, _ = json.JSONDecoder().raw_decode(callback[2])
+                parsed = {'event': callback[1], 'body': body}
+            except ValueError:
+                pass
+        if isinstance(parsed, dict) and ('body' in parsed or 'cur_task' in parsed):
+            body = parsed.get('body', parsed)
+            message = parsed.get('event', parsed.get('message'))
+            details = body.get('details') or {}
+            if message in ('SubTaskStart', 20001) and body.get('class', '').endswith('ProcessTask'):
+                found = details.get('result') or {}
+                matched = found.get('text') or found.get('template')
+                step = {'at': stamp, 'task': details.get('task'), 'action': details.get('action'), 'matched': matched, 'source': source}
+                facts['steps'].append(step)
+                if matched and details.get('algorithm') != 'JustReturn':
+                    facts['last_match'] = step
+                if 'Loading' in (details.get('task') or ''):
+                    waits = facts['waits']
+                    if waits and waits[-1]['task'] == step['task'] and waits[-1].get('_open'):
+                        waits[-1].update(last=stamp, count=waits[-1]['count'] + 1)
+                    else:
+                        waits.append({'task': step['task'], 'first': stamp, 'last': stamp, 'count': 1, '_open': True})
+                elif facts['waits']:
+                    facts['waits'][-1]['_open'] = False
+            elif message in ('SubTaskError', 'TaskChainError', 0, 1, 10000, 20000):
+                facts['errors'].append(_event(message, body, stamp, source))
+            elif message in ('TaskChainStart', 'TaskChainCompleted', 10001, 10002):
+                facts['taskchains'].append(_event(message, body, stamp, source))
+            if 'cur_task' in body:
+                facts['tried'].append({'at': stamp, 'cur_task': body.get('cur_task'), 'first': body.get('first'), 'source': source})
+        if 'cur_task' in line and not isinstance(parsed, dict):
+            try:
+                body, _ = json.JSONDecoder().raw_decode(line[line.index('{'):])
+                facts['tried'].append({'at': stamp, 'cur_task': body.get('cur_task'), 'first': body.get('first'), 'source': source})
+            except ValueError:
+                pass
+        for text in re.findall(r'text: (.*?), rect', line):
+            key = text.strip()
+            row = ocr_seen.setdefault(key, {'text': key, 'first': stamp, 'last': stamp, 'count': 0, 'source': source})
+            row.update(last=stamp, count=row['count'] + 1)
+        if re.search(r'screencap', line, re.I) and re.search(r'\b(?:ERR|ERROR|failed)\b|\bret -?[1-9]\d*', line, re.I):
+            facts['screencap_failures'].append({'at': stamp, 'message': line[:1500], 'source': source})
+        elif re.search(r'\b(?:ERR|ERROR)\b', line):
+            facts['errors'].append({'at': stamp, 'message': line[:1500], 'source': source})
+    facts['ocr'] = list(ocr_seen.values())
+    for row in facts['waits']:
+        row.pop('_open', None)
+        row['seconds'] = (timestamp(row['last']) - timestamp(row['first'])).total_seconds() if row['last'] and row['first'] else None
+    totals = {key: len(value) for key, value in facts.items() if isinstance(value, list)}
+    for key, value in facts.items():
+        if isinstance(value, list):
+            facts[key] = value[-limit:]
+    evidence = []
+    if folder:
+        for path in folder.rglob('failure-evidence.json'):
+            evidence.append(json.loads(path.read_text(encoding='utf-8-sig')))
+    return {'run_id': folder.name if folder else None, 'window': {'since': start.isoformat() if start else None,
+            'until': end.isoformat() if end else None}, 'facts': facts, 'totals': totals,
+            'logs': files, 'bytes_read': total_bytes, 'truncated': truncated or any(n > limit for n in totals.values()),
+            'evidence': evidence, 'device_access': False}
+
+
+def review_frames(run_id, since=0, until=None, limit=12):
+    from .runner import run_folder
+    root = run_folder(run_id)
+    if not root.is_dir():
+        raise ValueError('Unknown run')
+    if since < 0 or (until is not None and until < since):
+        raise ValueError('Frame review requires 0 <= since <= until')
+    selected = []
+    for path in root.rglob('frames.json'):
+        document = json.loads(path.read_text(encoding='utf-8-sig'))
+        for row in document.get('frames', []):
+            if row['elapsed_seconds'] >= since and (until is None or row['elapsed_seconds'] <= until):
+                selected.append({**row, 'phase': str(path.parent.relative_to(root)),
+                                 'screenshot_available': Path(row['path']).is_file()})
+    if type(limit) is not int or not 1 <= limit <= 100:
+        raise ValueError('limit uses 1..100')
+    total = len(selected)
+    if total > limit:
+        indices = sorted({round(i * (total - 1) / (limit - 1)) for i in range(limit)}) if limit > 1 else [total - 1]
+        selected = [selected[index] for index in indices]
+    return {'run_id': run_id, 'frames': selected, 'frames_total': total, 'time_base': 'executor_wall_seconds',
+            'interpretation': 'Captured observations; compare with action/log facts to assess battle timing', 'device_access': False}

@@ -1,0 +1,20 @@
+---
+name: maa-agent-battle
+description: 为明日方舟选择和自主修改 PRTS 作业，结合账号、地图射程及演习证据完成单关与连推。用于换干员、调整部署位或技能时序、复盘后重试。
+license: AGPL-3.0-only
+---
+
+# 用演习验证战术
+
+项目位置由同目录 `project.json` 或仓库 `skills/` 所在位置确定。使用项目虚拟环境和 JSON CLI；通用约定见 `maa-agent/SKILL.md`。
+
+1. 观察页面、核对账号；读取账号 roster/depot，保留待核对的练度项。
+2. 用 `copilot search "干员或模组关键词 4-3" --account current` 联合检索。重名活动使用 `--activity` 或 `--stage-id`。阅读 `band`、`missing`、`differences` 和 `meets_requirements`；`unchecked` 表示证据待补。
+3. `copilot fetch ID` 获得完整动作。作者要求作为战术依据保留；按用户目标用 `copilot adapt` 换人、改动作或难度。需要放宽练度时，`copilot strip FILE --output NEW_FILE` 生成独立副本，再安排演习。
+4. 改站位前按需 `intel sync`、`intel stage CODE --stage-id ID`，随后 `copilot lint FILE --intel INTEL_FILE`。确定的地块错误先修正；射程提示结合技能、天赋、敌方路径与演习画面判断。
+5. `advance-stage CODE FILE --record-frames 5` 默认先演习三星，再核对理智和关卡进入实战。连推用 `advance-chain`；旧活动先用 `navigate` 或提供 `--navigation ROUTE`，执行器停止后由导航接手。
+6. 演习失败时读取 `why RUN_ID` 与 `review-battle-frames RUN_ID`。先整理画面、动作和时间事实，再选择换人、改部署或调轴。每轮修改都通过演习验证，保持用户已定目标。
+
+帧时间使用执行器墙钟，包含编队和剧情时段；以实际战斗开始证据对齐游戏轴。结算 `full_clear` 才作为三星依据。`poll` 查询返回成功表示查询完成，任务结果从 JSON 字段读取。
+
+详细命令与导航格式见项目 `docs/battle-analysis.md`。

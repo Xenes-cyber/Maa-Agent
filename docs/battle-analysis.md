@@ -1,0 +1,114 @@
+# 从失败现场到下一轮演习
+
+演习失败后，先读任务号对应的日志事实和战斗帧，再决定换人、改站位或调轴。
+
+```powershell
+python -m maa_agent advance-stage 4-3 data/copilots/4-3.json --record-frames 5
+python -m maa_agent why RUN_ID
+python -m maa_agent review-battle-frames RUN_ID --since 30 --until 120 --limit 8
+```
+
+## 自动保留错误出现时的画面
+
+CLI 检测到错误日志时先留图，再进行后续识别。原生 Core 在错误回调后读取最近采集帧。结果的 `evidence` 包含：
+
+- `shot_now`：检测时截图与记录时间；原生缓存帧标记 `source: maacore_cached_frame`。
+- `maa_shots`：该时间窗内 MAA 自己保存的 `_raw.png` 路径和时间。
+- `capture_error`：截图失败时的具体错误。
+
+子任务错误可能由 Core 自行重试，错误图表示当时发生的事件，最终结果仍看 `executor` 与结算。成功退出后出现的战斗失败也结合结算图判断。图片继续使用独立 1 GiB 限额，旧图可能已经清理。
+
+## `why` 只读日志事实
+
+`why RUN_ID` 读取该任务、子阶段以及记录的 MAA 调试目录。省略任务号时选择最近一个已记录失败的任务。也可完全脱离设备配置指定目录和时间：
+
+```powershell
+python -m maa_agent why --log-dir "<MAA日志目录>" --since 2026-12-03T12:00:00+08:00 --until 2026-12-03T12:03:00+08:00
+```
+
+`facts` 给出 `steps`、`tried`、`last_match`、`ocr`、`waits`、`screencap_failures`、错误与任务链事件，每项附来源。时间使用完整日期，跨午夜的等待仍按完整时间差计算。最多读取 16 MiB 日志；`truncated` 与 `logs[].tail_only` 表示保留覆盖范围。缺少时间标记的旧回调按所属任务文件呈现。
+
+事实抽取保持原有文本含义，原因分析由 Agent 结合画面完成。例如，超时现场出现视频资源下载弹窗时，应按弹窗事实处理，而非仅凭 `wait_until_start` 推断为剧情卡住。
+
+## 低频战斗帧复盘
+
+`--record-frames SECONDS` 在执行期间低频截图，间隔至少两秒，适用于 `advance-stage`、`advance-chain` 和 `run-copilot`。默认保持关闭，按需要选择五至十秒。
+
+`frames.json` 保存图路径、观察时间和执行器启动后的墙钟秒数，包含编队/剧情时段。`review-battle-frames` 从指定时间段均匀选择现存记录，保留首尾并输出 `screenshot_available`。结合日志动作与实际战斗开始画面对齐游戏轴，再分析漏怪、退场与技能时机。实现使用现有截图和 Pillow，视频编码工具保持可选。
+
+## 先查地图、敌人与射程，再改部署
+
+首次使用主动拉取数据，或导入已有 ArknightsGameData：
+
+```powershell
+python -m maa_agent intel sync
+python -m maa_agent intel sync --from "<ArknightsGameData目录>"
+python -m maa_agent intel stage 1-7 --stage-id main_01-07
+python -m maa_agent copilot lint data/copilots/1-7.json --intel data/game-data/intel/main_01-07.json
+```
+
+数据源是 [Kengxxiao/ArknightsGameData](https://github.com/Kengxxiao/ArknightsGameData)，保存于本地 `data/game-data/`；可通过 `MAA_AGENT_GAME_DATA_DIR`、`config/agent.toml` 的 `game_data_dir` 或 `--game-data` 指定其他位置。`sources.json` 记录下载来源和时间。表数据覆盖干员、基础/技能射程、关卡、区域和敌人。
+
+`intel stage` 输出地块、路线检查点、原始波次、敌人数据库属性与关卡覆盖项、关卡规则和预设。敌人覆盖项单独保留，便于 Agent 核对当前关卡机制。重复代号通过 `--activity` / `--stage-id` 选择；读取已有单关缓存，更新时显式加 `--refresh`。
+
+`copilot lint --intel` 校验关卡绑定、坐标范围、地面/高台/两用地块和朝向。干员组按候选逐一检查；候选站位各异时提示核对具体选择。角色类型明确的召唤物与装置单独标记。默认 `lint` 也会使用本地已生成的同关情报。
+
+射程输出保留各阶段及所选技能的可能覆盖格。路线目前提供检查点，技能、天赋和时序还会改变覆盖，因此零交集作为演习前提示；确定的地块与坐标错误计入失败。仅校验旧格式的作业继续沿用原有入口。
+
+## 搜索与账号差距分开表达
+
+```powershell
+python -m maa_agent copilot search "能天使 模组 4-3" --account current
+python -m maa_agent copilot search 4-3 --keyword "模组" --account current --owned-only
+python -m maa_agent copilot strip data/copilots/original.json --output data/copilots/practice.json
+```
+
+联合检索把文字交给 PRTS `document` 过滤，关卡内部编号继续精确绑定。格式变化以 `upstream_format` 报告，零结果与读取失败分开呈现。
+
+账号结果包含 `band`：`ready`（已核对满足）、`unchecked`（含待核对项或作者省略要求）、`train`（存在已知练度差距）、`borrow_candidate`（一个席位可评估助战）与 `missing`。同时返回缺员、差距、未知项和干员组优选候选。助战提示表示选项，实际执行继续沿用用户授权与默认关闭策略。
+
+本地角色表将召唤物/装置识别为系统实体，持有筛选跳过这些实体的缺员计算。缺少角色表时继续按原有持有证据展示，运行 `intel sync` 后获得更完整分类。`strip` 生成独立副本并记录移除的作者要求，原作业保留，适配后的通过能力由演习确认。
+
+## 老活动采用独立导航阶段
+
+```powershell
+python -m maa_agent navigate OF-1 --event "火蓝之心" --startup
+python -m maa_agent advance-stage OF-1 data/copilots/OF-1.json --event "火蓝之心" --startup
+python -m maa_agent advance-chain data/plans/old-event.json --navigation data/plans/event-route.json --startup
+```
+
+流程分为原生 `StartUp` → 原生会话 `AsstStop` / 关闭 → 自导航 → 当前关卡核对 → Copilot。旧活动常见入口走终端、曲谱、乐章收录、活动名与进入活动；UI 文字需逐步确认。入口布局各异时使用本地 route，连推首关使用全局 route，也可在某一清单项单独配置 `navigation` / `event`。
+
+route 使用 JSON 数组，支持 `home`、`clickword`、`click`、`swipe`。坐标与 `ui batch` 一致。每个点击/滑动步骤提供 `expect_state` 或 `before` 文字/区域条件，工具先等待匹配画面，再执行一次输入。`timeout` 控制该步骤等待秒数。比如当前页已经确认后，使用如下单步作为完整本地路线的一部分：
+
+```json
+[
+  {"action": "clickword", "text": "进入活动", "before": [{"text": "进入活动", "roi": [700, 400, 580, 320]}]}
+]
+```
+
+当前关卡编号和内部地图仍由原有流程核对。已知入口的具体实机效果由后续使用验证；其他布局先观察再补充路线。
+
+## 在账号扫描边界核对货币
+
+```powershell
+python -m maa_agent sync-account --account current
+python -m maa_agent guard record --account current
+# 后续完整账号同步会自动核对已启用的账号
+python -m maa_agent sync-account --account current
+python -m maa_agent guard status
+```
+
+`guard record` 要求完整、新鲜的 Depot 源石/合成玉整数读数。`guard check` 与更晚的观察比较；超出明确额度的减少会写入用户级停止标记，后续控制任务在取设备锁时停止。纯观察、日志读取继续可用。
+
+手动检查可提供 `--allow-originite N` / `--allow-orundum N` 一次性额度，使用前取得用户相应消费授权。库存读数缺项、时间相同或缩略读数需要补充实机证据。出现差异时先核对顶栏，用户认可后执行 `guard acknowledge --reason ...`。
+
+对账点是完整库存观察，持续战斗期间的消耗约束仍由原生零药零石参数执行。需要更密集核对时，在阶段之间安排完整扫描。
+
+## 设计来源与取舍
+
+- [MaaPilot](https://github.com/mansicer/MaaPilot)：错误取证、日志事实、作业要求剥离、系统实体分类、分场景技能和统一权限分类。
+- [arknights-auto-try](https://github.com/github19155/arknights-auto-try)：地图/射程情报与演习帧复盘；本项目使用既有截图链路，保留静态分析的适用范围。
+- [MAA-PRTS](https://github.com/OriginiumLab/MAA-PRTS)：关键词与关卡联合查询、账号缺口分档、停止原生执行器后独立导航。
+
+代码按现有 JSON CLI 独立实现，共享既有锁、任务通道、取消和容量管理。父进程继续持锁，原生子进程通过既有任务通道工作；截图/OCR 连接关闭输入服务。新增 MCP 服务留待明确协议客户端场景。

@@ -76,6 +76,9 @@ def _read_execution(folder, reason=None, returncode=None, log_capture_complete=T
     if reason:
         result['executor'] = reason
     result['log_capture_complete'] = log_capture_complete
+    evidence = folder / 'failure-evidence.json'
+    if evidence.is_file():
+        result['evidence'] = json.loads(evidence.read_text(encoding='utf-8-sig'))
     result['events'] = []
     partial = not result_path.is_file()
     segments = sorted(folder.glob('events.*.jsonl'))
@@ -236,6 +239,7 @@ class _NativeSession:
         self.events, self.errors = [], []
         self.task_ids = set()
         self.terminal = threading.Event()
+        self.failure_requested = threading.Event()
         self.lock = threading.RLock()
         self.stack = ExitStack()
 
@@ -267,6 +271,7 @@ class _NativeSession:
                 'AsstRunning': (ctypes.c_bool, [ptr]),
                 'AsstStop': (ctypes.c_bool, [ptr]),
                 'AsstGetVersion': (string, []),
+                'AsstGetImage': (ctypes.c_size_t, [ptr, ctypes.c_void_p, ctypes.c_size_t]),
             }
             for name, (restype, argtypes) in definitions.items():
                 function = getattr(self.lib, name)
@@ -296,7 +301,8 @@ class _NativeSession:
     def _receive(self, message, details, custom):
         try:
             body = json.loads(details.decode('utf-8')) if details else {}
-            event = {'message': message, 'body': body}
+            from .diagnostics import now
+            event = {'message': message, 'body': body, 'observed_at': now()}
             with self.lock:
                 task_id = body.get('taskid')
                 active = self.log is not None and (task_id is None or not self.task_ids or task_id in self.task_ids)
@@ -306,6 +312,8 @@ class _NativeSession:
                 if not active:
                     return
                 self.events.append(event)
+                if message in (0, 1, 10000, 20000):
+                    self.failure_requested.set()
                 if message in (0, 1, 10000):
                     self.errors.append(event)
                 if message in (0, 1, 10004) or (message == 3 and self.task_ids <= set(body.get('finished_tasks', []))):
@@ -318,6 +326,11 @@ class _NativeSession:
     def execute(self, tasks, folder, timeout=1800, cancel_paths=()):
         folder.mkdir(parents=True, exist_ok=True)
         write_json(folder / 'task.json', {'tasks': tasks})
+        from .diagnostics import now
+        window = {'started_at': now(), 'debug_dir': str(self.folder / 'debug')}
+        write_json(folder / 'execution-window.json', window)
+        self.failure_requested.clear()
+        self.failure_capture = None
         cancellations = (folder / 'cancel', *(Path(path) for path in cancel_paths))
         with text_log(folder / 'events.jsonl') as output:
             with self.lock:
@@ -341,20 +354,54 @@ class _NativeSession:
                         raise RuntimeError('MaaCore task start failed')
                     deadline = time.monotonic() + timeout
                     while self.lib.AsstRunning(self.handle) or (bool(tasks) and not self.terminal.is_set()):
+                        if self.failure_requested.is_set() and self.failure_capture is None:
+                            self.failure_capture = self._capture_failure(folder, window['started_at'])
                         cancelled = any(path.exists() for path in cancellations)
                         if cancelled or time.monotonic() > deadline:
                             executor = 'cancelled' if cancelled else 'timed_out'
+                            if executor == 'timed_out' and self.failure_capture is None:
+                                self.failure_capture = self._capture_failure(folder, window['started_at'])
                             self.lib.AsstStop(self.handle)
                             self.terminal.wait(1)
                             break
                         time.sleep(.05)
+                if self.failure_requested.is_set() and self.failure_capture is None:
+                    self.failure_capture = self._capture_failure(folder, window['started_at'])
                 if self.errors and executor == 'completed':
                     executor = 'failed'
+            except Exception:
+                if self.failure_capture is None:
+                    self.failure_capture = self._capture_failure(folder, window['started_at'])
+                raise
             finally:
                 with self.lock:
                     self.log = None
-            return {'executor': executor, 'core_version': self.lib.AsstGetVersion().decode(),
+                window['ended_at'] = now()
+                write_json(folder / 'execution-window.json', window)
+            result = {'executor': executor, 'core_version': self.lib.AsstGetVersion().decode(),
                     'events': self.events, 'evidence_dir': str(folder), 'session_directory': str(self.folder)}
+            if self.failure_capture is not None:
+                result['evidence'] = self.failure_capture
+            return result
+
+    def _capture_failure(self, folder, since):
+        from .diagnostics import failure_evidence, now
+        def capture(path):
+            buffer = ctypes.create_string_buffer(4 * 1280 * 720)
+            size = self.lib.AsstGetImage(self.handle, buffer, len(buffer))
+            if type(size) is not int or not 0 < size <= len(buffer):
+                raise ValueError('MaaCore cached screenshot is unavailable')
+            data = buffer.raw[:size]
+            if not data.startswith(b'\x89PNG\r\n\x1a\n'):
+                raise ValueError('MaaCore cached screenshot format requires inspection')
+            path.write_bytes(data)
+            return {'path': str(path.resolve()), 'observed_at': now(), 'source': 'maacore_cached_frame'}
+        result = failure_evidence(self.settings, folder, since, capture)
+        if folder != self.folder:
+            from .diagnostics import maa_shots
+            result['maa_shots'].extend(maa_shots(self.folder / 'debug', since, now()))
+            write_json(folder / 'failure-evidence.json', result)
+        return result
 
     def _destroy(self):
         if self.handle:

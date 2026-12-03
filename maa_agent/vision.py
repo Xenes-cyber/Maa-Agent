@@ -55,15 +55,39 @@ def stage_header_evidence(words, metadata):
     return evidence
 
 
-class Vision:
+class ReadOnlyCapture:
+    """Screenshot-only connection with the native input service disabled."""
     def __init__(self, settings):
+        from maa.controller import AdbController
+        from maa.define import MaaAdbInputMethodEnum, MaaAdbScreencapMethodEnum
+        self.settings = settings
+        self.controller = AdbController(settings.adb, settings.device, input_methods=MaaAdbInputMethodEnum.Null,
+                                        screencap_methods=MaaAdbScreencapMethodEnum.RawWithGzip | MaaAdbScreencapMethodEnum.Encode)
+        wait(self.controller.post_connection())
+
+    def capture(self, path):
+        from PIL import Image
+        path = Path(path)
+        image = wait(self.controller.post_screencap()).get()
+        if image is None or image.shape[:2] != (720, 1280):
+            raise ValueError('Expected normalized 1280x720 capture')
+        path.parent.mkdir(parents=True, exist_ok=True)
+        Image.fromarray(image[:, :, ::-1]).save(path)
+        from .storage import retention_checkpoint
+        retention_checkpoint(protected=(path,), maa_debug_dir=self.settings.data / 'debug')
+        return {'path': str(path.resolve()), 'observed_at': datetime.now(timezone.utc).isoformat()}
+
+
+class Vision(ReadOnlyCapture):
+    def __init__(self, settings, *, readonly=False):
         from maa.controller import AdbController
         from maa.resource import Resource
         from maa.tasker import Tasker
         from maa.toolkit import Toolkit
-        from maa.define import LoggingLevelEnum
+        from maa.define import LoggingLevelEnum, MaaAdbInputMethodEnum, MaaAdbScreencapMethodEnum
         Tasker.set_stdout_level(LoggingLevelEnum.Off)
         self.settings = settings
+        self.readonly = readonly
         self.resource_root = settings.resource_root()
         bundle = RUNTIME / 'vision'
         model = bundle / 'model/ocr'
@@ -89,7 +113,9 @@ class Vision:
         if not (bundle / 'pipeline/observe.json').exists():
             write_json(bundle / 'pipeline/observe.json', {'Observe': {'recognition':'DirectHit','action':'DoNothing'}})
         Toolkit.init_option(str(RUNTIME / 'framework'))
-        self.controller = AdbController(settings.adb, settings.device)
+        methods = {'input_methods': MaaAdbInputMethodEnum.Null,
+                   'screencap_methods': MaaAdbScreencapMethodEnum.RawWithGzip | MaaAdbScreencapMethodEnum.Encode} if readonly else {}
+        self.controller = AdbController(settings.adb, settings.device, **methods)
         wait(self.controller.post_connection())
         self.resource = Resource()
         wait(self.resource.post_bundle(bundle))
@@ -200,6 +226,8 @@ class Vision:
         return result
 
     def click_match(self, match):
+        if getattr(self, 'readonly', False):
+            raise ValueError('readonly_connection: select a controller operation for input')
         if not match or 'box' not in match:
             raise ValueError('No matched target')
         x,y,w,h = match['box']
@@ -267,6 +295,8 @@ class Vision:
 
     def story_step(self, cancel_paths=()):
         """Advance only a recognized story button or its explicit confirmation."""
+        if getattr(self, 'readonly', False):
+            raise ValueError('readonly_connection: story handling sends input')
         check_cancel(cancel_paths)
         observation = self.observe(save=False, detail='story')
         check_cancel(cancel_paths)
@@ -306,6 +336,8 @@ class Vision:
 
     def open_stage(self, code):
         """Open a stage within the current chapter; never press Start Operation."""
+        if getattr(self, 'readonly', False):
+            raise ValueError('readonly_connection: stage navigation sends input')
         code = code.upper().strip()
         if not re.fullmatch(STAGE_CODE, code):
             raise ValueError('Invalid stage code')
@@ -366,6 +398,8 @@ class Vision:
         raise ValueError('stage_navigation_limit: target not verified')
 
     def home(self, timeout=30, *, evidence_dir=None, name=None, cancel_paths=()):
+        if getattr(self, 'readonly', False):
+            raise ValueError('readonly_connection: home navigation sends input')
         deadline = time.monotonic() + timeout
         actions = 0
         observation = {}

@@ -162,6 +162,11 @@ def sync_account(settings, key='current', refresh=False, timeout=1800):
                          'scan_complete': True, 'items': depot, 'evidence': str(folder / 'native-result.json')}
             write_json(target / 'depot.json', inventory)
             roster.write_summary(target, current, inventory)
+            if (target / 'currency-record.json').is_file():
+                from .guard import check
+                result['currency_guard'] = check(key)
+                if result['currency_guard']['status'] == 'stopped':
+                    raise ValueError('currency_guard_stopped: inspect the recorded currency discrepancy')
             result.update(owned=len(current['operators']), depot_items=len(depot), directory=str(target),
                           skills_masteries_modules='Existing confirmed values retained; scan leaves unknown fields unchanged')
             home = retain_observation(vision.home(evidence_dir=folder, name='after',

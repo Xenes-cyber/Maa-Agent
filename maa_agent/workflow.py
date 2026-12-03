@@ -106,7 +106,7 @@ def settle(vision, folder, skip_story, seconds=90):
     return retain_observation(vision.observe(evidence_dir=folder, name='after'), folder, 'after')
 
 
-def run_phase(settings, vision, document, folder, timeout, formation, skip_story):
+def run_phase(settings, vision, document, folder, timeout, formation, skip_story, frame_interval=0):
     folder.mkdir(parents=True, exist_ok=True)
     write_json(folder / 'copilot.json', document)
     task, _ = copilot_request(folder / 'copilot.json', formation=formation, document=document)
@@ -115,7 +115,7 @@ def run_phase(settings, vision, document, folder, timeout, formation, skip_story
         check_cancel(cancellations)
         if skip_story:
             vision.story_step(cancel_paths=cancellations)
-    result = execute(settings, task, folder, timeout, on_tick=tick)
+    result = execute(settings, task, folder, timeout, on_tick=tick, capture=vision.capture, frame_interval=frame_interval)
     if result['executor'] != 'completed':
         return {**result, 'error': f'Copilot executor {result["executor"]}; inspect {folder / "cli.log"}'}
     after = settle(vision, folder, skip_story)
@@ -132,13 +132,17 @@ def verify_stage(observation, code, difficulty):
 
 def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
                   difficulty='standard', formation=True, skip_story=True, timeout=2400,
-                  vision=None, owns_lock=False, activity=None, stage_id=None, reuse_practice_formation=False):
+                  vision=None, owns_lock=False, activity=None, stage_id=None, reuse_practice_formation=False,
+                  frame_interval=0, navigation=None, startup=False, event=None):
     from .vision import Vision
+    import math
+    if not math.isfinite(frame_interval) or (frame_interval != 0 and frame_interval < 2):
+        raise ValueError('record-frames uses zero (disabled) or an interval of at least two seconds')
     if not owns_lock:
         with device_lock(), retention_scope(settings.data / 'debug'):
             return advance_stage(settings, code, path, practice_first, zero_ap, difficulty,
                                  formation, skip_story, timeout, vision or Vision(settings), True,
-                                 activity, stage_id, reuse_practice_formation)
+                                 activity, stage_id, reuse_practice_formation, frame_interval, navigation, startup, event)
     task, internal = copilot_request(path, formation=formation)
     run_id = uuid4().hex
     folder = RUNS / run_id
@@ -149,6 +153,11 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
               'evidence_dir': str(folder), 'resource_limits': {'medicine': 0, 'stone': 0}}
     write_json(folder / 'result.json', result)
     try:
+        if navigation or startup or event:
+            from .navigation import navigate
+            result['navigation'] = navigate(settings, code, navigation, startup, event=event, vision=vision, owns_lock=True)
+            if result['navigation']['executor'] != 'completed':
+                raise ValueError('navigation_failed: inspect the separate startup/navigation phases')
         if skip_story:
             for _ in range(6):
                 if not vision.story_step(cancel_paths=(folder / 'cancel',)):
@@ -179,7 +188,8 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
         if practice_first and not zero_ap:
             tap_text(vision, before, '演习')
             prepared_page(vision, folder, skip_story, detail='state')
-            practice = run_phase(settings, vision, task.document, folder / 'practice', timeout, formation, skip_story)
+            phase_options = {'frame_interval': frame_interval} if frame_interval else {}
+            practice = run_phase(settings, vision, task.document, folder / 'practice', timeout, formation, skip_story, **phase_options)
             result['practice'] = practice
             write_json(folder / 'result.json', result)
             if practice.get('game_result') != 'full_clear':
@@ -201,7 +211,8 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
         if reuse_practice_formation and result.get('practice', {}).get('game_result') == 'full_clear' and formation:
             result['formation_reuse'] = formation_reusable(task.document, prepared)
             real_formation = not result['formation_reuse']['verified']
-        real = run_phase(settings, vision, task.document, folder / 'real', timeout, real_formation, skip_story)
+        phase_options = {'frame_interval': frame_interval} if frame_interval else {}
+        real = run_phase(settings, vision, task.document, folder / 'real', timeout, real_formation, skip_story, **phase_options)
         result.update(real=real, executor=real['executor'], game_result=real['game_result'], after=real.get('after'))
         if real.get('error'):
             result['error'] = real['error']
@@ -211,6 +222,8 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
         result.update(executor='cancelled', game_stopped=False)
     except Exception as error:
         result.update(executor='error', error=str(error), next='inspect_or_adapt')
+        from .diagnostics import failure_evidence, now
+        result['evidence'] = failure_evidence(settings, folder, now(), vision.capture)
     finally:
         write_json(folder / 'result.json', result)
     return result
@@ -246,14 +259,31 @@ def advance_chain(settings, manifest, **options):
     results = []
     with device_lock(), retention_scope(settings.data / 'debug'):
         vision = Vision(settings)
-        for entry in entries:
+        first_navigation = options.pop('navigation', None)
+        first_startup = options.pop('startup', False)
+        first_event = options.pop('event', None)
+        for index, entry in enumerate(entries):
             if entry.get('type', 'battle') not in ('battle', 'story'):
                 raise ValueError('Chain entry type must be battle or story')
             stage_options = dict(options)
             for key in ('practice_first', 'zero_ap', 'difficulty', 'formation', 'skip_story', 'timeout',
-                        'activity', 'stage_id', 'reuse_practice_formation'):
+                        'activity', 'stage_id', 'reuse_practice_formation', 'frame_interval', 'navigation', 'startup', 'event'):
                 if key in entry:
                     stage_options[key] = entry[key]
+            if index == 0:
+                stage_options.setdefault('navigation', first_navigation)
+                stage_options.setdefault('startup', first_startup)
+                stage_options.setdefault('event', first_event)
+            if stage_options.get('navigation'):
+                route = Path(stage_options['navigation'])
+                stage_options['navigation'] = route if route.is_absolute() else source.parent / route
+            if entry.get('type', 'battle') == 'story' and (stage_options.get('navigation') or stage_options.get('startup') or stage_options.get('event')):
+                from .navigation import navigate
+                navigation_result = navigate(settings, entry['stage'], stage_options.pop('navigation', None),
+                                             stage_options.pop('startup', False), event=stage_options.pop('event', None), vision=vision, owns_lock=True)
+                if navigation_result['executor'] != 'completed':
+                    results.append(navigation_result)
+                    break
             for key in ('practice_first', 'zero_ap', 'formation', 'skip_story', 'reuse_practice_formation'):
                 if key in stage_options and stage_options[key] is not None and type(stage_options[key]) is not bool:
                     raise ValueError(f'{key} requires a JSON boolean')

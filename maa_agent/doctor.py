@@ -81,7 +81,7 @@ def diagnose(observe=False, activity=None):
     if observe and ok:
         def observation():
             from .vision import Vision
-            return Vision(settings).observe()
+            return Vision(settings, readonly=True).observe()
         check('observation', observation, 'Check the emulator capture and recognition resources, then retry doctor --observe.')
         ok = all(item['ok'] for item in checks)
     elif observe:
