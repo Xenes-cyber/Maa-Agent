@@ -41,3 +41,37 @@ jobs:
           python-version: '3.13'
       - run: python -m pip install -e .
       - run: python scripts/check_sdk.py
+
+  upstream:
+    name: Core 6.23.3 and CLI 0.7.8 (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Download published Windows runtimes
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'maa-upstream'
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
+          Invoke-WebRequest 'https://github.com/MaaAssistantArknights/MaaAssistantArknights/releases/download/v6.23.3/MAA-v6.23.3-win-x64.zip' -OutFile (Join-Path $root 'core.zip')
+          Invoke-WebRequest 'https://github.com/MaaAssistantArknights/maa-cli/releases/download/v0.7.8/maa_cli-v0.7.8-x86_64-pc-windows-msvc.zip' -OutFile (Join-Path $root 'cli.zip')
+          Expand-Archive -LiteralPath (Join-Path $root 'core.zip') -DestinationPath (Join-Path $root 'core')
+          Expand-Archive -LiteralPath (Join-Path $root 'cli.zip') -DestinationPath (Join-Path $root 'cli')
+          $core = @(Get-ChildItem -LiteralPath (Join-Path $root 'core') -Filter 'MaaCore.dll' -Recurse -File)
+          $cli = @(Get-ChildItem -LiteralPath (Join-Path $root 'cli') -Filter 'maa.exe' -Recurse -File)
+          if ($core.Count -ne 1 -or $cli.Count -ne 1) { throw 'Expected one Core DLL and one CLI executable' }
+          $work = Join-Path $root 'check'
+          $data = Join-Path $work 'data'
+          New-Item -ItemType Directory -Force -Path $data | Out-Null
+          $resources = Join-Path $core[0].Directory.FullName 'resource'
+          New-Item -ItemType Junction -Path (Join-Path $data 'lib') -Target $core[0].Directory.FullName | Out-Null
+          New-Item -ItemType Junction -Path (Join-Path $data 'resource') -Target $resources | Out-Null
+          "MAA_CHECK_CORE=$($core[0].Directory.FullName)" >> $env:GITHUB_ENV
+          "MAA_CHECK_CLI=$($cli[0].FullName)" >> $env:GITHUB_ENV
+          "MAA_CHECK_RESOURCE=$resources" >> $env:GITHUB_ENV
+          "MAA_CHECK_WORK=$work" >> $env:GITHUB_ENV
+      - name: Load Core and validate CLI task parsing without a device
+        run: python scripts/check_upstream.py --core-dir "${{ env.MAA_CHECK_CORE }}" --resource-dir "${{ env.MAA_CHECK_RESOURCE }}" --cli "${{ env.MAA_CHECK_CLI }}" --work-dir "${{ env.MAA_CHECK_WORK }}" --core-version 6.23.3 --cli-version 0.7.8

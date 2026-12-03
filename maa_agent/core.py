@@ -228,8 +228,9 @@ def core_session_worker(folder):
 
 class _NativeSession:
     """One connected MaaCore instance, owned by a foreground worker."""
-    def __init__(self, settings, folder):
+    def __init__(self, settings, folder, *, connect=True):
         self.settings, self.folder = settings, folder
+        self.connect = connect
         self.handle = None
         self.log = None
         self.events, self.errors = [], []
@@ -285,7 +286,7 @@ class _NativeSession:
             if not self.lib.AsstSetInstanceOption(self.handle, 2, str(touch).encode()):
                 raise RuntimeError('MaaCore rejected touch_mode')
             connection = profile.get('connection', {}).get('config', 'General')
-            if not self.lib.AsstConnect(self.handle, str(settings.adb).encode(), settings.device.encode(), connection.encode()):
+            if self.connect and not self.lib.AsstConnect(self.handle, str(settings.adb).encode(), settings.device.encode(), connection.encode()):
                 raise RuntimeError('MaaCore ADB connection failed')
             return self
         except BaseException:

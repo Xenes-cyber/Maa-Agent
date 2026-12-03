@@ -7,7 +7,7 @@ import time
 from uuid import uuid4
 from pathlib import Path
 from .config import RUNTIME, option, write_json
-from .state import interpret, STAGE_CODE, stage_matches, story_skip_matches, defer_video_download
+from .state import interpret, STAGE_CODE, stage_matches, story_skip_matches, defer_video_download, home_sanity_roi
 from .resources import metadata
 from .formation import tab_evidence, cells, empty_card
 from .cancellation import check_cancel
@@ -144,12 +144,23 @@ class Vision:
             if result['state'] == 'stage_ready' and result.get('ap_cost') is None:
                 words.extend(self.cost_words(image))
                 result = interpret(words, {key: bool(value) for key, value in matches.items()})
-        if detail == 'full' and result['state'] == 'home' and result.get('sanity') is None:
-            for contrast in (False, True):
-                words.extend(self.read_words((600, 0, 680, 350), contrast=contrast, image=image))
-                result = interpret(words, {key: bool(value) for key, value in matches.items()})
-                if result.get('sanity') is not None:
-                    break
+        if detail == 'full' and result['state'] == 'home':
+            if result.get('sanity') is None and home_sanity_roi(words) is None:
+                for contrast in (False, True):
+                    words.extend(self.read_words((600, 0, 680, 350), contrast=contrast, image=image))
+                    result = interpret(words, {key: bool(value) for key, value in matches.items()})
+                    if result.get('sanity') is not None or home_sanity_roi(words) is not None:
+                        break
+            numeric_roi = home_sanity_roi(words)
+            if numeric_roi is not None:
+                flags = {**{key: bool(value) for key, value in matches.items()}, 'home_sanity_checked': True}
+                for contrast in (False, True):
+                    words.extend({**word, 'source': 'home_sanity_value_ocr'} for word in
+                                 self.read_words(numeric_roi, contrast=contrast, image=image))
+                    result = interpret(words, flags)
+                    if result.get('sanity') is not None:
+                        break
+                result['sanity_roi'] = numeric_roi
         if detail == 'full' and result['state'] == 'formation':
             evidence, names = self.formation_evidence(image)
             words.extend(names)

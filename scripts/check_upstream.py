@@ -1,0 +1,126 @@
+"""Validate published Windows Core/CLI runtimes without connecting a device."""
+import argparse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import threading
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+
+def validate(args):
+    from maa_agent.config import Settings, write_json
+    from maa_agent.core import _NativeSession
+    from maa_agent.copilot import copilot_request
+
+    root = args.work_dir.resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    data, configuration = root / 'data', root / 'config'
+    for directory in (data, configuration, root / 'state', root / 'cache'):
+        directory.mkdir(parents=True, exist_ok=True)
+    env = os.environ.copy()
+    env.update(MAA_DATA_DIR=str(data), MAA_CONFIG_DIR=str(configuration), MAA_STATE_DIR=str(root / 'state'),
+               MAA_CACHE_DIR=str(root / 'cache'), MAA_AGENT_CORE_DIR=str(args.core_dir.resolve()),
+               MAA_AGENT_CLI=str(args.cli.resolve()), MAA_AGENT_CONFIG_DIR=str(configuration),
+               MAA_AGENT_DATA_DIR=str(data))
+    env['PATH'] = str(args.core_dir.resolve()) + os.pathsep + env.get('PATH', '')
+    os.environ['MAA_AGENT_CORE_DIR'] = env['MAA_AGENT_CORE_DIR']
+    write_json(configuration / 'profiles/default.json', {
+        'version': 1, 'connection': {'preset': 'ADB', 'adb_path': str(root / 'disabled-adb.exe'),
+                                    'address': '127.0.0.1:1', 'config': 'General'},
+        'instance_options': {'touch_mode': 'MaaTouch', 'kill_adb_on_exit': False}})
+
+    def command(*arguments):
+        result = subprocess.run([str(args.cli), *map(str, arguments)], env=env, cwd=root,
+                                capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=120,
+                                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        if result.returncode:
+            raise RuntimeError(f'CLI {arguments}: {result.stdout}\n{result.stderr}')
+        return result.stdout.strip()
+
+    versions = command('version')
+    found_cli = re.search(r'maa-cli\s+v?(\d+\.\d+\.\d+)', versions)
+    found_core = re.search(r'MaaCore\s+v?(\d+\.\d+\.\d+)', versions)
+    if not found_cli or found_cli[1] != args.cli_version or not found_core or found_core[1] != args.core_version:
+        raise RuntimeError(f'Expected CLI {args.cli_version} and Core {args.core_version}; observed {versions}')
+    resources = Path(command('dir', 'resource')).resolve()
+    if resources != args.resource_dir.resolve():
+        raise RuntimeError(f'CLI resource directory differs: {resources}')
+
+    copilot_path = root / 'copilot.json'
+    write_json(copilot_path, {'stage_name': 'main_01-07', 'opers': [], 'actions': [{'type': 'SkillDaemon'}]})
+    copilot, _ = copilot_request(copilot_path, formation=False)
+    tasks = [*copilot['tasks'], {'type': 'Fight', 'params': {
+        'stage': '1-7', 'times': 1, 'series': 0, 'medicine': 0, 'medicine_expire_days': 0, 'stone': 0,
+        'report_to_penguin': False, 'report_to_yituliu': False}},
+        {'type': 'OperBox', 'params': {'enable': True}}, {'type': 'Depot', 'params': {'enable': True}},
+        {'type': 'OperProgress', 'params': {'plans': [{'name': '芬', 'elite': 1, 'skill_level': 7}]}}]
+    settings = Settings(args.cli.resolve(), data, root / 'disabled-adb.exe', '127.0.0.1:1',
+                        config=configuration, resources=resources)
+    with _NativeSession(settings, root / 'native', connect=False) as native:
+        core_version = native.lib.AsstGetVersion().decode('utf-8').removeprefix('v')
+        if core_version != args.core_version:
+            raise RuntimeError(f'Native Core version differs: {core_version}')
+        for task in tasks:
+            task_id = native.lib.AsstAppendTask(native.handle, task['type'].encode(),
+                                                json.dumps(task['params'], ensure_ascii=False).encode('utf-8'))
+            if task_id <= 0:
+                raise RuntimeError(f'Core rejected project task parameters: {task["type"]}')
+        if native.lib.AsstRunning(native.handle):
+            raise RuntimeError('Offline Core validation must remain idle')
+
+    # CLI dry-run refreshes metadata before parsing tasks. Serve only inert local
+    # fixtures so the validation remains independent of external hot-update APIs.
+    class Metadata(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == '/gui/StageActivityV2.json' or (self.path.startswith('/resource/') and self.path.endswith('/tasks.json')):
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', '2')
+                self.end_headers()
+                self.wfile.write(b'{}')
+            else:
+                self.send_error(404)
+
+        def log_message(self, *arguments):
+            pass
+
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Metadata)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        (configuration / 'cli.toml').write_text(
+            f'[hot_update]\napi_url = "http://127.0.0.1:{server.server_port}"\ncheck_interval = 0\n'
+            '[resource]\nauto_update = false\n', encoding='utf-8')
+        request = root / 'tasks.json'
+        write_json(request, {'tasks': tasks})
+        command('run', request, '--dry-run', '--batch', '--no-summary')
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+    print(json.dumps({'core_version': core_version, 'cli_version': found_cli[1],
+                      'resource_loaded': True, 'tasks_accepted': [task['type'] for task in tasks],
+                      'cli_dry_run': True, 'device_connected': False, 'tasks_started': False}))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--core-dir', type=Path, required=True)
+    parser.add_argument('--resource-dir', type=Path, required=True)
+    parser.add_argument('--cli', type=Path, required=True)
+    parser.add_argument('--work-dir', type=Path, required=True)
+    parser.add_argument('--core-version', required=True)
+    parser.add_argument('--cli-version', required=True)
+    args = parser.parse_args()
+    if os.name != 'nt':
+        raise ValueError('This validation targets Windows runtimes')
+    validate(args)
+
+
+if __name__ == '__main__':
+    main()

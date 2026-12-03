@@ -71,6 +71,56 @@ def stage_matches(expected, texts):
     return any(expected == re.sub(r'\s+', '', t).upper() for t in texts)
 
 
+def home_sanity_labels(words):
+    return [(word, int(match[1])) for word in words if word.get('score', 0) >= .6
+            for match in [re.fullmatch(r'理智\s*/\s*(\d+)', word.get('text', '').strip())] if match]
+
+
+def home_sanity_roi(words):
+    labels = home_sanity_labels(words)
+    if len({capacity for _, capacity in labels}) != 1:
+        return None
+    label = max(labels, key=lambda item: item[0].get('score', 0))[0]
+    x, y, width, height = label['box']
+    # The value is above the caption's right side; exclude its lightning diamond.
+    left = round(x + width * .27)
+    right, top, bottom = min(1280, x + width + 4), max(0, y - height * 3), max(0, y - 6)
+    return [left, top, right - left, bottom - top] if right > left and bottom > top else None
+
+
+def home_sanity(words, checked=False):
+    labels = home_sanity_labels(words)
+    capacities = {capacity for _, capacity in labels}
+    if not capacities:
+        return None
+    if len(capacities) != 1:
+        return None, None
+    capacity = capacities.pop()
+    broad = set()
+    for word in words:
+        if word.get('score', 0) < .6 or word.get('source') == 'home_sanity_value_ocr':
+            continue
+        text = word.get('text', '').strip()
+        if not re.fullmatch(r'\d+', text):
+            continue
+        x, y, width, height = word['box']
+        for label, _ in labels:
+            lx, ly, lw, lh = label['box']
+            if x + width >= lx and x <= lx + lw and ly - 180 <= y and y + height <= ly + 8:
+                broad.add(int(text))
+    numeric = {int(word['text'].strip()) for word in words if word.get('source') == 'home_sanity_value_ocr'
+               and word.get('score', 0) >= .6 and re.fullmatch(r'\d+', word.get('text', '').strip())}
+    if checked:
+        if len(numeric) == 1:
+            value = next(iter(numeric))
+            if not broad or value in broad:
+                return value, capacity
+        return None, capacity
+    if len(broad) == 1 and next(iter(broad)) < capacity:
+        return next(iter(broad)), capacity
+    return None, capacity
+
+
 def interpret(words, flags=None):
     flags = flags or {}
     raw_words = list(words)
@@ -196,6 +246,11 @@ def interpret(words, flags=None):
                           and abs(n['box'][0] - x) < 180 and abs(n['box'][1] - y) < 100]
                 if capacity and len(nearby) == 1:
                     result['sanity'], result['sanity_capacity'] = int(nearby[0]['text']), int(capacity[1])
+        if state == 'home':
+            home_value = home_sanity(raw_words, flags.get('home_sanity_checked', False))
+            if home_value is not None:
+                result['sanity'], result['sanity_capacity'] = home_value
+                result['sanity_source'] = 'home_numeric_region' if flags.get('home_sanity_checked') else 'home_caption_evidence'
     if state == 'stage_ready':
         costs = set()
         cost_words = ([w for w in raw_words if w.get('source') == 'stage_ap_zoom_ocr']

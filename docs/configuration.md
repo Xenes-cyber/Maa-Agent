@@ -90,3 +90,17 @@ avoiding a collision with local root launchers when pulling this branch.
 Original installation validation: maa-cli 0.7.5, MaaCore 6.20.1 (Windows) /
 6.21.1 (macOS), MaaFramework 5.14.3. Native task support is decided by the installed
 Core's parameter interface; it is separate from the CLI schema.
+
+## Windows upstream compatibility check
+
+CI targets the published Windows x64 combination maa-cli 0.7.8 / MaaCore 6.23.3.
+It downloads upstream archives into the runner's temporary directory, checks
+versions and resource discovery, loads the project's real Core API bindings,
+and validates task parameters plus CLI `--dry-run` parsing. Device connection
+and task execution remain disabled. CLI metadata refreshes use inert loopback
+fixtures, independently of external hot-update availability.
+
+This check keeps the external-runtime loading model: deployment versions still
+come from the configured CLI executable and Core directory. It leaves installed
+gameplay environments unchanged. Upstream licenses and README notices remain
+applicable; original upstream binaries are retained only on the CI runner.
