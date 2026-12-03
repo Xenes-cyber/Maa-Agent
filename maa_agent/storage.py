@@ -5,6 +5,8 @@ import os
 import re
 import shutil
 import threading
+import time
+from collections import Counter
 from .config import ROOT, DATA, RUNTIME, RUNS, option, write_json
 
 _MIB = 1024 ** 2
@@ -12,6 +14,10 @@ _ACTIVE_LOGS = set()
 _ACTIVE_LOCK = threading.RLock()
 _IMAGES = {'.png', '.jpg', '.jpeg', '.bmp', '.webp'}
 _LOG_NAME = re.compile(r'\.(?:log|jsonl)(?:\.\d+)?$', re.I)
+_CLEANUP_LOCK = threading.RLock()
+_RETENTION_LOCK = threading.RLock()
+_RETENTION = None
+_LAST_CHECKPOINT = float('-inf')
 
 
 def protect_log(path, active=True):
@@ -99,7 +105,14 @@ def _busy(path):
 
 
 def trim_cache(keep=None, max_mb=None, apply=True, protected=(), *,
-               screenshot_mb=None, log_mb=None, maa_debug_dir=None):
+               screenshot_mb=None, log_mb=None, maa_debug_dir=None, maa_debug_dirs=()):
+    with _CLEANUP_LOCK:
+        return _trim_cache(keep, max_mb, apply, protected, screenshot_mb=screenshot_mb,
+                           log_mb=log_mb, maa_debug_dir=maa_debug_dir, maa_debug_dirs=maa_debug_dirs)
+
+
+def _trim_cache(keep=None, max_mb=None, apply=True, protected=(), *,
+                screenshot_mb=None, log_mb=None, maa_debug_dir=None, maa_debug_dirs=()):
     """Keep records/assets intact; max_mb is the legacy log-budget alias."""
     if keep is not None and keep < 0:
         raise ValueError('keep requires a nonnegative image count')
@@ -113,6 +126,7 @@ def trim_cache(keep=None, max_mb=None, apply=True, protected=(), *,
              (ROOT / 'debug', False, True), (DATA / 'accounts', False, False)]
     if maa_debug_dir is not None:
         roots.append((Path(maa_debug_dir), False, True))
+    roots.extend((Path(root), False, True) for root in maa_debug_dirs)
     seen = set()
     pictures, logs = [], []
     for root, exclude, include_images in roots:
@@ -181,24 +195,81 @@ def trim_cache(keep=None, max_mb=None, apply=True, protected=(), *,
             **reports, 'maa_debug_dir': str(maa_debug_dir) if maa_debug_dir is not None else None}
 
 
+def retention_checkpoint(maa_debug_dir=None, protected=(), interval=2):
+    """Standalone captures check periodically; active tasks use their maintainer."""
+    global _LAST_CHECKPOINT
+    with _RETENTION_LOCK:
+        if _RETENTION is not None:
+            _register_debug(_RETENTION, maa_debug_dir)
+            return
+        if time.monotonic() - _LAST_CHECKPOINT < interval:
+            return
+        _LAST_CHECKPOINT = time.monotonic()
+    trim_cache(maa_debug_dir=maa_debug_dir, protected=protected)
+
+
+def _register_debug(scope, directory):
+    if directory is not None:
+        path = Path(directory).resolve()
+        if path not in scope['dirs']:
+            scope['dirs'].add(path)
+            scope['wake'].set()
+
+
+def _maintain_scope(scope):
+    while not scope['stop'].is_set():
+        with _RETENTION_LOCK:
+            delay = min(scope['intervals'], default=2)
+        scope['wake'].wait(delay)
+        scope['wake'].clear()
+        if scope['stop'].is_set():
+            break
+        with _RETENTION_LOCK:
+            roots = tuple(scope['dirs'])
+        trim_cache(maa_debug_dirs=roots)
+
+
 @contextmanager
 def retention_scope(maa_debug_dir=None, interval=2):
-    """Enforce quotas while a task produces logs, including native debug logs."""
-    stop = threading.Event()
-
-    def maintain():
-        while not stop.wait(interval):
-            trim_cache(maa_debug_dir=maa_debug_dir)
-
-    trim_cache(maa_debug_dir=maa_debug_dir)
-    thread = threading.Thread(target=maintain, name='maa-retention', daemon=True)
-    thread.start()
+    """Nested operations share one process-local cleanup thread and quota scope."""
+    global _RETENTION, _LAST_CHECKPOINT
+    with _RETENTION_LOCK:
+        scope = _RETENTION
+        if scope is None:
+            scope = {'users': 0, 'dirs': set(), 'intervals': Counter(),
+                     'stop': threading.Event(), 'wake': threading.Event()}
+            if maa_debug_dir is not None:
+                scope['dirs'].add(Path(maa_debug_dir).resolve())
+            trim_cache(maa_debug_dirs=tuple(scope['dirs']))
+            scope['thread'] = threading.Thread(target=_maintain_scope, args=(scope,),
+                                                name='maa-retention', daemon=True)
+            _RETENTION = scope
+        else:
+            _register_debug(scope, maa_debug_dir)
+        old_delay = min(scope['intervals'], default=interval)
+        scope['users'] += 1
+        scope['intervals'][interval] += 1
+        if interval < old_delay:
+            scope['wake'].set()
+        if scope['users'] == 1:
+            scope['thread'].start()
     try:
         yield
     finally:
-        stop.set()
-        thread.join()
-        trim_cache(maa_debug_dir=maa_debug_dir)
+        with _RETENTION_LOCK:
+            scope['users'] -= 1
+            scope['intervals'][interval] -= 1
+            if not scope['intervals'][interval]:
+                del scope['intervals'][interval]
+            last = scope['users'] == 0
+            if last:
+                _RETENTION = None
+                scope['stop'].set()
+                scope['wake'].set()
+        if last:
+            scope['thread'].join()
+            trim_cache(maa_debug_dirs=tuple(scope['dirs']))
+            _LAST_CHECKPOINT = time.monotonic()
 
 
 def retain_observation(observation, folder, name):
@@ -212,5 +283,5 @@ def retain_observation(observation, folder, name):
             shutil.copy2(source, target)
         result['screenshot'] = str(target)
     write_json(folder / f'{name}.json', result)
-    trim_cache(protected=(Path(result['screenshot']),) if result.get('screenshot') else ())
+    retention_checkpoint(protected=(Path(result['screenshot']),) if result.get('screenshot') else ())
     return result

@@ -58,7 +58,8 @@ def fight(settings, stage, times, series=0, drops=None, timeout=7200):
         write_json(folder / 'result.json', result)
         try:
             vision = Vision(settings)
-            result['before'] = retain_observation(vision.home(), folder, 'before')
+            result['before'] = retain_observation(vision.home(evidence_dir=folder, name='before',
+                                                          cancel_paths=(folder / 'cancel',)), folder, 'before')
             native = execute_core(settings, [{'type': 'Fight', 'params': params}], folder, timeout)
             result['executor'] = native['executor']
             events = native.get('completion_events', native.get('events', []))
@@ -68,7 +69,9 @@ def fight(settings, stage, times, series=0, drops=None, timeout=7200):
                 result['error'] = native['error']
             elif native['executor'] != 'completed':
                 result['error'] = f'Fight executor {native["executor"]}; inspect native-result.json'
-            result['after'] = retain_observation(vision.observe(), folder, 'after')
+            result['after'] = retain_observation(vision.observe(evidence_dir=folder, name='after'), folder, 'after')
+        except InterruptedError:
+            result.update(executor='cancelled', game_stopped=False)
         except Exception as error:
             if result['executor'] == 'running':
                 result['executor'] = 'error'

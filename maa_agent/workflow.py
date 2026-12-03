@@ -8,6 +8,8 @@ from .copilot import copilot_request, stage_ids, metadata
 from .runner import device_lock, execute
 from .state import stage_matches, verdict, button_matches
 from .storage import retain_observation
+from .storage import retention_scope
+from .cancellation import check_cancel
 
 
 def tap_text(vision, observation, text, min_x=0):
@@ -23,17 +25,18 @@ def tap_text(vision, observation, text, min_x=0):
     time.sleep(1)
 
 
-def prepared_page(vision, folder, skip_story, allow_battle=False):
+def prepared_page(vision, folder, skip_story, allow_battle=False, detail='full'):
+    cancellations = (folder / 'cancel', folder.parent / 'cancel')
     for _ in range(30):
-        if (folder / 'cancel').exists():
-            raise InterruptedError('cancelled')
-        observation = vision.observe(save=False)
+        check_cancel(cancellations)
+        observation = vision.observe(save=False, detail=detail)
+        check_cancel(cancellations)
         if observation['state'] == 'formation' or (allow_battle and observation['state'] == 'in_battle'):
             return observation
         if observation['state'] == 'sanity_prompt':
             raise ValueError('sanity_prompt: inspect current sanity; medicine and stones remain disabled')
         if skip_story and observation['state'] in ('story', 'story_confirm', 'story_dialogue', 'video_resource_prompt'):
-            vision.story_step()
+            vision.story_step(cancel_paths=cancellations)
         time.sleep(1)
     raise ValueError('formation_not_verified: inspect the game before starting a Copilot')
 
@@ -45,10 +48,11 @@ def dismiss_settlement(vision, folder, skip_story, timeout=60, require_transitio
     clicks = {}
     trace = []
     transitioned = not require_transition
+    cancellations = (folder / 'cancel', folder.parent / 'cancel')
     while time.monotonic() < deadline:
-        if (folder / 'cancel').exists() or (folder.parent / 'cancel').exists():
-            raise InterruptedError('cancelled')
-        observation = vision.observe(save=False)
+        check_cancel(cancellations)
+        observation = vision.observe(save=False, detail='state')
+        check_cancel(cancellations)
         state = observation['state']
         trace.append(state)
         if state not in ('stage_ready', 'story_ready', 'navigable_page'):
@@ -59,7 +63,7 @@ def dismiss_settlement(vision, folder, skip_story, timeout=60, require_transitio
         if state in ('story', 'story_confirm', 'story_dialogue', 'video_resource_prompt'):
             if not skip_story:
                 raise ValueError('story_waiting_for_user: finish the story before continuing the chain')
-            vision.story_step()
+            vision.story_step(cancel_paths=cancellations)
         elif state in ('settlement', 'battle_report', 'reward'):
             if clicks.get(state, 0) < 3 and time.monotonic() - last_click >= 3:
                 wait(vision.controller.post_click(*( (640, 650) if state == 'reward' else (1200, 620))))
@@ -88,16 +92,18 @@ def formation_reusable(document, observation):
 
 
 def settle(vision, folder, skip_story, seconds=90):
+    cancellations = (folder / 'cancel', folder.parent / 'cancel')
+    check_cancel(cancellations)
     deadline = time.monotonic() + seconds
-    after = vision.observe(save=False)
+    after = vision.observe(save=False, detail='state')
     while after['state'] in ('unknown', 'in_battle', 'story', 'story_confirm', 'story_dialogue', 'video_resource_prompt') and time.monotonic() < deadline:
-        if (folder / 'cancel').exists():
-            raise InterruptedError('cancelled')
+        check_cancel(cancellations)
         if skip_story and (after.get('story_available') or after['state'] in ('story_confirm', 'story_dialogue', 'video_resource_prompt')):
-            vision.story_step()
+            vision.story_step(cancel_paths=cancellations)
         time.sleep(2)
-        after = vision.observe(save=False)
-    return retain_observation(vision.observe(evidence_dir=folder), folder, 'after')
+        after = vision.observe(save=False, detail='state')
+    check_cancel(cancellations)
+    return retain_observation(vision.observe(evidence_dir=folder, name='after'), folder, 'after')
 
 
 def run_phase(settings, vision, document, folder, timeout, formation, skip_story):
@@ -105,10 +111,10 @@ def run_phase(settings, vision, document, folder, timeout, formation, skip_story
     write_json(folder / 'copilot.json', document)
     task, _ = copilot_request(folder / 'copilot.json', formation=formation, document=document)
     def tick():
-        if (folder.parent / 'cancel').exists():
-            raise InterruptedError('cancelled')
+        cancellations = (folder / 'cancel', folder.parent / 'cancel')
+        check_cancel(cancellations)
         if skip_story:
-            vision.story_step()
+            vision.story_step(cancel_paths=cancellations)
     result = execute(settings, task, folder, timeout, on_tick=tick)
     if result['executor'] != 'completed':
         return {**result, 'error': f'Copilot executor {result["executor"]}; inspect {folder / "cli.log"}'}
@@ -129,7 +135,7 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
                   vision=None, owns_lock=False, activity=None, stage_id=None, reuse_practice_formation=False):
     from .vision import Vision
     if not owns_lock:
-        with device_lock():
+        with device_lock(), retention_scope(settings.data / 'debug'):
             return advance_stage(settings, code, path, practice_first, zero_ap, difficulty,
                                  formation, skip_story, timeout, vision or Vision(settings), True,
                                  activity, stage_id, reuse_practice_formation)
@@ -145,7 +151,7 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
     try:
         if skip_story:
             for _ in range(6):
-                if not vision.story_step():
+                if not vision.story_step(cancel_paths=(folder / 'cancel',)):
                     break
                 time.sleep(1)
         before = vision.open_stage(code)
@@ -172,7 +178,7 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
             raise ValueError('low_sanity: task stopped with medicine and stones disabled')
         if practice_first and not zero_ap:
             tap_text(vision, before, '演习')
-            prepared_page(vision, folder, skip_story)
+            prepared_page(vision, folder, skip_story, detail='state')
             practice = run_phase(settings, vision, task.document, folder / 'practice', timeout, formation, skip_story)
             result['practice'] = practice
             write_json(folder / 'result.json', result)
@@ -189,7 +195,8 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
         if (folder / 'cancel').exists():
             raise InterruptedError('cancelled')
         tap_text(vision, before, '开始行动', min_x=900)
-        prepared = prepared_page(vision, folder, skip_story, allow_battle=bool(zero_ap and not formation))
+        prepared = prepared_page(vision, folder, skip_story, allow_battle=bool(zero_ap and not formation),
+                                 detail='full' if reuse_practice_formation and formation else 'state')
         real_formation = formation
         if reuse_practice_formation and result.get('practice', {}).get('game_result') == 'full_clear' and formation:
             result['formation_reuse'] = formation_reusable(task.document, prepared)
@@ -237,7 +244,7 @@ def advance_chain(settings, manifest, **options):
     if not isinstance(entries, list) or not entries:
         raise ValueError('A chain is a nonempty array of {stage, file} entries')
     results = []
-    with device_lock():
+    with device_lock(), retention_scope(settings.data / 'debug'):
         vision = Vision(settings)
         for entry in entries:
             if entry.get('type', 'battle') not in ('battle', 'story'):

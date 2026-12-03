@@ -13,6 +13,15 @@ Operator scans update ownership, elite phase and level. Existing confirmed skill
 masteries, modules and account identity metadata are retained. Partial/reduced
 operator coverage leaves the previous roster in place and reports the reason.
 
+Each synchronization publishes a `run_id`, `request.json` and `result.json` under
+`data/runs/`. Use `poll RUN_ID` or `cancel RUN_ID` from another terminal while it
+is active. Cancellation reaches native scanning and homepage navigation; complete
+account facts are published after both scans finish. Failed/incomplete scans
+retain the existing account records.
+
+Owned operators whose training details remain unknown are included in ownership
+filtering through `owned_without_details`; missing training values remain unknown.
+
 Records remain local under `data/accounts/KEY/`:
 
 - `roster.json`: all observed owned operators and confirmed training facts.

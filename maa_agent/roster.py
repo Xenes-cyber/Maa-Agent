@@ -9,7 +9,7 @@ import re
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
-from .config import ROOT, DATA
+from .config import ROOT, DATA, write_json
 
 ACCOUNT = DATA / 'accounts/current'
 CATALOG = DATA / 'catalog/prts-operators.json'
@@ -17,10 +17,7 @@ SOURCE = 'https://prts.wiki/w/' + quote('干员一览')
 
 
 def save(path, value):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + '.tmp')
-    temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-    temporary.replace(path)
+    write_json(path, value)
 
 
 class OperatorParser(HTMLParser):

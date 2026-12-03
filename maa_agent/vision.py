@@ -5,10 +5,12 @@ import shutil
 import re
 import time
 from uuid import uuid4
+from pathlib import Path
 from .config import RUNTIME, option, write_json
 from .state import interpret, STAGE_CODE, stage_matches, story_skip_matches, defer_video_download
 from .resources import metadata
 from .formation import tab_evidence, cells, empty_card
+from .cancellation import check_cancel
 
 
 def wait(job, seconds=30):
@@ -113,21 +115,27 @@ class Vision:
         result = self.recognize('TemplateMatch', JTemplateMatch(template=[self.templates[name]], threshold=[.9], roi=regions[name]), image)
         return result.raw_detail.get('best') if result.hit else None
 
-    def observe(self, save=True, evidence_dir=None):
+    def observe(self, save=True, evidence_dir=None, *, detail='full', name=None):
         from maa.pipeline import JOCR
         from PIL import Image
+        if detail not in ('full', 'state', 'story'):
+            raise ValueError('Observation detail uses full, state or story')
+        if name is not None and (not name or Path(name).name != name or name in ('.', '..') or '/' in name or '\\' in name):
+            raise ValueError('Observation name requires one filename stem')
         image = wait(self.controller.post_screencap()).get()
+        observed_at = datetime.now(timezone.utc).isoformat()
         if image is None or image.shape[:2] != (720,1280):
             raise ValueError('Expected normalized 1280x720 capture; refusing coordinate assumptions')
         ocr = self.recognize('OCR', JOCR(roi=(0,0,1280,720), threshold=.6), image)
         words = ocr.raw_detail.get('all', [])
-        matches = {name:self.match(name,image) for name in self.templates if name != 'formation_card'}
+        selected = {'battle', 'story_skip', 'story_confirm'} if detail == 'story' else set(self.templates) - {'formation_card'}
+        matches = {key:self.match(key,image) for key in self.templates if key in selected}
         result = interpret(words, {key:bool(value) for key,value in matches.items()})
-        if result['state'] in ('stage_ready', 'story_ready'):
+        if detail == 'full' and result['state'] in ('stage_ready', 'story_ready'):
             if result.get('ap_cost') is None or result.get('sanity') is None:
                 for roi, source in (((900,580,380,140), 'stage_ap_ocr'), ((850,0,430,100), 'stage_sanity_ocr')):
-                    detail = self.recognize('OCR', JOCR(roi=roi, threshold=.6), image)
-                    words.extend({**w, 'source': source} for w in detail.raw_detail.get('all', []))
+                    regional = self.recognize('OCR', JOCR(roi=roi, threshold=.6), image)
+                    words.extend({**w, 'source': source} for w in regional.raw_detail.get('all', []))
             header = self.recognize('OCR',JOCR(roi=(750,65,500,100),threshold=.8),image)
             if not hasattr(self, '_stage_metadata'):
                 self._stage_metadata = metadata(self.settings)
@@ -136,13 +144,13 @@ class Vision:
             if result['state'] == 'stage_ready' and result.get('ap_cost') is None:
                 words.extend(self.cost_words(image))
                 result = interpret(words, {key: bool(value) for key, value in matches.items()})
-        if result['state'] == 'home' and result.get('sanity') is None:
+        if detail == 'full' and result['state'] == 'home' and result.get('sanity') is None:
             for contrast in (False, True):
-                words.extend(self.read_words((600, 0, 680, 350), contrast=contrast))
+                words.extend(self.read_words((600, 0, 680, 350), contrast=contrast, image=image))
                 result = interpret(words, {key: bool(value) for key, value in matches.items()})
                 if result.get('sanity') is not None:
                     break
-        if result['state'] == 'formation':
+        if detail == 'full' and result['state'] == 'formation':
             evidence, names = self.formation_evidence(image)
             words.extend(names)
             for field in ('formation_index', 'formation_count'):
@@ -150,7 +158,7 @@ class Vision:
                     evidence[field] = result[field]
                     evidence[field + '_source'] = 'ocr'
             result.update(evidence)
-        if result['state'] == 'navigable_page':
+        if detail == 'full' and result['state'] == 'navigable_page':
             # Hard-stage red/black badges can disappear in full-screen OCR.
             # A second pass isolates their white text, retaining only full H codes.
             import numpy as np
@@ -161,22 +169,23 @@ class Vision:
             result = interpret(words,{key:bool(value) for key,value in matches.items()})
         result['matches'] = matches
         result['words'] = words
-        result['observed_at'] = datetime.now(timezone.utc).isoformat()
-        if evidence_dir is None and str(option('MAA_AGENT_MAX_OBSERVATIONS', '')) == '0':
+        result['observed_at'] = observed_at
+        result['observation_detail'] = detail
+        if save and evidence_dir is None and str(option('MAA_AGENT_MAX_OBSERVATIONS', '')) == '0':
             save = False
         if not save:
             result['screenshot'] = None
-            from .storage import trim_cache
-            trim_cache(maa_debug_dir=self.settings.data / 'debug')
+            from .storage import retention_checkpoint
+            retention_checkpoint(maa_debug_dir=self.settings.data / 'debug')
             return result
         folder = evidence_dir or RUNTIME / 'observations'
         folder.mkdir(parents=True, exist_ok=True)
-        path = folder / f'{uuid4().hex}.png'
+        path = folder / f'{name or uuid4().hex}.png'
         Image.fromarray(image[:,:,::-1]).save(path)
         result['screenshot'] = str(path)
         write_json(path.with_suffix('.json'), result)
-        from .storage import trim_cache
-        trim_cache(protected=(path,), maa_debug_dir=self.settings.data / 'debug')
+        from .storage import retention_checkpoint
+        retention_checkpoint(protected=(path,), maa_debug_dir=self.settings.data / 'debug')
         return result
 
     def click_match(self, match):
@@ -235,18 +244,21 @@ class Vision:
                                    'source': 'stage_ap_zoom_ocr'})
         return result
 
-    def read_words(self, roi, contrast=False):
+    def read_words(self, roi, contrast=False, image=None):
         from maa.pipeline import JOCR
-        image = wait(self.controller.post_screencap()).get()
+        if image is None:
+            image = wait(self.controller.post_screencap()).get()
         if contrast:
             import numpy as np
             white = (image.min(axis=2) > 150) & ((image.max(axis=2).astype(int) - image.min(axis=2)) < 80)
             image = np.repeat((white * 255).astype('uint8')[:, :, None], 3, axis=2)
         return self.recognize('OCR', JOCR(roi=tuple(roi), threshold=.6), image).raw_detail.get('all', [])
 
-    def story_step(self):
+    def story_step(self, cancel_paths=()):
         """Advance only a recognized story button or its explicit confirmation."""
-        observation = self.observe(save=False)
+        check_cancel(cancel_paths)
+        observation = self.observe(save=False, detail='story')
+        check_cancel(cancel_paths)
         skips = story_skip_matches(observation.get('words', []))
         if observation['state'] == 'sanity_prompt':
             raise ValueError('sanity_prompt: medicine and stone consumption remain disabled')
@@ -342,12 +354,14 @@ class Vision:
             time.sleep(1)
         raise ValueError('stage_navigation_limit: target not verified')
 
-    def home(self, timeout=30):
+    def home(self, timeout=30, *, evidence_dir=None, name=None, cancel_paths=()):
         deadline = time.monotonic() + timeout
         actions = 0
         observation = {}
         while time.monotonic() < deadline:
-            observation = self.observe()
+            check_cancel(cancel_paths)
+            observation = self.observe(evidence_dir=evidence_dir, name=name)
+            check_cancel(cancel_paths)
             state = observation['state']
             if state == 'home':
                 return observation

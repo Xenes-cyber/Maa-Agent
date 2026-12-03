@@ -140,7 +140,9 @@ class AuditRepairTests(unittest.TestCase):
             cancel_paths[-1].touch()
             return self.execution(self.event(skill_level=7), executor='cancelled')
         with patch.object(training, 'device_lock', return_value=nullcontext()), \
-             patch.object(training, 'execute_core', side_effect=native) as execute:
+             patch.object(training, 'CoreSession') as factory:
+            execute = factory.return_value.__enter__.return_value.execute
+            execute.side_effect = native
             result = training.train(self.settings, source)
         self.assertEqual(execute.call_count, 1)
         self.assertEqual(result['executor'], 'cancelled')

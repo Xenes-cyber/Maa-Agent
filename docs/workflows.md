@@ -24,6 +24,7 @@ python -m maa_agent copilot search DS-1 --stage-id act56side_01
 同一逻辑关卡、同一地图资源的变体可共同参与搜索；作业中的精确内部 ID 继续保留。主线的普通与险地模式分别筛选：默认普通，险地搜索使用 `copilot search CODE --difficulty adverse`。
 跨活动重名或独立地图仍会列出候选 ID 与名称，等待明确选择；`--stage-id` 可绑定精确条目。
 `--owned-only` 要求对应账号完成完整扫描，按必需干员与干员组的任一可用成员判断持有情况。
+`owned_without_details` 中已确认持有的干员也参与筛选，其精英、等级等未知字段继续标为待确认。
 练度、技能、专精及模组差异会单独标注，继续留给 Agent 评估与适配。
 
 Agent 可以直接编辑本地 JSON，也可以使用适配命令：
@@ -137,9 +138,26 @@ python -m maa_agent gc --apply --screenshot-mb 1024 --log-mb 256
 任务请求、结果、养成清单、账号数据、作业和模型模板保留原样；历史图片清理后，查询结果的 `screenshot_available` 显示当前可用性。
 日志采用独立 256 MiB 额度，覆盖 `.runtime/`、`data/runs/`、项目 `debug/`、账号扫描日志和已配置 MAA 数据目录的 `debug/`。
 CLI、worker、Core 输出和回调日志采用最多 8 MiB 分段，任务运行期间每两秒检查总额度，结束后再整理。
+定时清理由任务统一维护，嵌套操作复用同一维护线程；连续观察复用该维护过程。独立 Python 截图按间隔检查额度，显式 `gc` 继续即时执行。
+里程碑画面直接写入 `before.png`、`after.png` 或步骤图片，同一帧只保留一份图片及对应识别记录。
 正在使用的文件受保护；外部原生当前日志继续采用其自身轮转，历史分段参与总额度。`gc` 报告保留文件及额度剩余情况。
 原生 `completion_events` 保存于任务结果中；`events` 表示当前保留的诊断回调，历史日志裁剪时会返回 `events_truncated:true`。
 `gc` 默认预览，显式 `--apply` 执行。`--keep N` 可额外手动限制截图数量；默认自动策略以容量为准。
+
+Python 的 `observe()` 默认保持完整识别；`detail='state'` 用于等待状态，`detail='story'` 用于剧情和弹窗心跳。编队完整取证继续用于显式观察与编队复用核验。
+区域补读复用同一张截图，`observed_at` 对应截帧时间。`name='before'` 配合 `evidence_dir` 可直接保存到既有里程碑路径。
+CLI 的 `--full` 仍只控制 JSON 输出字段。取消标记会在识别之后、输入之前再次核对，并覆盖结算等待与剧情操作。
+
+## 离线 SDK 验证
+
+安装项目依赖后，可在项目虚拟环境运行：
+
+```powershell
+.venv\Scripts\python.exe scripts/check_sdk.py
+```
+
+该命令通过虚拟控制器截取合成画面，并使用真实 MaaFramework 完成模板定位，全程保持游戏与桌面输入原样。原生库在前台子进程结束后释放日志句柄，临时验证素材随之清理。
+CI 的标准库单测覆盖 Python 3.11、3.12、3.13，另有 Windows 3.13 真实依赖验证。OCR 模型和 MaaCore 游戏操作仍在各自部署环境核对。
 
 ## 旧部署更新
 

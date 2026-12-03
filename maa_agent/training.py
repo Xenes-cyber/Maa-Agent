@@ -5,11 +5,13 @@ import time
 from uuid import uuid4
 from .account import account_folder, update_operator_facts
 from .config import RUNS, write_json
-from .core import execute_core
+from .core import execute_core, CoreSession
+from contextlib import ExitStack
 from .copilot import validate_screen_action
 from .runner import device_lock
 from .storage import retain_observation
 from .storage import retention_scope
+from .cancellation import check_cancel as ensure_active
 
 
 def matching_words(observation, text, roi, threshold=.9):
@@ -157,7 +159,7 @@ def collect_native_results(result, plan, execution):
         raise ValueError(f'Native result has yet to confirm {missing}; details={reasons}')
 
 
-def _train_locked(settings, plan, key='current', timeout=1800, parent=None):
+def _train_locked(settings, plan, key='current', timeout=1800, parent=None, core_executor=None):
     from .vision import Vision
     plan = validate_plan(plan)
     target = account_folder(key)
@@ -167,8 +169,7 @@ def _train_locked(settings, plan, key='current', timeout=1800, parent=None):
         context['parent'] = parent.name
     cancellations = (folder / 'cancel',) + ((parent / 'cancel',) if parent is not None else ())
     def check_cancel():
-        if any(path.exists() for path in cancellations):
-            raise InterruptedError('cancelled')
+        ensure_active(cancellations)
     write_json(folder / 'request.json', {'context': context, 'plan': plan, 'timeout': timeout})
     write_json(folder / 'plan.json', plan)
     write_json(target / 'last-training-plan.json', plan)
@@ -179,7 +180,7 @@ def _train_locked(settings, plan, key='current', timeout=1800, parent=None):
         check_cancel()
         native = plan.get('native', {})
         if set(native) - {'role'}:
-            core = execute_core(settings, [{'type': 'OperProgress', 'params': {
+            core = (core_executor or execute_core)(settings, [{'type': 'OperProgress', 'params': {
                 'plans': [{'name': plan['operator'], **native}]}}], folder / 'native', timeout,
                 cancel_paths=cancellations)
             collect_native_results(result, plan, core)
@@ -192,12 +193,13 @@ def _train_locked(settings, plan, key='current', timeout=1800, parent=None):
                 observation = vision.observe(save=False)
                 confirm_identity(vision, observation, plan['operator'], identity_roi)
                 check_labels(observation, step['before'])
+                check_cancel()
                 screen_action(vision, step['action'])
                 selected = vision.observe(save=False)
                 check_labels(selected, step['selected'])
                 check_cancel()
                 screen_action(vision, step['confirm'])
-                after = vision.observe(evidence_dir=folder)
+                after = vision.observe(evidence_dir=folder, name=f'step-{index}')
                 check_labels(after, step['after'])
                 retain_observation(after, folder, f'step-{index}')
                 result['steps'].append({'kind': step.get('kind'), 'target': step.get('target'),
@@ -246,25 +248,42 @@ def train(settings, source, key='current', timeout=1800):
             write_json(batch_folder / 'request.json', {'context': {'kind': 'training-batch', 'account': key}, 'plans': plans})
             write_json(batch_folder / 'result.json', {'run_id': batch_folder.name, 'executor': 'running', 'operators': []})
         results = []
-        for entry in plans:
-            if batch_folder is not None and (batch_folder / 'cancel').exists():
-                break
-            result = _train_locked(settings, entry, key, timeout, parent=batch_folder)
-            results.append(result)
-            if batch_folder is not None:
-                write_json(batch_folder / 'result.json', {'run_id': batch_folder.name, 'executor': 'running', 'operators': results})
-            if result.get('error') or result['executor'] == 'cancelled':
-                break
+        reuse = batch_folder is not None and len(plans) > 1 and all(not entry.get('steps') for entry in plans)
+        session_error = None
+        session = None
+        try:
+            with ExitStack() as native_stack:
+                def execute_batch(settings, tasks, folder, timeout, cancel_paths=()):
+                    nonlocal session
+                    if session is None:
+                        session = native_stack.enter_context(CoreSession(settings, batch_folder / 'native-session'))
+                    return session.execute(settings, tasks, folder, timeout, cancel_paths)
+                for entry in plans:
+                    if batch_folder is not None and (batch_folder / 'cancel').exists():
+                        break
+                    result = _train_locked(settings, entry, key, timeout, parent=batch_folder,
+                                           core_executor=execute_batch if reuse else None)
+                    results.append(result)
+                    if batch_folder is not None:
+                        write_json(batch_folder / 'result.json', {'run_id': batch_folder.name, 'executor': 'running', 'operators': results})
+                    if result.get('error') or result['executor'] == 'cancelled':
+                        break
+        except Exception as error:
+            if batch_folder is None:
+                raise
+            session_error = str(error)
         if isinstance(plan, list):
             target = account_folder(key)
             write_json(target / 'last-training-plan.json', plan)
             cancelled = (batch_folder / 'cancel').exists() or any(r['executor'] == 'cancelled' for r in results)
             batch = {'run_id': batch_folder.name, 'evidence_dir': str(batch_folder),
-                     'executor': 'cancelled' if cancelled else 'error' if any(r.get('error') for r in results) else 'completed',
-                     'operators': results, 'completed': len(results) == len(plans)
+                     'executor': 'cancelled' if cancelled else 'error' if session_error or any(r.get('error') for r in results) else 'completed',
+                     'native_session': str(batch_folder / 'native-session') if session is not None else None,
+                     'session_log_capture_complete': not (session.log.drain_incomplete or session.log.error) if session is not None else None,
+                     'operators': results, 'completed': session_error is None and len(results) == len(plans)
                      and all(r.get('training_status') == 'verified' and not r.get('error') for r in results)}
-            if any(r.get('error') for r in results):
-                batch['error'] = 'Training batch stopped; inspect the last operator result'
+            if session_error or any(r.get('error') for r in results):
+                batch['error'] = session_error or 'Training batch stopped; inspect the last operator result'
             write_json(batch_folder / 'result.json', batch)
             return batch
         return results[0]
