@@ -10,12 +10,13 @@
 python scripts/install_skills.py --target "$HOME/.agents/skills"
 ```
 
-Claude Code 可把目标改为 `$HOME/.claude/skills`。其他兼容 Agent Skills 的客户端使用各自的技能目录。安装器放入四个技能目录，并写入本机 `project_root` 定位信息；既有同名目录会要求先处理本地定制。
+Claude Code 可把目标改为 `$HOME/.claude/skills`。其他兼容 Agent Skills 的客户端使用各自的技能目录。安装器放入五个技能目录，并写入本机 `project_root` 定位信息；既有同名目录会要求先处理本地定制。
 
 - `maa-agent`：观察当前画面、任务分流、执行约定。
 - `maa-agent-battle`：作业搜索、换人调轴、地图情报、演习与连推。
 - `maa-agent-account`：账号同步、刷材料、养成和货币对账。
 - `maa-agent-diagnostics`：失败日志、截图、战斗帧和退出码。
+- `maa-agent-roguelike`：跨会话肉鸽托管、保留对局与结算后停止。
 
 刷新客户端技能发现后，可直接提出目标：
 
@@ -29,7 +30,7 @@ Skill 是操作指引；客户端的终端权限与游戏设备连接负责实�
 python -m maa_agent policy export --output .runtime/harness-policy
 ```
 
-输出目录包含 `.claude/settings.json` 和 `.codex/rules/maa-agent.rules`。规则由 `maa_agent/policy.py` 的单一命令分类生成：观察、查询、作业编辑和受资源参数约束的常规任务归入放行类；原始 UI、养成、取消/撤退、手动对账认可与环境变更归入询问类。
+输出目录包含 `.claude/settings.json` 和 `.codex/rules/maa-agent.rules`。规则由 `maa_agent/policy.py` 的单一命令分类生成：观察、查询、作业编辑和受资源参数约束的常规任务归入放行类；原始 UI、含路线或原始动作的执行任务、货币额度检查、养成、托管启停、取消/撤退与环境变更归入询问类。
 
 先查看生成内容，再合并到客户端现有设置。导出仅创建模板，安装由使用者完成；现有客户端配置继续保留。规则针对列出的可执行前缀，Windows PowerShell 与客户端的解析方式决定实际匹配结果。项目路径含空格或使用其他 Python 启动形式时，按客户端展示的命令前缀补充规则。
 

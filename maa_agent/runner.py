@@ -97,7 +97,7 @@ def device_lock():
             msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
 
 
-def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, capture=None, frame_interval=0):
+def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, capture=None, frame_interval=0, cancel_paths=()):
     """Caller owns device_lock. No shell interpolation and bounded cancellation."""
     folder.mkdir(parents=True, exist_ok=True)
     write_json(folder / 'task.json', task)
@@ -107,6 +107,7 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
     window = {'started_at': now(), 'debug_dir': str(settings.data / 'debug')}
     write_json(folder / 'execution-window.json', window)
     evidence, frames = None, []
+    cancellations = (folder / 'cancel', *(Path(path) for path in cancel_paths))
     started, next_frame = time.monotonic(), 0
     with retention_scope(settings.data / 'debug'), ProcessLog(folder / 'cli.log') as log:
         process = subprocess.Popen([str(settings.cli), 'run', str(folder / 'task.json'), '--batch', '-' + 'v' * verbosity, '-p', settings.profile, '-a', settings.device],
@@ -118,10 +119,13 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
         next_tick = 0
         try:
             while process.poll() is None:
+                from .guard import assert_clear
+                assert_clear()
                 if log.failure_seen.is_set() and evidence is None:
                     evidence = failure_evidence(settings, folder, window['started_at'], capture)
-                if (folder / 'cancel').exists() or time.monotonic() > deadline:
-                    reason = 'cancelled' if (folder / 'cancel').exists() else 'timed_out'
+                cancelled = any(path.exists() for path in cancellations)
+                if cancelled or time.monotonic() > deadline:
+                    reason = 'cancelled' if cancelled else 'timed_out'
                     if reason == 'timed_out' and evidence is None:
                         evidence = failure_evidence(settings, folder, window['started_at'], capture)
                     process.terminate()

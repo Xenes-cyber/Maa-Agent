@@ -72,6 +72,21 @@ def validate(args):
                 raise RuntimeError(f'Core rejected project task parameters: {task["type"]}')
         if native.lib.AsstRunning(native.handle):
             raise RuntimeError('Offline Core validation must remain idle')
+        feature_tasks = []
+        if getattr(args, 'field_features', False):
+            from maa_agent.roguelike import resume_overlay
+            overlay = resume_overlay(settings, root, 'JieGarden')
+            if not native.lib.AsstLoadResource(str(overlay).encode()):
+                raise RuntimeError('Core rejected the preserved-run resource overlay')
+            extra = [{'type': 'OperProgress', 'params': {'plans': [{'name': '巫恋'}]}},
+                     {'type': 'Roguelike', 'params': {'theme': 'JieGarden', 'mode': 0, 'starts_count': 0,
+                                                     'investment_enabled': False}},
+                     {'type': 'StartUp', 'params': {'client_type': 'Official', 'start_game_enabled': True}}]
+            for task in extra:
+                if native.lib.AsstAppendTask(native.handle, task['type'].encode(),
+                                             json.dumps(task['params'], ensure_ascii=False).encode()) <= 0:
+                    raise RuntimeError(f'Core rejected field workflow parameters: {task["type"]}')
+                feature_tasks.append(task['type'])
 
     # CLI dry-run refreshes metadata before parsing tasks. Serve only inert local
     # fixtures so the validation remains independent of external hot-update APIs.
@@ -105,7 +120,9 @@ def validate(args):
         thread.join()
     print(json.dumps({'core_version': core_version, 'cli_version': found_cli[1],
                       'resource_loaded': True, 'tasks_accepted': [task['type'] for task in tasks],
-                      'cli_dry_run': True, 'device_connected': False, 'tasks_started': False}))
+                      'cli_dry_run': True, 'device_connected': False, 'tasks_started': False,
+                      **({'field_tasks_accepted': feature_tasks, 'resume_overlay_loaded': True}
+                         if getattr(args, 'field_features', False) else {})}))
 
 
 def main():
@@ -116,6 +133,7 @@ def main():
     parser.add_argument('--work-dir', type=Path, required=True)
     parser.add_argument('--core-version', required=True)
     parser.add_argument('--cli-version', required=True)
+    parser.add_argument('--field-features', action='store_true', help='Also parse safe-resume, operator-location and startup parameters')
     args = parser.parse_args()
     if os.name != 'nt':
         raise ValueError('This validation targets Windows runtimes')

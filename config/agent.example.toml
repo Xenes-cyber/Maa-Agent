@@ -12,3 +12,5 @@ account_data_dir = "data"
 # game_data_dir = "data/game-data"
 screenshot_mb = 1024
 log_mb = 256
+
+metadata_max_age_days = 7

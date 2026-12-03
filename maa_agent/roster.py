@@ -50,6 +50,60 @@ def refresh_catalog():
                    'operators': parser.operators})
 
 
+def metadata_for_scan(catalog, operator_ids=()):
+    """Refresh managed catalogs weekly and merge current game-table fields by ID."""
+    if catalog.get('source') != SOURCE:
+        return catalog, []
+    from .intel import table, download, root, TABLES, BASE
+    from .config import option
+    warnings = []
+    days = int(option('MAA_AGENT_METADATA_MAX_AGE_DAYS', 7))
+    try:
+        age = datetime.now(timezone.utc) - datetime.fromisoformat(catalog['retrieved_at']).astimezone(timezone.utc)
+        expired = age.total_seconds() > days * 86400
+    except (KeyError, ValueError):
+        expired = True
+    if expired:
+        try:
+            refresh_catalog()
+            catalog = json.loads(CATALOG.read_text(encoding='utf-8-sig'))
+        except (OSError, ValueError) as error:
+            warnings.append(f'PRTS metadata refresh: {error}')
+    path = root() / TABLES['character_table']
+    cached = {}
+    try:
+        cached = table('character_table', required=False)
+        missing = set(operator_ids) - set(cached)
+        if missing or not path.is_file() or datetime.now(timezone.utc).timestamp() - path.stat().st_mtime > days * 86400:
+            characters = download(TABLES['character_table'], path)
+        else:
+            characters = cached
+    except (OSError, ValueError) as error:
+        warnings.append(f'Game character metadata refresh: {error}')
+        characters = cached
+    professions = {'PIONEER': '先锋', 'WARRIOR': '近卫', 'TANK': '重装', 'SNIPER': '狙击',
+                   'CASTER': '术师', 'MEDIC': '医疗', 'SUPPORT': '辅助', 'SPECIAL': '特种'}
+    for key, char in characters.items():
+        if not key.startswith('char_') or not isinstance(char, dict) or not char.get('name'):
+            continue
+        metadata = catalog['operators'].setdefault(key, {'name': char['name']})
+        for field, value in (('profession', professions.get(char.get('profession'))),
+                             ('position', char.get('position')), ('branch', char.get('subProfessionId')),
+                             ('tags', char.get('tagList', []))):
+            if not metadata.get(field):
+                metadata[field] = value
+        metadata.update(english_name=char.get('appellation'), branch_id=char.get('subProfessionId'),
+                        level_caps=[phase['maxLevel'] for phase in char.get('phases', [])],
+                        metadata_sources=[catalog['source'], BASE + TABLES['character_table']])
+        if char.get('spTargetType') == 'ROGUE' and char.get('spTargetId') == 'rogue_5':
+            metadata['special_training'] = {'theme': 'JieGarden', 'route': 'roguelike_special_training',
+                                            'reminder': 'Inspect the special-operator training page; retain its separately verified skill and promotion facts'}
+    catalog['metadata_sources'] = [catalog['source'], BASE + TABLES['character_table']]
+    catalog['game_data_retrieved_at'] = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat() if path.is_file() else None
+    save(CATALOG, catalog)
+    return catalog, warnings
+
+
 def completed_scan(log):
     decoder = json.JSONDecoder()
     matches = list(re.finditer(r'OperBox: (\{)', log))
@@ -79,6 +133,9 @@ def build_roster(event, catalog, observed_at):
                           'tags': metadata.get('tags', []), 'wiki_url': metadata.get('wiki_url'),
                           'skill_level': None, 'masteries': None, 'modules': None,
                           'metadata_status': 'matched_by_id' if metadata else 'unmatched'})
+        for field in ('english_name', 'branch_id', 'level_caps', 'special_training', 'metadata_sources'):
+            if field in metadata:
+                operators[-1][field] = metadata[field]
     operators.sort(key=lambda o: (-o['elite'], -o['rarity'], -o['level'], o['name']))
     unresolved = []
     aliases = []
@@ -95,6 +152,8 @@ def build_roster(event, catalog, observed_at):
             'description': '当前 MuMu 账号，尚未绑定 UID；切换账号后须另建档案'},
             'observed_at': observed_at, 'scan_complete': True,
             'ownership_source': 'MAA OperBox', 'metadata_source': catalog['source'],
+            'metadata_sources': catalog.get('metadata_sources', [catalog['source']]),
+            'game_data_retrieved_at': catalog.get('game_data_retrieved_at'),
             'catalog_retrieved_at': catalog['retrieved_at'], 'operators': operators,
             'owned_without_details': unresolved,
             'ownership_alias_candidates': aliases,

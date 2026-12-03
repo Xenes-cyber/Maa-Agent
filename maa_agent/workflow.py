@@ -16,8 +16,8 @@ def tap_text(vision, observation, text, min_x=0):
     if text in ('开始行动', '演习', '开始剧情'):
         words = button_matches(observation.get('words', []), text)
     else:
-        words = [w for w in observation.get('words', []) if w.get('score', 0) >= .85
-                 and w['text'].replace(' ', '') == text and w['box'][0] >= min_x]
+        from .labels import matching
+        words = matching(observation, [text], [min_x, 0, 1280 - min_x, 720], .85)
     words = [w for w in words if w['box'][0] + w['box'][2] / 2 >= min_x]
     if len(words) != 1:
         raise ValueError(f'Expected one visible {text} button; inspect the current game capture')
@@ -115,7 +115,8 @@ def run_phase(settings, vision, document, folder, timeout, formation, skip_story
         check_cancel(cancellations)
         if skip_story:
             vision.story_step(cancel_paths=cancellations)
-    result = execute(settings, task, folder, timeout, on_tick=tick, capture=vision.capture, frame_interval=frame_interval)
+    result = execute(settings, task, folder, timeout, on_tick=tick, capture=vision.capture, frame_interval=frame_interval,
+                     cancel_paths=(folder.parent / 'cancel',))
     if result['executor'] != 'completed':
         return {**result, 'error': f'Copilot executor {result["executor"]}; inspect {folder / "cli.log"}'}
     after = settle(vision, folder, skip_story)
@@ -155,7 +156,8 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
     try:
         if navigation or startup or event:
             from .navigation import navigate
-            result['navigation'] = navigate(settings, code, navigation, startup, event=event, vision=vision, owns_lock=True)
+            result['navigation'] = navigate(settings, code, navigation, startup, event=event, vision=vision, owns_lock=True,
+                                            cancel_paths=(folder / 'cancel',))
             if result['navigation']['executor'] != 'completed':
                 raise ValueError('navigation_failed: inspect the separate startup/navigation phases')
         if skip_story:
@@ -186,6 +188,7 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
         elif before['sanity'] < before['ap_cost']:
             raise ValueError('low_sanity: task stopped with medicine and stones disabled')
         if practice_first and not zero_ap:
+            check_cancel((folder / 'cancel',))
             tap_text(vision, before, '演习')
             prepared_page(vision, folder, skip_story, detail='state')
             phase_options = {'frame_interval': frame_interval} if frame_interval else {}

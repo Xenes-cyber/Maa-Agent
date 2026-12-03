@@ -1,0 +1,15 @@
+{
+  "tasks": [
+    {
+      "type": "Roguelike",
+      "params": {
+        "theme": "JieGarden",
+        "mode": 0,
+        "squad": "指挥分队",
+        "roles": "稳扎稳打",
+        "investment_enabled": false,
+        "starts_count": 9999999
+      }
+    }
+  ]
+}

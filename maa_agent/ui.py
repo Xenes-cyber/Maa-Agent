@@ -38,7 +38,7 @@ def batch(settings, source):
         elif step['action'] == 'clickword' and (not isinstance(step.get('text'), str) or not step['text'].strip()):
             raise ValueError('clickword requires one exact text label')
         for label in step.get('before', []) + step.get('after', []):
-            validate_screen_action({'type': 'Click', 'rect': label['roi']})
+            validate_screen_action({'type': 'Click', 'rect': label.get('roi', [0, 0, 1280, 720])})
     folder = RUNS / uuid4().hex
     result = {'run_id': folder.name, 'executor': 'running', 'steps': [], 'evidence_dir': str(folder)}
     with device_lock(), retention_scope(settings.data / 'debug'):
@@ -54,7 +54,7 @@ def batch(settings, source):
                 latest = before
                 if step.get('expect_state') and before['state'] != step['expect_state']:
                     raise ValueError(f'Step {index}: expected {step["expect_state"]}, observed {before["state"]}')
-                check_labels(before, step.get('before', []))
+                before_assertions = check_labels(before, step.get('before', []))
                 check_cancel((folder / 'cancel',))
                 if action == 'clickword':
                     tap_text(vision, before, step['text'])
@@ -62,8 +62,9 @@ def batch(settings, source):
                     screen_action(vision, coordinate_action(action, step['values']))
                 after = before if action == 'shot' else vision.observe(save=False)
                 latest = after
-                check_labels(after, step.get('after', []))
-                result['steps'].append({'index': index, 'action': action, 'observation': after})
+                after_assertions = check_labels(after, step.get('after', []))
+                result['steps'].append({'index': index, 'action': action, 'observation': after,
+                                        'assertions': {'before': before_assertions, 'after': after_assertions}})
                 write_json(folder / 'result.json', result)
             else:
                 result['executor'] = 'completed'
@@ -74,3 +75,15 @@ def batch(settings, source):
         finally:
             write_json(folder / 'result.json', result)
     return result
+
+
+def compact_batch(result):
+    from .cli import compact
+    value = compact(result)
+    for step in value.get('steps', []):
+        observation = step.get('observation', {})
+        step['observation'] = {key: observation.get(key) for key in ('state', 'observed_at', 'screenshot')}
+    latest = result.get('last_observation') or (result['steps'][-1]['observation'] if result.get('steps') else None)
+    if latest is not None:
+        value['last_observation'] = latest
+    return value

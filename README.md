@@ -71,6 +71,15 @@ Maa-Agent 把明日方舟里的常用操作做成了一套返回 JSON 的命令�
 - **自动控空间**：截图默认最多留 **1 GiB**，日志默认最多留 **256 MiB**，满了按时间从旧的开始删，正在写的文件不动；账号档案、作业、游戏表、模型、任务请求和结果记录都会留着。
 - **少折腾配置**：路径和限额都能写进 `config/agent.toml`，自动找当前有效的 MAA 资源目录。开新活动时用 `doctor --activity` 查地图，或者用 `sync-resources` 从桌面版 MAA 把资源拷过来；顺带兼容了 PowerShell 带 BOM 的 UTF-8 文件、Windows 文件短暂占用重试和目录联接（Junction）路径。
 
+### 跨会话肉鸽与正式升级
+
+- `daemon start FILE --resume` 通过 Windows 计划任务托管肉鸽；新会话用 `daemon status RUN_ID` 接续查看，`daemon stop RUN_ID --after-current` 在本局结算后停止。
+- `roguelike FILE --resume --stop-after-current` 提供保局恢复与结算边界停止；启动和当前探索分别处理。
+- `level-operator NAME --to max|N` 自动定位干员并核对目标等级，养成计划可组合晋升与顶层 `level`。
+- `ui batch --compact` 精简中间 OCR，断言支持同行拼接和 `any_of`；账号同步补齐新干员静态元数据、特勤培训提醒与主页精确货币。
+
+命令、条件与首次切换方式见 [长挂与精确养成](./docs/field-workflows.md)。
+
 ## 怎么用
 
 ### 1. 准备环境
@@ -234,6 +243,8 @@ python -m maa_agent gc --apply --screenshot-mb 1024 --log-mb 256
 | `advance-stage CODE FILE` / `advance-chain FILE` | 单关或清单连推：先演习三星再实战，支持教学零耗、纯剧情、编队复用、低频留图和老活动导航 |
 | `run-copilot FILE --expected-stage CODE [--sync]` | 底层跑作业入口；支持 `--sync`、`--from-formation`、`--skip-story`、`--record-frames`、`--activity`、`--stage-id`、`--difficulty` |
 | `why [RUN_ID]` / `review-battle-frames RUN_ID` | 只读抽取日志事实 / 按时间段抽取已保存的战斗帧 |
+| `daemon start/stop/status` / `roguelike` | 跨会话肉鸽托管、保留现有探索、结算后停止 |
+| `level-operator NAME --to max\|N` | 自动选择干员并核对目标等级后升级 |
 | `fight STAGE --times N` / `farm ...` | 原生代理刷芯片和材料（支持 `--series`、`--drops`；不吃药不碎石） |
 | `poll RUN_ID [--observe]` / `cancel RUN_ID` | 查任务进度、失败证据和帧清单 / 停掉正在跑的任务 |
 | `exit-battle [--run-id RUN_ID] [--expected-stage CODE]` | 停掉执行器、撤退并确认回到关卡页 |
@@ -304,7 +315,7 @@ python -m maa_agent gc --apply --screenshot-mb 1024 --log-mb 256
 - [ ] 自动巡检未知的技能/专精/模组并顺手写回档案
 - [ ] 自动认 UID 和多账号切换
 - [ ] 轻量本地图形界面（GUI）
-- [ ] 肉鸽（集成战略）
+- [x] 原生通关向肉鸽：跨会话托管、保局恢复与本局结束后停止
 - [ ] 危机合约
 
 ## 测试与许可

@@ -6,6 +6,29 @@ from .config import Settings
 
 
 def add_commands(sub):
+    rogue = sub.add_parser('roguelike', help='Native roguelike with safe resume and settlement-boundary stopping')
+    rogue.add_argument('file', nargs='?', type=Path)
+    rogue.add_argument('--theme', default='JieGarden')
+    rogue.add_argument('--times', type=int)
+    rogue.add_argument('--resume', action='store_true')
+    rogue.add_argument('--startup', action='store_true')
+    rogue.add_argument('--stop-after-current', action='store_true')
+    rogue.add_argument('--run-id', help='Arm an already-running managed task to stop at its next settlement')
+    rogue.add_argument('--timeout', type=int, default=86400)
+    daemon = sub.add_parser('daemon', help='Windows Task Scheduler host for cross-session roguelike runs')
+    daemon_ops = daemon.add_subparsers(dest='operation', required=True)
+    daemon_start = daemon_ops.add_parser('start')
+    daemon_start.add_argument('file', type=Path)
+    daemon_start.add_argument('--resume', action='store_true')
+    daemon_start.add_argument('--startup', action='store_true')
+    daemon_start.add_argument('--stop-after-current', action='store_true')
+    daemon_start.add_argument('--timeout', type=int, default=604800)
+    for name in ('stop', 'status'):
+        child = daemon_ops.add_parser(name)
+        child.add_argument('run_id')
+        if name == 'stop':
+            child.add_argument('--after-current', action='store_true')
+            child.add_argument('--timeout', type=int, default=30)
     copilot = sub.add_parser('copilot', help='Search, fetch, lint and adapt editable community strategies')
     operations = copilot.add_subparsers(dest='operation', required=True)
     search = operations.add_parser('search')
@@ -93,6 +116,7 @@ def add_commands(sub):
         child = guard_ops.add_parser(operation)
         child.add_argument('--account', default='current')
         child.add_argument('--from-depot', type=Path)
+        child.add_argument('--home-observation', type=Path, help='Saved current home JSON with precise currency observations')
         if operation == 'check':
             child.add_argument('--allow-originite', type=int, default=0)
             child.add_argument('--allow-orundum', type=int, default=0)
@@ -109,6 +133,13 @@ def add_commands(sub):
     raising.add_argument('plan', type=Path)
     raising.add_argument('--account', default='current')
     raising.add_argument('--timeout', type=int, default=1800)
+    level = sub.add_parser('level-operator', help='Select an exact operator and verify max or numeric level before spending')
+    level.add_argument('name')
+    level.add_argument('--to', required=True, dest='target')
+    level.add_argument('--account', default='current')
+    level.add_argument('--role')
+    level.add_argument('--from-current', action='store_true', help='Verify the currently open operator rather than navigating the list')
+    level.add_argument('--timeout', type=int, default=600)
     farm = sub.add_parser('fight', aliases=['farm'], help='Native auto-deploy farming with zero medicine and stones')
     farm.add_argument('stage')
     farm.add_argument('--times', type=int, required=True)
@@ -131,10 +162,27 @@ def add_commands(sub):
     ui = sub.add_parser('ui', help='Shared-lock interaction in normalized game coordinates')
     ui.add_argument('action', choices=['shot', 'clickword', 'click', 'swipe', 'batch'])
     ui.add_argument('values', nargs='*')
-    ui.add_argument('--full', action='store_true')
+    output = ui.add_mutually_exclusive_group()
+    output.add_argument('--full', action='store_true')
+    output.add_argument('--compact', action='store_true', help='Keep full OCR only for the final batch observation')
 
 
 def dispatch(args):
+    if args.command == 'roguelike':
+        from .roguelike import task_plan, run, stop_after_current
+        if args.run_id:
+            if not args.stop_after_current:
+                raise ValueError('--run-id requires --stop-after-current')
+            return True, stop_after_current(args.run_id)
+        plan = task_plan(args.file, args.theme, args.times, args.startup, args.resume)
+        return True, run(Settings.load(), plan, args.stop_after_current, args.timeout)
+    if args.command == 'daemon':
+        from . import daemon
+        if args.operation == 'start':
+            from .roguelike import task_plan
+            return True, daemon.start(Settings.load(), task_plan(args.file, startup=args.startup, resume=args.resume),
+                                      args.stop_after_current, args.timeout)
+        return True, daemon.status(args.run_id) if args.operation == 'status' else daemon.stop(args.run_id, args.after_current, args.timeout)
     if args.command == 'copilot':
         from . import copilot
         if args.operation == 'search':
@@ -188,9 +236,9 @@ def dispatch(args):
     if args.command == 'guard':
         from . import guard
         if args.operation == 'record':
-            return True, guard.record(args.account, args.from_depot)
+            return True, guard.record(args.account, args.from_depot, args.home_observation)
         if args.operation == 'check':
-            return True, guard.check(args.account, args.from_depot, args.allow_originite, args.allow_orundum)
+            return True, guard.check(args.account, args.from_depot, args.allow_originite, args.allow_orundum, args.home_observation)
         return True, guard.status() if args.operation == 'status' else guard.acknowledge(args.reason)
     if args.command == 'sync-resources':
         from .resources import sync_resources
@@ -201,6 +249,9 @@ def dispatch(args):
     if args.command == 'raise-operator':
         from .training import train
         return True, train(Settings.load(), args.plan, args.account, args.timeout)
+    if args.command == 'level-operator':
+        from .leveling import level_operator
+        return True, level_operator(Settings.load(), args.name, args.target, args.account, args.role, args.from_current, args.timeout)
     if args.command in ('fight', 'farm'):
         from .farming import fight
         return True, fight(Settings.load(), args.stage, args.times, args.series, args.drops, args.timeout)

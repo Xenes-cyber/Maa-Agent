@@ -17,7 +17,7 @@ from .logio import ProcessLog, text_log
 from .storage import retention_scope
 
 
-def execute_core(settings, tasks, folder, timeout=1800, cancel_paths=()):
+def execute_core(settings, tasks, folder, timeout=1800, cancel_paths=(), *, control=None):
     """Keep native stdout and library lifetime inside a foreground child."""
     folder.mkdir(parents=True, exist_ok=True)
     fields = {name: str(getattr(settings, name)) for name in ('cli', 'data', 'adb', 'device', 'profile')}
@@ -26,11 +26,11 @@ def execute_core(settings, tasks, folder, timeout=1800, cancel_paths=()):
     fields['resources'] = str(resolved) if resolved is not None else None
     cancel_paths = tuple(Path(path) for path in cancel_paths)
     write_json(folder / 'core-request.json', {'settings': fields, 'tasks': tasks, 'timeout': timeout,
-                                            'cancel_paths': [str(path) for path in cancel_paths]})
+                                            'cancel_paths': [str(path) for path in cancel_paths], 'control': control})
     (folder / 'native-result.json').unlink(missing_ok=True)
     if any(path.exists() for path in (folder / 'cancel', *cancel_paths)):
         return {'executor': 'cancelled', 'events': [], 'evidence_dir': str(folder)}
-    reason = None
+    reason, guard_error = None, None
     with retention_scope(settings.data / 'debug'), ProcessLog(folder / 'core.log') as log:
         process = subprocess.Popen([sys.executable, '-m', 'maa_agent', '_core-worker', str(folder)],
                                    cwd=str(ROOT), env=settings.cli_environment(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -39,9 +39,14 @@ def execute_core(settings, tasks, folder, timeout=1800, cancel_paths=()):
         try:
             deadline = time.monotonic() + timeout + 30
             while True:
+                from .guard import assert_clear
+                try:
+                    assert_clear()
+                except ValueError as error:
+                    guard_error = str(error)
                 cancelled = any(path.exists() for path in (folder / 'cancel', *cancel_paths))
-                if cancelled or time.monotonic() >= deadline:
-                    reason = 'cancelled' if cancelled else 'timed_out'
+                if cancelled or guard_error or time.monotonic() >= deadline:
+                    reason = 'cancelled' if cancelled or guard_error else 'timed_out'
                     (folder / 'cancel').touch()
                     try:
                         process.wait(10)
@@ -61,7 +66,10 @@ def execute_core(settings, tasks, folder, timeout=1800, cancel_paths=()):
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait()
-    return _read_execution(folder, reason, process.returncode, not log.drain_incomplete)
+    result = _read_execution(folder, reason, process.returncode, not log.drain_incomplete)
+    if guard_error:
+        result['error'] = guard_error
+    return result
 
 
 def _read_execution(folder, reason=None, returncode=None, log_capture_complete=True):
@@ -106,17 +114,22 @@ def core_worker(folder):
             continue
         fields[name] = Path(fields[name]) if fields[name] is not None else None
     try:
+        options = {'control': request['control']} if request.get('control') else {}
         result = _execute_native(Settings(**fields), request['tasks'], folder, request['timeout'],
-                                 cancel_paths=request.get('cancel_paths', ()))
+                                 cancel_paths=request.get('cancel_paths', ()), **options)
         events = result.pop('events', [])
         result['event_count'] = len(events)
         result['completion_events'] = [e for e in events if
             (e.get('body', {}).get('what') in ('OperBoxInfo', 'DepotInfo')
              and e['body'].get('details', {}).get('done') is True)
-            or e.get('body', {}).get('what') in ('OperProgressDetail', 'StageDrops', 'FightTimes', 'SanityBeforeStage')
+            or e.get('body', {}).get('what') in ('OperProgressDetail', 'StageDrops', 'FightTimes', 'SanityBeforeStage', 'RoguelikeSettlement')
             or e.get('message') in (0, 1, 10000)]
     except Exception as error:
-        result = {'executor': 'error', 'error': str(error), 'evidence_dir': str(folder)}
+        events = getattr(error, 'native_events', [])
+        result = {'executor': 'error', 'error': str(error), 'evidence_dir': str(folder),
+                  'event_count': len(events), 'completion_events': [e for e in events if
+                    e.get('body', {}).get('what') in ('OperProgressDetail', 'OperBoxInfo', 'DepotInfo', 'StageDrops', 'FightTimes', 'RoguelikeSettlement')
+                    or e.get('message') in (0, 1, 10000)]}
     write_json(folder / 'native-result.json', result)
 
 
@@ -239,6 +252,10 @@ class _NativeSession:
         self.task_ids = set()
         self.terminal = threading.Event()
         self.failure_requested = threading.Event()
+        self.boundary_stop = threading.Event()
+        self.boundary_marker = None
+        self.at_settlement = False
+        self.roguelike_settlements = []
         self.lock = threading.RLock()
         self.stack = ExitStack()
 
@@ -309,6 +326,17 @@ class _NativeSession:
                 if not active:
                     return
                 self.events.append(event)
+                if body.get('what') == 'RoguelikeSettlement':
+                    self.roguelike_settlements.append(event)
+                    self.at_settlement = True
+                    if self.boundary_marker is not None and self.boundary_marker.is_file():
+                        self.boundary_stop.set()
+                elif message == 20002 and body.get('subtask') == 'RoguelikeSettlementTask':
+                    self.at_settlement = True
+                    if self.boundary_marker is not None and self.boundary_marker.is_file():
+                        self.boundary_stop.set()
+                elif message == 20001 and body.get('details', {}).get('task', '').rsplit('@', 1)[-1] == 'StartExplore':
+                    self.at_settlement = False
                 if message in (0, 1, 10000, 20000):
                     self.failure_requested.set()
                 if message in (0, 1, 10000):
@@ -320,7 +348,7 @@ class _NativeSession:
                 self.errors.append({'callback_error': str(error)})
                 self.terminal.set()
 
-    def execute(self, tasks, folder, timeout=1800, cancel_paths=()):
+    def execute(self, tasks, folder, timeout=1800, cancel_paths=(), *, control=None):
         folder.mkdir(parents=True, exist_ok=True)
         write_json(folder / 'task.json', {'tasks': tasks})
         from .diagnostics import now
@@ -328,6 +356,11 @@ class _NativeSession:
         write_json(folder / 'execution-window.json', window)
         self.failure_requested.clear()
         self.failure_capture = None
+        control = control or {}
+        self.boundary_marker = Path(control['stop_after_current']) if control.get('stop_after_current') else None
+        self.boundary_stop.clear()
+        self.at_settlement = False
+        self.roguelike_settlements = []
         cancellations = (folder / 'cancel', *(Path(path) for path in cancel_paths))
         with text_log(folder / 'events.jsonl') as output:
             with self.lock:
@@ -339,6 +372,8 @@ class _NativeSession:
                 if any(path.exists() for path in cancellations):
                     executor = 'cancelled'
                 else:
+                    if control.get('resource_overlay') and not self.lib.AsstLoadResource(str(control['resource_overlay']).encode()):
+                        raise ValueError('resource_overlay_rejected: current run remains preserved')
                     for task in tasks:
                         task_id = self.lib.AsstAppendTask(self.handle, task['type'].encode(),
                                                           json.dumps(task.get('params', {}), ensure_ascii=False).encode())
@@ -351,6 +386,14 @@ class _NativeSession:
                         raise RuntimeError('MaaCore task start failed')
                     deadline = time.monotonic() + timeout
                     while self.lib.AsstRunning(self.handle) or (bool(tasks) and not self.terminal.is_set()):
+                        from .guard import assert_clear
+                        assert_clear()
+                        if self.boundary_marker is not None and self.at_settlement and self.boundary_marker.is_file():
+                            self.boundary_stop.set()
+                        if self.boundary_stop.is_set():
+                            self.lib.AsstStop(self.handle)
+                            self.terminal.wait(1)
+                            break
                         if self.failure_requested.is_set() and self.failure_capture is None:
                             self.failure_capture = self._capture_failure(folder, window['started_at'])
                         cancelled = any(path.exists() for path in cancellations)
@@ -366,7 +409,9 @@ class _NativeSession:
                     self.failure_capture = self._capture_failure(folder, window['started_at'])
                 if self.errors and executor == 'completed':
                     executor = 'failed'
-            except Exception:
+            except Exception as error:
+                self.lib.AsstStop(self.handle)
+                error.native_events = list(self.events)
                 if self.failure_capture is None:
                     self.failure_capture = self._capture_failure(folder, window['started_at'])
                 raise
@@ -379,6 +424,9 @@ class _NativeSession:
                     'events': self.events, 'evidence_dir': str(folder), 'session_directory': str(self.folder)}
             if self.failure_capture is not None:
                 result['evidence'] = self.failure_capture
+            if control:
+                result.update(roguelike_settlements=self.roguelike_settlements,
+                              stopped_after_current=self.boundary_stop.is_set())
             return result
 
     def _capture_failure(self, folder, since):
@@ -397,7 +445,10 @@ class _NativeSession:
         if folder != self.folder:
             from .diagnostics import maa_shots
             result['maa_shots'].extend(maa_shots(self.folder / 'debug', since, now()))
-            write_json(folder / 'failure-evidence.json', result)
+            try:
+                write_json(folder / 'failure-evidence.json', result)
+            except OSError as error:
+                result['evidence_write_error'] = str(error)
         return result
 
     def _destroy(self):
@@ -410,6 +461,6 @@ class _NativeSession:
         return self.stack.__exit__(*args)
 
 
-def _execute_native(settings, tasks, folder, timeout=1800, cancel_paths=()):
+def _execute_native(settings, tasks, folder, timeout=1800, cancel_paths=(), *, control=None):
     with _NativeSession(settings, folder) as session:
-        return session.execute(tasks, folder, timeout, cancel_paths)
+        return session.execute(tasks, folder, timeout, cancel_paths, **({'control': control} if control else {}))

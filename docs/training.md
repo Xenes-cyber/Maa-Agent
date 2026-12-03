@@ -1,7 +1,7 @@
 # 养成目标交给 Agent，执行交给明确计划
 
 晋升、技能升级和专精优先采用已安装 MaaCore 的 `OperProgress`，绕开 maa-cli 对任务类型的覆盖差异。
-等级和模组使用当前画面生成的操作步骤，精确核对身份、选择值和执行结果。
+等级可使用正式目标命令，模组继续使用当前画面生成的步骤；身份、选择值与结果均按实机证据核对。
 
 ## 晋升与技能
 
@@ -23,11 +23,22 @@ python -m maa_agent raise-operator data/plans/fang.json --account current
 运行会消耗达成计划所需的游戏材料。执行前由 Agent 核对库存、前置等级及本次授权。
 批量养成可将多个计划对象放入同一 JSON 数组，仍使用相同命令；执行持有同一设备锁，遇到具体失败时停在对应干员。
 多个纯原生计划复用同一个批次前台子进程、资源与 ADB 连接。每项结束后，父进程先解释回调与账号写回结果，再提交下一项；失败与取消都结束当前批次。
-含屏幕步骤的混合批次沿用逐项执行，保持原有页面核验。批次结果的 `native_session` 指向共享原生诊断目录；各项的 `events.jsonl` 与 `native-result.json` 继续保留独立回调和结果。
+含等级目标或屏幕步骤的混合批次沿用逐项执行，保持原有页面核验。批次结果的 `native_session` 指向共享原生诊断目录；各项的 `events.jsonl` 与 `native-result.json` 继续保留独立回调和结果。
 共享标准输出仍在采集时，单项 `log_capture_complete` 为 `null`；批次结束后的 `session_log_capture_complete` 报告共享日志采集是否完整。连接和空闲回调保留在共享目录的 `connection-events.jsonl`。
 可用原生字段为 `elite`（1–2）、`skill_level`（2–7）、`skill_mastery`（三个 0–3 的专精目标）和可选 `role`。
 具体支持情况由已安装 Core 的任务参数接口决定，拒绝参数时会提供本地事件路径，原有流程保持可用。
-原生接口并未提供等级和模组字段，这两类操作使用下方步骤计划。
+原生晋升链已包含当前阶段升满级。单独等级目标由包装层的 `level-operator` 或计划顶层 `level` 执行，模组继续使用下方步骤计划。
+
+## 直接指定等级
+
+```powershell
+python -m maa_agent level-operator 巫恋 --to max
+python -m maa_agent level-operator 巫恋 --to 60
+```
+
+计划也可组合 `"native": {"elite": 1}` 与顶层 `"level": 70`：先由原生链升满并晋升，再确认精一 Lv70。任意数字目标使用纵向滚轮与目标值 OCR 闭环，确认选书后再确认消耗。旧 `steps` 计划继续可用。
+
+完整细节见 [长挂与精确养成](field-workflows.md)。
 
 ## 精确等级和模组
 

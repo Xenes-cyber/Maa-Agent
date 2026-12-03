@@ -151,6 +151,9 @@ def sync_account(settings, key='current', refresh=False, timeout=1800):
             check_cancel(cancellations)
             events = execution.get('completion_events', execution.get('events', []))
             operators = latest(events, 'OperBoxInfo')
+            catalog, metadata_warnings = roster.metadata_for_scan(catalog, [operator['id'] for operator in operators['details']['own_opers']])
+            if metadata_warnings:
+                result['metadata_warnings'] = metadata_warnings
             depot = depot_items(latest(events, 'DepotInfo'))
             old_path = target / 'roster.json'
             previous = json.loads(old_path.read_text(encoding='utf-8-sig')) if old_path.is_file() else None
@@ -162,17 +165,23 @@ def sync_account(settings, key='current', refresh=False, timeout=1800):
             write_json(target / 'elite2.json', {**current, 'operators': [o for o in current['operators'] if o['elite'] == 2]})
             inventory = {'schema_version': 1, 'account': key, 'observed_at': current['observed_at'],
                          'scan_complete': True, 'items': depot, 'evidence': str(folder / 'native-result.json')}
+            inventory['currency_observations'] = {'before': result['before'].get('currency_observations', {})}
             write_json(target / 'depot.json', inventory)
             roster.write_summary(target, current, inventory)
+            result.update(owned=len(current['operators']), depot_items=len(depot), directory=str(target),
+                          skills_masteries_modules='Existing confirmed values retained; scan leaves unknown fields unchanged')
+            home = retain_observation(vision.home(evidence_dir=folder, name='after',
+                                                 cancel_paths=cancellations), folder, 'after')
+            inventory['currency_observations']['after'] = home.get('currency_observations', {})
+            write_json(target / 'depot.json', inventory)
+            result['currency_observations'] = inventory['currency_observations']
+            result['special_training'] = [{'id': operator['id'], 'name': operator['name'], **operator['special_training']}
+                                          for operator in current['operators'] if operator.get('special_training')]
             if (target / 'currency-record.json').is_file():
                 from .guard import check
                 result['currency_guard'] = check(key)
                 if result['currency_guard']['status'] == 'stopped':
                     raise ValueError('currency_guard_stopped: inspect the recorded currency discrepancy')
-            result.update(owned=len(current['operators']), depot_items=len(depot), directory=str(target),
-                          skills_masteries_modules='Existing confirmed values retained; scan leaves unknown fields unchanged')
-            home = retain_observation(vision.home(evidence_dir=folder, name='after',
-                                                 cancel_paths=cancellations), folder, 'after')
             result.update(after=home, state=home['state'], executor='completed')
     except InterruptedError:
         result.update(executor='cancelled', game_stopped=False)
