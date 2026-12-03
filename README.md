@@ -4,72 +4,77 @@
 
 # Maa-Agent
 
-**让 Agent 看懂战局，用好你的干员。**
+**让 AI 看懂明日方舟战局，安全地用好你的干员。**
 
-基于 maa-cli、MaaFramework 与官方 MaaCore API 的明日方舟 Agent 工具集
+面向 AI Agent 的明日方舟本地工具集（基于 maa-cli、MaaFramework 与官方 MaaCore）
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
 ![Platform](https://img.shields.io/badge/Platform-Windows-0078D4)
+[![Windows CI](https://github.com/Xenes-cyber/Maa-Agent/actions/workflows/tests.yml/badge.svg)](https://github.com/Xenes-cyber/Maa-Agent/actions/workflows/tests.yml)
 ![Status](https://img.shields.io/badge/Status-Alpha-orange)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-blue)](./LICENSE)
 
 **简体中文** | [English](./README.en.md)
 
-[快速开始](#快速开始) · [完整工作流](./docs/workflows.md) · [刷本与巡检](./docs/farming-and-inspection.md) · [账号与养成](./docs/training.md) · [配置说明](./docs/configuration.md) · [Agent 指南](./AGENTS.md)
+[快速开始](#5-分钟上手) · [能做什么](#它能帮你做什么) · [常用示例](#常用操作示例) · [命令速查](#命令速查) · [Agent 指南](./AGENTS.md)
 
 </div>
 
-## 项目介绍
+## 这是什么？
 
-Maa-Agent 为具备本地终端能力的 Agent 提供观察游戏、管理账号档案、自主适配作业、连续推图、代理刷本、执行养成与核验战果的标准化 CLI 工具集（统一输出 JSON）：
+如果你想让本地 AI Agent（如 Codex、Claude Code 等能执行终端命令的工具）帮你推主线、打活动、刷材料、盘点干员或做养成，直接让 AI 看屏幕点鼠标往往既慢又容易误操作。
 
-- **Agent 负责战术决策**：结合你的账号干员与练度，搜索社区作业、评估缺员与练度差距、自主替换干员、调整部署与技能时序，并根据演习结果持续迭代。
-- **公共执行层负责可靠控制**：统一处理动作校验、跨副本用户级设备互斥锁、作业与目标地图绑定核对、理智/参数约束、剧情与提示处理、任务取消透传及结算证据判定。
-- **后台无打扰交互**：纯走 ADB、MaaFramework 与官方 MaaCore C API，不碰桌面鼠键，不抢占窗口焦点。
+**Maa-Agent 是专门给 AI 配的一套“眼睛 + 双手 + 安全护栏”**：
 
-> 本仓库是基于 [TURLEing/Maa-Agent](https://github.com/TURLEing/Maa-Agent) 的持续改进分支，代码继续沿用 [AGPL-3.0-only](./LICENSE) 与原项目署名。
+- **AI 负责想办法**：看你的干员表和练度，上网搜作业、挑方案，缺人时自己换干员、调站位和技能轴，先演习试打，打不过就改到能过。
+- **工具负责稳执行**：把所有游戏操作收口到统一的 JSON 命令里——进关前核对完整关卡号与地图、不乱吃药不碎石、处理剧情和弹窗、最后按真实结算画面确认有没有三星，而不是执行器一退出就报“通关”。
+- **后台静默不抢焦点**：全程通过 ADB、MaaFramework 和官方 MaaCore 与模拟器通信，不碰你的鼠标键盘，你可以照常干别的事。
+
+> 本项目基于 [TURLEing/Maa-Agent](https://github.com/TURLEing/Maa-Agent) 持续演进，沿用 [AGPL-3.0-only](./LICENSE) 开源协议与原项目署名。
 >
-> 项目仍处于 **Alpha** 阶段：原有 Windows + MuMu 国服验证版本为 maa-cli 0.7.5 / MAA Core 6.20.1 / MaaFramework 5.14.3。本分支新增工作流与修复均已覆盖离线回归测试与 MaaFramework 5.14.3 离线 SDK 检查，实际游戏识别与原生执行表现仍需结合你本机安装的 Core、资源版本、账号与游戏画面核对。
+> 当前处于 **Alpha** 阶段，基线实机验证环境为 **Windows + MuMu 模拟器（国服）**（maa-cli 0.7.5 / MAA Core 6.20.1 / MaaFramework 5.14.3）。具体页面识别与原生执行效果会受你本机安装的 Core、资源版本与游戏画面影响。
 
-## 核心特性与近期更新
+---
 
-相比上游基础版本，本分支结合多轮高强度实战与独立源码复核已完成以下重点增强（覆盖 [PR #1](https://github.com/Xenes-cyber/Maa-Agent/pull/1)–[PR #9](https://github.com/Xenes-cyber/Maa-Agent/pull/9)）：
+## 它能帮你做什么？
 
-### 1. 自主作业适配与严格关卡绑定
-- 新增 `copilot search / fetch / lint / adapt` 命令链，支持完整下载动作、合法性检查与显式战术适配（干员替换、动作替换、难度调整、备注记录），动作白名单兼容 MAA v6 协议的 `MoveCamera`（支持负数与小数网格偏移）。
-- 支持 `--activity` / `--stage-id` / `--difficulty` 精准定位关卡：同一地图变体自动归组，主线标准/险地与不同活动严格分离；准备页与 `--from-formation` 入口均校验作业文档内部关卡与目标地图绑定。
-- 支持 `copilot search --account current --owned-only`，按账号已持有干员（含干员组及 `owned_without_details`）筛选作业，同时保留未知练度为未知并标注练度、技能、专精与模组差异供 Agent 决策。
+### 1. 搜作业、改作业、演习三星后再进实战
+- **按你的账号挑作业**：直接从 PRTS 作业站按关卡、活动和难度搜索作业，支持按你已拥有的干员（含干员组）筛选，并把等级、技能、专精、模组的差距标出来，方便 AI 判断能不能直接抄或需要怎么改。
+- **支持自主改战术**：AI 可以下载完整作业后直接改干员、改动作、调难度，也支持 MAA v6 的镜头移动（`MoveCamera`）与屏幕点击/滑动；每次调整都会留痕，方便复盘。
+- **先演习，再实战**：默认先用演习券验证三星，确认没问题后再重新核对关卡编号、难度与理智进入实战。同一关演习三星后，还可开启**编队复用**——核对第 4 编队（支持自定义编队名）的人数与干员名单无误后直接开打，省去实战重新选人；一旦识别存疑会自动退回重新编队。
+- **一份清单连推整章或整期活动**：单份 JSON 清单可以混排**普通战斗关**、**教学零耗直进战斗关**和**纯剧情关**；结算后会自动等待加载页、处理奖励弹窗、跳过剧情，遇到战前“视频资源下载”提示会自动选延后下载，把下载控制权留给你，不会卡死。
 
-### 2. 演习验星、实战衔接与活动连续推图
-- 新增 `advance-stage` 与 `advance-chain`：默认先演习验证三星，再重新核对关卡编号、难度与理智进入实战；执行全程强制关闭理智药与源石。
-- **动态结算、剧情与视频提示处理**：结算返回轮询等待真实页面，自动处理 `RHODES ISLAND` 加载页、战后剧情、LOG 对话页、奖励弹窗与战前视频资源下载提示（`video_resource_prompt` 自动选择左侧延后下载，将资源下载控制权保留给用户）；统一合并“跳过”按钮识别与官方勾选图标弹窗确认。
-- **混合清单与教学/纯剧情关**：`advance-chain` 支持逐关独立配置，单份清单可混排普通战斗关、教学零耗直进战斗关（`zero_ap: true, formation: false`，补充费用小区域放大与二值化 OCR）以及纯剧情关（`type: story`，与战斗三星分开报告）。
-- **自定义编队复用与同步执行**：支持 `--reuse-practice-formation`，第 4 编队支持自定义编队名（结合底部页签选中态、LV 模板卡片、空位加号与卡片姓名区 OCR 核对人数与完整名单，证据待确认时自动回退重新编队）；`run-copilot` 新增 `--sync`（适配 Windows 短生命周期终端）、`--from-formation`、`--skip-story`、`--activity`、`--stage-id` 与 `--difficulty`。
+### 2. 自动代理刷芯片和材料
+- 已解锁代理指挥的关卡可直接调用官方 MaaCore 原生代理刷本（`fight` / `farm`），支持指定最多刷几次、连战次数以及多种材料掉落目标（次数和掉落谁先达标就停）。
+- 全程锁死**不用理智药（含临期药）、不碎源石、不上传掉落**，并把“执行器结束了”和“实际刷够了没有”分开报告。
 
-### 3. 原生代理刷本与批量巡检补录
-- 新增 `fight`（别名 `farm`）：在共享设备锁下调用官方 MaaCore 原生 `Fight` 自动代理刷芯片与材料，支持 `--times`、`--series` 与可重复的 `--drops ITEM_ID=COUNT`；强制关闭全部理智药（含临期药）、源石与掉落上报，独立报告 `executor` 终态与 `progress.goal_status` / `completed_times`，支持 `poll` / `cancel`。
-- 新增 `ui batch FILE [--full]`：多步屏幕操作（`shot` / `clickword` / `click` / `swipe`）共享一次 `Vision` 初始化与设备锁，支持 `expect_state` 与 `before`/`after` 精确文字核对及取消检查，单份 `step-N.png` 落盘。
-- 新增 `record-operator`：将人工或巡检核对后的技能、专精与模组事实写回本地账号档案并刷新摘要（区分 `null` 保留旧值与 `0` 明确零专精）。
+### 3. 账号盘点、批量巡检与精准养成
+- **一键同步干员和仓库**：`sync-account` 直接用本机已安装的 MaaCore 扫描干员列表与仓库材料，生成干员表、精二名单、库存表和可读摘要；后续再同步不会冲掉你已经确认过的技能、专精与模组记录。
+- **批量翻页巡检 & 补录细节**：需要查看具体技能、专精或模组时，`ui batch` 可以在一次初始化内连续执行多步截图和点击（每步支持页面状态与文字核对），核对完用 `record-operator` 写回本地账号档案。
+- **单个或批量干员养成**：
+  - 精英化、技能升级和专精优先走官方原生 `OperProgress`。多个纯原生养成计划会自动复用同一个前台 MaaCore 会话提速，逐名核对落盘，遇到失败或取消立即停止。
+  - **准确区分“刚开练”和“已专精”**：专精训练室启动后会记为进行中，绝不提前写成已专三；精英化成功后会自动将干员等级重置为 1。
+  - 升级和模组走“先核对完整干员名与精确目标值，再确认”的屏幕步骤，选过头就会在确认前停住。
+  - **绝不覆盖你的手写规划**：你自己维护的 `raising-plan.md` 始终原样保留，每次运行的计划快照会单独存到任务目录和 `last-training-plan.json`。
 
-### 4. 一键账号同步与精准养成工作流
-- 新增 `sync-account`：通过已安装官方 MaaCore 扫描 `OperBox`（干员）与 `Depot`（仓库），更新持有、精英阶段、等级与库存，同时保留人工确认的技能、专精与模组并刷新账号摘要 `README.md`；发布标准 `run_id` 并全程支持 `poll` / `cancel`。
-- 新增 `raise-operator`：支持单个或批量养成计划，并发布标准 `run_id` 支持 `poll` / `cancel` 向下游原生进程透传。
-  - 晋升、技能与专精优先调用官方 `OperProgress`：正确将 MAA 6.20.1 专精回调 `Completed` / `PrerequisiteTraining` 记为训练已启动（`pending`），仅 `AlreadySatisfied` 记为已达成；支持合并多技能分项回调；晋升确认后自动将等级重置为 1；多个纯原生计划复用同一前台 MaaCore 会话与 ADB 连接（逐名核对落盘，失败或取消即停）。
-  - 等级与模组采用基于当前画面的步骤计划，每步精确核对完整干员名（含 L2D 噪点区补读）、模组代号与目标数值。
-- **保护用户手写规划**：用户维护的 `raising-plan.md` 永远不会被覆盖；执行快照单独写入任务目录 `plan.json` 与 `last-training-plan.json`，且原生终态先落盘再刷新账号档案。
+### 4. 安全护栏与省心运维
+- **硬性资源底线**：推图与刷本默认且强制关闭全部理智药、助战和源石，只按本次任务目标消耗正常理智或养成材料。
+- **防冲突与随时可停**：同一台电脑上不同目录的 Maa-Agent 共享同一把用户级设备锁，避免两个任务同时操作模拟器；如果桌面版 MAA 占着模拟器，会直接提示进程名、PID 和路径。作业、刷本、同步、养成都有标准任务号，随时可以 `poll` 查进度、`cancel` 中途取消（识别后、点击前都会复查取消状态），或用 `exit-battle` 撤退并回到关卡页。
+- **硬盘空间自动兜底**：截图默认最多保留 **1 GiB**，日志默认最多保留 **256 MiB**，超出后自动按时间从最旧的开始清理，正在写入的文件受保护；而你的账号档案、作业、模型、任务请求和结果记录都会长期保留。
+- **少折腾、对 Windows 友好**：一份 `config/agent.toml` 即可管理路径与限额；自动识别有效 MAA 资源目录，新活动更新地图时可用 `doctor --activity` 检查，或用 `sync-resources` 从桌面版 MAA 直接同步；自动兼容 PowerShell 生成的 UTF-8 BOM JSON、短暂文件占用重试以及 Windows 目录联接（Junction）路径。
 
-### 5. 运行时一致性、资源诊断与独立容量限额
-- **配置与资源管理**：支持项目级 `config/agent.toml` 与 `.env`（环境变量始终优先）；统一以 `maa dir resource` 有效资源目录为准；新增 `doctor --activity ID`（含配置 ADB 与当前 `adb.exe` 进程路径只读告警）、`sync-resources --from DIR`、设备占用进程路径提示、`home` 基建退出弹窗处理与首页理智解析。
-- **可靠性与 Windows 兼容**：跨本地副本共享单一操作系统用户级设备锁；高阶任务目标失败或执行器异常终止返回非零 CLI 退出码；结算、识别后与点击前全链路检查取消状态；本地 JSON 统一 `utf-8-sig` 兼容 UTF-8 BOM，Windows 原子写回遇短暂共享冲突自动限时重试；全面兼容 Windows 目录联接（Junction）路径。
-- **轻量观察与独立双额度**：完整 `observe()` 保持默认，内部等待与心跳采用轻量状态/剧情观察，区域 OCR 复用同帧，里程碑截图直接落盘目标路径避免重复保存；嵌套任务共享单一进程内缓存维护器，**截图默认独立 1 GiB（1024 MiB）、日志默认独立 256 MiB**，按时间从旧到新自动清理并保护活跃文件。
+---
 
-## 快速开始
+## 5 分钟上手
 
-### 1. 准备环境
+### 第 1 步：准备基础环境
 
-安装 Python 3.11+（已测试 3.13）、模拟器与游戏、ADB，以及官方 [maa-cli](https://github.com/MaaAssistantArknights/maa-cli) 和 MAA Core 资源。自行登录游戏并准备好 `maa-cli` 的 `default` JSON/TOML profile，确保可正常连接模拟器。
+在 Windows 上提前准备好：
+- **Python 3.11+**（已在 Python 3.11 / 3.12 / 3.13 验证）
+- **模拟器 + 明日方舟**（自行登录好游戏账号）
+- **ADB**、官方 **[maa-cli](https://github.com/MaaAssistantArknights/maa-cli)** 与 **MAA Core 资源**，并配好 `maa-cli` 的 `default` 连接配置（JSON 或 TOML）
 
-### 2. 安装与环境诊断
+### 第 2 步：安装并跑一次自检
 
 ```powershell
 git clone https://github.com/Xenes-cyber/Maa-Agent.git
@@ -80,53 +85,61 @@ python -m venv .venv
 .venv\Scripts\python.exe -m maa_agent observe --full
 ```
 
-- 已有部署可继续沿用原虚拟环境、根目录启动器与连接配置；新的受追踪 Windows 包装入口位于 [scripts/maa-agent.cmd](./scripts/maa-agent.cmd)。
-- 如需自定义路径或容量限额，可复制 [config/agent.example.toml](./config/agent.example.toml) 为本地忽略的 `config/agent.toml`，详见 [配置说明](./docs/configuration.md)。
-- 如果你从旧版本或带本地热修的目录升级，请先查阅 [本地更新说明](./docs/local-update.md)。
+- `doctor` 会逐项检查配置、资源目录、活动地图、ADB 路径差异和设备连通性，有问题会给出具体修复提示。
+- 需要自定义路径或截图/日志限额时，复制 [config/agent.example.toml](./config/agent.example.toml) 为本地 `config/agent.toml` 即可（不会提交到 Git），详见 [配置说明](./docs/configuration.md)。
+- 已有旧部署或本地改过源码的目录，更新前可看 [本地更新说明](./docs/local-update.md)；仓库自带的 Windows 包装启动脚本位于 [scripts/maa-agent.cmd](./scripts/maa-agent.cmd)。
 
-### 3. 同步你的账号档案
+### 第 3 步：同步一次你的干员和仓库
 
-登录目标游戏账号后，从游戏首页运行一键同步：
+先把游戏停在首页，运行：
 
 ```powershell
 python -m maa_agent sync-account --account current
 ```
 
-该命令会自动扫描全部持有干员与仓库材料并写入本地 `data/accounts/current/`；切换账号时可传入不同的 `--account KEY`。详见 [账号初始化](./docs/onboarding.md)。
+扫描结果会保存在本地 `data/accounts/current/`。如果你有多个账号，把 `current` 换成自己的账号标识即可。详见 [账号初始化](./docs/onboarding.md)。
 
-### 4. 交给你的 Agent
+### 第 4 步：交给你的 AI Agent
 
-Maa-Agent 本身不内置大模型也不需要 API Key，由你现有的 Agent 通过本地终端调用。让你的 Agent 阅读 [AGENTS.md](./AGENTS.md) 和 [完整工作流](./docs/workflows.md)，然后直接下达目标即可，例如：
+**Maa-Agent 不内置大模型，也不需要填 API Key**——直接让你平时用的 AI Agent 读一遍 [AGENTS.md](./AGENTS.md)，然后像聊天一样提需求就行：
 
-> 先观察当前游戏并核对我的账号档案，然后为活动 `act56side` 的 `DS-1` 搜索我已持有干员能打的作业。必要时根据我的练度适配作业，先演习验证三星后再进实战，不要使用理智药和源石。
+> “先看看游戏现在在哪个页面，然后按我的干员档案，给活动 `act56side` 的 `DS-1` 找个我能打的作业。如果需要换人就帮我改一下，先演习打到三星再进实战，别吃理智药，别碎石。”
 
-## 典型工作流示例
+> “帮我用代理指挥刷 4 次 `PR-D-1` 芯片本，不要吃理智药和源石，刷完告诉我实际完成了几次。”
 
-### 从搜作业、自主适配到演习验星通关
+> “按 `data/plans/fang.json` 里的计划帮我练一下干员，完成后更新我的本地档案。”
+
+---
+
+## 常用操作示例
+
+平时这些命令由 AI Agent 自动调用，你也可以在终端里直接手动运行。
+
+### 搜作业 → 改作业 → 演习三星后进实战
 
 ```powershell
-# 按活动、难度与账号持有情况筛选作业（同时显示练度与技能差异）
+# 1. 按活动与你已拥有的干员筛选作业（会标出练度/技能差距）
 python -m maa_agent copilot search DS-1 --activity act56side --account current --owned-only
 
-# 下载完整作业并检查格式与要求
+# 2. 下载完整作业并检查格式
 python -m maa_agent copilot fetch 91713 --output data/copilots/DS-1-original.json
 python -m maa_agent copilot lint data/copilots/DS-1-original.json
 
-# 自主替换干员或编辑 JSON 后留痕保存
+# 3. 替换干员或调整战术并记录原因（也可直接编辑 JSON）
 python -m maa_agent copilot adapt data/copilots/DS-1-original.json `
   --output data/copilots/DS-1-adapted.json `
   --replace "克洛丝=能天使" `
-  --note "依据账号练度调整后演习验证"
+  --note "按现有练度替换后演习验证"
 
-# 默认先演习验三星，核对关卡与理智后进实战（可选复用演习第 4 编队）
+# 4. 先演习验三星再进实战（可选复用演习第 4 编队）
 python -m maa_agent advance-stage DS-1 data/copilots/DS-1-adapted.json --activity act56side --reuse-practice-formation
 ```
 
-> 上述作业 ID 与干员名仅为命令语法示例，具体选择与替换由 Agent 根据目标关卡和账号练度决定。
+> 上面的作业 ID 和干员名仅用于演示语法，实际作业和替换方案由 AI 按你的账号决定。
 
-### 活动/主线连续推图（混排战斗、教学关与纯剧情关）
+### 连续推图（混排战斗关、教学零耗关、纯剧情关）
 
-在本地创建清单文件（如 `data/plans/act56side.json`）：
+写一份本地清单，比如 `data/plans/act56side.json`：
 
 ```json
 [
@@ -140,141 +153,151 @@ python -m maa_agent advance-stage DS-1 data/copilots/DS-1-adapted.json --activit
 python -m maa_agent advance-chain data/plans/act56side.json
 ```
 
-整条链路复用同一识别实例与设备锁；遇到待确认状态时停在对应关卡，方便 Agent 修改作业后从剩余清单继续。更多选项见 [完整工作流](./docs/workflows.md)。
+某一关如果不稳，流程会停在那一关并给出截图和日志，AI 改完作业就能接着往后推。更多参数见 [完整工作流](./docs/workflows.md)。
 
-### 代理刷芯片/材料与批量巡检补录
+### 刷芯片 / 刷材料 & 巡检补录干员详情
 
 ```powershell
-# 原生代理刷本（禁用全部理智药与源石，支持次数与掉落上限）
+# 原生代理刷本（零理智药、零源石）
 python -m maa_agent fight PR-D-1 --times 4
 python -m maa_agent farm 1-7 --times 12 --series 0 --drops 30012=6
 
-# 多步巡检共享一次 Vision 初始化
+# 一次初始化连续执行多步截图/点击巡检
 python -m maa_agent ui batch data/plans/inspect-steps.json --full
 
-# 将巡检核对后的技能/专精/模组写回本地账号档案
+# 把巡检核对好的技能、专精、模组写回账号档案
 python -m maa_agent record-operator "干员完整姓名" --facts data/plans/observed-details.json --evidence .runtime/observations/recent.json --account current
 ```
 
 详见 [刷材料与批量巡检](./docs/farming-and-inspection.md)。
 
-### 干员养成计划
+### 干员养成
 
-参考 [examples/raising-plan.json](./examples/raising-plan.json) 编写本地计划（支持单个对象或批量数组），执行：
+参考 [examples/raising-plan.json](./examples/raising-plan.json) 写好单个或批量计划后运行：
 
 ```powershell
 python -m maa_agent raise-operator data/plans/fang.json --account current
 ```
 
-晋升、技能与专精优先调用官方 MaaCore `OperProgress`（纯原生批量复用同一前台会话），等级与模组采用精确核对的屏幕步骤。详见 [养成计划](./docs/training.md)。
+详见 [养成计划](./docs/training.md)。
 
-### 新活动资源诊断、本地同步与缓存清理
+### 新活动检查、资源同步与缓存清理
 
 ```powershell
-# 检查有效资源目录、ADB 路径差异及指定活动地图
+# 检查本机资源是否已包含新活动地图，以及 ADB 路径是否一致
 python -m maa_agent doctor --activity act56side
 
-# 从本地已更新的桌面 MAA 资源目录同步
+# 如果桌面版 MAA 已经更新了资源，直接同步过来
 python -m maa_agent sync-resources --from "<你的MAA目录>\resource"
 
-# 预览或执行独立额度的截图/日志清理
+# 先预览清理内容，再实际清理（截图 1 GiB / 日志 256 MiB）
 python -m maa_agent gc
 python -m maa_agent gc --apply --screenshot-mb 1024 --log-mb 256
 ```
 
-## 常用命令速查
+---
 
-运行 `python -m maa_agent --help` 查看完整参数。
+## 命令速查
 
-| 命令 | 用途 |
+运行 `python -m maa_agent --help` 可查看全部子命令和参数。
+
+| 命令 | 做什么用 |
 | --- | --- |
-| `doctor [--observe] [--activity ID]` | 检查配置、资源版本、活动地图、ADB 进程路径与依赖；`--observe` 额外验证截图与 OCR |
-| `sync-resources --from DIR` | 从本地已更新 MAA 资源目录同步到有效资源目录 |
-| `observe [--full] [--no-save]` / `verify` | 观察当前页面 / 核验战果与剿灭击杀数 |
-| `home` / `stage CODE` | 返回首页（处理基建退出弹窗）/ 在当前章节导航关卡 |
+| `doctor [--observe] [--activity ID]` | 检查配置、资源、活动地图、ADB 路径与设备连接；加 `--observe` 顺便测截图和识字 |
+| `sync-resources --from DIR` | 把本机已更新的 MAA 资源目录同步到当前工具使用的资源目录 |
+| `observe [--full] [--no-save]` / `verify` | 截屏识别当前页面 / 核验结算星数或剿灭击杀数 |
+| `home` / `stage CODE` | 回首页（自动处理基建退出弹窗）/ 在当前章节里点开指定关卡 |
 | `annihilation --expected-stage NAME` | 进入并核对剿灭关卡 |
-| `copilot search/fetch/lint/adapt` | 作业搜索（支持活动、难度与账号筛选）、完整下载、校验与显式适配 |
-| `advance-stage CODE FILE` / `advance-chain FILE` | 演习三星后实战的单关或连续推图（支持教学零耗、纯剧情与自定义编队复用） |
-| `run-copilot FILE --expected-stage CODE [--sync]` | 低阶作业入口；支持 `--sync`、`--from-formation`、`--skip-story`、`--activity`、`--stage-id`、`--difficulty` |
+| `copilot search/fetch/lint/adapt` | 搜作业（支持活动、难度和账号持有筛选）、下载、检查与修改作业 |
+| `advance-stage CODE FILE` / `advance-chain FILE` | 单关或清单连推：默认先演习三星再实战，支持教学零耗、纯剧情和编队复用 |
+| `run-copilot FILE --expected-stage CODE [--sync]` | 底层作业执行入口；支持 `--sync`、`--from-formation`、`--skip-story`、`--activity`、`--stage-id`、`--difficulty` |
 | `fight STAGE --times N` / `farm ...` | 原生代理刷芯片与材料（支持 `--series`、`--drops`；零药零石） |
-| `poll RUN_ID [--observe]` / `cancel RUN_ID` | 查询任务状态与恢复证据 / 请求停止执行器（支持作业、刷本、同步与养成） |
-| `exit-battle [--run-id RUN_ID] [--expected-stage CODE]` | 停止指定执行器、退出对局并核对返回关卡页 |
-| `resume --parent RUN_ID --actions FILE` | 原执行已停止且仍在战斗时续接战斗动作 |
-| `sync-account [--account KEY] [--refresh-catalog]` | 通过 MaaCore 同步干员、精二列表与仓库库存（可 `poll` / `cancel`） |
-| `record-operator NAME --facts FILE --evidence PATH` | 将巡检核对的技能、专精、模组事实补录回账号档案 |
-| `raise-operator PLAN [--account KEY]` | 执行单个或批量明确养成计划（纯原生批量复用会话，可 `poll` / `cancel`） |
-| `ui shot\|clickword\|click\|swipe\|batch ...` | 使用公共设备锁的标准化坐标单步或批量游戏画面交互 |
-| `gc [--apply] [--screenshot-mb N] [--log-mb N]` | 预览或清理独立额度的截图与日志缓存 |
+| `poll RUN_ID [--observe]` / `cancel RUN_ID` | 查看任务进度与证据 / 停止正在跑的任务（作业、刷本、同步、养成通用） |
+| `exit-battle [--run-id RUN_ID] [--expected-stage CODE]` | 停止执行器、主动撤退并核对回到关卡页 |
+| `resume --parent RUN_ID --actions FILE` | 原执行器停了但还在局内时，续接后续战斗动作 |
+| `sync-account [--account KEY] [--refresh-catalog]` | 用 MaaCore 扫描干员、精二列表和仓库库存 |
+| `record-operator NAME --facts FILE --evidence PATH` | 把核对过的技能、专精、模组写入本地账号档案 |
+| `raise-operator PLAN [--account KEY]` | 执行单个或批量养成计划（纯原生批量自动复用会话） |
+| `ui shot\|clickword\|click\|swipe\|batch ...` | 带设备锁的截图、点文字、点坐标、滑动或批量多步操作 |
+| `gc [--apply] [--screenshot-mb N] [--log-mb N]` | 预览或按独立额度清理截图和日志缓存 |
 
-> `run-copilot`、`advance-stage` 与 `fight` / `farm` 始终关闭全部理智药、助战与源石；正常理智与养成材料按本次任务目标消耗。所有更新后的本地副本共享同一用户级设备锁。
+---
 
-## 目录分层与存储策略
+## 目录放了什么？哪些可以删？
+
+项目把**公共代码/文档**、**你的本地数据**和**临时缓存**彻底分开：
 
 ```text
-maa_agent/             正式业务模块与 CLI 入口
-.agents/rules/         长期演进的公共 Agent 规则
-docs/                  使用说明、配置指南与泛化实战经验
-config/                配置模板（本地 agent.toml / profiles/ 保持忽略）
-tasks/                 通用 MAA 任务模板
-scripts/               Windows 包装入口、干员目录与离线 SDK 检查脚本
-data/accounts/         本地账号事实（roster / depot / raising-plan.md 等）
-data/copilots/         本地下载及适配后的作业文件
-data/runs/             任务请求、结果、关键完成回调与关键画面
-.runtime/              纯临时观察截图、日志与模型缓存
+├── maa_agent/          核心代码与 CLI（随仓库更新）
+├── .agents/rules/      给 AI 的公共操作规则（随仓库更新）
+├── docs/               详细使用文档与实战经验（随仓库更新）
+├── config/             配置模板（你自己的 agent.toml 和 profiles/ 仅存本地）
+├── tasks/              通用 MAA 任务模板
+├── scripts/            Windows 包装脚本、干员目录脚本、离线 SDK 检查
+│
+├── data/               【你的本地数据，永远不提交到 Git】
+│   ├── accounts/       账号干员表、仓库、你手写的 raising-plan.md 等
+│   ├── copilots/       下载和改过的本地作业
+│   └── runs/           任务请求、结果、关键完成回调与关键画面
+│
+└── .runtime/           【临时缓存，用完随时可清】
+    └── ...             临时观察截图、运行日志与模型缓存
 ```
 
-- **截图独立额度（默认 1 GiB）**：覆盖 `.runtime/` 临时观察与对应识别 JSON、调试截图及 `data/runs/` 历史任务图片，超额时按修改时间从旧到新清理；里程碑截图直接写入目标命名文件避免同帧重复保存，过期后可通过 `screenshot_available` 查看状态。模型、模板、作业与账号档案始终保留。
-- **日志独立额度（默认 256 MiB）**：覆盖 `.runtime/`、`data/runs/`、项目 `debug/`、账号扫描日志与已配置 MAA 数据目录下的调试日志。受管任务日志按最多 8 MiB 分段，嵌套任务共享单一进程内维护器定时整理并保护活跃文件；任务请求、结果与原生 `completion_events` 持久保留，日志裁剪时返回 `events_truncated`。
-- **兼容与保护**：用户手写的 `raising-plan.md` 保持原样；本地 JSON 读取自动兼容 UTF-8 BOM；旧 `.runtime/runs/` 下的任务 ID 仍支持 `poll`、`cancel` 与 `resume`；账号、机器路径、截图、日志与社区作业均仅保存于本地，不会提交到仓库。
+- **自动限额**：截图默认最多留 **1 GiB**（含临时观察、调试图和 `data/runs/` 里的历史图片），日志默认最多留 **256 MiB**（含任务日志、原生回调与已配置 MAA 调试日志，受管日志按 8 MiB 分段），超了按时间从旧到新清理，正在用的文件不会动。
+- **长期保留**：你的账号档案、手写 `raising-plan.md`、作业、模型、任务请求与结果记录都不会被缓存清理删掉；旧版 `.runtime/runs/` 里的任务号仍兼容查询、取消与续接。
 
-## 文档导航
+---
 
-| 文档 | 内容 |
+## 详细文档
+
+| 文档 | 说明 |
 | --- | --- |
-| [AGENTS.md](./AGENTS.md) | 面向 Agent 的核心操作约束与执行规范 |
-| [docs/workflows.md](./docs/workflows.md) | 搜作业、适配、演习到实战、活动连推与缓存管理完整说明 |
-| [docs/farming-and-inspection.md](./docs/farming-and-inspection.md) | `fight`/`farm` 原生刷本、`ui batch` 批量巡检与 `record-operator` 补录说明 |
-| [docs/configuration.md](./docs/configuration.md) | `agent.toml`、`.env`、环境变量优先级、Profile 与资源目录说明 |
-| [docs/onboarding.md](./docs/onboarding.md) | `sync-account` 一键账号同步与原有手动扫描兼容方式 |
-| [docs/training.md](./docs/training.md) | `raise-operator` 原生 `OperProgress` 批次会话与屏幕核对养成规范 |
-| [docs/local-update.md](./docs/local-update.md) | 本地已有部署/热修接入正式版本更新的操作步骤 |
-| [docs/lessons.md](./docs/lessons.md) | 从实战中沉淀的泛化页面识别与控制经验 |
-| [docs/battle-exit.md](./docs/battle-exit.md) | 停止执行器并退出战斗、核验返回关卡页的流程说明 |
-| [docs/copilot-actions.md](./docs/copilot-actions.md) | 作业与屏幕步骤支持的动作协议（含 `MoveCamera`） |
+| [AGENTS.md](./AGENTS.md) | 给 AI Agent 阅读的完整操作规范 |
+| [docs/workflows.md](./docs/workflows.md) | 搜作业、改作业、演习到实战、活动连推与缓存管理详解 |
+| [docs/farming-and-inspection.md](./docs/farming-and-inspection.md) | 代理刷本（`fight`/`farm`）、批量巡检（`ui batch`）与详情补录（`record-operator`） |
+| [docs/configuration.md](./docs/configuration.md) | `agent.toml`、`.env`、环境变量优先级与资源目录规则 |
+| [docs/onboarding.md](./docs/onboarding.md) | 一键同步账号与旧版手动扫描兼容方式 |
+| [docs/training.md](./docs/training.md) | 原生 `OperProgress` 养成、批量会话与屏幕核对步骤格式 |
+| [docs/local-update.md](./docs/local-update.md) | 已有本地部署或带临时热修时的平滑升级方法 |
+| [docs/lessons.md](./docs/lessons.md) | 从实战中总结的页面识别与控制经验 |
+| [docs/battle-exit.md](./docs/battle-exit.md) | 停止执行器、退出战斗并回到关卡页的详细说明 |
+| [docs/copilot-actions.md](./docs/copilot-actions.md) | 作业与屏幕步骤支持的动作格式（含 `MoveCamera`） |
+
+---
 
 ## 当前进展
 
-- [x] 环境诊断、资源版本/活动地图检查、ADB 路径提示与本地资源同步
-- [x] 任务恢复证据汇总、跨副本用户级设备锁、全链路取消与独立截图/日志容量限额
-- [x] 游戏截图、OCR、页面/覆盖层/首页理智、剧情控件与战前视频提示处理
-- [x] 一键账号干员与仓库同步、批量 UI 巡检与已核对详情补录（保留人工确认事实）
-- [x] 作业搜索（活动/难度/账号持有筛选）、完整下载、校验（含 `MoveCamera`）与显式战术适配
-- [x] 演习三星后实战、动态结算过渡、教学零耗关、纯剧情关、自定义编队复用与活动连续推图
-- [x] 原生代理刷芯片/材料（`fight`/`farm`）、作业同步执行、取消、退出战斗与战斗续接
-- [x] 干员单个/批量养成计划（原生 `OperProgress` 批次会话复用 + 身份与目标核对屏幕步骤）
-- [ ] 作业按账号练度适配度自动排序与 `advance-chain --from CODE` 断点续推
-- [ ] 定向巡检干员未知技能/专精/模组并自动串联补录
-- [ ] 自动 UID 识别与多账号自动切换
+- [x] 环境自检、资源与活动地图核对、ADB 路径提示、本地资源同步
+- [x] 跨目录设备锁、全链路取消、任务恢复证据、截图/日志独立容量自动清理
+- [x] 游戏截图、OCR、页面与首页理智识别、剧情跳过与战前视频提示处理
+- [x] 一键同步干员与仓库、批量 UI 巡检与技能/专精/模组补录
+- [x] 按活动/难度/账号持有筛选作业、下载、校验（含 `MoveCamera`）与显式改作业
+- [x] 演习三星后进实战、动态结算过渡、教学零耗关、纯剧情关、自定义编队复用与活动连推
+- [x] 原生代理刷芯片/材料（`fight`/`farm`）、Windows 同步模式、退出战斗与局内续接
+- [x] 单个与批量干员养成（原生批量会话复用 + 屏幕精确核对）
+- [ ] 作业按账号练度适配度自动排序，以及 `advance-chain --from CODE` 断点续推
+- [ ] 自动定向巡检未知技能/专精/模组并串联写回
+- [ ] 自动识别 UID 与多账号自动切换
 - [ ] 轻量本地任务控制台（GUI）
-- [ ] 肉鸽局势分析与自主决策
+- [ ] 集成战略（肉鸽）局势分析与自主决策
 - [ ] 危机合约
 
-## 开发与测试
+---
+
+## 开发、测试与许可
 
 ```powershell
-# 运行离线单元测试（标准库与模拟对象）
+# 运行离线单元测试（标准库 + 模拟对象，不操作游戏）
 python -m unittest discover -s tests -v
 
-# 运行 MaaFramework 离线 SDK 检查（需已安装依赖）
+# 运行 MaaFramework 离线 SDK 检查（需先安装项目依赖）
 python scripts/check_sdk.py
 ```
 
-当前离线回归测试共 **187 项**（在真实 Windows 目录联接 `TEMP` 下 185 项通过、2 项非 Windows 平台检查跳过），覆盖配置隔离、作业适配与 `MoveCamera`、推图过渡与视频提示、自定义编队识别、原生刷本与批量巡检、专精回调语义与批量原生会话、全链路取消及独立容量限额；真实模拟器与原生 Core 流程需在本地部署环境实机核对。
+- 仓库已启用 Windows CI（自动运行 Python 3.11 / 3.12 / 3.13 共 187 项离线测试，以及 Windows Python 3.13 的 MaaFramework 离线 SDK 检查，也支持在 Actions 页面手动触发）。真实模拟器与原生游戏流程需在本机部署环境中实机核对。
+- 简体中文为主要文档语言，英文版见 [README.en.md](./README.en.md)。
 
-简体中文为主要文档语言，英文说明见 [README.en.md](./README.en.md)。
-
-## 致谢与许可
-
-感谢原项目 [TURLEing/Maa-Agent](https://github.com/TURLEing/Maa-Agent) 以及 [MAA](https://github.com/MaaAssistantArknights/MaaAssistantArknights)、[maa-cli](https://github.com/MaaAssistantArknights/maa-cli)、[MaaFramework](https://github.com/MaaXYZ/MaaFramework)、[PRTS Wiki](https://prts.wiki/) 与 [PRTS 作业站](https://prts.plus/) 的所有贡献者。
+感谢原项目 [TURLEing/Maa-Agent](https://github.com/TURLEing/Maa-Agent)，以及 [MAA](https://github.com/MaaAssistantArknights/MaaAssistantArknights)、[maa-cli](https://github.com/MaaAssistantArknights/maa-cli)、[MaaFramework](https://github.com/MaaXYZ/MaaFramework)、[PRTS Wiki](https://prts.wiki/) 与 [PRTS 作业站](https://prts.plus/) 的所有贡献者。
 
 本项目代码采用 [GNU AGPL v3.0（AGPL-3.0-only）](./LICENSE)。第三方依赖、数据、作业及游戏相关素材的权利归各自权利人所有，详见 [第三方说明](./THIRD_PARTY_NOTICES.md)。
