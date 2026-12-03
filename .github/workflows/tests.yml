@@ -74,4 +74,4 @@ jobs:
           "MAA_CHECK_RESOURCE=$resources" >> $env:GITHUB_ENV
           "MAA_CHECK_WORK=$work" >> $env:GITHUB_ENV
       - name: Load Core and validate CLI task parsing without a device
-        run: python scripts/check_upstream.py --core-dir "${{ env.MAA_CHECK_CORE }}" --resource-dir "${{ env.MAA_CHECK_RESOURCE }}" --cli "${{ env.MAA_CHECK_CLI }}" --work-dir "${{ env.MAA_CHECK_WORK }}" --core-version 6.23.3 --cli-version 0.7.8
+        run: python scripts/check_upstream.py --core-dir "${{ env.MAA_CHECK_CORE }}" --resource-dir "${{ env.MAA_CHECK_RESOURCE }}" --cli "${{ env.MAA_CHECK_CLI }}" --work-dir "${{ env.MAA_CHECK_WORK }}" --core-version 6.23.3 --cli-version 0.7.8 --field-features

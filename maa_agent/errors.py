@@ -11,7 +11,7 @@ def error_code(error):
     if lowered.startswith('not_found:'):
         return 'not_found', 2
     if any(word in lowered for word in ('currency_', 'unknown_page', 'not_verified', 'precondition_failed',
-                                       'story_waiting_for_user', 'battle_active', 'ambiguous stage')):
+                                       'story_waiting_for_user', 'battle_active', 'ambiguous stage', 'special_training_required')):
         return 'intervention_required', 3
     if isinstance(error, (OSError, ImportError)) or any(word in lowered for word in
             ('game_data_missing', 'not found:', 'core_dir', 'resource load failed', 'adb connection failed',
@@ -32,6 +32,8 @@ def result_exit(result, command):
         result.setdefault('error_code', 'invalid_copilot')
         return 2
     if result.get('game_result') in ('failed', 'partial_clear'):
+        if command == 'roguelike' and result.get('executor') == 'completed':
+            return 0
         result.setdefault('error_code', 'execution_failed')
         return 1
     failed = (result.get('error') or result.get('executor') in ('failed', 'cancelled', 'timed_out', 'error')

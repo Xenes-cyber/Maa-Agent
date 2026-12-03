@@ -75,6 +75,8 @@ def main():
     native.add_argument('folder')
     session = sub.add_parser('_core-session', help=argparse.SUPPRESS)
     session.add_argument('folder')
+    daemon_worker = sub.add_parser('_daemon-worker', help=argparse.SUPPRESS)
+    daemon_worker.add_argument('folder')
     from .commands import add_commands
     add_commands(sub)
     args = parser.parse_args()
@@ -97,6 +99,10 @@ def main():
             from .core import core_session_worker
             core_session_worker(args.folder)
             return
+        elif args.command == '_daemon-worker':
+            from .daemon import worker as daemon_worker
+            from .errors import result_exit
+            raise SystemExit(result_exit(daemon_worker(args.folder), 'roguelike'))
         elif args.command == 'doctor':
             from .doctor import diagnose
             result = diagnose(observe=args.observe, activity=args.activity)
@@ -176,7 +182,12 @@ def main():
                             result['error'] = 'navigation_not_verified: do not start battle'
         from .errors import result_exit
         status = result_exit(result, args.command)
-        print(json.dumps(result if getattr(args, 'full', False) else compact(result),ensure_ascii=False,indent=2))
+        if args.command == 'ui' and getattr(args, 'compact', False):
+            from .ui import compact_batch
+            output = compact_batch(result)
+        else:
+            output = result if getattr(args, 'full', False) else compact(result)
+        print(json.dumps(output,ensure_ascii=False,indent=2))
         if status:
             sys.exit(status)
     except Exception as error:

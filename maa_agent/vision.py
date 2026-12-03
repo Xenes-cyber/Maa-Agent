@@ -78,7 +78,7 @@ class ReadOnlyCapture:
 
 
 class Vision(ReadOnlyCapture):
-    def __init__(self, settings, *, readonly=False):
+    def __init__(self, settings, *, readonly=False, operator_level=False):
         from maa.controller import AdbController
         from maa.resource import Resource
         from maa.tasker import Tasker
@@ -98,6 +98,7 @@ class Vision(ReadOnlyCapture):
                 shutil.copy2(source, target)
         (bundle / 'image').mkdir(exist_ok=True)
         self.templates = {}
+        self.template_rois = {}
         for name, source in {'menu':'QuickSwitch/Menu.png', 'home_entry':'QuickSwitch/Home.png',
                              'battle':'Battle/BattleFlag/BattleOfficiallyBegin.png',
                              'stars_3':'Battle/StageDrops/StageDrops-Stars-3.png',
@@ -109,6 +110,21 @@ class Vision(ReadOnlyCapture):
             if original.is_file():
                 shutil.copy2(original, bundle / 'image' / f'{name}.png')
                 self.templates[name] = f'{name}.png'
+        if operator_level:
+            native = {'elite_0': ('OperFilesElite0.png', [866, 235, 119, 88]),
+                      'elite_1': ('OperFilesElite1.png', [866, 235, 119, 88]),
+                      'elite_2': ('OperFilesElite2.png', [866, 235, 119, 88]),
+                      'level_enter': ('OperFilesEnterLevelUpButton.png', [1147, 109, 103, 70]),
+                      'level_max': ('OperFilesLevelMax.png', [974, 111, 76, 64]),
+                      'level_book_confirm': ('LevelUpPageConfirm.png', [1071, 425, 209, 134]),
+                      'level_confirm': ('LevelUpPageConfirm2.png', [1041, 533, 162, 143])}
+            files = {path.name: path for path in (self.resource_root / 'template').rglob('*.png')
+                     if path.name in {row[0] for row in native.values()}}
+            for key, (filename, roi) in native.items():
+                if filename in files:
+                    shutil.copy2(files[filename], bundle / 'image' / f'{key}.png')
+                    self.templates[key] = f'{key}.png'
+                    self.template_rois[key] = roi
         if not (bundle / 'pipeline/observe.json').exists():
             write_json(bundle / 'pipeline/observe.json', {'Observe': {'recognition':'DirectHit','action':'DoNothing'}})
         Toolkit.init_option(str(RUNTIME / 'framework'))
@@ -137,7 +153,8 @@ class Vision(ReadOnlyCapture):
         regions = {'menu':(190,0,160,140), 'home_entry':(0,180,180,190), 'battle':(1100,0,180,100),
                    'stars_3':(50,270,250,100), 'stars_2':(50,270,250,100),
                    'story_skip':(1000,0,280,120), 'story_confirm':(640,300,560,350)}
-        result = self.recognize('TemplateMatch', JTemplateMatch(template=[self.templates[name]], threshold=[.9], roi=regions[name]), image)
+        region = regions.get(name, getattr(self, 'template_rois', {}).get(name))
+        result = self.recognize('TemplateMatch', JTemplateMatch(template=[self.templates[name]], threshold=[.9], roi=region), image)
         return result.raw_detail.get('best') if result.hit else None
 
     def observe(self, save=True, evidence_dir=None, *, detail='full', name=None):
@@ -186,6 +203,17 @@ class Vision(ReadOnlyCapture):
                     if result.get('sanity') is not None:
                         break
                 result['sanity_roi'] = numeric_roi
+            from .currency import observations, FIELDS
+            currency = observations(words, observed_at)
+            for field, value in currency.items():
+                if value['value'] is None and value['has_numeric_hint']:
+                    roi = FIELDS[field]['roi']
+                    for contrast in (False, True):
+                        extra = self.read_words(roi, contrast=contrast, image=image)
+                        words.extend({**word, 'source': 'home_currency_ocr'} for word in extra)
+                    currency[field] = observations(words, observed_at)[field]
+            result['currency_observations'] = currency
+            result['currencies'] = {key: value['value'] for key, value in currency.items()}
         if detail == 'full' and result['state'] == 'formation':
             evidence, names = self.formation_evidence(image)
             words.extend(names)
@@ -225,6 +253,8 @@ class Vision(ReadOnlyCapture):
         return result
 
     def click_match(self, match):
+        from .guard import assert_clear
+        assert_clear()
         if getattr(self, 'readonly', False):
             raise ValueError('readonly_connection: select a controller operation for input')
         if not match or 'box' not in match:
@@ -347,6 +377,8 @@ class Vision(ReadOnlyCapture):
         clicked_candidate = False
         for attempt in range(18):
             observation = self.observe()
+            from .guard import assert_clear
+            assert_clear()
             if observation['state'] in ('stage_ready', 'story_ready'):
                 if stage_matches(code, observation['stage_text']):
                     return {**observation, 'stage_verified':True}

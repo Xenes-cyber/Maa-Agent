@@ -1,0 +1,155 @@
+"""Windows Task Scheduler hosts managed runs independently of terminal Job Objects."""
+from datetime import datetime, timezone
+import ctypes
+from ctypes import wintypes
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+from uuid import uuid4
+from .config import ROOT, RUNS, Settings, write_json, child_environment, option, project_path
+from .runner import run_folder
+
+
+def creation_time(pid):
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.GetProcessTimes.argtypes = (wintypes.HANDLE, *([ctypes.POINTER(wintypes.FILETIME)] * 4))
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    handle = kernel.OpenProcess(0x1000, False, pid)
+    if not handle:
+        return None
+    try:
+        values = [wintypes.FILETIME() for _ in range(4)]
+        if not kernel.GetProcessTimes(handle, *(ctypes.byref(value) for value in values)):
+            return None
+        return values[0].dwHighDateTime * 2**32 + values[0].dwLowDateTime
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def scheduler(action, folder):
+    """Pass all task paths as arguments; PowerShell code itself stays fixed."""
+    script = r'''
+param([string]$Action,[string]$Folder)
+$ErrorActionPreference='Stop'
+[Console]::OutputEncoding=[Text.UTF8Encoding]::new()
+$data=Get-Content -LiteralPath (Join-Path $Folder 'host.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+switch ($Action) {
+ 'start' {
+  $act=New-ScheduledTaskAction -Execute $data.python -Argument $data.arguments -WorkingDirectory $data.cwd
+  $user=[Security.Principal.WindowsIdentity]::GetCurrent().Name
+  $principal=New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+  $settings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
+  Register-ScheduledTask -TaskName $data.task_name -Action $act -Principal $principal -Settings $settings | Out-Null
+  Start-ScheduledTask -TaskName $data.task_name
+ }
+ 'status' {
+  $task=Get-ScheduledTask -TaskName $data.task_name -ErrorAction SilentlyContinue
+  $info=if($task){Get-ScheduledTaskInfo -TaskName $data.task_name}
+  @{state=if($task){[string]$task.State}else{'absent'};last_result=if($info){$info.LastTaskResult}else{$null}} | ConvertTo-Json -Compress
+ }
+ 'remove' { Unregister-ScheduledTask -TaskName $data.task_name -Confirm:$false -ErrorAction SilentlyContinue }
+}
+'''
+    path = folder / 'scheduler.ps1'
+    path.write_text(script, encoding='utf-8-sig')
+    result = subprocess.run(['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(path), action, str(folder)],
+                            capture_output=True, text=True, encoding='utf-8-sig', timeout=30,
+                            creationflags=subprocess.CREATE_NO_WINDOW)
+    if result.returncode:
+        raise ValueError(f'daemon_host_environment: Task Scheduler {action} failed: {result.stderr.strip()}')
+    return json.loads(result.stdout) if action == 'status' and result.stdout.strip() else {}
+
+
+def start(settings, plan, stop_current=False, timeout=604800):
+    from .runner import device_lock
+    run_id = uuid4().hex
+    folder = RUNS / run_id
+    fields = {key: str(getattr(settings, key)) if getattr(settings, key) is not None else None
+              for key in ('cli', 'data', 'adb', 'device', 'profile', 'config')}
+    fields['resources'] = str(settings.resource_root())
+    python = Path(sys.executable).with_name('pythonw.exe')
+    if not python.is_file():
+        raise ValueError('daemon_host_environment: the project Windows Python environment requires pythonw.exe for hidden hosting')
+    host = {'task_name': 'Maa-Agent-' + run_id, 'python': str(python),
+            'arguments': subprocess.list2cmdline([str(folder / 'bootstrap.py')]), 'cwd': str(ROOT)}
+    environment = {key: value for key, value in child_environment().items() if key in
+                   ('MAA_AGENT_RUNTIME_DIR', 'MAA_AGENT_RUNS_DIR', 'MAA_AGENT_ACCOUNT_DATA_DIR', 'MAA_AGENT_SETTINGS')}
+    environment['MAA_AGENT_CORE_DIR'] = str(project_path(option('MAA_AGENT_CORE_DIR', settings.data / 'lib')))
+    with device_lock():
+        write_json(folder / 'host.json', host)
+        write_json(folder / 'daemon-request.json', {'settings': fields, 'plan': plan, 'stop_current': stop_current,
+                                                  'timeout': timeout, 'environment': environment})
+        (folder / 'bootstrap.py').write_text(
+            "import json, os, runpy, sys\nfrom pathlib import Path\n"
+            "folder=Path(__file__).resolve().parent\n"
+            "request=json.loads((folder/'daemon-request.json').read_text(encoding='utf-8-sig'))\n"
+            "os.environ.update(request['environment'])\n"
+            "host=json.loads((folder/'host.json').read_text(encoding='utf-8-sig'))\n"
+            "os.chdir(host['cwd']); sys.path.insert(0,host['cwd'])\n"
+            "sys.argv=['maa-agent','_daemon-worker',str(folder)]\n"
+            "runpy.run_module('maa_agent',run_name='__main__')\n", encoding='utf-8')
+        write_json(folder / 'request.json', {'context': {'kind': 'roguelike', 'theme': plan['params']['theme']}, 'plan': plan})
+        write_json(folder / 'result.json', {'run_id': run_id, 'executor': 'queued', 'evidence_dir': str(folder)})
+    scheduler('start', folder)
+    return {'run_id': run_id, 'executor': 'queued', 'host': 'windows_task_scheduler',
+            'task_name': host['task_name'], 'next': 'daemon status ' + run_id}
+
+
+def status(run_id):
+    folder = run_folder(run_id)
+    host = json.loads((folder / 'host.json').read_text(encoding='utf-8-sig'))
+    state_file = folder / 'daemon-state.json'
+    state = json.loads(state_file.read_text(encoding='utf-8-sig')) if state_file.is_file() else {}
+    current = creation_time(state['pid']) if state.get('pid') else None
+    result = json.loads((folder / 'result.json').read_text(encoding='utf-8-sig'))
+    return {'run_id': run_id, 'task': host['task_name'], 'state': state, 'executor': result.get('executor'),
+            'process_alive': current is not None and current == state.get('process_creation_time'),
+            'scheduler': scheduler('status', folder), 'evidence_dir': str(folder)}
+
+
+def stop(run_id, after_current=False, timeout=30):
+    if after_current:
+        from .roguelike import stop_after_current
+        return stop_after_current(run_id)
+    folder = run_folder(run_id)
+    if not (folder / 'host.json').is_file():
+        raise ValueError('Select a managed daemon run')
+    (folder / 'cancel').touch()
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        result = json.loads((folder / 'result.json').read_text(encoding='utf-8-sig'))
+        if result.get('executor') in ('completed', 'failed', 'error', 'cancelled', 'timed_out'):
+            scheduler('remove', folder)
+            return {'run_id': run_id, 'executor': result['executor'], 'scheduler_removed': True, 'game_stopped': False}
+        time.sleep(.2)
+    raise TimeoutError('daemon_stop_pending: cancellation marker retained; inspect daemon status before further input')
+
+
+def worker(folder):
+    from .roguelike import run
+    from .logio import worker_log
+    folder = Path(folder)
+    request = json.loads((folder / 'daemon-request.json').read_text(encoding='utf-8-sig'))
+    state = {'pid': os.getpid(), 'process_creation_time': creation_time(os.getpid()),
+             'start_time': datetime.now(timezone.utc).isoformat(),
+             'task': {'type': 'Roguelike', 'theme': request['plan']['params']['theme'],
+                      'mode': request['plan']['params'].get('mode', 0), 'requested_runs': request['plan']['requested_runs']}}
+    write_json(folder / 'daemon-state.json', state)
+    fields = request['settings']
+    for key in ('cli', 'data', 'adb', 'config', 'resources'):
+        fields[key] = Path(fields[key]) if fields.get(key) is not None else None
+    try:
+        with worker_log(folder / 'worker.log'):
+            result = run(Settings(**fields), request['plan'], request['stop_current'], request['timeout'], folder=folder)
+    except Exception as error:
+        result = {'run_id': folder.name, 'executor': 'error', 'error': str(error), 'evidence_dir': str(folder)}
+        write_json(folder / 'result.json', result)
+    finally:
+        state['ended_at'] = datetime.now(timezone.utc).isoformat()
+        write_json(folder / 'daemon-state.json', state)
+    return result

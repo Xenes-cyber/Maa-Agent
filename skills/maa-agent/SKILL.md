@@ -13,6 +13,7 @@ license: AGPL-3.0-only
 ## 按任务加载细节
 
 - 推新关、找作业、换干员或调轴：加载同级技能目录 `maa-agent-battle/SKILL.md`。
+- 肉鸽长挂和跨会话接续：加载 `maa-agent-roguelike/SKILL.md`。
 - 扫账号、刷材料、干员养成：加载 `maa-agent-account/SKILL.md`。
 - 执行失败、陌生弹窗、卡加载：加载 `maa-agent-diagnostics/SKILL.md`。
 - 参数和完整方案：按需阅读项目 `docs/workflows.md`、`docs/agent-integration.md` 与命令 `--help`。

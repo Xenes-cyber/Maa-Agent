@@ -15,16 +15,13 @@ from .cancellation import check_cancel as ensure_active
 
 
 def matching_words(observation, text, roi, threshold=.9):
-    x, y, width, height = roi
-    return [w for w in observation.get('words', []) if w.get('score', 0) >= threshold
-            and w.get('text', '').replace(' ', '') == str(text).replace(' ', '')
-            and x <= w['box'][0] < x + width and y <= w['box'][1] < y + height]
+    from .labels import matching
+    return matching(observation, [text], roi, threshold)
 
 
 def check_labels(observation, labels):
-    for label in labels:
-        if not matching_words(observation, label['text'], label['roi']):
-            raise ValueError(f'Expected exact label {label["text"]} in region {label["roi"]}')
+    from .labels import assertions
+    return assertions(observation, labels)
 
 
 def confirm_identity(vision, observation, name, roi):
@@ -38,6 +35,8 @@ def confirm_identity(vision, observation, name, roi):
 
 
 def screen_action(vision, action):
+    from .guard import assert_clear
+    assert_clear()
     from .vision import wait
     if action.get('type') not in ('Click', 'Swipe'):
         raise ValueError('Training screen actions support Click and Swipe')
@@ -67,7 +66,10 @@ def validate_plan(plan):
         levels = native['skill_mastery']
         if not isinstance(levels, list) or len(levels) != 3 or any(type(v) is not int or not 0 <= v <= 3 for v in levels):
             raise ValueError('skill_mastery requires three values in 0..3')
-    if not (set(native) - {'role'}) and not plan.get('steps'):
+    if 'level' in plan:
+        from .leveling import target_level
+        target_level(plan['level'])
+    if not (set(native) - {'role'}) and not plan.get('steps') and 'level' not in plan:
         raise ValueError('Supply a native training target or explicit screen steps')
     validate_screen_action({'type': 'Click', 'rect': plan.get('identity_roi', [0, 380, 550, 300])})
     for step in plan.get('steps', []):
@@ -182,11 +184,30 @@ def _train_locked(settings, plan, key='current', timeout=1800, parent=None, core
         check_cancel()
         native = plan.get('native', {})
         if set(native) - {'role'}:
+            roster_file = target / 'roster.json'
+            if roster_file.is_file():
+                roster = json.loads(roster_file.read_text(encoding='utf-8-sig'))
+                if any(operator.get('special_training') for operator in roster.get('operators', []) if operator['name'] == plan['operator']):
+                    raise ValueError('special_training_required: use the JieGarden special-operator training page and record observed facts')
             core = (core_executor or execute_core)(settings, [{'type': 'OperProgress', 'params': {
                 'plans': [{'name': plan['operator'], **native}]}}], folder / 'native', timeout,
                 cancel_paths=cancellations)
             collect_native_results(result, plan, core)
         check_cancel()
+        if 'level' in plan:
+            from .leveling import level_operator
+            level = level_operator(settings, plan['operator'], plan['level'], key, native.get('role'), timeout=timeout,
+                                   owns_lock=True, cancel_paths=cancellations, record=False)
+            result['level_execution'] = level
+            facts = level.get('confirmed_facts', {})
+            if 'elite' in facts or 'elite' in result['confirmed_facts']:
+                result['confirmed_facts'].update(facts)
+            elif facts:
+                result['level_facts_pending_phase'] = facts
+            if level['executor'] != 'completed':
+                result['executor'] = level['executor']
+                raise ValueError(level.get('error', 'level_result_not_verified'))
+            result['verified']['level'] = level['actual_level']
         if plan.get('steps'):
             vision = Vision(settings)
             identity_roi = plan.get('identity_roi', [0, 380, 550, 300])
@@ -250,7 +271,7 @@ def train(settings, source, key='current', timeout=1800):
             write_json(batch_folder / 'request.json', {'context': {'kind': 'training-batch', 'account': key}, 'plans': plans})
             write_json(batch_folder / 'result.json', {'run_id': batch_folder.name, 'executor': 'running', 'operators': []})
         results = []
-        reuse = batch_folder is not None and len(plans) > 1 and all(not entry.get('steps') for entry in plans)
+        reuse = batch_folder is not None and len(plans) > 1 and all(not entry.get('steps') and 'level' not in entry for entry in plans)
         session_error = None
         session = None
         try:

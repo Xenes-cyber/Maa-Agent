@@ -72,7 +72,9 @@ def stage_matches(expected, texts):
 
 
 def home_sanity_labels(words):
-    return [(word, int(match[1])) for word in words if word.get('score', 0) >= .6
+    from .labels import joined_words
+    candidates = list(words) + joined_words(words, [600, 100, 400, 250], .6)
+    return [(word, int(match[1])) for word in candidates if word.get('score', 0) >= .6
             for match in [re.fullmatch(r'理智\s*/\s*(\d+)', word.get('text', '').strip())] if match]
 
 
@@ -106,7 +108,10 @@ def home_sanity(words, checked=False):
         x, y, width, height = word['box']
         for label, _ in labels:
             lx, ly, lw, lh = label['box']
-            if x + width >= lx and x <= lx + lw and ly - 180 <= y and y + height <= ly + 8:
+            overlap = min(x + width, lx + lw) - max(x, lx)
+            near_left = -20 <= lx - x - width <= max(height * 2, 100)
+            near_above = -8 <= ly - y - height <= max(height, lh * 2)
+            if near_above and (overlap >= min(width, lw) * .5 or near_left):
                 broad.add(int(text))
     numeric = {int(word['text'].strip()) for word in words if word.get('source') == 'home_sanity_value_ocr'
                and word.get('score', 0) >= .6 and re.fullmatch(r'\d+', word.get('text', '').strip())}

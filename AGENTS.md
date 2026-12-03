@@ -62,8 +62,22 @@ explanation of the substitution and relevant practice evidence.
    video downloads through the recognized left-hand control, keeping downloads
    under user control. Inspect unknown modal evidence before attributing a timeout.
 
+## Host long roguelike runs independently of chat
+
+Use daemon start FILE --resume for managed mode-0 roguelike hosting through
+Windows Task Scheduler. Inspect daemon status RUN_ID across sessions; stop at
+settlement with daemon stop RUN_ID --after-current. Existing external MAA
+controllers finish under their current owner before migrating to this entry point.
+Use --resume for a preserved exploration and --startup only for a fresh login.
+Native settlement callbacks stop the controller before another exploration;
+report game_pass separately from executor completion. See docs/field-workflows.md.
+
 ## Train exact targets
 
+Use level-operator NAME --to max|N for explicit levels, or add top-level level to a
+raise-operator plan. Native promotion already levels the current phase to its cap;
+the wrapper then handles any requested post-promotion level with OCR feedback.
+Special-training routes from account metadata require the dedicated game page.
 Use raise-operator PLAN for single or batch goals. Prefer installed official
 MaaCore OperProgress for elite/skill/mastery tasks. Confirm native callback detail,
 since mastery Completed and PrerequisiteTraining can both mean training has just
@@ -86,7 +100,10 @@ For chip and material auto-deploy, use fight STAGE --times N (farm is an alias).
 It shares device ownership and task results while fixing all medicine/stone
 allowances at zero. Read progress.goal_status and completed_times separately
 from executor completion. Multiple drop goals use native Core's any-target rule.
-Use ui batch FILE to reuse one Vision for several inspected screen steps.
+Use ui batch FILE --compact to reuse one Vision and retain full OCR only for the
+last output observation; --full preserves the complete output history. Assertions
+support same-row joining and explicit any_of alternatives. Identity checks keep
+complete operator names.
 Observe remembered operator sort, profession-panel and branch-overlay states
 before choosing card targets. Locate module entry labels in the current frame.
 Use record-operator NAME --facts FILE --evidence PATH for explicitly inspected
@@ -128,3 +145,7 @@ controllers have stopped and durable records have been retained.
 
 See docs/lessons.md for generalized field lessons, docs/configuration.md for
 settings precedence, and docs/training.md for training plan semantics.
+
+Precise home currency observations live alongside rounded Depot quantities.
+Preserve precision_limited results and the last exact values; acknowledge a
+discrepancy while retaining any newer confirmed account observation.

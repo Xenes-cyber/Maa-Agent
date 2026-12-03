@@ -70,6 +70,15 @@ Maa-Agent wraps common Arknights workflows into a JSON CLI with ready-to-install
 - **Shared lock & clean cancellation**: local checkouts share one user-level device lock, conflicts report competing MAA / `maa-cli` processes and paths, and long tasks support `poll`, `cancel`, and `exit-battle`.
 - **Automatic cleanup & Windows ergonomics**: screenshots cap at **1 GiB** and logs at **256 MiB** by default (oldest deleted first, active files untouched); account files, strategies, game data, models, requests, and results stay intact. Supports `config/agent.toml`, `doctor --activity`, `sync-resources`, UTF-8 BOM JSON, transient Windows file-lock retries, and directory junctions.
 
+### Cross-Session Roguelike and Exact Levels
+
+- `daemon start FILE --resume` uses Windows Task Scheduler to host a run independently of the initiating terminal. New sessions use `daemon status RUN_ID` and `daemon stop RUN_ID --after-current`.
+- `roguelike FILE --resume --stop-after-current` preserves an existing exploration and stops at its native settlement callback.
+- `level-operator NAME --to max|N` selects the operator natively and checks target levels before spending; training plans can combine promotion with a top-level `level` goal.
+- `ui batch --compact` keeps full OCR only in the final observation. Assertions join adjacent same-row words and support `any_of`. Account sync refreshes character metadata, reports special training routes, and retains precise home currency readings alongside rounded Depot values.
+
+See [field workflows](./docs/field-workflows.md) for commands and first-time migration conditions.
+
 ## Setup
 
 ### 1. Prerequisites
@@ -172,6 +181,8 @@ Run `python -m maa_agent --help` for full flags.
 | `advance-stage CODE FILE` / `advance-chain FILE` | Single stage or manifest chain (practice-first, tutorials, story-only, squad reuse, frames, navigation) |
 | `run-copilot FILE --expected-stage CODE [--sync]` | Low-level strategy runner (`--sync`, `--from-formation`, `--skip-story`, `--record-frames`, `--activity`, `--stage-id`, `--difficulty`) |
 | `why [RUN_ID]` / `review-battle-frames RUN_ID` | Read-only log fact extraction / sample saved battle frames |
+| `daemon start/stop/status` / `roguelike` | Cross-session hosting, preserved-run resume, settlement-boundary stop |
+| `level-operator NAME --to max\|N` | Select an operator and verify the exact level before spending |
 | `fight STAGE --times N` / `farm ...` | Native auto-deploy farming (`--series`, `--drops`; no potions or stones) |
 | `poll RUN_ID [--observe]` / `cancel RUN_ID` | Check task progress, failure evidence, and frames / cancel a running task |
 | `exit-battle [--run-id RUN_ID] [--expected-stage CODE]` | Stop executor, retreat from combat, and verify return to the stage screen |

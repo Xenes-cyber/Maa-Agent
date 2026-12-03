@@ -8,13 +8,14 @@ COMMANDS = {
     'allow': [('observe',), ('verify',), ('poll',), ('why',), ('review-battle-frames',),
               ('doctor',), ('copilot', 'search'), ('copilot', 'lint'), ('copilot', 'fetch'),
               ('copilot', 'adapt'), ('copilot', 'strip'), ('guard', 'status'),
-              ('guard', 'record'), ('guard', 'check'), ('ui', 'shot'), ('intel', 'stage'),
-              ('intel', 'sync'), ('fight',), ('farm',), ('advance-stage',), ('advance-chain',),
-              ('run-copilot',), ('sync-account',), ('home',), ('stage',)],
+              ('guard', 'record'), ('ui', 'shot'), ('intel', 'stage'), ('daemon', 'status'),
+              ('intel', 'sync'), ('fight',), ('farm',), ('sync-account',), ('home',), ('stage',)],
     'prompt': [('ui', 'click'), ('ui', 'clickword'), ('ui', 'swipe'), ('ui', 'batch'),
                ('raise-operator',), ('record-operator',), ('navigate',), ('resume',),
                ('exit-battle',), ('cancel',), ('gc',), ('sync-resources',),
-               ('guard', 'acknowledge'), ('_worker',), ('_core-worker',), ('_core-session',)]}
+               ('guard', 'acknowledge'), ('guard', 'check'), ('advance-stage',), ('advance-chain',), ('run-copilot',),
+               ('roguelike',), ('daemon', 'start'), ('daemon', 'stop'), ('level-operator',),
+               ('_worker',), ('_core-worker',), ('_core-session',), ('_daemon-worker',)]}
 
 
 def export(directory):
