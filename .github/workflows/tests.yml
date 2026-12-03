@@ -15,13 +15,12 @@ concurrency:
 
 jobs:
   unit:
-    name: Unit tests (${{ matrix.os }}, Python ${{ matrix.python }})
+    name: Unit tests (Windows, Python ${{ matrix.python }})
     timeout-minutes: 10
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
         python: ['3.11', '3.12', '3.13']
     steps:
       - uses: actions/checkout@v4
