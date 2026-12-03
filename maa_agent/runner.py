@@ -288,6 +288,9 @@ def worker(run_id):
 def poll(run_id):
     folder = run_folder(run_id)
     result = json.loads((folder / 'result.json').read_text(encoding='utf-8-sig'))
+    evidence = folder / 'failure-evidence.json'
+    if evidence.is_file():
+        result.setdefault('evidence', json.loads(evidence.read_text(encoding='utf-8-sig')))
     candidates = [folder / 'cli.log'] + sorted(folder.glob('cli.[0-9]*.log'), reverse=True)
     recent = []
     for path in candidates:
@@ -320,7 +323,8 @@ def handoff_summary(folder, result):
     last_observation = result.get('after') or result.get('before') or {}
     evidence = {name: str(folder / name) for name in (
         'request.json', 'result.json', 'copilot.json', 'task.json',
-        'cli.log', 'worker.log', 'verification.json', 'exit.json', 'plan.json', 'native/native-result.json'
+        'cli.log', 'worker.log', 'verification.json', 'exit.json', 'plan.json', 'native/native-result.json',
+        'native-result.json', 'failure-evidence.json', 'native/failure-evidence.json', 'frames.json'
     ) if (folder / name).is_file()}
     screenshot = last_observation.get('screenshot')
     screenshot_available = bool(screenshot and Path(screenshot).is_file())

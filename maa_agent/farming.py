@@ -62,6 +62,8 @@ def fight(settings, stage, times, series=0, drops=None, timeout=7200):
                                                           cancel_paths=(folder / 'cancel',)), folder, 'before')
             native = execute_core(settings, [{'type': 'Fight', 'params': params}], folder, timeout)
             result['executor'] = native['executor']
+            if native.get('evidence'):
+                result['evidence'] = native['evidence']
             events = native.get('completion_events', native.get('events', []))
             result['progress'] = fight_summary(events, stage, times, targets)
             result['core_version'] = native.get('core_version')
