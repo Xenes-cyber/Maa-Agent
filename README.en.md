@@ -25,7 +25,7 @@ When you ask a terminal-capable AI agent (like Codex or Claude Code) to help cle
 Maa-Agent wraps common Arknights workflows into a JSON CLI:
 
 - Your agent decides the plan: check your roster, pick community strategies, swap operators, tweak skill timing, and adjust if a run fails.
-- The tool handles execution: validate strategy files, check the exact stage and map, drive the emulator, skip stories, and check real settlement screens for 3-star clears instead of trusting process exit codes.
+- The tool handles execution: validate strategy files, check the exact stage and map, drive the emulator, skip stories, and check real settlement screens for 3-star clears.
 - Everything runs over ADB, MaaFramework, and MaaCore in the background, so your mouse, keyboard, and window focus stay untouched.
 
 > This repo is a fork of [TURLEing/Maa-Agent](https://github.com/TURLEing/Maa-Agent), keeping its [AGPL-3.0-only](./LICENSE) license and attribution.
