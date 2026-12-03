@@ -141,6 +141,8 @@ def sync_account(settings, key='current', refresh=False, timeout=1800):
             check_cancel(cancellations)
             execution = execute_core(settings, tasks, folder, timeout)
             result['native_executor'] = execution['executor']
+            if execution.get('evidence'):
+                result['evidence'] = execution['evidence']
             if execution['executor'] == 'cancelled':
                 raise InterruptedError('cancelled')
             if execution['executor'] != 'completed':

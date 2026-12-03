@@ -94,6 +94,8 @@ def validate_plan(plan):
 
 def collect_native_results(result, plan, execution):
     """Keep observed facts distinct from goals and newly started training."""
+    if execution.get('evidence'):
+        result['evidence'] = execution['evidence']
     native = plan.get('native', {})
     details = [e.get('body', {}).get('details', {}) for e in
                execution.get('completion_events', execution.get('events', []))]
