@@ -15,8 +15,7 @@ from .state import stage_matches
 from .storage import retain_observation, retention_scope
 from .logio import ProcessLog, worker_log
 
-LOCK_DIRECTORY = (Path(os.environ.get('LOCALAPPDATA', Path.home() / 'AppData/Local')) / 'Maa-Agent/locks'
-                  if os.name == 'nt' else Path.home() / '.cache/maa-agent/locks')
+LOCK_DIRECTORY = Path(os.environ.get('LOCALAPPDATA', Path.home() / 'AppData/Local')) / 'Maa-Agent/locks'
 
 
 def run_folder(run_id):
@@ -75,36 +74,27 @@ def device_lock():
     RUNTIME.mkdir(parents=True, exist_ok=True)
     LOCK_DIRECTORY.mkdir(parents=True, exist_ok=True)
     with (LOCK_DIRECTORY / 'device.lock').open('a+b') as file:
+        import msvcrt
         file.seek(0)
-        if os.name == 'nt':
-            import msvcrt
-            try:
-                if file.read(1) == b'':
-                    file.write(b'0')
-                    file.flush()
-                file.seek(0)
-                msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
-            except OSError as error:
-                raise ValueError('device_busy: another harness operation owns the device') from error
-        else:
-            import fcntl
-            try:
-                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError as error:
-                raise ValueError('device_busy: another harness operation owns the device') from error
         try:
-            if os.name == 'nt':
-                output = subprocess.check_output(['tasklist','/FI','IMAGENAME eq maa.exe','/FO','CSV','/NH'], encoding='utf-8', errors='replace', creationflags=subprocess.CREATE_NO_WINDOW)
-                owners = [{'image': row[0], 'pid': row[1]} for row in csv.reader(output.splitlines())
-                          if len(row) > 1 and row[0].lower() == 'maa.exe']
-                if owners:
-                    owners = process_paths(owners)
-                    raise ValueError(f'device_busy: external MAA/maa-cli processes: {owners}; close an idle desktop MAA window or stop the other controller first')
+            if file.read(1) == b'':
+                file.write(b'0')
+                file.flush()
+            file.seek(0)
+            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError as error:
+            raise ValueError('device_busy: another harness operation owns the device') from error
+        try:
+            output = subprocess.check_output(['tasklist','/FI','IMAGENAME eq maa.exe','/FO','CSV','/NH'], encoding='utf-8', errors='replace', creationflags=subprocess.CREATE_NO_WINDOW)
+            owners = [{'image': row[0], 'pid': row[1]} for row in csv.reader(output.splitlines())
+                      if len(row) > 1 and row[0].lower() == 'maa.exe']
+            if owners:
+                owners = process_paths(owners)
+                raise ValueError(f'device_busy: external MAA/maa-cli processes: {owners}; close an idle desktop MAA window or stop the other controller first')
             yield
         finally:
-            if os.name == 'nt':
-                file.seek(0)
-                msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
+            file.seek(0)
+            msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
 
 
 def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, capture=None, frame_interval=0):

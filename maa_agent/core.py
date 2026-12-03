@@ -7,7 +7,6 @@ import ctypes
 import json
 import os
 from pathlib import Path
-import platform
 import subprocess
 import sys
 import time
@@ -247,16 +246,14 @@ class _NativeSession:
         settings, folder = self.settings, self.folder
         folder.mkdir(parents=True, exist_ok=True)
         lib_dir = project_path(option('MAA_AGENT_CORE_DIR', settings.data / 'lib'))
-        name = {'Windows': 'MaaCore.dll', 'Linux': 'libMaaCore.so'}[platform.system()]
-        path = lib_dir / name
+        path = lib_dir / 'MaaCore.dll'
         if not path.is_file():
             raise ValueError(f'Set core_dir in config/agent.toml to the installed MaaCore directory: {path}')
         try:
             self.connection_log = self.stack.enter_context(text_log(folder / 'connection-events.jsonl'))
-            if os.name == 'nt':
-                directory = os.add_dll_directory(str(lib_dir))
-                self.stack.callback(directory.close)
-            self.lib = (ctypes.WinDLL if os.name == 'nt' else ctypes.CDLL)(str(path))
+            directory = os.add_dll_directory(str(lib_dir))
+            self.stack.callback(directory.close)
+            self.lib = ctypes.WinDLL(str(path))
             ptr, string = ctypes.c_void_p, ctypes.c_char_p
             callback_type = ctypes.CFUNCTYPE(None, ctypes.c_int, string, ptr)
             definitions = {

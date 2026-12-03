@@ -1,12 +1,9 @@
-import io
-import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import threading
 import tempfile
-import time
 import unittest
 from contextlib import ExitStack
 from unittest.mock import patch

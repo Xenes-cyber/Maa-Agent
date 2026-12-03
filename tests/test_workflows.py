@@ -5,7 +5,7 @@ import unittest
 from contextlib import ExitStack, nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
-from maa_agent import account, commands, copilot, core, storage, training, workflow
+from maa_agent import account, commands, copilot, storage, training, workflow
 from maa_agent.state import interpret, button_matches
 from maa_agent.vision import Vision
 

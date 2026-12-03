@@ -1,7 +1,6 @@
 """Bounded log segments and subprocess output capture."""
 from contextlib import contextmanager, redirect_stdout, redirect_stderr
 from pathlib import Path
-import os
 import re
 import threading
 import time
@@ -23,15 +22,11 @@ class BinaryLog:
         return self
 
     def _open(self):
+        import msvcrt
         self.file = self.path.open('ab')
         protect_log(self.path)
-        if os.name == 'nt':
-            import msvcrt
-            self.file.seek(0)
-            msvcrt.locking(self.file.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(self.file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        self.file.seek(0)
+        msvcrt.locking(self.file.fileno(), msvcrt.LK_NBLCK, 1)
         self.file.seek(0, 2)
 
     def _close(self, unprotect=True):

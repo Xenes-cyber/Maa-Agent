@@ -1,6 +1,5 @@
 """MaaFramework screenshot/OCR/template matching. Never uses desktop automation."""
 from datetime import datetime, timezone
-import json
 import shutil
 import re
 import time

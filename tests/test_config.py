@@ -7,7 +7,6 @@ import unittest
 from unittest.mock import patch
 
 from maa_agent.config import Settings
-from maa_agent import runner
 
 
 class ConfigurationTests(unittest.TestCase):
@@ -18,8 +17,8 @@ class ConfigurationTests(unittest.TestCase):
         self.project_root = patch('maa_agent.config.ROOT', self.root)
         self.project_root.start()
         self.addCleanup(self.project_root.stop)
-        self.config = self.root / 'Application Support/maa/config'
-        self.data = self.root / 'Application Support/maa'
+        self.config = self.root / 'App Data/maa/config'
+        self.data = self.root / 'App Data/maa'
         self.profiles = self.config / 'profiles'
         self.profiles.mkdir(parents=True)
         # Tests discover files without launching either executable.
@@ -43,7 +42,7 @@ class ConfigurationTests(unittest.TestCase):
             'adb_path': str(self.adb), 'address': '127.0.0.1:16416'}, **extra}
         (self.profiles / 'default.json').write_text(json.dumps(content), encoding='utf-8')
 
-    def test_discovers_mac_directories_with_spaces(self):
+    def test_discovers_directories_with_spaces(self):
         self.profile()
         settings = Settings.load()
         self.assertEqual(settings.config, self.config)
@@ -129,31 +128,3 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(Settings.load().profile, 'desktop')
         with patch.dict(os.environ, {'MAA_AGENT_PROFILE': 'default'}):
             self.assertEqual(Settings.load().profile, 'default')
-
-
-@unittest.skipIf(os.name == 'nt', 'POSIX process and flock checks')
-class PosixDeploymentTests(unittest.TestCase):
-    def test_real_executor_receives_config_and_data_paths_with_spaces(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp).resolve()
-            cli = root / 'fake maa'
-            cli.write_text('#!/bin/sh\nprintf "%s\\n%s\\n" "$MAA_CONFIG_DIR" "$MAA_DATA_DIR"\n', encoding='utf-8')
-            cli.chmod(0o755)
-            settings = Settings(cli, root / 'data folder', root / 'adb', 'emulator-5554',
-                                config=root / 'config folder')
-            folder = root / 'run folder'
-            result = runner.execute(settings, {'tasks': []}, folder, timeout=5)
-            self.assertEqual(result['executor'], 'completed')
-            self.assertEqual((folder / 'cli.log').read_text().splitlines(),
-                             [str(settings.config), str(settings.data)])
-
-    def test_lock_creates_nested_runtime_and_reports_contention(self):
-        with tempfile.TemporaryDirectory() as temp:
-            runtime = Path(temp) / 'nested/runtime'
-            with patch.object(runner, 'RUNTIME', runtime):
-                with runner.device_lock():
-                    with self.assertRaisesRegex(ValueError, 'device_busy'):
-                        with runner.device_lock():
-                            self.fail('Second operation acquired a busy lock')
-                with runner.device_lock():
-                    self.assertTrue((runtime / 'device.lock').is_file())

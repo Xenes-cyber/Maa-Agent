@@ -9,7 +9,7 @@ import re
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
-from .config import ROOT, DATA, write_json
+from .config import DATA, write_json
 
 ACCOUNT = DATA / 'accounts/current'
 CATALOG = DATA / 'catalog/prts-operators.json'
