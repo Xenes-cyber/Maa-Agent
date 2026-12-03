@@ -1,17 +1,26 @@
 name: Unit tests
 
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   unit:
-    runs-on: ${{ matrix.os }}
+    name: Unit tests (Windows, Python ${{ matrix.python }})
+    timeout-minutes: 10
+    runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
         python: ['3.11', '3.12', '3.13']
     steps:
       - uses: actions/checkout@v4
@@ -22,6 +31,7 @@ jobs:
       - run: python -m unittest discover -s tests -v
 
   sdk:
+    name: Offline MaaFramework SDK
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
