@@ -66,6 +66,72 @@ def _event(message, body, at, source):
     return {'event': message, 'body': body, 'at': at, 'source': source}
 
 
+def log_time(line):
+    match = STAMP.match(line)
+    if match:
+        return timestamp(match[1])
+    if line.startswith('{'):
+        try:
+            row = json.loads(line)
+            return timestamp(row.get('observed_at')) if isinstance(row, dict) else None
+        except ValueError:
+            pass
+    return None
+
+
+def window_slice(path, start, end, budget):
+    """Locate the requested time before applying the retained-byte budget."""
+    size = path.stat().st_size
+    indexed = False
+    offset = max(0, size - budget)
+    with path.open('rb') as file:
+        if start is not None:
+            low, high = 0, size
+            indexed = True
+            while high - low > 65536:
+                middle = (low + high) // 2
+                file.seek(middle)
+                file.readline()
+                position = file.tell()
+                found = None
+                for _ in range(128):
+                    line = file.readline(16384)
+                    if not line:
+                        break
+                    found = log_time(line.decode('utf-8-sig', errors='replace'))
+                    if found is not None:
+                        break
+                if found is None:
+                    indexed = False
+                    break
+                if found < start - timedelta(seconds=3):
+                    low = file.tell()
+                else:
+                    high = middle
+            if indexed:
+                offset = low
+        file.seek(offset)
+        if offset and not indexed:
+            file.readline()
+        offset = file.tell()
+        data, used, cut = [], 0, False
+        while True:
+            line = file.readline(budget - used + 1)
+            if not line:
+                break
+            at = log_time(line.decode('utf-8-sig', errors='replace'))
+            if at is not None and start is not None and at < start - timedelta(seconds=3):
+                continue
+            if at is not None and end is not None and at > end + timedelta(seconds=5):
+                break
+            if used + len(line) > budget:
+                cut = True
+                break
+            data.append(line)
+            used += len(line)
+    return b''.join(data), offset, indexed, cut or (offset > 0 and not indexed)
+
+
 def explain(run_id=None, log_dir=None, since=None, until=None, limit=100):
     if type(limit) is not int or not 1 <= limit <= 2000:
         raise ValueError('limit uses 1..2000')
@@ -119,16 +185,15 @@ def explain(run_id=None, log_dir=None, since=None, until=None, limit=100):
             if remaining <= 0:
                 truncated = True
                 break
-            size = path.stat().st_size
-            with path.open('rb') as file:
-                offset = max(0, size - remaining)
-                file.seek(offset)
-                if offset:
-                    file.readline()
-                data = file.read(remaining)
+            try:
+                data, offset, indexed, cut = window_slice(path, start, end, remaining)
+            except OSError as error:
+                files.append({'path': str(path.resolve()), 'error': str(error)})
+                truncated = True
+                continue
             total_bytes += len(data)
-            truncated |= offset > 0
-            files.append({'path': str(path.resolve()), 'bytes_read': len(data), 'tail_only': bool(offset)})
+            truncated |= cut
+            files.append({'path': str(path.resolve()), 'bytes_read': len(data), 'tail_only': bool(offset and not indexed), 'window_indexed': indexed})
             for number, line in enumerate(data.decode('utf-8-sig', errors='replace').splitlines(), 1):
                 match = STAMP.match(line)
                 at = timestamp(match[1]) if match else None

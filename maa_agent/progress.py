@@ -1,0 +1,62 @@
+"""Semantic native progress, independent of process liveness and log writes."""
+from datetime import datetime, timezone
+import time
+import math
+
+
+class Progress:
+    def __init__(self, repeats=30, seconds=90):
+        if type(repeats) is not int or repeats < 0 or type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds < 0:
+            raise ValueError('Watchdog limits require nonnegative values; zero disables the watchdog')
+        self.repeat_limit, self.seconds = repeats, seconds
+        self.last_event = self.last_progress = self.started = time.monotonic()
+        self.key, self.stage, self.count, self.first_counter = None, None, 0, 0
+        self.latest = None
+        self.context = None
+
+    def feed(self, message, body):
+        now = time.monotonic()
+        self.last_event = now
+        what, details = body.get('what'), body.get('details') or {}
+        if what in ('RoguelikeStageInfo', 'StageInfo', 'RoguelikeSettlement', 'RoguelikeFloorChange', 'RoguelikeBattleStart',
+                    'RoguelikeEvent', 'RoguelikeEventSelected', 'RoguelikeRecruit'):
+            stage = details.get('stage_name') or details.get('name') or details.get('stage') or details.get('floor')
+            context = (what, str(stage))
+            if what in ('RoguelikeSettlement', 'RoguelikeBattleStart') or context != self.context:
+                self.last_progress, self.key, self.count = now, None, 0
+            if what in ('StageInfo', 'RoguelikeStageInfo', 'RoguelikeFloorChange'):
+                self.stage = stage if stage is not None else self.stage
+            self.context = context
+        task = str(details.get('task', '')).rsplit('@', 1)[-1]
+        if message == 20001 and task.endswith('Enter') and 'StageGuidance' not in task:
+            self.last_progress, self.key, self.count = now, None, 0
+        if message != 20001 or 'StageGuidance' not in task:
+            return
+        found = details.get('result') or {}
+        key = (task, str(self.stage), tuple(found.get('rect') or []), str(found.get('template', '')))
+        if self.key and key[:2] == self.key[:2] and key[3] == self.key[3] and len(key[2]) == len(self.key[2]) \
+                and all(abs(a - b) <= 4 for a, b in zip(key[2], self.key[2])):
+            key = self.key
+        counter = details.get('exec_times')
+        if key != self.key:
+            self.key, self.started, self.count = key, now, 0
+            self.first_counter = counter if type(counter) is int else 0
+            self.last_progress = now
+        self.count += 1
+        if type(counter) is int:
+            self.count = max(self.count, counter - self.first_counter + 1)
+        self.latest = {'task': task, 'stage': self.stage, 'rect': list(key[2]), 'template': key[3],
+                       'exec_times': counter, 'attempts': self.count, 'match_score': found.get('score')}
+
+    def state(self):
+        now = time.monotonic()
+        duration = now - self.started
+        stalled = bool(self.repeat_limit and self.seconds and self.key and self.count >= self.repeat_limit
+                       and duration >= self.seconds and now - self.last_progress >= self.seconds)
+        return {'observed_at': datetime.now(timezone.utc).isoformat(),
+                'status': 'no_progress' if stalled else 'progressing' if self.latest else 'observing',
+                'last_event_seconds_ago': round(now - self.last_event, 2),
+                'last_progress_seconds_ago': round(now - self.last_progress, 2),
+                'last_signal': self.context,
+                'repeated_seconds': round(duration, 2), 'repeated_step': self.latest if self.key else None,
+                'watchdog': {'repeats': self.repeat_limit, 'seconds': self.seconds}, 'stalled': stalled}

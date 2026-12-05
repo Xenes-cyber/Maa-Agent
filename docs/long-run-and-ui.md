@@ -1,0 +1,119 @@
+# 让长挂知道进度，让动态巡检复用连接
+
+## 假活时停止控制，保留当前探索
+
+受管肉鸽默认跟踪原生推进事件，而非日志文件时间。`StageGuidance` 连续命中同一任务、目标框和模板，达到默认 **30 次且持续 90 秒**、期间缺少实际推进时，执行器返回 `stalled` / `no_progress`，停止原生输入并保留截图、回调和当前对局。
+
+计数以该连续区间开始时的 `exec_times` 为起点，兼容跨局累加的原生计数。正常进入 `StageGuidanceEnter`、关卡信息或事件推进会重建区间；截图耗时等心跳事件仅更新“收到事件”时间。状态查询会计算报告本身的年龄；运行中的进度报告超过十秒时标记 progress_report_stale，提示检查原生工作进程。
+
+```powershell
+python -m maa_agent daemon status RUN_ID
+python -m maa_agent why RUN_ID --since 2026-12-05T03:55:00+08:00 --until 2026-12-05T04:05:00+08:00
+```
+
+`status` 分别给出 `process_alive`、`executor` 与 `progress`，包含最后推进距今时间、连续目标、次数和匹配分数。灰显循环停止后，由操作者检查当前节点，再选择已有保局恢复入口。
+
+可在项目 `agent.toml` 调整：
+
+```toml
+watchdog_repeats = 30
+watchdog_seconds = 90
+recovery_attempts = 8
+```
+
+看门狗阈值设为零可显式关闭。已有托管进程保留加载时的代码和配置；新启动的受管任务采用这些设置。
+
+## 跨日弹窗按明确页面恢复
+
+原生控制器退出后，包装层检查“数据已更新，即将进行同步”及公告页。确认消息与已知布局后清理同步确认、活动公告和随后的奖励层，再以零新开局的恢复资源接回当前探索。默认最多处理八次恢复事件；未知页面、战中上下文或控件待确认时保留现场并报告。
+
+也可在原控制器停止后明确调用：
+
+```powershell
+python -m maa_agent recover --goal resume
+python -m maa_agent recover --goal home
+```
+
+`resume` 仅处理已确认弹窗并保留探索。`home` 可从确认完成的肉鸽结算页收尾，再回首页。新任务的 `--startup` 先做此类页面核对；游戏仍运行而当前页面待确认时要求检查或使用 `--resume`，游戏进程尚未启动时继续交给原生启动链。
+
+账号选择、异地登录、消费授权交由操作者明确处理。跨日恢复沿用零药零石约束。
+
+## 日志入口按任务号定位并兼容轮转
+
+`daemon status` 的 `logs` 指向当前阶段的原生日志、回调和输出；例如 `data/runs/RUN_ID/roguelike/debug/asst.log`。直接启动的旧 `maa.exe` 仍使用其原有数据目录。
+
+`why` 同时读取当前和轮转日志，先按完整日期定位所需时间段，再应用保留额度。`window_indexed` 表示已定位时间窗，`tail_only` / `truncated` 表示覆盖范围。输入使用 ISO 时间与时区，避免依赖固定行号或文件大小。
+
+原生内存保留有限诊断窗口，关键完成事实独立保留；原始回调继续写入受容量约束的日志。失败截图由独立只读连接响应错误日志，剧情 OCR 回调期间也可留图。截图连接尚在初始化时会明确返回待完成记录。
+
+## 动态 UI 使用 JSONL 会话
+
+```powershell
+.\.venv\Scripts\python.exe -u -m maa_agent ui session
+```
+
+首行返回会话任务号。随后每行输入一个 JSON 对象，每个请求返回一行 JSON；客户端可以读取结果后自行分支，始终复用同一个 Vision 和设备锁。例如：
+
+```json
+{"request_id":"view","action":"observe","full":true}
+{"request_id":"find","action":"targets","text":"解锁","roi":[700,250,500,400]}
+{"request_id":"open","action":"clickword","text":"解锁","roi":[700,250,500,400],"index":0,"before":[{"text":"解锁","roi":[700,250,500,400]}],"wait":0.4}
+{"request_id":"done","action":"close"}
+```
+
+输入动作提供 `before`、`expect_state` 或 `when` 视觉条件。`when` 条件为假时返回 `skipped`；格式错误单独报告。错误响应携带最近观察，客户端可先重新观察再决定动作。`close` 或标准输入结束时释放设备锁。
+
+文字目标优先用于蓝色解锁按钮。颜色识别明确提供页签或按钮栏 ROI，结合连通面积和形状，避开干员立绘：
+
+```json
+{"action":"targets","color":"orange","roi":[1060,80,200,350],"shape":"diamond","min_area":6,"max_area":180}
+{"action":"targets","color":"blue","roi":[700,250,500,400],"shape":"rectangle","min_area":600,"max_area":12000}
+```
+
+纯颜色查询默认只截取像素，省去文字和模板识别。请求可显式设置 `"detail":"pixels"`；此时页面状态为 `unknown`，条件使用当前像素事实。需要角色身份或标签条件时使用默认 `state` 或 `"full":true`。
+
+固定流程仍用 `ui batch`，步骤可添加 `when` 和 `wait`：
+
+```json
+[{"action":"clickword","text":"解锁","when":{"text":"解锁","roi":[700,250,500,400]},"wait":0.4}]
+```
+
+单步入口支持 `ui click X Y --wait SECONDS`。旧 `--full` 和 `--compact` 输出含义保留。
+
+## 数值与身份识别保留完整证据
+
+首页三位数采用较宽区域与原始数字框交叉确认，必要时依据前景笔画扩大区域。窄区 `98` 与完整区 `198` 分开保留；冲突仍返回待确认值，合法超容量读数继续可用。龙门币全图漏检或与图标粘连时也会局部复读，普通和高对比读数一致可作为补充证据。
+
+身份断言保持完整中文或英文，支持同 ROI 同行拼接与 `any_of`。已同步目录中的唯一完整英文名可关联其完整中文名；截断的 `hamare` 保持待核对，使用真实姓名 `Shamare`、`巫恋` 或明确的候选组。
+
+## Boss 覆盖作为单独候选
+
+```powershell
+python -m maa_agent boss-override prepare data/plans/current-boss-roster.json --output data/boss-candidates/current
+```
+
+输入来自当前探索的截图或原生观察，包含 `scope: current_exploration`、`stage: 破岁阵祀`、观察时间、`evidence` 文件路径，以及 `operators` 中每位的完整姓名、当前精英阶段、所选技能；多职业角色同时提供当前 ID 或职业。使用当前局事实，区分账号账面练度。
+
+生成器筛选精二且静态射程覆盖中央 Boss 格的输出，允许合适的普通输出进入 `[4,3]` 核心位；`[11,6]` 仅作为具有覆盖依据的次输出位，并提前其脚本优先级。前排脚本优先位按本局精英筛选。特殊全图机制由操作者在当前事实中明确标注 `global_range: true`；静态表用于核对范围，生存与机制仍由单独实机尝试确认。
+
+输出目录包含候选作业、配套分组和 `report.json`，默认 `enabled: false`。原有安装资源保留；普通守护任务继续使用官方策略。单独尝试时明确指定：
+
+```powershell
+python -m maa_agent roguelike examples/roguelike-jiegarden.json --resume --times 1 --boss-override data/boss-candidates/current --experimental-boss
+```
+
+仅对当前探索单次加载，结果另存结算缓存帧与结算事实供本次试验复盘。原生后备部署继续存在，候选调整的是脚本优先位。完成实机核对后再决定后续使用，代码合并本身保持默认策略。
+
+## 终端与桌面控制器
+
+设备冲突继续强锁保护，错误 JSON 的 `device_owners` 给出外部进程 PID 与路径；空闲与退出由操作者确认，工具保留外部进程。`doctor` 将 Git 作为可选环境信息，显示既有路径与 PATH 状态，游戏控制依赖保持原范围。
+
+PowerShell 复杂 Python 示例使用脚本文件或 here-string，并明确 UTF-8：
+
+```powershell
+$OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+@'
+import json
+print(json.dumps({"mode": "observing"}))
+'@ | .\.venv\Scripts\python.exe -
+```

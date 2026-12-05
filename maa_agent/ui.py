@@ -39,6 +39,8 @@ def batch(settings, source):
             raise ValueError('clickword requires one exact text label')
         for label in step.get('before', []) + step.get('after', []):
             validate_screen_action({'type': 'Click', 'rect': label.get('roi', [0, 0, 1280, 720])})
+        from .ui_session import wait_seconds
+        wait_seconds(step.get('wait', 0))
     folder = RUNS / uuid4().hex
     result = {'run_id': folder.name, 'executor': 'running', 'steps': [], 'evidence_dir': str(folder)}
     with device_lock(), retention_scope(settings.data / 'debug'):
@@ -52,6 +54,11 @@ def batch(settings, source):
                 action = step['action']
                 before = vision.observe(save=action == 'shot', evidence_dir=folder, name=f'step-{index}')
                 latest = before
+                if step.get('when') is not None:
+                    from .ui_session import condition_met
+                    if not condition_met(vision, before, step['when']):
+                        result['steps'].append({'index': index, 'action': action, 'skipped': True, 'observation': before})
+                        continue
                 if step.get('expect_state') and before['state'] != step['expect_state']:
                     raise ValueError(f'Step {index}: expected {step["expect_state"]}, observed {before["state"]}')
                 before_assertions = check_labels(before, step.get('before', []))
@@ -60,6 +67,9 @@ def batch(settings, source):
                     tap_text(vision, before, step['text'])
                 elif action in ('click', 'swipe'):
                     screen_action(vision, coordinate_action(action, step['values']))
+                if step.get('wait'):
+                    import time
+                    time.sleep(step['wait'])
                 after = before if action == 'shot' else vision.observe(save=False)
                 latest = after
                 after_assertions = check_labels(after, step.get('after', []))

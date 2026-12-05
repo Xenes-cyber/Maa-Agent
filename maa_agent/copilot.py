@@ -280,7 +280,8 @@ def assess_roster(content, roster, characters=None):
     def rank(o):
         return (0 if o.get('summon') or o['owned'] else 1,
                 sum(d['status'] == 'below_requirement' for d in o['differences']),
-                sum(d['status'] != 'below_requirement' for d in o['differences']))
+                sum(d['status'] != 'below_requirement' for d in o['differences'])
+                + (0 if o.get('requirements_checked') or o['differences'] else 1))
     selected = list(operators)
     for group in groups:
         best = min(group['alternatives'], key=rank, default=None)

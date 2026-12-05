@@ -11,7 +11,7 @@ def error_code(error):
     if lowered.startswith('not_found:'):
         return 'not_found', 2
     if any(word in lowered for word in ('currency_', 'unknown_page', 'not_verified', 'precondition_failed',
-                                       'story_waiting_for_user', 'battle_active', 'ambiguous stage', 'special_training_required')):
+                                       'story_waiting_for_user', 'battle_active', 'battle_context_required', 'ambiguous stage', 'special_training_required', 'no_progress')):
         return 'intervention_required', 3
     if isinstance(error, (OSError, ImportError)) or any(word in lowered for word in
             ('game_data_missing', 'not found:', 'core_dir', 'resource load failed', 'adb connection failed',
@@ -36,7 +36,7 @@ def result_exit(result, command):
             return 0
         result.setdefault('error_code', 'execution_failed')
         return 1
-    failed = (result.get('error') or result.get('executor') in ('failed', 'cancelled', 'timed_out', 'error')
+    failed = (result.get('error') or result.get('executor') in ('failed', 'cancelled', 'timed_out', 'error', 'stalled')
               or (command == 'run-copilot' and result.get('game_result') in ('failed', 'partial_clear')))
     if failed:
         code, status = error_code(RuntimeError(str(result.get('error', 'execution_failed'))))

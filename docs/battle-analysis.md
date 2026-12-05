@@ -26,7 +26,7 @@ CLI 检测到错误日志时先留图，再进行后续识别。原生 Core 在�
 python -m maa_agent why --log-dir "<MAA日志目录>" --since 2026-12-03T12:00:00+08:00 --until 2026-12-03T12:03:00+08:00
 ```
 
-`facts` 给出 `steps`、`tried`、`last_match`、`ocr`、`waits`、`screencap_failures`、错误与任务链事件，每项附来源。时间使用完整日期，跨午夜的等待仍按完整时间差计算。最多读取 16 MiB 日志；`truncated` 与 `logs[].tail_only` 表示保留覆盖范围。缺少时间标记的旧回调按所属任务文件呈现。
+`facts` 给出 `steps`、`tried`、`last_match`、`ocr`、`waits`、`screencap_failures`、错误与任务链事件，每项附来源。时间使用完整日期，跨午夜的等待仍按完整时间差计算。最多保留 16 MiB 待分析窗口内容；`truncated` 与 `logs[].tail_only` 表示保留覆盖范围。缺少时间标记的旧回调按所属任务文件呈现。
 
 事实抽取保持原有文本含义，原因分析由 Agent 结合画面完成。例如，超时现场出现视频资源下载弹窗时，应按弹窗事实处理，而非仅凭 `wait_until_start` 推断为剧情卡住。
 
@@ -112,3 +112,5 @@ python -m maa_agent guard status
 - [MAA-PRTS](https://github.com/OriginiumLab/MAA-PRTS)：关键词与关卡联合查询、账号缺口分档、停止原生执行器后独立导航。
 
 代码按现有 JSON CLI 独立实现，共享既有锁、任务通道、取消和容量管理。父进程继续持锁，原生子进程通过既有任务通道工作；截图/OCR 连接关闭输入服务。新增 MCP 服务留待明确协议客户端场景。
+
+独立截图线程、历史窗口定位、当前推进与动态 UI 的完整用法见 [长挂与动态巡检](long-run-and-ui.md)。

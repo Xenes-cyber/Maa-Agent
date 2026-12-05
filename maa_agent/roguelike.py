@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import time
 from uuid import uuid4
-from .config import RUNS, write_json
+from .config import RUNS, write_json, option
 from .core import execute_core
 from .runner import device_lock, run_folder
 from .storage import retention_scope
@@ -40,7 +40,10 @@ def task_plan(source=None, theme='JieGarden', times=None, startup=False, resume=
     if startup and not starts:
         starts = [{'type': 'StartUp', 'params': {'client_type': 'Official', 'start_game_enabled': True}}]
     return {'params': params, 'startup': [] if resume else starts if startup else [],
-            'resume': resume, 'requested_runs': count}
+            'resume': resume, 'requested_runs': count,
+            'watchdog': {'repeats': int(option('MAA_AGENT_WATCHDOG_REPEATS', 30)),
+                         'seconds': float(option('MAA_AGENT_WATCHDOG_SECONDS', 90))},
+            'recovery_attempts': int(option('MAA_AGENT_RECOVERY_ATTEMPTS', 8))}
 
 
 def resume_overlay(settings, folder, theme):
@@ -58,13 +61,13 @@ def resume_overlay(settings, folder, theme):
     excluded = {'Roguelike@ExitThenAbandon', 'Roguelike@Abandon', 'Roguelike@StartExplore'}
     prefix = theme + '@'
     order = ['Roguelike@GamePass', 'Roguelike@MissionFailedFlag2', 'Roguelike@Continue']
-    order += [node for node in begin['next'] if node not in excluded and node not in order
-              and 'QuickSwitch' not in node and 'StartUp' not in node and 'ChooseDifficulty' not in node]
+    order += [node for node in begin['next'] if node not in excluded and node not in order and 'ChooseDifficulty' not in node]
     tasks = {prefix + 'Roguelike@Begin': {'algorithm': 'JustReturn', 'next': [prefix + node for node in order]}}
     tasks[prefix + 'Roguelike@Continue'] = {'next': [prefix + node for node in order if node != 'Roguelike@Continue']}
     for name in ('Roguelike@ExitThenAbandon', 'Roguelike@ExitThenAbandon_ToHardest', 'Roguelike@Abandon'):
         tasks[prefix + name] = {'algorithm': 'JustReturn', 'action': 'DoNothing',
                                 'next': [prefix + 'RoguelikeControlTaskPlugin-Stop']}
+        tasks[name] = {'algorithm': 'JustReturn', 'action': 'DoNothing', 'next': ['RoguelikeControlTaskPlugin-Stop']}
     overlay = Path(folder) / 'resume-resources'
     write_json(overlay / 'resource/tasks.json', tasks)
     return overlay
@@ -105,37 +108,68 @@ def run(settings, plan, stop_current=False, timeout=86400, *, folder=None, owns_
     try:
         check_cancel(cancellations)
         if plan['startup']:
+            from .recovery import recover
+            preflight = recover(settings, 'home', plan['params']['theme'], owns_lock=True,
+                                folder=folder / 'startup-recovery', cancel_paths=cancellations)
+            result['startup_recovery'] = preflight
+            if preflight['executor'] != 'completed':
+                result.update(executor=preflight['executor'], error=preflight.get('error'))
+                return result
+            if preflight.get('status') == 'unclassified_current_page':
+                from .recovery import game_running
+                client = plan['startup'][0].get('params', {}).get('client_type', 'Official')
+                if game_running(settings, client) is not False:
+                    result.update(executor='error', error='startup_page_not_verified: running game retained; inspect or use --resume')
+                    return result
             startup = execute_core(settings, plan['startup'], folder / 'startup', min(180, remaining_time()), cancel_paths=cancellations)
             result['phases'].append({'phase': 'startup', 'execution': startup})
             if startup['executor'] != 'completed':
                 result.update(executor=startup['executor'], error='startup_failed: inspect the retained current game state')
                 return result
-        remaining = plan['requested_runs']
-        if plan['resume']:
-            params = {**plan['params'], 'starts_count': 0}
-            overlay = resume_overlay(settings, folder, params['theme'])
-            resumed = execute_core(settings, [{'type': 'Roguelike', 'params': params}], folder / 'resume', remaining_time(),
-                                   cancel_paths=cancellations,
-                                   control={'resource_overlay': str(overlay), 'stop_after_current': str(marker)})
-            result['phases'].append({'phase': 'preserved_current_run', 'execution': resumed})
-            result['executor'] = resumed['executor']
-            facts = resumed.get('roguelike_settlements', [])
-            if not facts or resumed['executor'] != 'completed':
-                result['error'] = 'resume_boundary_unverified: current run preserved; inspect the last game frame'
-                return result
-            result['settlements'] = list(facts)
-            remaining -= 1
-            if marker.is_file() or remaining == 0:
-                return result
-        check_cancel(cancellations)
-        params = {**plan['params'], 'starts_count': remaining}
-        execution = execute_core(settings, [{'type': 'Roguelike', 'params': params}], folder / 'roguelike', remaining_time(),
-                                 cancel_paths=cancellations, control={'stop_after_current': str(marker)})
-        result['phases'].append({'phase': 'roguelike', 'execution': execution})
-        result.update(executor=execution['executor'], stopped_after_current=execution.get('stopped_after_current', False))
-        result.setdefault('settlements', []).extend(execution.get('roguelike_settlements', []))
-        if execution.get('error'):
-            result['error'] = execution['error']
+        remaining, preserving, attempts, phase_index = plan['requested_runs'], plan['resume'], 0, 0
+        while remaining > 0:
+            check_cancel(cancellations)
+            phase = 'resume' if preserving else 'roguelike'
+            phase_folder = folder / (phase if phase_index == 0 else f'{phase}-{phase_index}')
+            control = {'stop_after_current': str(marker), 'watchdog': plan.get('watchdog', {'repeats': 30, 'seconds': 90})}
+            if preserving:
+                control['resource_overlay'] = str(resume_overlay(settings, phase_folder, plan['params']['theme']))
+            if plan.get('boss_override'):
+                control['resource_overlays'] = [plan['boss_override']]
+                control['capture_settlement'] = True
+                result['experimental_boss_override'] = plan['boss_override']
+            result.update(active_phase=phase, progress_file=str(phase_folder / 'progress.json'),
+                          logs={'native': str(phase_folder / 'debug/asst.log'), 'events': str(phase_folder / 'events.jsonl'),
+                                'output': str(phase_folder / 'core.log')})
+            write_json(folder / 'result.json', result)
+            params = {**plan['params'], 'starts_count': 0 if preserving else remaining}
+            execution = execute_core(settings, [{'type': 'Roguelike', 'params': params}], phase_folder, remaining_time(),
+                                     cancel_paths=cancellations, control=control)
+            result['phases'].append({'phase': phase, 'execution': execution})
+            result.update(executor=execution['executor'], stopped_after_current=execution.get('stopped_after_current', False))
+            facts = execution.get('roguelike_settlements', [])
+            result.setdefault('settlements', []).extend(facts)
+            result.setdefault('settlement_images', []).extend(execution.get('settlement_images', []))
+            remaining = max(0, remaining - len(facts))
+            if execution.get('stopped_after_current') or remaining == 0 or execution['executor'] == 'cancelled':
+                break
+            if preserving and facts and execution['executor'] == 'completed':
+                preserving, phase_index = False, phase_index + 1
+                continue
+            if attempts < plan.get('recovery_attempts', 8):
+                from .recovery import recover
+                recovery = recover(settings, 'resume', plan['params']['theme'], owns_lock=True,
+                                   folder=folder / f'recovery-{attempts + 1}', cancel_paths=cancellations)
+                result.setdefault('recoveries', []).append(recovery)
+                if recovery.get('recovered') and recovery['executor'] == 'completed':
+                    attempts, phase_index, preserving = attempts + 1, phase_index + 1, True
+                    continue
+            if not preserving and execution['executor'] == 'completed' and not execution.get('error'):
+                result.update(goal_status='native_stopped_before_requested_count', next='inspect_native_stop')
+                break
+            result['error'] = execution.get('error') or 'resume_boundary_unverified: inspect the preserved exploration before continuing'
+            result['next'] = 'inspect_then_resume'
+            break
     except InterruptedError:
         result.update(executor='cancelled', game_stopped=False)
     except TimeoutError as error:

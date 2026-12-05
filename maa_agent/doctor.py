@@ -3,6 +3,9 @@ import importlib.metadata
 import platform
 import subprocess
 import sys
+import os
+from pathlib import Path
+import shutil
 from .config import ROOT, Settings, RUNTIME, RUNS
 from .resources import summary, metadata
 
@@ -77,6 +80,13 @@ def diagnose(observe=False, activity=None):
 
     check('maafw', framework, 'Install the project dependencies in the active Python environment and check the native library architecture.')
     check('pillow', lambda: importlib.metadata.version('Pillow'), 'Install the project dependencies in the active Python environment.')
+    git = shutil.which('git')
+    candidates = [Path('C:/Program Files/Git/cmd/git.exe'), Path('C:/Program Files/Git/bin/git.exe'),
+                  Path(os.environ.get('LOCALAPPDATA', str(Path.home() / 'AppData/Local'))) / 'Programs/Git/cmd/git.exe']
+    installed = git or next((str(path) for path in candidates if path.is_file()), None)
+    checks.append({'name': 'git', 'ok': True, 'status': 'passed' if git else 'warning',
+                   'detail': {'path': installed, 'on_path': bool(git), 'required_for_game_control': False},
+                   'fix': 'Reuse the existing executable path for repository commands; configure the user environment separately if desired.'})
     ok = all(item['ok'] for item in checks)
     if observe and ok:
         def observation():

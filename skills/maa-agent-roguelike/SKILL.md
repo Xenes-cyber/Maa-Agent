@@ -19,3 +19,9 @@ license: AGPL-3.0-only
 既有任务参数、账号数据和养成计划保留本地。当前模型负责目标、异常与交接，长挂控制由托管进程承担。只有异常证据要求恢复时，才安排进一步游戏输入。
 
 完整命令与条件见项目 `docs/field-workflows.md`。
+
+## 按真实推进处理异常
+
+`daemon status` 的 `progress` 与 `process_alive` 分开解读。同目标反复命中且缺少推进时，看门狗停止原生输入并保留探索。原生 exec_times 跨节点累加，判断连续区间而非全局数值。跨日已识别弹窗可在原生退出后恢复，未知页面先看证据。
+
+Boss 覆盖是默认关闭的单局候选。输入当前探索的精英和所选技能，使用 `boss-override prepare`；明确的单次试验才提供 `--experimental-boss --resume --times 1`。常规守护继续使用官方资源。详见 `docs/long-run-and-ui.md`。

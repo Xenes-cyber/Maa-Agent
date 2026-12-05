@@ -1,5 +1,10 @@
 """Spatial OCR label matching with exact joined lines and explicit alternatives."""
 import re
+import json
+
+
+class LabelMismatch(ValueError):
+    pass
 
 
 def normalized(text):
@@ -76,8 +81,17 @@ def assertions(observation, labels):
             raise ValueError('any_of requires an array of complete labels')
         roi = label.get('roi', [0, 0, 1280, 720])
         found = matching(observation, choices, roi, label.get('min_score', .9), label.get('match', 'exact'))
+        if not found and label.get('match', 'exact') == 'exact':
+            from .roster import CATALOG
+            if CATALOG.is_file():
+                catalog = json.loads(CATALOG.read_text(encoding='utf-8-sig'))
+                for choice in list(choices):
+                    aliases = {operator['name'] for operator in catalog.get('operators', {}).values()
+                               if operator.get('english_name') and normalized(operator['english_name']) == normalized(choice)}
+                    if len(aliases) == 1:
+                        found.extend(matching(observation, list(aliases), roi, label.get('min_score', .9)))
         if not found:
-            raise ValueError(f'Label assertion failed: expected {choices} in {roi}')
+            raise LabelMismatch(f'Label assertion failed: expected {choices} in {roi}')
         result.append({'status': 'passed', 'expected': choices, 'matched': found[0]['text'],
                        'roi': roi, 'match': label.get('match', 'exact')})
     return result

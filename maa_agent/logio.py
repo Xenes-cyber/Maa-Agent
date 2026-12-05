@@ -94,7 +94,7 @@ def worker_log(path):
 
 
 class ProcessLog:
-    def __init__(self, path, drain_timeout=2):
+    def __init__(self, path, drain_timeout=2, on_failure=None):
         self.writer = BinaryLog(path)
         self.thread = None
         self.error = None
@@ -103,6 +103,20 @@ class ProcessLog:
         self.drain_incomplete = False
         self.failure_seen = threading.Event()
         self.pending_line = b''
+        self.on_failure, self.failure_thread, self.failure_callback_error = on_failure, None, None
+
+    def mark_failure(self):
+        if self.failure_seen.is_set():
+            return
+        self.failure_seen.set()
+        if self.on_failure is not None:
+            def capture():
+                try:
+                    self.on_failure()
+                except Exception as error:
+                    self.failure_callback_error = str(error)
+            self.failure_thread = threading.Thread(target=capture, name='maa-failure-capture', daemon=True)
+            self.failure_thread.start()
 
     def __enter__(self):
         self.writer.__enter__()
@@ -116,11 +130,13 @@ class ProcessLog:
                     while True:
                         data = read(65536)
                         if not data or self.stop.is_set():
+                            if re.search(rb'\b(?:TaskChainError|SubTaskError|ERROR|ERR)\b', self.pending_line):
+                                self.mark_failure()
                             break
                         lines = (self.pending_line + data).split(b'\n')
                         self.pending_line = lines.pop()[-65536:]
                         if any(re.search(rb'\b(?:TaskChainError|SubTaskError|ERROR|ERR)\b', line) for line in lines):
-                            self.failure_seen.set()
+                            self.mark_failure()
                         try:
                             with self.writer.lock:
                                 if self.stop.is_set():
@@ -140,5 +156,7 @@ class ProcessLog:
                 self.drain_incomplete = True
                 self.stop.set()
         self.writer.__exit__(*args)
+        if self.failure_thread is not None:
+            self.failure_thread.join(2)
         if self.error is not None and args[0] is None:
             raise self.error

@@ -14,7 +14,7 @@ COMMANDS = {
                ('raise-operator',), ('record-operator',), ('navigate',), ('resume',),
                ('exit-battle',), ('cancel',), ('gc',), ('sync-resources',),
                ('guard', 'acknowledge'), ('guard', 'check'), ('advance-stage',), ('advance-chain',), ('run-copilot',),
-               ('roguelike',), ('daemon', 'start'), ('daemon', 'stop'), ('level-operator',),
+               ('roguelike',), ('daemon', 'start'), ('daemon', 'stop'), ('level-operator',), ('recover',), ('boss-override',), ('ui', 'session'),
                ('_worker',), ('_core-worker',), ('_core-session',), ('_daemon-worker',)]}
 
 

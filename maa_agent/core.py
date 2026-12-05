@@ -17,6 +17,13 @@ from .logio import ProcessLog, text_log
 from .storage import retention_scope
 
 
+def completion_event(event):
+    body = event.get('body', {})
+    return ((body.get('what') in ('OperBoxInfo', 'DepotInfo') and body.get('details', {}).get('done') is True)
+            or body.get('what') in ('OperProgressDetail', 'StageDrops', 'FightTimes', 'SanityBeforeStage', 'RoguelikeSettlement')
+            or event.get('message') in (0, 1, 10000))
+
+
 def execute_core(settings, tasks, folder, timeout=1800, cancel_paths=(), *, control=None):
     """Keep native stdout and library lifetime inside a foreground child."""
     folder.mkdir(parents=True, exist_ok=True)
@@ -87,6 +94,8 @@ def _read_execution(folder, reason=None, returncode=None, log_capture_complete=T
     if evidence.is_file():
         result['evidence'] = json.loads(evidence.read_text(encoding='utf-8-sig'))
     result['events'] = []
+    recover_completion = 'completion_events' not in result
+    logged_completion = []
     partial = not result_path.is_file()
     segments = sorted(folder.glob('events.*.jsonl'))
     if (folder / 'events.jsonl').is_file():
@@ -96,12 +105,19 @@ def _read_execution(folder, reason=None, returncode=None, log_capture_complete=T
             with path.open(encoding='utf-8-sig', errors='replace') as events:
                 for line in events:
                     try:
-                        result['events'].append(json.loads(line))
+                        event = json.loads(line)
+                        result['events'].append(event)
+                        if len(result['events']) > 4096:
+                            del result['events'][:1024]
+                        if recover_completion and completion_event(event):
+                            logged_completion.append(event)
                     except ValueError:
                         partial = True
         except FileNotFoundError:
             partial = True
     result['events_truncated'] = partial or len(result['events']) != result.get('event_count', len(result['events']))
+    if recover_completion:
+        result['completion_events'] = logged_completion
     return result
 
 
@@ -118,16 +134,12 @@ def core_worker(folder):
         result = _execute_native(Settings(**fields), request['tasks'], folder, request['timeout'],
                                  cancel_paths=request.get('cancel_paths', ()), **options)
         events = result.pop('events', [])
-        result['event_count'] = len(events)
-        result['completion_events'] = [e for e in events if
-            (e.get('body', {}).get('what') in ('OperBoxInfo', 'DepotInfo')
-             and e['body'].get('details', {}).get('done') is True)
-            or e.get('body', {}).get('what') in ('OperProgressDetail', 'StageDrops', 'FightTimes', 'SanityBeforeStage', 'RoguelikeSettlement')
-            or e.get('message') in (0, 1, 10000)]
+        result.setdefault('event_count', len(events))
+        result.setdefault('completion_events', [e for e in events if completion_event(e)])
     except Exception as error:
         events = getattr(error, 'native_events', [])
         result = {'executor': 'error', 'error': str(error), 'evidence_dir': str(folder),
-                  'event_count': len(events), 'completion_events': [e for e in events if
+                  'event_count': getattr(error, 'native_event_count', len(events)), 'completion_events': [e for e in events if
                     e.get('body', {}).get('what') in ('OperProgressDetail', 'OperBoxInfo', 'DepotInfo', 'StageDrops', 'FightTimes', 'RoguelikeSettlement')
                     or e.get('message') in (0, 1, 10000)]}
     write_json(folder / 'native-result.json', result)
@@ -231,9 +243,8 @@ def core_session_worker(folder):
                 except Exception as error:
                     result = {'executor': 'error', 'error': str(error), 'events': session.events, 'evidence_dir': str(target)}
                 events = result.pop('events', [])
-                result['event_count'] = len(events)
-                result['completion_events'] = [e for e in events if
-                    e.get('body', {}).get('what') == 'OperProgressDetail' or e.get('message') in (0, 1, 10000)]
+                result.setdefault('event_count', len(events))
+                result.setdefault('completion_events', [e for e in events if completion_event(e)])
                 write_json(target / 'native-result.json', result)
                 if result['executor'] != 'completed':
                     break
@@ -256,6 +267,10 @@ class _NativeSession:
         self.boundary_marker = None
         self.at_settlement = False
         self.roguelike_settlements = []
+        self.progress = None
+        self.event_count = 0
+        self.completion_events = []
+        self.settlement_images = []
         self.lock = threading.RLock()
         self.stack = ExitStack()
 
@@ -326,6 +341,13 @@ class _NativeSession:
                 if not active:
                     return
                 self.events.append(event)
+                self.event_count += 1
+                if completion_event(event):
+                    self.completion_events.append(event)
+                if len(self.events) > 4096:
+                    del self.events[:1024]
+                if self.progress is not None:
+                    self.progress.feed(message, body)
                 if body.get('what') == 'RoguelikeSettlement':
                     self.roguelike_settlements.append(event)
                     self.at_settlement = True
@@ -357,14 +379,18 @@ class _NativeSession:
         self.failure_requested.clear()
         self.failure_capture = None
         control = control or {}
+        from .progress import Progress
+        self.progress = Progress(**control['watchdog']) if control.get('watchdog') else None
         self.boundary_marker = Path(control['stop_after_current']) if control.get('stop_after_current') else None
         self.boundary_stop.clear()
         self.at_settlement = False
         self.roguelike_settlements = []
+        self.settlement_images = []
         cancellations = (folder / 'cancel', *(Path(path) for path in cancel_paths))
         with text_log(folder / 'events.jsonl') as output:
             with self.lock:
                 self.events, self.errors, self.task_ids = [], [], set()
+                self.event_count, self.completion_events = 0, []
                 self.terminal.clear()
                 self.log = None
             executor = 'completed'
@@ -372,8 +398,9 @@ class _NativeSession:
                 if any(path.exists() for path in cancellations):
                     executor = 'cancelled'
                 else:
-                    if control.get('resource_overlay') and not self.lib.AsstLoadResource(str(control['resource_overlay']).encode()):
-                        raise ValueError('resource_overlay_rejected: current run remains preserved')
+                    for overlay in [control.get('resource_overlay'), *control.get('resource_overlays', [])]:
+                        if overlay and not self.lib.AsstLoadResource(str(overlay).encode()):
+                            raise ValueError('resource_overlay_rejected: current run remains preserved')
                     for task in tasks:
                         task_id = self.lib.AsstAppendTask(self.handle, task['type'].encode(),
                                                           json.dumps(task.get('params', {}), ensure_ascii=False).encode())
@@ -385,9 +412,21 @@ class _NativeSession:
                     if not self.lib.AsstStart(self.handle):
                         raise RuntimeError('MaaCore task start failed')
                     deadline = time.monotonic() + timeout
+                    next_progress = 0
                     while self.lib.AsstRunning(self.handle) or (bool(tasks) and not self.terminal.is_set()):
                         from .guard import assert_clear
                         assert_clear()
+                        if self.progress is not None:
+                            progress = self.progress.state()
+                            if time.monotonic() >= next_progress or progress['stalled']:
+                                write_json(folder / 'progress.json', progress)
+                                next_progress = time.monotonic() + 2
+                            if progress['stalled']:
+                                executor = 'stalled'
+                                self.lib.AsstStop(self.handle)
+                                self.terminal.wait(1)
+                                self.failure_capture = self._capture_failure(folder, window['started_at'])
+                                break
                         if self.boundary_marker is not None and self.at_settlement and self.boundary_marker.is_file():
                             self.boundary_stop.set()
                         if self.boundary_stop.is_set():
@@ -409,9 +448,15 @@ class _NativeSession:
                     self.failure_capture = self._capture_failure(folder, window['started_at'])
                 if self.errors and executor == 'completed':
                     executor = 'failed'
+                if control.get('capture_settlement') and self.roguelike_settlements:
+                    try:
+                        self.settlement_images.append(self._cached_frame(folder / 'settlement.png'))
+                    except Exception as error:
+                        self.settlement_images.append({'capture_error': str(error)})
             except Exception as error:
                 self.lib.AsstStop(self.handle)
-                error.native_events = list(self.events)
+                error.native_events = list(self.completion_events) + [event for event in self.events if not completion_event(event)]
+                error.native_event_count = self.event_count
                 if self.failure_capture is None:
                     self.failure_capture = self._capture_failure(folder, window['started_at'])
                 raise
@@ -421,27 +466,35 @@ class _NativeSession:
                 window['ended_at'] = now()
                 write_json(folder / 'execution-window.json', window)
             result = {'executor': executor, 'core_version': self.lib.AsstGetVersion().decode(),
-                    'events': self.events, 'evidence_dir': str(folder), 'session_directory': str(self.folder)}
+                    'events': self.events, 'event_count': self.event_count, 'completion_events': self.completion_events,
+                    'evidence_dir': str(folder), 'session_directory': str(self.folder)}
+            if self.progress is not None:
+                result['progress'] = self.progress.state()
+            if executor == 'stalled':
+                result.update(error='no_progress: repeated StageGuidance target; current exploration retained',
+                              error_code='no_progress', next='inspect_then_resume')
             if self.failure_capture is not None:
                 result['evidence'] = self.failure_capture
             if control:
                 result.update(roguelike_settlements=self.roguelike_settlements,
-                              stopped_after_current=self.boundary_stop.is_set())
+                              stopped_after_current=self.boundary_stop.is_set(), settlement_images=self.settlement_images)
             return result
+
+    def _cached_frame(self, path):
+        from .diagnostics import now
+        buffer = ctypes.create_string_buffer(4 * 1280 * 720)
+        size = self.lib.AsstGetImage(self.handle, buffer, len(buffer))
+        if type(size) is not int or not 0 < size <= len(buffer):
+            raise ValueError('MaaCore cached screenshot is unavailable')
+        data = buffer.raw[:size]
+        if not data.startswith(b'\x89PNG\r\n\x1a\n'):
+            raise ValueError('MaaCore cached screenshot format requires inspection')
+        path.write_bytes(data)
+        return {'path': str(path.resolve()), 'observed_at': now(), 'source': 'maacore_cached_frame'}
 
     def _capture_failure(self, folder, since):
         from .diagnostics import failure_evidence, now
-        def capture(path):
-            buffer = ctypes.create_string_buffer(4 * 1280 * 720)
-            size = self.lib.AsstGetImage(self.handle, buffer, len(buffer))
-            if type(size) is not int or not 0 < size <= len(buffer):
-                raise ValueError('MaaCore cached screenshot is unavailable')
-            data = buffer.raw[:size]
-            if not data.startswith(b'\x89PNG\r\n\x1a\n'):
-                raise ValueError('MaaCore cached screenshot format requires inspection')
-            path.write_bytes(data)
-            return {'path': str(path.resolve()), 'observed_at': now(), 'source': 'maacore_cached_frame'}
-        result = failure_evidence(self.settings, folder, since, capture)
+        result = failure_evidence(self.settings, folder, since, self._cached_frame)
         if folder != self.folder:
             from .diagnostics import maa_shots
             result['maa_shots'].extend(maa_shots(self.folder / 'debug', since, now()))

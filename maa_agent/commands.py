@@ -15,6 +15,8 @@ def add_commands(sub):
     rogue.add_argument('--stop-after-current', action='store_true')
     rogue.add_argument('--run-id', help='Arm an already-running managed task to stop at its next settlement')
     rogue.add_argument('--timeout', type=int, default=86400)
+    rogue.add_argument('--boss-override', type=Path)
+    rogue.add_argument('--experimental-boss', action='store_true')
     daemon = sub.add_parser('daemon', help='Windows Task Scheduler host for cross-session roguelike runs')
     daemon_ops = daemon.add_subparsers(dest='operation', required=True)
     daemon_start = daemon_ops.add_parser('start')
@@ -23,6 +25,17 @@ def add_commands(sub):
     daemon_start.add_argument('--startup', action='store_true')
     daemon_start.add_argument('--stop-after-current', action='store_true')
     daemon_start.add_argument('--timeout', type=int, default=604800)
+    daemon_start.add_argument('--boss-override', type=Path)
+    daemon_start.add_argument('--experimental-boss', action='store_true')
+    daemon_start.add_argument('--times', type=int)
+    recovery = sub.add_parser('recover', help='Handle verified daily-sync/announcement pages after the controller stops')
+    recovery.add_argument('--goal', choices=['resume', 'home'], default='resume')
+    recovery.add_argument('--theme', default='JieGarden')
+    boss = sub.add_parser('boss-override', help='Prepare a disabled single-exploration boss candidate from current run facts')
+    boss.add_argument('operation', choices=['prepare'])
+    boss.add_argument('roster', type=Path)
+    boss.add_argument('--output', type=Path, required=True)
+    boss.add_argument('--game-data', type=Path)
     for name in ('stop', 'status'):
         child = daemon_ops.add_parser(name)
         child.add_argument('run_id')
@@ -160,8 +173,9 @@ def add_commands(sub):
     gc.add_argument('--log-mb', type=int)
     gc.add_argument('--maa-debug-dir', type=Path)
     ui = sub.add_parser('ui', help='Shared-lock interaction in normalized game coordinates')
-    ui.add_argument('action', choices=['shot', 'clickword', 'click', 'swipe', 'batch'])
+    ui.add_argument('action', choices=['shot', 'clickword', 'click', 'swipe', 'batch', 'session'])
     ui.add_argument('values', nargs='*')
+    ui.add_argument('--wait', type=float, default=0, help='Post-input wait in seconds')
     output = ui.add_mutually_exclusive_group()
     output.add_argument('--full', action='store_true')
     output.add_argument('--compact', action='store_true', help='Keep full OCR only for the final batch observation')
@@ -175,14 +189,26 @@ def dispatch(args):
                 raise ValueError('--run-id requires --stop-after-current')
             return True, stop_after_current(args.run_id)
         plan = task_plan(args.file, args.theme, args.times, args.startup, args.resume)
+        if args.boss_override:
+            from .boss_override import selected_overlay
+            plan['boss_override'] = str(selected_overlay(args.boss_override, plan, args.experimental_boss))
         return True, run(Settings.load(), plan, args.stop_after_current, args.timeout)
     if args.command == 'daemon':
         from . import daemon
         if args.operation == 'start':
             from .roguelike import task_plan
-            return True, daemon.start(Settings.load(), task_plan(args.file, startup=args.startup, resume=args.resume),
-                                      args.stop_after_current, args.timeout)
+            plan = task_plan(args.file, times=args.times, startup=args.startup, resume=args.resume)
+            if args.boss_override:
+                from .boss_override import selected_overlay
+                plan['boss_override'] = str(selected_overlay(args.boss_override, plan, args.experimental_boss))
+            return True, daemon.start(Settings.load(), plan, args.stop_after_current, args.timeout)
         return True, daemon.status(args.run_id) if args.operation == 'status' else daemon.stop(args.run_id, args.after_current, args.timeout)
+    if args.command == 'recover':
+        from .recovery import recover
+        return True, recover(Settings.load(), args.goal, args.theme)
+    if args.command == 'boss-override':
+        from .boss_override import prepare
+        return True, prepare(Settings.load(), args.roster, args.output, args.game_data)
     if args.command == 'copilot':
         from . import copilot
         if args.operation == 'search':
@@ -278,6 +304,11 @@ def dispatch(args):
         from .runner import device_lock
         from .training import screen_action
         from .workflow import tap_text
+        from .ui_session import wait_seconds
+        delay = wait_seconds(getattr(args, 'wait', 0))
+        if args.action == 'session':
+            from .ui_session import session
+            return True, session(Settings.load())
         if args.action == 'batch':
             from .ui import batch
             if len(args.values) != 1:
@@ -295,5 +326,8 @@ def dispatch(args):
                 values = [int(value) for value in args.values]
                 from .ui import coordinate_action
                 screen_action(vision, coordinate_action(args.action, values))
+            if delay:
+                import time
+                time.sleep(delay)
             return True, vision.observe()
     return False, None
