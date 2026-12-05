@@ -6,7 +6,7 @@ import time
 from uuid import uuid4
 from pathlib import Path
 from .config import RUNTIME, option, write_json
-from .state import interpret, STAGE_CODE, stage_matches, story_skip_matches, defer_video_download, home_sanity_roi
+from .state import interpret, STAGE_CODE, stage_matches, story_skip_matches, defer_video_download, home_sanity_roi, home_sanity_extended_roi
 from .resources import metadata
 from .formation import tab_evidence, cells, empty_card
 from .cancellation import check_cancel
@@ -58,7 +58,9 @@ class ReadOnlyCapture:
     """Screenshot-only connection with the native input service disabled."""
     def __init__(self, settings):
         from maa.controller import AdbController
-        from maa.define import MaaAdbInputMethodEnum, MaaAdbScreencapMethodEnum
+        from maa.define import MaaAdbInputMethodEnum, MaaAdbScreencapMethodEnum, LoggingLevelEnum
+        from maa.tasker import Tasker
+        Tasker.set_stdout_level(LoggingLevelEnum.Off)
         self.settings = settings
         self.controller = AdbController(settings.adb, settings.device, input_methods=MaaAdbInputMethodEnum.Null,
                                         screencap_methods=MaaAdbScreencapMethodEnum.RawWithGzip | MaaAdbScreencapMethodEnum.Encode)
@@ -68,17 +70,18 @@ class ReadOnlyCapture:
         from PIL import Image
         path = Path(path)
         image = wait(self.controller.post_screencap()).get()
+        observed_at = datetime.now(timezone.utc).isoformat()
         if image is None or image.shape[:2] != (720, 1280):
             raise ValueError('Expected normalized 1280x720 capture')
         path.parent.mkdir(parents=True, exist_ok=True)
         Image.fromarray(image[:, :, ::-1]).save(path)
         from .storage import retention_checkpoint
         retention_checkpoint(protected=(path,), maa_debug_dir=self.settings.data / 'debug')
-        return {'path': str(path.resolve()), 'observed_at': datetime.now(timezone.utc).isoformat()}
+        return {'path': str(path.resolve()), 'observed_at': observed_at}
 
 
 class Vision(ReadOnlyCapture):
-    def __init__(self, settings, *, readonly=False, operator_level=False):
+    def __init__(self, settings, *, readonly=False, operator_level=False, recovery=False, theme='JieGarden'):
         from maa.controller import AdbController
         from maa.resource import Resource
         from maa.tasker import Tasker
@@ -87,6 +90,7 @@ class Vision(ReadOnlyCapture):
         Tasker.set_stdout_level(LoggingLevelEnum.Off)
         self.settings = settings
         self.readonly = readonly
+        self.currency_retry_missing = True
         self.resource_root = settings.resource_root()
         bundle = RUNTIME / 'vision'
         model = bundle / 'model/ocr'
@@ -110,14 +114,25 @@ class Vision(ReadOnlyCapture):
             if original.is_file():
                 shutil.copy2(original, bundle / 'image' / f'{name}.png')
                 self.templates[name] = f'{name}.png'
+        native = {}
         if operator_level:
-            native = {'elite_0': ('OperFilesElite0.png', [866, 235, 119, 88]),
+            native.update({'elite_0': ('OperFilesElite0.png', [866, 235, 119, 88]),
                       'elite_1': ('OperFilesElite1.png', [866, 235, 119, 88]),
                       'elite_2': ('OperFilesElite2.png', [866, 235, 119, 88]),
                       'level_enter': ('OperFilesEnterLevelUpButton.png', [1147, 109, 103, 70]),
                       'level_max': ('OperFilesLevelMax.png', [974, 111, 76, 64]),
                       'level_book_confirm': ('LevelUpPageConfirm.png', [1071, 425, 209, 134]),
-                      'level_confirm': ('LevelUpPageConfirm2.png', [1041, 533, 162, 143])}
+                      'level_confirm': ('LevelUpPageConfirm2.png', [1041, 533, 162, 143])})
+        if recovery:
+            native.update({'offline_confirm': ('OfflineConfirm.png', [310, 409, 648, 165]),
+                           'announcement_close': ('CloseAnno.png', [950, 0, 330, 220]),
+                           'announcement_close_alt': ('CloseAnnoTexas.png', [950, 0, 330, 220]),
+                           'announcement_close_special': ('CloseAnnoSpecialAccess.png', [950, 0, 330, 220]),
+                           'roguelike_pass': (theme + '@Roguelike@GamePass.png', [350, 0, 600, 350]),
+                           'roguelike_failed': (theme + '@Roguelike@MissionFailedFlag2.png', [350, 0, 600, 350]),
+                           'roguelike_score': (theme + '@RoguelikeSettlementConfirm.png', [0, 0, 1280, 720]),
+                           'roguelike_back': ('Roguelike@ExitThenAbandon.png', [0, 0, 320, 160])})
+        if native:
             files = {path.name: path for path in (self.resource_root / 'template').rglob('*.png')
                      if path.name in {row[0] for row in native.values()}}
             for key, (filename, roi) in native.items():
@@ -144,6 +159,25 @@ class Vision(ReadOnlyCapture):
         node = self.tasker.get_node_detail(task.node_id_list[-1])
         return node.recognition
 
+    def pixels(self, save=False, evidence_dir=None):
+        image = wait(self.controller.post_screencap()).get()
+        if image is None or image.shape[:2] != (720, 1280):
+            raise ValueError('Expected normalized 1280x720 capture')
+        self.last_image = image
+        result = {'state': 'unknown', 'observation_detail': 'pixels', 'words': [], 'matches': {},
+                  'observed_at': datetime.now(timezone.utc).isoformat(), 'screenshot': None}
+        if save:
+            from PIL import Image
+            folder = evidence_dir or RUNTIME / 'observations'
+            folder.mkdir(parents=True, exist_ok=True)
+            path = folder / (uuid4().hex + '.png')
+            Image.fromarray(image[:, :, ::-1]).save(path)
+            result['screenshot'] = str(path)
+            write_json(path.with_suffix('.json'), result)
+            from .storage import retention_checkpoint
+            retention_checkpoint(protected=(path,), maa_debug_dir=self.settings.data / 'debug')
+        return result
+
     def match(self, name, image):
         from maa.pipeline import JTemplateMatch
         if name not in self.templates:
@@ -166,6 +200,7 @@ class Vision(ReadOnlyCapture):
             raise ValueError('Observation name requires one filename stem')
         image = wait(self.controller.post_screencap()).get()
         observed_at = datetime.now(timezone.utc).isoformat()
+        self.last_image = image
         if image is None or image.shape[:2] != (720,1280):
             raise ValueError('Expected normalized 1280x720 capture; refusing coordinate assumptions')
         ocr = self.recognize('OCR', JOCR(roi=(0,0,1280,720), threshold=.6), image)
@@ -203,14 +238,21 @@ class Vision(ReadOnlyCapture):
                     if result.get('sanity') is not None:
                         break
                 result['sanity_roi'] = numeric_roi
+                extended = home_sanity_extended_roi(words, image)
+                if extended is not None:
+                    for contrast in (False, True):
+                        words.extend({**word, 'source': 'home_sanity_wide_ocr'} for word in
+                                     self.read_words(extended, contrast=contrast, image=image))
+                    result = interpret(words, flags)
+                    result.update(sanity_roi=numeric_roi, sanity_extended_roi=extended)
             from .currency import observations, FIELDS
             currency = observations(words, observed_at)
             for field, value in currency.items():
-                if value['value'] is None and value['has_numeric_hint']:
+                if value['value'] is None and (value['has_numeric_hint'] or getattr(self, 'currency_retry_missing', False)):
                     roi = FIELDS[field]['roi']
                     for contrast in (False, True):
                         extra = self.read_words(roi, contrast=contrast, image=image)
-                        words.extend({**word, 'source': 'home_currency_ocr'} for word in extra)
+                        words.extend({**word, 'source': 'home_currency_ocr', 'read_pass': 'contrast' if contrast else 'normal'} for word in extra)
                     currency[field] = observations(words, observed_at)[field]
             result['currency_observations'] = currency
             result['currencies'] = {key: value['value'] for key, value in currency.items()}

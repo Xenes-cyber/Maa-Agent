@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import threading
 import time
 from uuid import uuid4
 from .config import RUNTIME, RUNS, Settings, child_environment, write_json
@@ -16,6 +17,12 @@ from .storage import retain_observation, retention_scope
 from .logio import ProcessLog, worker_log
 
 LOCK_DIRECTORY = Path(os.environ.get('LOCALAPPDATA', Path.home() / 'AppData/Local')) / 'Maa-Agent/locks'
+
+
+class DeviceBusy(ValueError):
+    def __init__(self, message, owners=None):
+        super().__init__(message)
+        self.owners = owners or []
 
 
 def run_folder(run_id):
@@ -83,14 +90,14 @@ def device_lock():
             file.seek(0)
             msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
         except OSError as error:
-            raise ValueError('device_busy: another harness operation owns the device') from error
+            raise DeviceBusy('device_busy: another harness operation owns the device') from error
         try:
             output = subprocess.check_output(['tasklist','/FI','IMAGENAME eq maa.exe','/FO','CSV','/NH'], encoding='utf-8', errors='replace', creationflags=subprocess.CREATE_NO_WINDOW)
             owners = [{'image': row[0], 'pid': row[1]} for row in csv.reader(output.splitlines())
                       if len(row) > 1 and row[0].lower() == 'maa.exe']
             if owners:
                 owners = process_paths(owners)
-                raise ValueError(f'device_busy: external MAA/maa-cli processes: {owners}; close an idle desktop MAA window or stop the other controller first')
+                raise DeviceBusy(f'device_busy: external MAA/maa-cli processes: {owners}; close an idle desktop MAA window or stop the other controller first', owners)
             yield
         finally:
             file.seek(0)
@@ -109,7 +116,24 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
     evidence, frames = None, []
     cancellations = (folder / 'cancel', *(Path(path) for path in cancel_paths))
     started, next_frame = time.monotonic(), 0
-    with retention_scope(settings.data / 'debug'), ProcessLog(folder / 'cli.log') as log:
+    prepared = {}
+    def prepare_capture():
+        try:
+            from .vision import ReadOnlyCapture
+            prepared['controller'] = ReadOnlyCapture(settings)
+        except Exception as error:
+            prepared['error'] = error
+    capture_setup = threading.Thread(target=prepare_capture, name='maa-readonly-capture-setup', daemon=True)
+    capture_setup.start()
+    asynchronous = []
+    def capture_failure():
+        capture_setup.join(1.5)
+        def snapshot(path):
+            if 'controller' in prepared:
+                return prepared['controller'].capture(path)
+            raise RuntimeError(str(prepared.get('error', 'Read-only screenshot connection still initializing')))
+        asynchronous.append(failure_evidence(settings, folder, window['started_at'], snapshot))
+    with retention_scope(settings.data / 'debug'), ProcessLog(folder / 'cli.log', on_failure=capture_failure) as log:
         process = subprocess.Popen([str(settings.cli), 'run', str(folder / 'task.json'), '--batch', '-' + 'v' * verbosity, '-p', settings.profile, '-a', settings.device],
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=settings.cli_environment(),
                                    creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
@@ -121,8 +145,6 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
             while process.poll() is None:
                 from .guard import assert_clear
                 assert_clear()
-                if log.failure_seen.is_set() and evidence is None:
-                    evidence = failure_evidence(settings, folder, window['started_at'], capture)
                 cancelled = any(path.exists() for path in cancellations)
                 if cancelled or time.monotonic() > deadline:
                     reason = 'cancelled' if cancelled else 'timed_out'
@@ -156,7 +178,12 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
             process.wait()
             window['ended_at'] = now()
             write_json(folder / 'execution-window.json', window)
-    if (log.failure_seen.is_set() or process.returncode) and evidence is None and reason != 'cancelled':
+    if asynchronous:
+        evidence = asynchronous[0]
+    elif log.failure_seen.is_set():
+        evidence = {'status': 'pending', 'record': str(folder / 'failure-evidence.json'),
+                    'capture_error': getattr(log, 'failure_callback_error', None)}
+    if process.returncode and evidence is None and reason != 'cancelled':
         evidence = failure_evidence(settings, folder, window['started_at'], capture)
     result = {'executor': reason or ('completed' if process.returncode == 0 else 'failed'),
             'exit_code': process.returncode,
@@ -284,7 +311,8 @@ def poll(run_id):
     result = json.loads((folder / 'result.json').read_text(encoding='utf-8-sig'))
     evidence = folder / 'failure-evidence.json'
     if evidence.is_file():
-        result.setdefault('evidence', json.loads(evidence.read_text(encoding='utf-8-sig')))
+        if result.get('evidence', {}).get('status') == 'pending' or 'evidence' not in result:
+            result['evidence'] = json.loads(evidence.read_text(encoding='utf-8-sig'))
     candidates = [folder / 'cli.log'] + sorted(folder.glob('cli.[0-9]*.log'), reverse=True)
     recent = []
     for path in candidates:
@@ -356,7 +384,7 @@ def cancel_and_wait(run_id, timeout=30):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         result = poll(run_id)
-        if result['executor'] in ('completed', 'failed', 'cancelled', 'timed_out', 'error'):
+        if result['executor'] in ('completed', 'failed', 'cancelled', 'timed_out', 'error', 'stalled'):
             return result['executor']
         time.sleep(.25)
     raise TimeoutError('executor_stop_not_verified: no game inputs sent')

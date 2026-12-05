@@ -90,6 +90,47 @@ def home_sanity_roi(words):
     return [left, top, right - left, bottom - top] if right > left and bottom > top else None
 
 
+def home_sanity_extended_roi(words, image=None):
+    roi = home_sanity_roi(words)
+    if roi is None:
+        return None
+    labels = home_sanity_labels(words)
+    label = max(labels, key=lambda item: item[0].get('score', 0))[0]
+    x, y, width, height = roi
+    hinted = any(re.fullmatch(r'0?\d{3}', w.get('text', '').strip()) and int(w['text'].strip()) >= 100 and
+                 (w['text'].startswith('0') or w.get('score', 0) >= .95)
+                 and abs(w['box'][1] - y) < height and w['box'][0] < x
+                 and w['box'][0] + w['box'][2] >= x for w in words
+                 if not w.get('source', '').startswith('home_sanity'))
+    left = max(0, label['box'][0] - 12)
+    if not hinted and image is not None:
+        import numpy as np
+        if isinstance(image, np.ndarray):
+            crop = image[y:y + height, max(0, x - 85):x + 12]
+            masks = ((crop.min(axis=2) > 175) & (crop.max(axis=2).astype(int) - crop.min(axis=2) < 65),
+                     crop.max(axis=2) < 110)
+            for mask in masks:
+                seen = set()
+                for cy, cx in zip(*np.nonzero(mask)):
+                    if (int(cx), int(cy)) in seen:
+                        continue
+                    stack, component = [(int(cx), int(cy))], []
+                    seen.add(stack[0])
+                    while stack:
+                        px, py = stack.pop()
+                        component.append((px, py))
+                        for nx, ny in ((px - 1, py), (px + 1, py), (px, py - 1), (px, py + 1)):
+                            if 0 <= ny < mask.shape[0] and 0 <= nx < mask.shape[1] and mask[ny, nx] and (nx, ny) not in seen:
+                                seen.add((nx, ny)); stack.append((nx, ny))
+                    cw = max(p[0] for p in component) - min(p[0] for p in component) + 1
+                    ch = max(p[1] for p in component) - min(p[1] for p in component) + 1
+                    if ch >= 40 and 5 <= cw <= ch * .42 and len(component) >= cw * ch * .35:
+                        candidate = max(0, x - 85) + min(p[0] for p in component)
+                        if candidate < x - 5:
+                            left, hinted = min(left, candidate - 3), True
+    return [max(0, left), y, x + width - max(0, left), height] if hinted else None
+
+
 def home_sanity(words, checked=False):
     labels = home_sanity_labels(words)
     capacities = {capacity for _, capacity in labels}
@@ -100,7 +141,7 @@ def home_sanity(words, checked=False):
     capacity = capacities.pop()
     broad = set()
     for word in words:
-        if word.get('score', 0) < .6 or word.get('source') == 'home_sanity_value_ocr':
+        if word.get('score', 0) < .6 or word.get('source', '').startswith('home_sanity'):
             continue
         text = word.get('text', '').strip()
         if not re.fullmatch(r'\d+', text):
@@ -116,6 +157,17 @@ def home_sanity(words, checked=False):
     numeric = {int(word['text'].strip()) for word in words if word.get('source') == 'home_sanity_value_ocr'
                and word.get('score', 0) >= .6 and re.fullmatch(r'\d+', word.get('text', '').strip())}
     if checked:
+        wide = {int(w['text'].strip()) for w in words if w.get('source') == 'home_sanity_wide_ocr'
+                and w.get('score', 0) >= .97 and re.fullmatch(r'\d+', w.get('text', '').strip())}
+        if len(wide) == 1:
+            value = next(iter(wide))
+            corroborated = any(int(w['text'].strip()) == value and (w['text'].startswith('0') or w.get('score', 0) >= .95)
+                               for w in words if not w.get('source', '').startswith('home_sanity')
+                               and re.fullmatch(r'\d+', w.get('text', '').strip()) and w['box'][1] >= 100)
+            if value in broad and corroborated:
+                return value, capacity
+            if numeric and wide != numeric:
+                return None, capacity
         if len(numeric) == 1:
             value = next(iter(numeric))
             if not broad or value in broad:
@@ -190,6 +242,15 @@ def interpret(words, flags=None):
         state = 'sanity_prompt'
     elif video_resource_prompt(raw_words):
         state = 'video_resource_prompt'
+    elif '数据已更新' in compact and '同步' in compact:
+        state = 'data_sync_prompt'
+    elif (any('公告' in w['text'] and w['box'][1] < 220 for w in words) and any(flags.get(key) for key in
+            ('announcement_close', 'announcement_close_alt', 'announcement_close_special'))) or \
+            {'活动公告', '系统公告', '资讯速报'} <= {w['text'].replace(' ', '') for w in words if 70 <= w['box'][1] <= 170}:
+        state = 'announcement'
+    elif state not in ('home', 'in_battle', 'stage_ready', 'formation') and (
+            flags.get('roguelike_pass') or flags.get('roguelike_failed') or flags.get('roguelike_score')):
+        state = 'roguelike_settlement'
     elif base_exit_prompt(raw_words):
         state = 'base_exit_confirm'
     elif any(

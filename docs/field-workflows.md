@@ -101,3 +101,5 @@ python -m maa_agent guard check --account current --home-observation .runtime/ob
 出现超出明确额度的减少后，正在执行的控制循环与后续输入都会响应停止标记。确认差异时保留较新的已核对记录，避免旧记录覆盖新读数。货币额度授权、含原始路线/动作的任务和托管启动在导出权限模板中均归入询问类。
 
 接口与生命周期依据：[MaaCore 6.23.3 原生任务](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.3/docs/zh-cn/protocol/integration.md)、[原生晋升升满级流程](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.3/src/MaaCore/Task/OperProgress/OperProgressProcessTask.cpp)、[Windows Task Scheduler](https://learn.microsoft.com/en-us/powershell/module/scheduledtasks/register-scheduledtask)。
+
+跨日保局恢复、真实推进看门狗、JSONL 动态 UI 与默认关闭的 Boss 候选见 [长挂与动态巡检](long-run-and-ui.md)。

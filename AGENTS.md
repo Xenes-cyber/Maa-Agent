@@ -149,3 +149,17 @@ settings precedence, and docs/training.md for training plan semantics.
 Precise home currency observations live alongside rounded Depot quantities.
 Preserve precision_limited results and the last exact values; acknowledge a
 discrepancy while retaining any newer confirmed account observation.
+
+Long-running health uses semantic progress, separately from process liveness and
+log mtime. Repeated StageGuidance targets pause with retained exploration evidence;
+inspect before choosing another node. Known daily-sync/announcement recovery runs
+after the native owner exits. ui session uses one locked connection and JSONL
+conditions; pixel-only observations retain unknown page state. Boss overlays remain
+single-exploration experiments, disabled until explicitly selected. Read
+docs/long-run-and-ui.md for the operational workflow and ROI requirements.
+
+Error captures use a separately prepared read-only controller rather than waiting
+for the main OCR hook. Historical why queries locate the requested time window
+before retention limits apply. Group selection prefers fully checked alternatives
+over equivalent bare requirements. Native diagnostics are bounded in memory while
+completion facts survive in the durable result.

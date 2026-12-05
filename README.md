@@ -80,6 +80,16 @@ Maa-Agent 把明日方舟里的常用操作做成了一套返回 JSON 的命令�
 
 命令、条件与首次切换方式见 [长挂与精确养成](./docs/field-workflows.md)。
 
+### 真实推进与动态巡检
+
+- 守护看门狗按连续目标与实际推进事件判定假活，停机时保留当前探索；`daemon status` 同时显示进程、推进和当前日志入口。
+- 跨日同步与公告在原生控制退出后按明确页面恢复；新任务启动前核对页面，保局恢复继续禁止新开局和放弃路径。
+- `ui session` 提供单连接 JSONL 条件操作、ROI 文字/颜色目标；单步 `ui click --wait SECONDS` 与批次 `when` 条件可直接使用。
+- 三位数理智、图标粘连的龙门币补读、独立线程错误留图、历史日志时间窗和已核对候选排序已增强。
+- Boss 候选按本局精英/技能/射程生成，默认关闭，单独实机尝试后再决定使用。
+
+详见 [长挂推进与动态 UI](./docs/long-run-and-ui.md)。
+
 ## 怎么用
 
 ### 1. 准备环境
@@ -243,6 +253,9 @@ python -m maa_agent gc --apply --screenshot-mb 1024 --log-mb 256
 | `advance-stage CODE FILE` / `advance-chain FILE` | 单关或清单连推：先演习三星再实战，支持教学零耗、纯剧情、编队复用、低频留图和老活动导航 |
 | `run-copilot FILE --expected-stage CODE [--sync]` | 底层跑作业入口；支持 `--sync`、`--from-formation`、`--skip-story`、`--record-frames`、`--activity`、`--stage-id`、`--difficulty` |
 | `why [RUN_ID]` / `review-battle-frames RUN_ID` | 只读抽取日志事实 / 按时间段抽取已保存的战斗帧 |
+| `ui session` / `ui click ... --wait SECONDS` | 单连接动态 JSONL 巡检与带等待的输入 |
+| `recover --goal resume\|home` | 核对同步/公告及已完成探索的页面恢复 |
+| `boss-override prepare FILE --output DIR` | 默认关闭的单局 Boss 候选资源覆盖 |
 | `daemon start/stop/status` / `roguelike` | 跨会话肉鸽托管、保留现有探索、结算后停止 |
 | `level-operator NAME --to max\|N` | 自动选择干员并核对目标等级后升级 |
 | `fight STAGE --times N` / `farm ...` | 原生代理刷芯片和材料（支持 `--series`、`--drops`；不吃药不碎石） |
@@ -264,7 +277,7 @@ python -m maa_agent gc --apply --screenshot-mb 1024 --log-mb 256
 ```text
 ├── maa_agent/          代码和命令行入口（随仓库更新）
 ├── .agents/rules/      给 AI 看的公共规则（随仓库更新）
-├── skills/             4 个按场景加载的标准 Agent Skills
+├── skills/             5 个按场景加载的标准 Agent Skills
 ├── docs/               详细说明和实战经验（随仓库更新）
 ├── config/             配置模板（你自己的 agent.toml 和 profiles/ 只放本地）
 ├── tasks/              通用 MAA 任务模板
@@ -310,7 +323,7 @@ python -m maa_agent gc --apply --screenshot-mb 1024 --log-mb 256
 - [x] 关键词与关卡联合搜作业、召唤物识别、账号五档差距评估、`copilot strip` 和改作业
 - [x] 演习三星后进实战、动态结算过渡、教学零耗关、纯剧情关、自定义编队复用、活动连推与老活动独立导航
 - [x] 一键同步干员和仓库、批量巡检、手动补录技能/专精/模组、原生代理刷本和批量干员养成
-- [x] 4 个标准 Agent Skills 接入包与 Claude / Codex 权限模板导出
+- [x] 5 个标准 Agent Skills 接入包与 Claude / Codex 权限模板导出
 - [ ] `advance-chain --from CODE` 断点接着推
 - [ ] 自动巡检未知的技能/专精/模组并顺手写回档案
 - [ ] 自动认 UID 和多账号切换

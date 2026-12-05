@@ -84,7 +84,12 @@ def main():
         from .commands import dispatch
         handled, result = dispatch(args)
         if handled:
-            pass
+            if args.command == 'ui' and args.action == 'session':
+                from .errors import result_exit
+                status = result_exit(result, 'ui')
+                if status:
+                    raise SystemExit(status)
+                return
         elif args.command == '_worker':
             from .logio import worker_log
             from .storage import retention_scope
@@ -193,7 +198,11 @@ def main():
     except Exception as error:
         from .errors import error_code
         code, status = error_code(error)
-        print(json.dumps({'error':str(error), 'error_code':code, 'next':'inspect_evidence'},ensure_ascii=False))
+        detail = {'error':str(error), 'error_code':code, 'next':'inspect_evidence'}
+        if hasattr(error, 'owners'):
+            detail.update(device_owners=error.owners, next='confirm_external_controller_then_close_its_idle_window',
+                          automatic_process_termination=False)
+        print(json.dumps(detail,ensure_ascii=False))
         sys.exit(status)
 
 

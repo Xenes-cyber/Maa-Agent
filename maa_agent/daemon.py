@@ -107,8 +107,23 @@ def status(run_id):
     state = json.loads(state_file.read_text(encoding='utf-8-sig')) if state_file.is_file() else {}
     current = creation_time(state['pid']) if state.get('pid') else None
     result = json.loads((folder / 'result.json').read_text(encoding='utf-8-sig'))
+    progress_file = Path(result['progress_file']) if result.get('progress_file') else None
+    progress = json.loads(progress_file.read_text(encoding='utf-8-sig')) if progress_file and progress_file.is_file() else None
+    if progress is not None:
+        from .diagnostics import timestamp
+        age = max(0, (datetime.now(timezone.utc) - timestamp(progress['observed_at'])).total_seconds())
+        progress['report_age_seconds'] = round(age, 2)
+        progress['last_event_seconds_ago'] += age
+        progress['last_progress_seconds_ago'] += age
+        if age > 10 and result.get('executor') in ('starting', 'running'):
+            progress['status'] = 'progress_report_stale'
+    logs = dict(result.get('logs', {}))
+    if logs.get('native'):
+        directory = Path(logs['native']).parent
+        logs['native_files'] = [{'path': str(path), 'bytes': path.stat().st_size} for path in sorted(directory.glob('asst*.log')) if path.is_file()]
     return {'run_id': run_id, 'task': host['task_name'], 'state': state, 'executor': result.get('executor'),
             'process_alive': current is not None and current == state.get('process_creation_time'),
+            'progress': progress, 'logs': logs,
             'scheduler': scheduler('status', folder), 'evidence_dir': str(folder)}
 
 
@@ -123,7 +138,7 @@ def stop(run_id, after_current=False, timeout=30):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         result = json.loads((folder / 'result.json').read_text(encoding='utf-8-sig'))
-        if result.get('executor') in ('completed', 'failed', 'error', 'cancelled', 'timed_out'):
+        if result.get('executor') in ('completed', 'failed', 'error', 'cancelled', 'timed_out', 'stalled'):
             scheduler('remove', folder)
             return {'run_id': run_id, 'executor': result['executor'], 'scheduler_removed': True, 'game_stopped': False}
         time.sleep(.2)

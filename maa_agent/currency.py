@@ -17,7 +17,7 @@ def observations(words, observed_at):
     result = {}
     for name, spec in FIELDS.items():
         x, y, width, height = spec['roi']
-        candidates, hints = [], False
+        candidates, hints, corroborated, regional = [], False, {}, []
         for word in words:
             box = word.get('box', [0, 0, 0, 0])
             value = exact_number(word.get('text', ''))
@@ -27,7 +27,14 @@ def observations(words, observed_at):
                 hints = True
                 if word.get('score', 0) >= spec['threshold']:
                     candidates.append((word, value))
+                if word.get('source') == 'home_currency_ocr' and word.get('score', 0) >= .9 and word.get('read_pass'):
+                    corroborated.setdefault(value, set()).add(word['read_pass'])
+                    regional.append((word, value))
         values = {value for _, value in candidates}
+        agreed = {value for value, passes in corroborated.items() if len(passes) >= 2}
+        if len(agreed) == 1 and (not values or values == agreed):
+            values = agreed
+            candidates += [(word, value) for word, value in regional if value in agreed]
         verified = len(values) == 1
         result[name] = {'item': spec['item'], 'value': next(iter(values)) if verified else None,
                         'precision': 'exact_home_ocr' if verified else 'unknown', 'observed_at': observed_at,

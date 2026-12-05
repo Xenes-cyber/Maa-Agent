@@ -79,6 +79,14 @@ Maa-Agent wraps common Arknights workflows into a JSON CLI with ready-to-install
 
 See [field workflows](./docs/field-workflows.md) for commands and first-time migration conditions.
 
+### Semantic Progress and Dynamic Inspection
+
+Managed runs detect repeated targets without semantic progress, preserve the current exploration on stalls, and report progress separately from process liveness. Known daily-sync and announcement pages have a stopped-controller recovery path.
+
+`ui session` offers a single-connection JSONL interface with visual conditions, text/color ROI targets, and pixel-only requests. Single inputs accept `--wait SECONDS`; fixed batches accept `when` conditions. Three-digit sanity, LMD region recovery, asynchronous failure capture, historical log windows, and verified alternative selection are improved.
+
+Boss candidates use current-exploration elite/skill/range facts and remain disabled by default. See [long runs and dynamic UI](./docs/long-run-and-ui.md).
+
 ## Setup
 
 ### 1. Prerequisites

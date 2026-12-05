@@ -87,6 +87,18 @@ def validate(args):
                                              json.dumps(task['params'], ensure_ascii=False).encode()) <= 0:
                     raise RuntimeError(f'Core rejected field workflow parameters: {task["type"]}')
                 feature_tasks.append(task['type'])
+            from maa_agent.boss_override import prepare
+            tables = root / 'boss-game-data/excel'
+            write_json(tables / 'character_table.json', {'char_fixture': {'name': '能天使', 'position': 'RANGED', 'profession': 'SNIPER',
+                       'phases': [{'rangeId': 'fixture'}] * 3, 'skills': [{'skillId': 'fixture'}] * 3}})
+            write_json(tables / 'range_table.json', {'fixture': {'grids': [{'col': n, 'row': 0} for n in (1, 2, 3)]}})
+            write_json(tables / 'skill_table.json', {'fixture': {'levels': [{'rangeId': 'fixture'}] * 10}})
+            write_json(root / 'boss-frame.json', {'offline_fixture': True})
+            write_json(root / 'boss-roster.json', {'scope': 'current_exploration', 'stage': '破岁阵祀', 'evidence': 'boss-frame.json',
+                                                  'operators': [{'name': '能天使', 'elite': 2, 'skill': 3, 'skill_level': 7}]})
+            prepare(settings, root / 'boss-roster.json', root / 'boss-overlay', root / 'boss-game-data')
+            if not native.lib.AsstLoadResource(str(root / 'boss-overlay').encode()):
+                raise RuntimeError('Core rejected the disabled experimental boss overlay format')
 
     # CLI dry-run refreshes metadata before parsing tasks. Serve only inert local
     # fixtures so the validation remains independent of external hot-update APIs.
@@ -121,7 +133,7 @@ def validate(args):
     print(json.dumps({'core_version': core_version, 'cli_version': found_cli[1],
                       'resource_loaded': True, 'tasks_accepted': [task['type'] for task in tasks],
                       'cli_dry_run': True, 'device_connected': False, 'tasks_started': False,
-                      **({'field_tasks_accepted': feature_tasks, 'resume_overlay_loaded': True}
+                      **({'field_tasks_accepted': feature_tasks, 'resume_overlay_loaded': True, 'boss_overlay_loaded': True}
                          if getattr(args, 'field_features', False) else {})}))
 
 
