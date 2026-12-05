@@ -103,7 +103,7 @@ def home_sanity_extended_roi(words, image=None):
                  and w['box'][0] + w['box'][2] >= x for w in words
                  if not w.get('source', '').startswith('home_sanity'))
     left = max(0, label['box'][0] - 12)
-    if not hinted and image is not None:
+    if not hinted and image is not None and getattr(image, 'ndim', None) == 3 and hasattr(image, 'dtype'):
         import numpy as np
         if isinstance(image, np.ndarray):
             crop = image[y:y + height, max(0, x - 85):x + 12]
