@@ -125,7 +125,7 @@ Maa-Agent has no built-in LLM and needs no API keys. Install the 5 standard Skil
 ```powershell
 # Codex user skills directory (use "$HOME/.claude/skills" for Claude Code)
 .venv\Scripts\python.exe scripts\install_skills.py --target "$HOME/.agents/skills"
-.venv\Scripts\python.exe scripts\install_skills.py --target "$HOME/.agents/skills" --update
+# For an existing installation, add --update to this command.
 
 # Optional: export Claude / Codex command permission templates (review before merging)
 .venv\Scripts\python.exe -m maa_agent policy export --output .runtime/harness-policy

@@ -126,12 +126,12 @@ python -m maa_agent sync-account --account current
 
 ### 4. 装上 Skills，交给 AI 去跑
 
-**项目本身不带大模型，也不用填 API Key**。如果你用的是 Codex、Claude Code 或其他支持 Agent Skills 的客户端，可以直接把仓库里的 5 个 Skill 装进去：
+**模型连接沿用你现有的 AI 客户端**。使用 Codex、Claude Code 或其他支持 Agent Skills 的客户端时，可直接安装仓库提供的 5 个 Skill：
 
 ```powershell
 # Codex 用户技能目录（Claude Code 可把目标改为 "$HOME/.claude/skills"）
 .venv\Scripts\python.exe scripts\install_skills.py --target "$HOME/.agents/skills"
-.venv\Scripts\python.exe scripts\install_skills.py --target "$HOME/.agents/skills" --update
+# 升级已有接入包时，在这条安装命令末尾加 --update
 
 # 可选：导出 Claude / Codex 命令权限参考模板（先检查再按需合并）
 .venv\Scripts\python.exe -m maa_agent policy export --output .runtime/harness-policy
