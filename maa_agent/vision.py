@@ -241,7 +241,8 @@ class Vision(ReadOnlyCapture):
                 extended = home_sanity_extended_roi(words, image)
                 if extended is not None:
                     for contrast in (False, True):
-                        words.extend({**word, 'source': 'home_sanity_wide_ocr'} for word in
+                        words.extend({**word, 'source': 'home_sanity_wide_ocr',
+                                      'read_pass': 'contrast' if contrast else 'normal'} for word in
                                      self.read_words(extended, contrast=contrast, image=image))
                     result = interpret(words, flags)
                     result.update(sanity_roi=numeric_roi, sanity_extended_roi=extended)
@@ -363,6 +364,26 @@ class Vision(ReadOnlyCapture):
             white = (image.min(axis=2) > 150) & ((image.max(axis=2).astype(int) - image.min(axis=2)) < 80)
             image = np.repeat((white * 255).astype('uint8')[:, :, None], 3, axis=2)
         return self.recognize('OCR', JOCR(roi=tuple(roi), threshold=.6), image).raw_detail.get('all', [])
+
+    def identity_words(self, roi, image=None):
+        """Enlarge low-contrast name strokes and inspect both polarities."""
+        from maa.pipeline import JOCR
+        from PIL import Image, ImageOps, ImageFilter
+        import numpy as np
+        image = image if image is not None else wait(self.controller.post_screencap()).get()
+        x, y, width, height = roi
+        crop = Image.fromarray(image[y:y + height, x:x + width]).convert('L')
+        enlarged = ImageOps.autocontrast(crop).resize((width * 2, height * 2))
+        views = (ImageOps.invert(enlarged), enlarged.filter(ImageFilter.MinFilter(3)))
+        words = []
+        for view in views:
+            pixels = np.repeat(np.asarray(view)[:, :, None], 3, axis=2)
+            detail = self.recognize('OCR', JOCR(roi=(0, 0, width * 2, height * 2), threshold=.6), pixels)
+            for word in detail.raw_detail.get('all', []):
+                bx, by, bw, bh = word['box']
+                words.append({**word, 'box': [x + bx // 2, y + by // 2, max(1, bw // 2), max(1, bh // 2)],
+                              'source': 'operator_identity_preprocessed'})
+        return words
 
     def story_step(self, cancel_paths=()):
         """Advance only a recognized story button or its explicit confirmation."""

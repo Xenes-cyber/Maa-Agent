@@ -24,13 +24,64 @@ def check_labels(observation, labels):
     return assertions(observation, labels)
 
 
-def confirm_identity(vision, observation, name, roi):
+def confirm_identity(vision, observation, name, roi, *, native_selected=None, metadata=None):
     if matching_words(observation, name, roi, threshold=.75):
-        return
+        return {'method': 'complete_name', 'name': name}
+    regional = []
     for contrast in (False, True):
         words = vision.read_words(roi, contrast=contrast)
+        regional.extend(words)
         if matching_words({'words': words}, name, roi, threshold=.6):
-            return
+            return {'method': 'regional_name', 'name': name}
+    preprocess = getattr(type(vision), 'identity_words', None)
+    if callable(preprocess):
+        words = vision.identity_words(roi)
+        regional.extend(words)
+        if matching_words({'words': words}, name, roi, threshold=.6):
+            return {'method': 'preprocessed_name', 'name': name}
+    from .intel import table
+    from .roster import CATALOG
+    from .labels import matching
+    characters = table('character_table', required=False)
+    candidates = {key: char for key, char in characters.items() if key.startswith('char_')
+                  and isinstance(char, dict) and char.get('name') == name}
+    catalog = json.loads(CATALOG.read_text(encoding='utf-8-sig')) if CATALOG.is_file() else {}
+    entries = [entry for entry in catalog.get('operators', {}).values() if entry.get('name') == name]
+    aliases = [name, *{char['appellation'] for char in candidates.values() if char.get('appellation')},
+               *{entry['english_name'] for entry in entries if entry.get('english_name')}]
+    if metadata and metadata.get('name') == name and metadata.get('english_name'):
+        aliases.append(metadata['english_name'])
+    def unique_alias(alias):
+        owners = {char.get('name') for char in characters.values() if isinstance(char, dict)
+                  and char.get('appellation') == alias}
+        owners.update(entry.get('name') for entry in catalog.get('operators', {}).values()
+                      if entry.get('english_name') == alias)
+        return owners == {name}
+    aliases = [alias for alias in aliases if alias == name or unique_alias(alias)]
+    if matching({'words': list(observation.get('words', [])) + regional}, aliases, roi, .6):
+        return {'method': 'complete_name', 'name': name}
+    # A native-selected detail page can also bind its branch and unique talent.
+    if native_selected == name and len(candidates) == 1:
+        operator_id, character = next(iter(candidates.items()))
+        branch = (metadata or {}).get('branch') or catalog.get('operators', {}).get(operator_id, {}).get('branch')
+        def talent_names(char):
+            return {candidate['name'] for talent in char.get('talents', [])
+                    for candidate in talent.get('candidates', []) if candidate.get('name')}
+        talents = talent_names(character)
+        others = set().union(*(talent_names(char) for key, char in characters.items()
+                               if key != operator_id and isinstance(char, dict)
+                               and char.get('subProfessionId') == character.get('subProfessionId')))
+        unique = talents - others
+        detail_roi = [650, 100, 630, 620]
+        words = list(observation.get('words', []))
+        for contrast in (False, True):
+            words.extend(vision.read_words(detail_roi, contrast=contrast))
+        details = {'words': words}
+        branch_hit = matching(details, [branch], detail_roi, .85) if branch else []
+        talent_hits = matching(details, sorted(unique), detail_roi, .85) if unique else []
+        if branch_hit and talent_hits:
+            return {'method': 'native_branch_talent', 'name': name, 'operator_id': operator_id,
+                    'branch': branch_hit[0], 'talent': talent_hits[0]}
     raise ValueError(f'Operator identity remains unknown: expected the complete name {name} in {roi}')
 
 

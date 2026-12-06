@@ -4,7 +4,9 @@ import json
 
 
 class LabelMismatch(ValueError):
-    pass
+    def __init__(self, message, evidence=None):
+        super().__init__(message)
+        self.evidence = evidence
 
 
 def normalized(text):
@@ -51,13 +53,16 @@ def joined_words(words, roi, threshold=.9):
 
 
 def matching(observation, alternatives, roi, threshold=.9, mode='exact'):
-    if mode not in ('exact', 'contains'):
-        raise ValueError('Label match uses exact or contains')
-    targets = [normalized(text) for text in alternatives]
+    if mode not in ('exact', 'contains', 'label'):
+        raise ValueError('Label match uses exact, contains or label')
+    def normalize(text):
+        value = normalized(text)
+        return value.rstrip('?？!！:：。.') if mode == 'label' else value
+    targets = [normalize(text) for text in alternatives]
     if not targets or any(not text for text in targets):
         raise ValueError('Provide complete text or any_of alternatives')
     found = [word for word in joined_words(observation.get('words', []), roi, threshold)
-             if any(normalized(word['text']) == text if mode == 'exact' else text in normalized(word['text']) for text in targets)]
+             if any(text in normalize(word['text']) if mode == 'contains' else normalize(word['text']) == text for text in targets)]
     unique = []
     for word in sorted(found, key=lambda item: item['score'], reverse=True):
         x, y, width, height = word['box']
@@ -91,7 +96,12 @@ def assertions(observation, labels):
                     if len(aliases) == 1:
                         found.extend(matching(observation, list(aliases), roi, label.get('min_score', .9)))
         if not found:
-            raise LabelMismatch(f'Label assertion failed: expected {choices} in {roi}')
+            targets = [normalized(choice) for choice in choices]
+            nearby = [word for word in joined_words(observation.get('words', []), [0, 0, 1280, 720], .6)
+                      if any(target in normalized(word['text']) or normalized(word['text']) in target for target in targets)]
+            evidence = {'expected': choices, 'roi': roi, 'match': label.get('match', 'exact'),
+                        'candidates': [{key: word[key] for key in ('text', 'box', 'score')} for word in nearby[:20]]}
+            raise LabelMismatch(f'Label assertion failed: expected {choices} in {roi}', evidence)
         result.append({'status': 'passed', 'expected': choices, 'matched': found[0]['text'],
                        'roi': roi, 'match': label.get('match', 'exact')})
     return result

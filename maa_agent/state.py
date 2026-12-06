@@ -102,6 +102,13 @@ def home_sanity_extended_roi(words, image=None):
                  and abs(w['box'][1] - y) < height and w['box'][0] < x
                  and w['box'][0] + w['box'][2] >= x for w in words
                  if not w.get('source', '').startswith('home_sanity'))
+    # A full-frame two-digit value can expose a clipped tens digit as well.
+    regional = {w['text'].strip() for w in words if w.get('source') == 'home_sanity_value_ocr'
+                and re.fullmatch(r'\d+', w.get('text', '').strip())}
+    hinted |= any(re.fullmatch(r'\d{2}', w.get('text', '').strip()) and w.get('score', 0) >= .6
+                  and w['text'].strip() not in regional and abs(w['box'][1] - y) < height
+                  and w['box'][0] < x and w['box'][0] + w['box'][2] >= x for w in words
+                  if not w.get('source', '').startswith('home_sanity'))
     left = max(0, label['box'][0] - 12)
     if not hinted and image is not None and getattr(image, 'ndim', None) == 3 and hasattr(image, 'dtype'):
         import numpy as np
@@ -157,14 +164,23 @@ def home_sanity(words, checked=False):
     numeric = {int(word['text'].strip()) for word in words if word.get('source') == 'home_sanity_value_ocr'
                and word.get('score', 0) >= .6 and re.fullmatch(r'\d+', word.get('text', '').strip())}
     if checked:
-        wide = {int(w['text'].strip()) for w in words if w.get('source') == 'home_sanity_wide_ocr'
-                and w.get('score', 0) >= .97 and re.fullmatch(r'\d+', w.get('text', '').strip())}
+        wide_words = [w for w in words if w.get('source') == 'home_sanity_wide_ocr'
+                      and w.get('score', 0) >= .85 and re.fullmatch(r'\d+', w.get('text', '').strip())]
+        wide = {int(w['text'].strip()) for w in wide_words}
         if len(wide) == 1:
             value = next(iter(wide))
+            passes = {w.get('read_pass') for w in wide_words if int(w['text'].strip()) == value}
+            confirmed = {'normal', 'contrast'} <= passes
+            strong = any(w.get('score', 0) >= .97 for w in wide_words)
             corroborated = any(int(w['text'].strip()) == value and (w['text'].startswith('0') or w.get('score', 0) >= .95)
                                for w in words if not w.get('source', '').startswith('home_sanity')
                                and re.fullmatch(r'\d+', w.get('text', '').strip()) and w['box'][1] >= 100)
-            if value in broad and corroborated:
+            if value in broad and (confirmed or strong and corroborated):
+                return value, capacity
+            # Two complete-region passes may restore a missing leading digit.
+            # Keep genuine conflicting prefixes available for caller inspection.
+            if confirmed and (not broad or all(str(value).endswith(str(item)) for item in broad)) \
+                    and (not numeric or all(str(value).endswith(str(item)) for item in numeric)):
                 return value, capacity
             if numeric and wide != numeric:
                 return None, capacity

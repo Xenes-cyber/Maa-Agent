@@ -56,7 +56,8 @@ Agent 先用 `observe --full` 或 `ui shot` 查看当前干员详情和操作面
 
 每个文字条件格式为 `{"text": "60", "roi": [x, y, width, height]}`。区域和动作坐标由当前 1280×720 游戏截图确定。
 顶层 `identity_roi` 可指定详情页干员名区域，默认 `[0, 380, 550, 300]`；每一步开始前都精确核对 `operator`。
-全屏识别含 L2D 噪点时，会在该区域重新截图识别，并补充高对比识别；完整姓名始终作为身份依据。
+全屏识别含 L2D 噪点时，会在该区域重新截图识别，并补充高对比识别；完整姓名优先作为身份依据。
+姓名复核还会裁切放大、拉伸对比度、反色并增强细笔画。`level-operator` 本次原生定位成功后，若完整姓名仍待识别，可用详情页分支与该分支内独有的天赋名交叉确认；依据来自本地干员静态表与已同步目录，结果写入 `identity`。`--from-current` 和普通屏幕步骤继续核对完整姓名。
 列表选卡、进入详情、选择具体模组可由 Agent 先通过共享设备锁的 `ui clickword` / `ui click` / `ui swipe` 完成。
 
 选择值超过目标时会停在确认之前。例如目标 60，画面选到 61，条件检查即报告差异，由 Agent 调整选择。
@@ -98,3 +99,9 @@ python -m maa_agent cancel RUN_ID
 
 接口依据：官方 [OperProgressTask](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/dev-v2/src/MaaCore/Task/Interface/OperProgressTask.cpp)、[6.20.1 专精启动及回调](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.20.1/src/MaaCore/Task/OperProgress/OperProgressProcessTask.cpp#L609-L651) 和 [Python C API 绑定](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/dev-v2/src/Python/asst/asst.py)。
 本分支的离线检查覆盖参数与控制流程；真实游戏中的任务支持范围以所用 Core、资源和页面识别结果为准。
+
+## 精二前先检查双芯片成品
+
+库存双芯片为零且芯片组、助剂充足时，先按晋升目标计算合成数量，再到制造站合成双芯片。当前实跑观察为每个约一秒；以游戏完成提示和实际库存核对产物。四个双芯片对应八个芯片组及四份助剂，已有双芯片成品计入需求。
+
+切换配方前记下该制造站原配方，领取双芯片后恢复原配方（例如中级作战记录），再执行晋升并同步账号。此流程由操作者或带视觉条件的 `ui session` 完成，`raise-operator` 继续执行明确的养成目标。
