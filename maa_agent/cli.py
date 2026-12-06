@@ -6,6 +6,7 @@ from uuid import uuid4
 from .config import RUNS, Settings
 from .runner import device_lock, execute, poll, run_folder, start_job, worker
 from .state import verdict, stage_matches
+from .copilot import copilot_request
 
 
 def compact(value):
@@ -14,9 +15,6 @@ def compact(value):
     if isinstance(value,list):
         return [compact(v) for v in value]
     return value
-
-
-from .copilot import copilot_request
 
 
 class JSONParser(argparse.ArgumentParser):

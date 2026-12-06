@@ -66,7 +66,7 @@ Maa-Agent 把明日方舟里的常用操作做成了一套返回 JSON 的命令�
 
 ### 给 AI 客户端配好的接入方式与省心运维
 
-- **按场景加载的 4 个 Skills + 权限模板**：自带 `maa-agent`、`maa-agent-battle`、`maa-agent-account`、`maa-agent-diagnostics` 四个标准 Skill，一条命令装进 Codex 或 Claude Code；也能用 `policy export` 导出一份现成的 Claude / Codex 权限参考模板（查询和常规任务放行，改配置/养成/撤退/原始点屏询问确认），配合语义化退出码（`0`–`5`）让 AI 知道下一步该干嘛。
+- **按场景加载的 5 个 Skills + 权限模板**：自带 `maa-agent`、`maa-agent-battle`、`maa-agent-account`、`maa-agent-diagnostics`、`maa-agent-roguelike` 五个标准 Skill，一条命令装进 Codex 或 Claude Code；也能用 `policy export` 导出一份现成的 Claude / Codex 权限参考模板（查询和常规任务放行，改配置/养成/撤退/原始点屏询问确认），配合语义化退出码（`0`–`5`）让 AI 知道下一步该干嘛。
 - **不打架、随时能停**：同一台电脑上不同目录里的 Maa-Agent 共用同一把设备锁；如果桌面版 MAA 正占着模拟器，会直接告诉你哪个进程占着、路径在哪。作业、刷本、同步、养成都有任务号，随时可以 `poll` 看进度、`cancel` 停掉，打到一半也能用 `exit-battle` 撤退回关卡页。
 - **自动控空间**：截图默认最多留 **1 GiB**，日志默认最多留 **256 MiB**，满了按时间从旧的开始删，正在写的文件不动；账号档案、作业、游戏表、模型、任务请求和结果记录都会留着。
 - **少折腾配置**：路径和限额都能写进 `config/agent.toml`，自动找当前有效的 MAA 资源目录。开新活动时用 `doctor --activity` 查地图，或者用 `sync-resources` 从桌面版 MAA 把资源拷过来；顺带兼容了 PowerShell 带 BOM 的 UTF-8 文件、Windows 文件短暂占用重试和目录联接（Junction）路径。
@@ -126,11 +126,12 @@ python -m maa_agent sync-account --account current
 
 ### 4. 装上 Skills，交给 AI 去跑
 
-**项目本身不带大模型，也不用填 API Key**。如果你用的是 Codex、Claude Code 或其他支持 Agent Skills 的客户端，可以直接把仓库里的 4 个 Skill 装进去：
+**项目本身不带大模型，也不用填 API Key**。如果你用的是 Codex、Claude Code 或其他支持 Agent Skills 的客户端，可以直接把仓库里的 5 个 Skill 装进去：
 
 ```powershell
 # Codex 用户技能目录（Claude Code 可把目标改为 "$HOME/.claude/skills"）
 .venv\Scripts\python.exe scripts\install_skills.py --target "$HOME/.agents/skills"
+.venv\Scripts\python.exe scripts\install_skills.py --target "$HOME/.agents/skills" --update
 
 # 可选：导出 Claude / Codex 命令权限参考模板（先检查再按需合并）
 .venv\Scripts\python.exe -m maa_agent policy export --output .runtime/harness-policy
@@ -196,6 +197,8 @@ python -m maa_agent review-battle-frames RUN_ID --since 30 --until 120 --limit 8
 ```powershell
 # 连续推进当前活动或主线
 python -m maa_agent advance-chain data/plans/act56side.json
+# 从清单中的指定关卡继续执行
+python -m maa_agent advance-chain data/plans/act56side.json --from CODE
 
 # 打曲谱里的老活动：先登录再独立导航进去
 python -m maa_agent navigate OF-1 --event "火蓝之心" --startup
@@ -250,13 +253,14 @@ python -m maa_agent gc --apply --screenshot-mb 1024 --log-mb 256
 | `annihilation --expected-stage NAME` | 进剿灭并核对关卡 |
 | `copilot search/fetch/lint/adapt/strip` | 搜作业（支持活动、难度、关键词、账号分档）、下载、情报校验、改作业和剥离练度要求 |
 | `intel sync` / `intel stage CODE` | 拉取或导入游戏表，生成单关地块、路线、敌人和射程情报 |
-| `advance-stage CODE FILE` / `advance-chain FILE` | 单关或清单连推：先演习三星再实战，支持教学零耗、纯剧情、编队复用、低频留图和老活动导航 |
+| `advance-stage CODE FILE` / `advance-chain FILE [--from CODE]` | 单关或清单连推：先演习三星再实战，支持教学零耗、纯剧情、编队复用、低频留图和老活动导航 |
 | `run-copilot FILE --expected-stage CODE [--sync]` | 底层跑作业入口；支持 `--sync`、`--from-formation`、`--skip-story`、`--record-frames`、`--activity`、`--stage-id`、`--difficulty` |
 | `why [RUN_ID]` / `review-battle-frames RUN_ID` | 只读抽取日志事实 / 按时间段抽取已保存的战斗帧 |
 | `ui session` / `ui click ... --wait SECONDS` | 单连接动态 JSONL 巡检与带等待的输入 |
 | `recover --goal resume\|home` | 核对同步/公告及已完成探索的页面恢复 |
 | `boss-override prepare FILE --output DIR` | 默认关闭的单局 Boss 候选资源覆盖 |
-| `daemon start/stop/status` / `roguelike` | 跨会话肉鸽托管、保留现有探索、结算后停止 |
+| `runs [--kind KIND] [--active] [--limit N]` | 从本地记录发现当前与近期任务号，供查询和取消 |
+| `daemon start/stop/status/list` / `roguelike` | 跨会话肉鸽托管、保留现有探索、结算后停止 |
 | `level-operator NAME --to max\|N` | 自动选择干员并核对目标等级后升级 |
 | `fight STAGE --times N` / `farm ...` | 原生代理刷芯片和材料（支持 `--series`、`--drops`；不吃药不碎石） |
 | `poll RUN_ID [--observe]` / `cancel RUN_ID` | 查任务进度、失败证据和帧清单 / 停掉正在跑的任务 |
@@ -324,7 +328,7 @@ python -m maa_agent gc --apply --screenshot-mb 1024 --log-mb 256
 - [x] 演习三星后进实战、动态结算过渡、教学零耗关、纯剧情关、自定义编队复用、活动连推与老活动独立导航
 - [x] 一键同步干员和仓库、批量巡检、手动补录技能/专精/模组、原生代理刷本和批量干员养成
 - [x] 5 个标准 Agent Skills 接入包与 Claude / Codex 权限模板导出
-- [ ] `advance-chain --from CODE` 断点接着推
+- [x] `advance-chain --from CODE` 断点接着推
 - [ ] 自动巡检未知的技能/专精/模组并顺手写回档案
 - [ ] 自动认 UID 和多账号切换
 - [ ] 轻量本地图形界面（GUI）
@@ -341,7 +345,7 @@ python -m unittest discover -s tests -v
 python scripts/check_sdk.py
 ```
 
-- 仓库开着 Windows CI，每次提交都会在 Python 3.11 / 3.12 / 3.13 上跑 **187 项离线测试**，外加 MaaFramework 离线 SDK 检查和最新 Windows 版 Core 6.23.3 / maa-cli 0.7.8 兼容性检查，也可以在 Actions 页面手动点跑。真机模拟器流程还是得在自己电脑上实测。
+- 仓库开着 Windows CI，每次提交都会在 Python 3.11 / 3.12 / 3.13 上跑 **187 项离线测试**，外加 Ruff 关键静态检查、MaaFramework 离线 SDK 检查和最新 Windows 版 Core 6.23.3 / maa-cli 0.7.8 兼容性检查，也可以在 Actions 页面手动点跑。真机模拟器流程还是得在自己电脑上实测。
 - 文档以简体中文为主，英文版在 [README.en.md](./README.en.md)。
 
 感谢原项目 [TURLEing/Maa-Agent](https://github.com/TURLEing/Maa-Agent)，以及 [MAA](https://github.com/MaaAssistantArknights/MaaAssistantArknights)、[maa-cli](https://github.com/MaaAssistantArknights/maa-cli)、[MaaFramework](https://github.com/MaaXYZ/MaaFramework)、[PRTS Wiki](https://prts.wiki/)、[PRTS 作业站](https://prts.plus/) 与 [ArknightsGameData](https://github.com/Kengxxiao/ArknightsGameData) 的各位贡献者。战斗复盘、地图情报、Skills 与导航思路也参考了 [MaaPilot](https://github.com/mansicer/MaaPilot)、[arknights-auto-try](https://github.com/github19155/arknights-auto-try) 和 [MAA-PRTS](https://github.com/OriginiumLab/MAA-PRTS)。

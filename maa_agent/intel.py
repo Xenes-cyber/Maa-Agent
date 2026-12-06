@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import re
 from urllib.request import Request, urlopen
+from . import __version__
 from .config import DATA, option, project_path, write_json
 
 BASE = 'https://raw.githubusercontent.com/Kengxxiao/ArknightsGameData/master/zh_CN/gamedata/'
@@ -34,7 +35,7 @@ def table(name, directory=None, required=True):
 
 
 def download(relative, target):
-    with urlopen(Request(BASE + relative, headers={'User-Agent': 'Maa-Agent/0.2'}), timeout=45) as response:
+    with urlopen(Request(BASE + relative, headers={'User-Agent': f'Maa-Agent/{__version__}'}), timeout=45) as response:
         try:
             value = json.load(response)
         except (ValueError, UnicodeError) as error:

@@ -256,12 +256,19 @@ def advance_story(settings, code, vision, skip_story=True, timeout=120, **option
     return result
 
 
-def advance_chain(settings, manifest, **options):
+def advance_chain(settings, manifest, from_stage=None, **options):
     from .vision import Vision
     source = Path(manifest).resolve()
     entries = json.loads(source.read_text(encoding='utf-8-sig'))
     if not isinstance(entries, list) or not entries:
         raise ValueError('A chain is a nonempty array of {stage, file} entries')
+    skipped = []
+    if from_stage is not None:
+        matches = [index for index, entry in enumerate(entries) if isinstance(entry, dict)
+                   and str(entry.get('stage', '')).strip().upper() == from_stage.strip().upper()]
+        if len(matches) != 1:
+            raise ValueError(f'--from requires one unique stage in the manifest: {from_stage}; matches={len(matches)}')
+        skipped, entries = entries[:matches[0]], entries[matches[0]:]
     for index, entry in enumerate(entries):
         if not isinstance(entry, dict) or not isinstance(entry.get('stage'), str) or not entry['stage'].strip():
             raise ValueError(f'Chain entry {index} requires a stage string')
@@ -315,6 +322,9 @@ def advance_chain(settings, manifest, **options):
                 dismiss_settlement(vision, Path(result['evidence_dir']), stage_options.get('skip_story', True))
     completed = len(results) == len(entries) and all(r.get('story_result') == 'completed' or r['game_result'] == 'full_clear' for r in results)
     result = {'stages': results, 'completed': completed}
+    if from_stage is not None:
+        result.update(from_stage=entries[0]['stage'], skipped_stages=[entry.get('stage') for entry in skipped],
+                      completion_scope='selected_manifest_suffix')
     if not completed:
         result['error'] = 'Chain stopped at the last reported stage; inspect or adapt that strategy'
     return result
