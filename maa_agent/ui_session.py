@@ -94,7 +94,7 @@ def wait_seconds(value):
     return value
 
 
-def session(settings, *, vision=None, input_stream=None, output_stream=None):
+def session(settings, *, vision=None, input_stream=None, output_stream=None, stop_on_error=False):
     from .vision import Vision
     from .ui import coordinate_action
     from .training import screen_action
@@ -102,6 +102,8 @@ def session(settings, *, vision=None, input_stream=None, output_stream=None):
     from .cli import compact
     from .errors import error_code
     source, output = input_stream or sys.stdin, output_stream or sys.stdout
+    if type(stop_on_error) is not bool:
+        raise ValueError('stop_on_error uses true or false')
     if input_stream is None and hasattr(source, 'reconfigure'):
         source.reconfigure(encoding='utf-8')
     folder = RUNS / uuid4().hex
@@ -111,17 +113,22 @@ def session(settings, *, vision=None, input_stream=None, output_stream=None):
         output.flush()
     with device_lock(), retention_scope(settings.data / 'debug'):
         vision = vision or Vision(settings)
-        write_json(folder / 'request.json', {'context': {'kind': 'ui-session'}})
+        write_json(folder / 'request.json', {'context': {'kind': 'ui-session'}, 'stop_on_error': stop_on_error})
         write_json(folder / 'result.json', result)
-        emit({'protocol': 'maa-agent-ui/1', **result})
+        emit({'protocol': 'maa-agent-ui/1', 'stop_on_error': stop_on_error, **result})
         try:
             for line in source:
                 request = None
                 latest = None
+                halt_on_error = stop_on_error
                 try:
                     request = json.loads(line.lstrip('\ufeff'))
                     if not isinstance(request, dict):
                         raise ValueError('Session requests require a JSON object')
+                    if 'stop_on_error' in request:
+                        if type(request['stop_on_error']) is not bool:
+                            raise ValueError('stop_on_error uses true or false')
+                        halt_on_error = request['stop_on_error']
                     action = request.get('action')
                     if action == 'close':
                         emit({'request_id': request.get('request_id'), 'executor': 'completed', 'closed': True})
@@ -159,12 +166,15 @@ def session(settings, *, vision=None, input_stream=None, output_stream=None):
                         else:
                             from .copilot import validate_screen_action
                             validate_screen_action({'type': 'Click', 'rect': request.get('roi')})
-                            targets = matching(before, request.get('any_of', [request.get('text', '')]), request['roi'], request.get('min_score', .85))
+                            targets = matching(before, request.get('any_of', [request.get('text', '')]), request['roi'],
+                                               request.get('min_score', .85), request.get('match', 'exact'))
                     if action == 'clickword':
                         if request.get('roi') is not None:
                             from .copilot import validate_screen_action
                             validate_screen_action({'type': 'Click', 'rect': request['roi']})
-                            found = sorted(matching(before, [request['text']], request['roi'], .85), key=lambda word: (word['box'][1], word['box'][0]))
+                            found = sorted(matching(before, [request['text']], request['roi'],
+                                                    request.get('min_score', .85), request.get('match', 'exact')),
+                                           key=lambda word: (word['box'][1], word['box'][0]))
                             index = request.get('index', 0)
                             if type(index) is not int or not 0 <= index < len(found):
                                 raise ValueError('word_target_not_verified: select an existing text target in the ROI')
@@ -190,10 +200,20 @@ def session(settings, *, vision=None, input_stream=None, output_stream=None):
                     raise
                 except Exception as error:
                     code, status = error_code(error)
-                    emit({'request_id': request.get('request_id') if isinstance(request, dict) else None,
+                    response = {'request_id': request.get('request_id') if isinstance(request, dict) else None,
                           'error': str(error), 'error_code': code, 'exit_code': status,
-                          'observation': (latest if isinstance(request, dict) and request.get('full') else compact(latest)) if latest else None})
-            result['executor'] = 'completed'
+                          'observation': (latest if isinstance(request, dict) and request.get('full') else compact(latest)) if latest else None}
+                    if isinstance(error, LabelMismatch):
+                        response['assertion'] = error.evidence
+                    if halt_on_error:
+                        result.update(executor='error', error=str(error), error_code=code, exit_code=status,
+                                      stopped_after_error=True, last_observation=compact(latest) if latest else None)
+                        response.update(closed=True, stopped_after_error=True)
+                    emit(response)
+                    if halt_on_error:
+                        break
+            if result['executor'] == 'running':
+                result['executor'] = 'completed'
         except InterruptedError:
             result.update(executor='cancelled', game_stopped=False)
             emit({'executor': 'cancelled', 'run_id': folder.name})

@@ -121,9 +121,23 @@ def status(run_id):
     if logs.get('native'):
         directory = Path(logs['native']).parent
         logs['native_files'] = [{'path': str(path), 'bytes': path.stat().st_size} for path in sorted(directory.glob('asst*.log')) if path.is_file()]
+    completed = result.get('settlements', [])
+    summary = {'completed_runs': len(completed), 'last_settlement': completed[-1] if completed else None}
+    finished_phases = {item['phase'] for item in result.get('phases', [])}
+    if result.get('active_phase') not in finished_phases and logs.get('events'):
+        settlement_file = Path(logs['events']).with_name('settlements.json')
+        if settlement_file.is_file():
+            active = json.loads(settlement_file.read_text(encoding='utf-8-sig'))
+            summary['completed_runs'] += active['completed_runs']
+            if active.get('last_settlement'):
+                summary['last_settlement'] = active['last_settlement']
+    last = summary['last_settlement']
+    if last:
+        summary['last_settlement'] = {'observed_at': last.get('observed_at'),
+                                      'details': last.get('body', {}).get('details', {})}
     return {'run_id': run_id, 'task': host['task_name'], 'state': state, 'executor': result.get('executor'),
             'process_alive': current is not None and current == state.get('process_creation_time'),
-            'progress': progress, 'logs': logs,
+            'progress': progress, 'settlements': summary, 'logs': logs,
             'scheduler': scheduler('status', folder), 'evidence_dir': str(folder)}
 
 

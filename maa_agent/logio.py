@@ -22,11 +22,9 @@ class BinaryLog:
         return self
 
     def _open(self):
-        import msvcrt
+        # The CRT handle shares reads and writes while retaining delete protection.
         self.file = self.path.open('ab')
         protect_log(self.path)
-        self.file.seek(0)
-        msvcrt.locking(self.file.fileno(), msvcrt.LK_NBLCK, 1)
         self.file.seek(0, 2)
 
     def _close(self, unprotect=True):

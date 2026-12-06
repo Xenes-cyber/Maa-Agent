@@ -50,7 +50,7 @@ class Progress:
 
     def state(self):
         now = time.monotonic()
-        duration = now - self.started
+        duration = now - self.started if self.key else 0
         stalled = bool(self.repeat_limit and self.seconds and self.key and self.count >= self.repeat_limit
                        and duration >= self.seconds and now - self.last_progress >= self.seconds)
         return {'observed_at': datetime.now(timezone.utc).isoformat(),

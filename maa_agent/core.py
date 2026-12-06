@@ -350,6 +350,8 @@ class _NativeSession:
                     self.progress.feed(message, body)
                 if body.get('what') == 'RoguelikeSettlement':
                     self.roguelike_settlements.append(event)
+                    write_json(self.execution_folder / 'settlements.json', {
+                        'completed_runs': len(self.roguelike_settlements), 'last_settlement': event})
                     self.at_settlement = True
                     if self.boundary_marker is not None and self.boundary_marker.is_file():
                         self.boundary_stop.set()
@@ -389,6 +391,8 @@ class _NativeSession:
         cancellations = (folder / 'cancel', *(Path(path) for path in cancel_paths))
         with text_log(folder / 'events.jsonl') as output:
             with self.lock:
+                self.execution_folder = folder
+                write_json(folder / 'settlements.json', {'completed_runs': 0, 'last_settlement': None})
                 self.events, self.errors, self.task_ids = [], [], set()
                 self.event_count, self.completion_events = 0, []
                 self.terminal.clear()

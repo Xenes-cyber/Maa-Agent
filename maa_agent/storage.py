@@ -83,7 +83,8 @@ def _busy(path):
                                       ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
         kernel.CreateFileW.restype = wintypes.HANDLE
         kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
-        handle = kernel.CreateFileW(str(path), 0, 0, None, 3, 128, None)
+        # Test the cleanup operation's DELETE access while sharing readers/writers.
+        handle = kernel.CreateFileW(str(path), 0x10000, 7, None, 3, 128, None)
         if handle == ctypes.c_void_p(-1).value:
             return True
         kernel.CloseHandle(handle)

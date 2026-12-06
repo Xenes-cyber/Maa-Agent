@@ -129,7 +129,8 @@ def level_operator(settings, name, to, key='current', role=None, from_current=Fa
                 raise ValueError('operator_page_not_verified: native operator selection failed')
         vision = vision or Vision(settings, operator_level=True)
         before = vision.observe(evidence_dir=folder, name='before')
-        confirm_identity(vision, before, name, NAME_ROI)
+        result['identity'] = confirm_identity(vision, before, name, NAME_ROI,
+                                              native_selected=name if not from_current else None, metadata=known)
         check_cancel(cancellations)
         phases = [phase for phase in range(3) if before.get('matches', {}).get(f'elite_{phase}')]
         elite = phases[0] if len(phases) == 1 else None

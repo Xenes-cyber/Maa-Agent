@@ -176,6 +176,7 @@ def add_commands(sub):
     ui.add_argument('action', choices=['shot', 'clickword', 'click', 'swipe', 'batch', 'session'])
     ui.add_argument('values', nargs='*')
     ui.add_argument('--wait', type=float, default=0, help='Post-input wait in seconds')
+    ui.add_argument('--stop-on-error', action='store_true', help='Close a JSONL session after its first request error')
     output = ui.add_mutually_exclusive_group()
     output.add_argument('--full', action='store_true')
     output.add_argument('--compact', action='store_true', help='Keep full OCR only for the final batch observation')
@@ -308,7 +309,7 @@ def dispatch(args):
         delay = wait_seconds(getattr(args, 'wait', 0))
         if args.action == 'session':
             from .ui_session import session
-            return True, session(Settings.load())
+            return True, session(Settings.load(), stop_on_error=args.stop_on_error)
         if args.action == 'batch':
             from .ui import batch
             if len(args.values) != 1:

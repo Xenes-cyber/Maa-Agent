@@ -86,7 +86,7 @@ def main():
         if handled:
             if args.command == 'ui' and args.action == 'session':
                 from .errors import result_exit
-                status = result_exit(result, 'ui')
+                status = result.get('exit_code') or result_exit(result, 'ui')
                 if status:
                     raise SystemExit(status)
                 return
