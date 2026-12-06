@@ -9,7 +9,7 @@ import re
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
-from .config import DATA, write_json
+from .config import DATA, write_json, file_lock
 
 ACCOUNT = DATA / 'accounts/current'
 CATALOG = DATA / 'catalog/prts-operators.json'
@@ -193,6 +193,11 @@ def write_summary(account, roster, depot=None):
 
 def import_scan(log_path, account_dir=None):
     account = Path(account_dir) if account_dir else ACCOUNT
+    with file_lock(account / '.account.lock'):
+        return _import_scan(log_path, account)
+
+
+def _import_scan(log_path, account):
     text = log_path.read_text(encoding='utf-8-sig')
     event = completed_scan(text)
     stamps = re.findall(r'\[([^\]]+) INFO \] OperBox:', text)

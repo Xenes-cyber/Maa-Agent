@@ -5,7 +5,7 @@ import re
 import time
 from uuid import uuid4
 from pathlib import Path
-from .config import RUNTIME, option, write_json
+from .config import RUNTIME, option, write_json, file_lock
 from .state import interpret, STAGE_CODE, stage_matches, story_skip_matches, defer_video_download, home_sanity_roi, home_sanity_extended_roi
 from .resources import metadata
 from .formation import tab_evidence, cells, empty_card
@@ -21,6 +21,31 @@ def wait(job, seconds=30):
     if not job.succeeded:
         raise RuntimeError('Framework operation failed')
     return job
+
+
+def _copy_asset(source, target):
+    if target.is_file():
+        original, copied = source.stat(), target.stat()
+        if original.st_size == copied.st_size and original.st_mtime_ns == copied.st_mtime_ns:
+            return
+    shutil.copy2(source, target)
+
+
+def _native_index(root, bundle):
+    import json
+    if not root.is_dir():
+        return {}
+    path = bundle / 'template-index.json'
+    version = root.parent / 'version.json'
+    stamp = [root.stat().st_mtime_ns, version.stat().st_mtime_ns if version.is_file() else None]
+    cached = json.loads(path.read_text(encoding='utf-8-sig')) if path.is_file() else {}
+    if cached.get('root') != str(root.resolve()) or cached.get('stamp') != stamp:
+        files = {}
+        for template in sorted(root.rglob('*.png')):
+            files.setdefault(template.name, str(template.relative_to(root)))
+        cached = {'root': str(root.resolve()), 'stamp': stamp, 'files': files}
+        write_json(path, cached)
+    return {name: root / relative for name, relative in cached['files'].items()}
 
 
 def stage_header_evidence(words, metadata):
@@ -93,62 +118,61 @@ class Vision(ReadOnlyCapture):
         self.currency_retry_missing = True
         self.resource_root = settings.resource_root()
         bundle = RUNTIME / 'vision'
-        model = bundle / 'model/ocr'
-        model.mkdir(parents=True, exist_ok=True)
-        for src, name in [('det/inference.onnx','det.onnx'), ('rec/inference.onnx','rec.onnx'), ('rec/keys.txt','keys.txt')]:
-            source = self.resource_root / 'PaddleOCR' / src
-            target = model / name
-            if not target.exists() or target.stat().st_mtime < source.stat().st_mtime:
-                shutil.copy2(source, target)
-        (bundle / 'image').mkdir(exist_ok=True)
-        self.templates = {}
-        self.template_rois = {}
-        for name, source in {'menu':'QuickSwitch/Menu.png', 'home_entry':'QuickSwitch/Home.png',
-                             'battle':'Battle/BattleFlag/BattleOfficiallyBegin.png',
-                             'stars_3':'Battle/StageDrops/StageDrops-Stars-3.png',
-                             'stars_2':'Battle/StageDrops/StageDrops-Stars-2.png',
-                             'story_skip':'Battle/Plot/SkipThePreBattlePlot.png',
-                             'story_confirm':'Battle/Plot/SkipThePreBattlePlotConfirm.png',
-                             'formation_card':'Battle/Formation/BattleFormationOCRNameFlag.png'}.items():
-            original = self.resource_root / 'template' / source
-            if original.is_file():
-                shutil.copy2(original, bundle / 'image' / f'{name}.png')
-                self.templates[name] = f'{name}.png'
-        native = {}
-        if operator_level:
-            native.update({'elite_0': ('OperFilesElite0.png', [866, 235, 119, 88]),
-                      'elite_1': ('OperFilesElite1.png', [866, 235, 119, 88]),
-                      'elite_2': ('OperFilesElite2.png', [866, 235, 119, 88]),
-                      'level_enter': ('OperFilesEnterLevelUpButton.png', [1147, 109, 103, 70]),
-                      'level_max': ('OperFilesLevelMax.png', [974, 111, 76, 64]),
-                      'level_book_confirm': ('LevelUpPageConfirm.png', [1071, 425, 209, 134]),
-                      'level_confirm': ('LevelUpPageConfirm2.png', [1041, 533, 162, 143])})
-        if recovery:
-            native.update({'offline_confirm': ('OfflineConfirm.png', [310, 409, 648, 165]),
-                           'announcement_close': ('CloseAnno.png', [950, 0, 330, 220]),
-                           'announcement_close_alt': ('CloseAnnoTexas.png', [950, 0, 330, 220]),
-                           'announcement_close_special': ('CloseAnnoSpecialAccess.png', [950, 0, 330, 220]),
-                           'roguelike_pass': (theme + '@Roguelike@GamePass.png', [350, 0, 600, 350]),
-                           'roguelike_failed': (theme + '@Roguelike@MissionFailedFlag2.png', [350, 0, 600, 350]),
-                           'roguelike_score': (theme + '@RoguelikeSettlementConfirm.png', [0, 0, 1280, 720]),
-                           'roguelike_back': ('Roguelike@ExitThenAbandon.png', [0, 0, 320, 160])})
-        if native:
-            files = {path.name: path for path in (self.resource_root / 'template').rglob('*.png')
-                     if path.name in {row[0] for row in native.values()}}
-            for key, (filename, roi) in native.items():
-                if filename in files:
-                    shutil.copy2(files[filename], bundle / 'image' / f'{key}.png')
-                    self.templates[key] = f'{key}.png'
-                    self.template_rois[key] = roi
-        if not (bundle / 'pipeline/observe.json').exists():
-            write_json(bundle / 'pipeline/observe.json', {'Observe': {'recognition':'DirectHit','action':'DoNothing'}})
+        with file_lock(RUNTIME / 'vision-init.lock'):
+            model = bundle / 'model/ocr'
+            model.mkdir(parents=True, exist_ok=True)
+            for src, name in [('det/inference.onnx','det.onnx'), ('rec/inference.onnx','rec.onnx'), ('rec/keys.txt','keys.txt')]:
+                source = self.resource_root / 'PaddleOCR' / src
+                target = model / name
+                _copy_asset(source, target)
+            (bundle / 'image').mkdir(exist_ok=True)
+            self.templates = {}
+            self.template_rois = {}
+            for name, source in {'menu':'QuickSwitch/Menu.png', 'home_entry':'QuickSwitch/Home.png',
+                                 'battle':'Battle/BattleFlag/BattleOfficiallyBegin.png',
+                                 'stars_3':'Battle/StageDrops/StageDrops-Stars-3.png',
+                                 'stars_2':'Battle/StageDrops/StageDrops-Stars-2.png',
+                                 'story_skip':'Battle/Plot/SkipThePreBattlePlot.png',
+                                 'story_confirm':'Battle/Plot/SkipThePreBattlePlotConfirm.png',
+                                 'formation_card':'Battle/Formation/BattleFormationOCRNameFlag.png'}.items():
+                original = self.resource_root / 'template' / source
+                if original.is_file():
+                    _copy_asset(original, bundle / 'image' / f'{name}.png')
+                    self.templates[name] = f'{name}.png'
+            native = {}
+            if operator_level:
+                native.update({'elite_0': ('OperFilesElite0.png', [866, 235, 119, 88]),
+                          'elite_1': ('OperFilesElite1.png', [866, 235, 119, 88]),
+                          'elite_2': ('OperFilesElite2.png', [866, 235, 119, 88]),
+                          'level_enter': ('OperFilesEnterLevelUpButton.png', [1147, 109, 103, 70]),
+                          'level_max': ('OperFilesLevelMax.png', [974, 111, 76, 64]),
+                          'level_book_confirm': ('LevelUpPageConfirm.png', [1071, 425, 209, 134]),
+                          'level_confirm': ('LevelUpPageConfirm2.png', [1041, 533, 162, 143])})
+            if recovery:
+                native.update({'offline_confirm': ('OfflineConfirm.png', [310, 409, 648, 165]),
+                               'announcement_close': ('CloseAnno.png', [950, 0, 330, 220]),
+                               'announcement_close_alt': ('CloseAnnoTexas.png', [950, 0, 330, 220]),
+                               'announcement_close_special': ('CloseAnnoSpecialAccess.png', [950, 0, 330, 220]),
+                               'roguelike_pass': (theme + '@Roguelike@GamePass.png', [350, 0, 600, 350]),
+                               'roguelike_failed': (theme + '@Roguelike@MissionFailedFlag2.png', [350, 0, 600, 350]),
+                               'roguelike_score': (theme + '@RoguelikeSettlementConfirm.png', [0, 0, 1280, 720]),
+                               'roguelike_back': ('Roguelike@ExitThenAbandon.png', [0, 0, 320, 160])})
+            if native:
+                files = _native_index(self.resource_root / 'template', bundle)
+                for key, (filename, roi) in native.items():
+                    if filename in files and files[filename].is_file():
+                        _copy_asset(files[filename], bundle / 'image' / f'{key}.png')
+                        self.templates[key] = f'{key}.png'
+                        self.template_rois[key] = roi
+            if not (bundle / 'pipeline/observe.json').exists():
+                write_json(bundle / 'pipeline/observe.json', {'Observe': {'recognition':'DirectHit','action':'DoNothing'}})
+            self.resource = Resource()
+            wait(self.resource.post_bundle(bundle))
         Toolkit.init_option(str(RUNTIME / 'framework'))
         methods = {'input_methods': MaaAdbInputMethodEnum.Null,
                    'screencap_methods': MaaAdbScreencapMethodEnum.RawWithGzip | MaaAdbScreencapMethodEnum.Encode} if readonly else {}
         self.controller = AdbController(settings.adb, settings.device, **methods)
         wait(self.controller.post_connection())
-        self.resource = Resource()
-        wait(self.resource.post_bundle(bundle))
         self.tasker = Tasker()
         self.tasker.bind(self.resource, self.controller)
         if not self.tasker.inited:

@@ -139,9 +139,8 @@ def core_worker(folder):
     except Exception as error:
         events = getattr(error, 'native_events', [])
         result = {'executor': 'error', 'error': str(error), 'evidence_dir': str(folder),
-                  'event_count': getattr(error, 'native_event_count', len(events)), 'completion_events': [e for e in events if
-                    e.get('body', {}).get('what') in ('OperProgressDetail', 'OperBoxInfo', 'DepotInfo', 'StageDrops', 'FightTimes', 'RoguelikeSettlement')
-                    or e.get('message') in (0, 1, 10000)]}
+                  'event_count': getattr(error, 'native_event_count', len(events)),
+                  'completion_events': [e for e in events if completion_event(e)]}
     write_json(folder / 'native-result.json', result)
 
 
