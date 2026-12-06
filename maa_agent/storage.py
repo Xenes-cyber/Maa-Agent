@@ -66,7 +66,7 @@ def _busy(path):
                 import json
                 try:
                     finished = json.loads(record.read_text(encoding='utf-8-sig')).get('executor') in (
-                        'completed', 'failed', 'cancelled', 'timed_out', 'error')
+                        'completed', 'failed', 'cancelled', 'timed_out', 'error', 'stalled')
                 except (OSError, ValueError):
                     finished = False
                 break

@@ -239,7 +239,7 @@ def assess_roster(content, roster, characters=None):
                     if actual.get('elite') is not None and actual['elite'] > required_elite:
                         continue
                 if field == 'skill_level' and required > 7:
-                    mastery = actual.get('masteries')
+                    mastery = actual.get('masteries') if actual else None
                     index = spec.get('skill', 1) - 1
                     value = 7 + mastery[index] if isinstance(mastery, list) and 0 <= index < len(mastery) and mastery[index] is not None else None
                 if value is None or value < required:

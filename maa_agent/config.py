@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from contextlib import contextmanager
 from functools import cached_property
 import json
 import os
@@ -7,8 +8,34 @@ import shutil
 import subprocess
 import tomllib
 import time
+import threading
+from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
+_FILE_LOCKS = {}
+_FILE_LOCKS_GUARD = threading.Lock()
+
+
+@contextmanager
+def file_lock(path):
+    """Serialize short local writes across threads and Windows processes."""
+    import msvcrt
+    path = Path(path).resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with _FILE_LOCKS_GUARD:
+        mutex = _FILE_LOCKS.setdefault(path, threading.Lock())
+    with mutex, path.open('a+b') as file:
+        file.seek(0, os.SEEK_END)
+        if file.tell() == 0:
+            file.write(b'0')
+            file.flush()
+        file.seek(0)
+        msvcrt.locking(file.fileno(), msvcrt.LK_LOCK, 1)
+        try:
+            yield
+        finally:
+            file.seek(0)
+            msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
 
 
 def local_options():
@@ -165,14 +192,17 @@ class Settings:
 
 def write_json(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix('.tmp')
-    tmp.write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-    deadline = time.monotonic() + 2
-    while True:
-        try:
-            tmp.replace(path)
-            return
-        except PermissionError as error:
-            if os.name != 'nt' or getattr(error, 'winerror', None) not in (5, 32, 33) or time.monotonic() >= deadline:
-                raise
-            time.sleep(.02)
+    tmp = path.with_name(f'.{path.name}.{os.getpid()}.{uuid4().hex[:8]}.tmp')
+    try:
+        tmp.write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+        deadline = time.monotonic() + 2
+        while True:
+            try:
+                tmp.replace(path)
+                return
+            except PermissionError as error:
+                if os.name != 'nt' or getattr(error, 'winerror', None) not in (5, 32, 33) or time.monotonic() >= deadline:
+                    raise
+                time.sleep(.02)
+    finally:
+        tmp.unlink(missing_ok=True)

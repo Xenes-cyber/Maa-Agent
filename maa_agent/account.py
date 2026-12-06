@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 import json
 from uuid import uuid4
-from .config import DATA, RUNS, write_json
+from .config import DATA, RUNS, write_json, file_lock
 from . import roster
 from .runner import device_lock
 from .core import execute_core
@@ -76,6 +76,11 @@ def validate_facts(facts):
 
 
 def update_operator_facts(key, name, facts, evidence, operator_id=None, observed_at=None, training=False):
+    with file_lock(account_folder(key) / '.account.lock'):
+        return _update_operator_facts(key, name, facts, evidence, operator_id, observed_at, training)
+
+
+def _update_operator_facts(key, name, facts, evidence, operator_id=None, observed_at=None, training=False):
     validate_facts(facts)
     target = account_folder(key)
     path = target / 'roster.json'
@@ -113,8 +118,7 @@ def record_operator(name, source, evidence, key='current', operator_id=None):
         raise ValueError('Supply the existing screenshot or observation file used to read these values')
     facts = json.loads(Path(source).read_text(encoding='utf-8-sig'))
     stamp = datetime.fromtimestamp(evidence.stat().st_mtime, timezone.utc).isoformat()
-    with device_lock():
-        return update_operator_facts(key, name, facts, evidence, operator_id, stamp)
+    return update_operator_facts(key, name, facts, evidence, operator_id, stamp)
 
 
 def sync_account(settings, key='current', refresh=False, timeout=1800):
@@ -155,25 +159,27 @@ def sync_account(settings, key='current', refresh=False, timeout=1800):
             if metadata_warnings:
                 result['metadata_warnings'] = metadata_warnings
             depot = depot_items(latest(events, 'DepotInfo'))
-            old_path = target / 'roster.json'
-            previous = json.loads(old_path.read_text(encoding='utf-8-sig')) if old_path.is_file() else None
-            current = merge_roster(operators, catalog, previous, key)
-            current['evidence'] = {'events': str(folder / 'events.jsonl'),
-                                   'completion_events': str(folder / 'native-result.json')}
-            write_json(target / 'scan.json', operators)
-            write_json(old_path, current)
-            write_json(target / 'elite2.json', {**current, 'operators': [o for o in current['operators'] if o['elite'] == 2]})
-            inventory = {'schema_version': 1, 'account': key, 'observed_at': current['observed_at'],
-                         'scan_complete': True, 'items': depot, 'evidence': str(folder / 'native-result.json')}
-            inventory['currency_observations'] = {'before': result['before'].get('currency_observations', {})}
-            write_json(target / 'depot.json', inventory)
-            roster.write_summary(target, current, inventory)
+            with file_lock(target / '.account.lock'):
+                old_path = target / 'roster.json'
+                previous = json.loads(old_path.read_text(encoding='utf-8-sig')) if old_path.is_file() else None
+                current = merge_roster(operators, catalog, previous, key)
+                current['evidence'] = {'events': str(folder / 'events.jsonl'),
+                                       'completion_events': str(folder / 'native-result.json')}
+                write_json(target / 'scan.json', operators)
+                write_json(old_path, current)
+                write_json(target / 'elite2.json', {**current, 'operators': [o for o in current['operators'] if o['elite'] == 2]})
+                inventory = {'schema_version': 1, 'account': key, 'observed_at': current['observed_at'],
+                             'scan_complete': True, 'items': depot, 'evidence': str(folder / 'native-result.json')}
+                inventory['currency_observations'] = {'before': result['before'].get('currency_observations', {})}
+                write_json(target / 'depot.json', inventory)
+                roster.write_summary(target, current, inventory)
             result.update(owned=len(current['operators']), depot_items=len(depot), directory=str(target),
                           skills_masteries_modules='Existing confirmed values retained; scan leaves unknown fields unchanged')
             home = retain_observation(vision.home(evidence_dir=folder, name='after',
                                                  cancel_paths=cancellations), folder, 'after')
             inventory['currency_observations']['after'] = home.get('currency_observations', {})
-            write_json(target / 'depot.json', inventory)
+            with file_lock(target / '.account.lock'):
+                write_json(target / 'depot.json', inventory)
             result['currency_observations'] = inventory['currency_observations']
             result['special_training'] = [{'id': operator['id'], 'name': operator['name'], **operator['special_training']}
                                           for operator in current['operators'] if operator.get('special_training')]

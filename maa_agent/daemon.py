@@ -34,11 +34,10 @@ def creation_time(pid):
 def scheduler(action, folder):
     """Pass all task paths as arguments; PowerShell code itself stays fixed."""
     script = r'''
-param([string]$Action,[string]$Folder)
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new()
-$data=Get-Content -LiteralPath (Join-Path $Folder 'host.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-switch ($Action) {
+$data=$env:MAA_AGENT_SCHEDULER_HOST | ConvertFrom-Json
+switch ($env:MAA_AGENT_SCHEDULER_ACTION) {
  'start' {
   $act=New-ScheduledTaskAction -Execute $data.python -Argument $data.arguments -WorkingDirectory $data.cwd
   $user=[Security.Principal.WindowsIdentity]::GetCurrent().Name
@@ -52,12 +51,16 @@ switch ($Action) {
   $info=if($task){Get-ScheduledTaskInfo -TaskName $data.task_name}
   @{state=if($task){[string]$task.State}else{'absent'};last_result=if($info){$info.LastTaskResult}else{$null}} | ConvertTo-Json -Compress
  }
- 'remove' { Unregister-ScheduledTask -TaskName $data.task_name -Confirm:$false -ErrorAction SilentlyContinue }
+ 'remove' {
+  $task=Get-ScheduledTask -TaskName $data.task_name -ErrorAction SilentlyContinue
+  if($task){Unregister-ScheduledTask -InputObject $task -Confirm:$false -ErrorAction Stop}
+ }
 }
 '''
-    path = folder / 'scheduler.ps1'
-    path.write_text(script, encoding='utf-8-sig')
-    result = subprocess.run(['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(path), action, str(folder)],
+    environment = dict(os.environ, MAA_AGENT_SCHEDULER_ACTION=action,
+                       MAA_AGENT_SCHEDULER_HOST=(folder / 'host.json').read_text(encoding='utf-8-sig'))
+    result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script],
+                            env=environment,
                             capture_output=True, text=True, encoding='utf-8-sig', timeout=30,
                             creationflags=subprocess.CREATE_NO_WINDOW)
     if result.returncode:
@@ -85,23 +88,44 @@ def start(settings, plan, stop_current=False, timeout=604800):
         write_json(folder / 'daemon-request.json', {'settings': fields, 'plan': plan, 'stop_current': stop_current,
                                                   'timeout': timeout, 'environment': environment})
         (folder / 'bootstrap.py').write_text(
-            "import json, os, runpy, sys\nfrom pathlib import Path\n"
+            "import json, os, runpy, sys, subprocess, traceback\nfrom pathlib import Path\n"
             "folder=Path(__file__).resolve().parent\n"
-            "request=json.loads((folder/'daemon-request.json').read_text(encoding='utf-8-sig'))\n"
-            "os.environ.update(request['environment'])\n"
-            "host=json.loads((folder/'host.json').read_text(encoding='utf-8-sig'))\n"
-            "os.chdir(host['cwd']); sys.path.insert(0,host['cwd'])\n"
-            "sys.argv=['maa-agent','_daemon-worker',str(folder)]\n"
-            "runpy.run_module('maa_agent',run_name='__main__')\n", encoding='utf-8')
+            "try:\n"
+            " request=json.loads((folder/'daemon-request.json').read_text(encoding='utf-8-sig'))\n"
+            " os.environ.update(request['environment'])\n"
+            " host=json.loads((folder/'host.json').read_text(encoding='utf-8-sig'))\n"
+            " os.chdir(host['cwd']); sys.path.insert(0,host['cwd'])\n"
+            " sys.argv=['maa-agent','_daemon-worker',str(folder)]\n"
+            " runpy.run_module('maa_agent',run_name='__main__')\n"
+            "except Exception as error:\n"
+            " result={'run_id':folder.name,'executor':'error','error':str(error),'evidence_dir':str(folder)}\n"
+            " (folder/'bootstrap-error.log').write_text(traceback.format_exc(),encoding='utf-8')\n"
+            " (folder/'result.json').write_text(json.dumps(result,ensure_ascii=False),encoding='utf-8')\n"
+            " cleanup=subprocess.run(['schtasks.exe','/Delete','/TN','Maa-Agent-'+folder.name,'/F'],capture_output=True,creationflags=subprocess.CREATE_NO_WINDOW)\n"
+            " result['scheduler_cleanup']={'removed':cleanup.returncode==0}\n"
+            " (folder/'result.json').write_text(json.dumps(result,ensure_ascii=False),encoding='utf-8')\n"
+            " raise SystemExit(1)\n", encoding='utf-8')
         write_json(folder / 'request.json', {'context': {'kind': 'roguelike', 'theme': plan['params']['theme']}, 'plan': plan})
         write_json(folder / 'result.json', {'run_id': run_id, 'executor': 'queued', 'evidence_dir': str(folder)})
-    scheduler('start', folder)
+    try:
+        scheduler('start', folder)
+    except Exception as error:
+        failed = {'run_id': run_id, 'executor': 'error', 'error': str(error), 'evidence_dir': str(folder)}
+        try:
+            scheduler('remove', folder)
+            failed['scheduler_cleanup'] = {'removed': True}
+        except Exception as cleanup_error:
+            failed['scheduler_cleanup'] = {'removed': False, 'error': str(cleanup_error)}
+        write_json(folder / 'result.json', failed)
+        raise
     return {'run_id': run_id, 'executor': 'queued', 'host': 'windows_task_scheduler',
             'task_name': host['task_name'], 'next': 'daemon status ' + run_id}
 
 
 def status(run_id):
     folder = run_folder(run_id)
+    if not (folder / 'host.json').is_file():
+        raise ValueError('Select a managed daemon run: its directory must contain host.json')
     host = json.loads((folder / 'host.json').read_text(encoding='utf-8-sig'))
     state_file = folder / 'daemon-state.json'
     state = json.loads(state_file.read_text(encoding='utf-8-sig')) if state_file.is_file() else {}
@@ -142,12 +166,12 @@ def status(run_id):
 
 
 def stop(run_id, after_current=False, timeout=30):
-    if after_current:
-        from .roguelike import stop_after_current
-        return stop_after_current(run_id)
     folder = run_folder(run_id)
     if not (folder / 'host.json').is_file():
         raise ValueError('Select a managed daemon run')
+    if after_current:
+        from .roguelike import stop_after_current
+        return stop_after_current(run_id)
     (folder / 'cancel').touch()
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -162,23 +186,33 @@ def stop(run_id, after_current=False, timeout=30):
 def worker(folder):
     from .roguelike import run
     from .logio import worker_log
+    import traceback
     folder = Path(folder)
-    request = json.loads((folder / 'daemon-request.json').read_text(encoding='utf-8-sig'))
-    state = {'pid': os.getpid(), 'process_creation_time': creation_time(os.getpid()),
-             'start_time': datetime.now(timezone.utc).isoformat(),
-             'task': {'type': 'Roguelike', 'theme': request['plan']['params']['theme'],
-                      'mode': request['plan']['params'].get('mode', 0), 'requested_runs': request['plan']['requested_runs']}}
-    write_json(folder / 'daemon-state.json', state)
-    fields = request['settings']
-    for key in ('cli', 'data', 'adb', 'config', 'resources'):
-        fields[key] = Path(fields[key]) if fields.get(key) is not None else None
-    try:
-        with worker_log(folder / 'worker.log'):
+    result = {'run_id': folder.name, 'executor': 'error', 'evidence_dir': str(folder)}
+    state = {'pid': os.getpid(), 'start_time': datetime.now(timezone.utc).isoformat()}
+    with worker_log(folder / 'worker.log'):
+        try:
+            state['process_creation_time'] = creation_time(os.getpid())
+            request = json.loads((folder / 'daemon-request.json').read_text(encoding='utf-8-sig'))
+            state['task'] = {'type': 'Roguelike', 'theme': request['plan']['params']['theme'],
+                             'mode': request['plan']['params'].get('mode', 0),
+                             'requested_runs': request['plan']['requested_runs']}
+            write_json(folder / 'daemon-state.json', state)
+            fields = request['settings']
+            for key in ('cli', 'data', 'adb', 'config', 'resources'):
+                fields[key] = Path(fields[key]) if fields.get(key) is not None else None
             result = run(Settings(**fields), request['plan'], request['stop_current'], request['timeout'], folder=folder)
-    except Exception as error:
-        result = {'run_id': folder.name, 'executor': 'error', 'error': str(error), 'evidence_dir': str(folder)}
-        write_json(folder / 'result.json', result)
-    finally:
-        state['ended_at'] = datetime.now(timezone.utc).isoformat()
-        write_json(folder / 'daemon-state.json', state)
+        except Exception as error:
+            traceback.print_exc()
+            result.update(executor='error', error=str(error))
+        finally:
+            state['ended_at'] = datetime.now(timezone.utc).isoformat()
+            try:
+                scheduler('remove', folder)
+                result['scheduler_cleanup'] = {'removed': True}
+            except Exception as error:
+                traceback.print_exc()
+                result['scheduler_cleanup'] = {'removed': False, 'error': str(error), 'next': 'daemon stop ' + folder.name}
+            write_json(folder / 'result.json', result)
+            write_json(folder / 'daemon-state.json', state)
     return result

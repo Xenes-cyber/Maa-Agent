@@ -119,14 +119,20 @@ def build_stage(selected, level, directory=None):
     grid, tiles = level['mapData']['map'], level['mapData']['tiles']
     height, width = len(grid), len(grid[0])
     cells = [{'x': x, 'y': y, **tiles[index]} for y, row in enumerate(grid) for x, index in enumerate(row)]
-    routes = []
-    for index, route in enumerate(level.get('routes', [])):
+    routes, unavailable = [], []
+    for index, route in enumerate(level.get('routes') or []):
+        if route is None:
+            unavailable.append({'index': index, 'reason': 'null_route'})
+            continue
+        if not route.get('startPosition') or not route.get('endPosition'):
+            unavailable.append({'index': index, 'reason': 'endpoint_unavailable', 'route': route})
+            continue
         def point(value):
             return [value['col'], height - 1 - value['row']]
         routes.append({'index': index, 'motion_mode': route.get('motionMode'),
                        'start': point(route['startPosition']), 'end': point(route['endPosition']),
                        'checkpoints': [point(c['position']) for c in (route.get('checkpoints') or [])
-                                       if c.get('type') == 'MOVE' and c.get('position')],
+                                        if c and c.get('type') == 'MOVE' and c.get('position')],
                        'checkpoints_are_full_path': False})
     enemy_db = table('enemy_database', directory, False)
     enemy_rows = enemy_db.get('enemies', [])
@@ -148,6 +154,7 @@ def build_stage(selected, level, directory=None):
                         'level_overrides': ref.get('overwrittenData'), 'source_reference': ref})
     return {'stage': selected, 'coordinate_system': 'MAA: x right, y down; origin top-left',
             'tiles': {'width': width, 'height': height, 'cells': cells}, 'routes': routes,
+            'unavailable_routes': unavailable,
             'waves': level.get('waves', []), 'enemies': enemies, 'options': level.get('options', {}),
             'runes': level.get('runes', []), 'predefines': level.get('predefines', {}),
             'enemyDbRefs': level.get('enemyDbRefs', []),
@@ -163,6 +170,9 @@ def lint_map(document, intel, directory=None):
         intel = read(intel)
     stage_id = intel['stage']['stageId']
     errors, warnings, rows = [], [], []
+    if intel.get('unavailable_routes'):
+        warnings.append({'kind': 'routes_incomplete', 'routes': intel['unavailable_routes'],
+                         'basis': 'Static coverage uses only routes with known endpoints'})
     if document['stage_name'] != stage_id:
         errors.append({'kind': 'stage_mismatch', 'expected': stage_id, 'actual': document['stage_name']})
     characters = character_index(directory)

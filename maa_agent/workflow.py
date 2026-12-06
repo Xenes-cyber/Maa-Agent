@@ -238,6 +238,8 @@ def advance_story(settings, code, vision, skip_story=True, timeout=120, **option
               'executor': 'running', 'story_result': 'unknown', 'game_result': 'not_applicable', 'evidence_dir': str(folder)}
     write_json(folder / 'request.json', {'context': result['context']})
     write_json(folder / 'result.json', result)
+    from .diagnostics import failure_evidence, now
+    started = now()
     try:
         before = vision.open_stage(code)
         if before['state'] != 'story_ready' or not stage_matches(code, before.get('stage_text', [])):
@@ -249,6 +251,7 @@ def advance_story(settings, code, vision, skip_story=True, timeout=120, **option
         result.update(executor='cancelled', game_stopped=False)
     except Exception as error:
         result.update(executor='error', error=str(error))
+        result['evidence'] = failure_evidence(settings, folder, started, vision.capture)
     write_json(folder / 'result.json', result)
     return result
 
@@ -259,6 +262,13 @@ def advance_chain(settings, manifest, **options):
     entries = json.loads(source.read_text(encoding='utf-8-sig'))
     if not isinstance(entries, list) or not entries:
         raise ValueError('A chain is a nonempty array of {stage, file} entries')
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict) or not isinstance(entry.get('stage'), str) or not entry['stage'].strip():
+            raise ValueError(f'Chain entry {index} requires a stage string')
+        if entry.get('type', 'battle') not in ('battle', 'story'):
+            raise ValueError(f'Chain entry {index} type must be battle or story')
+        if entry.get('type', 'battle') == 'battle' and (not isinstance(entry.get('file'), str) or not entry['file'].strip()):
+            raise ValueError(f'Chain battle entry {index} requires a copilot file')
     results = []
     with device_lock(), retention_scope(settings.data / 'debug'):
         vision = Vision(settings)
@@ -291,6 +301,7 @@ def advance_chain(settings, manifest, **options):
                 if key in stage_options and stage_options[key] is not None and type(stage_options[key]) is not bool:
                     raise ValueError(f'{key} requires a JSON boolean')
             if entry.get('type', 'battle') == 'story':
+                stage_options['timeout'] = entry.get('timeout', 120)
                 result = advance_story(settings, entry['stage'], vision, **stage_options)
             else:
                 path = Path(entry['file'])

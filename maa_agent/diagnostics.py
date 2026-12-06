@@ -175,7 +175,7 @@ def explain(run_id=None, log_dir=None, since=None, until=None, limit=100):
     budget = 16 * 1024**2
     records = []
     for root in roots:
-        paths = sorted((p for p in root.rglob('*') if p.is_file() and p.suffix in ('.log', '.jsonl')),
+        paths = sorted((p for p in root.rglob('*') if p.is_file() and re.search(r'\.(?:log|jsonl)(?:\.\d+)?$', p.name, re.I)),
                        key=lambda p: p.stat().st_mtime, reverse=True) if root.is_dir() else []
         for path in paths:
             if path.is_symlink() or path.resolve() in seen:
