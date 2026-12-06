@@ -22,8 +22,12 @@ def error_code(error):
     return 'execution_failed', 1
 
 
-def result_exit(result, command):
-    if command in ('poll', 'why', 'review-battle-frames', 'observe', 'verify'):
+def result_exit(result, command, operation=None):
+    if command in ('poll', 'why', 'review-battle-frames', 'observe', 'verify', 'runs') \
+            or command == 'daemon' and operation in ('status', 'list'):
+        return 0
+    if command == 'daemon' and operation == 'stop' and not result.get('error') and (
+            result.get('scheduler_removed') is True or result.get('stop_after_current') in ('armed', 'already_stopped')):
         return 0
     if command == 'doctor' and result.get('ok') is False:
         result.setdefault('error_code', 'environment')

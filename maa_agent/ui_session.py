@@ -1,7 +1,6 @@
 """One connection for inspected, conditional JSONL game operations."""
 import json
 import math
-from pathlib import Path
 import sys
 import time
 from uuid import uuid4
@@ -118,6 +117,9 @@ def session(settings, *, vision=None, input_stream=None, output_stream=None, sto
         emit({'protocol': 'maa-agent-ui/1', 'stop_on_error': stop_on_error, **result})
         try:
             for line in source:
+                line = line.lstrip('\ufeff')
+                if not line.strip():
+                    continue
                 request = None
                 latest = None
                 halt_on_error = stop_on_error
@@ -137,6 +139,8 @@ def session(settings, *, vision=None, input_stream=None, output_stream=None, sto
                         raise InterruptedError('cancelled')
                     if action not in ('observe', 'shot', 'click', 'swipe', 'clickword', 'targets'):
                         raise ValueError('Session actions use observe, shot, click, swipe, clickword, targets or close')
+                    if action == 'clickword' and (not isinstance(request.get('text'), str) or not request['text'].strip()):
+                        raise ValueError('clickword requires a nonempty text label')
                     if action in ('click', 'swipe', 'clickword'):
                         check_cancel((folder / 'cancel',))
                     detail = request.get('detail', 'full' if request.get('full') else 'state')

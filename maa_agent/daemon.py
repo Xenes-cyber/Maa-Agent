@@ -147,13 +147,18 @@ def status(run_id):
         logs['native_files'] = [{'path': str(path), 'bytes': path.stat().st_size} for path in sorted(directory.glob('asst*.log')) if path.is_file()]
     completed = result.get('settlements', [])
     summary = {'completed_runs': len(completed), 'last_settlement': completed[-1] if completed else None}
-    finished_phases = {item['phase'] for item in result.get('phases', [])}
-    if result.get('active_phase') not in finished_phases and logs.get('events'):
-        settlement_file = Path(logs['events']).with_name('settlements.json')
+    finished_dirs = {Path(directory).resolve() for item in result.get('phases', [])
+                     for directory in [item.get('directory') or item.get('execution', {}).get('evidence_dir')]
+                     if directory}
+    active_dir = result.get('active_phase_dir') or (str(Path(logs['events']).parent) if logs.get('events') else None)
+    if active_dir and Path(active_dir).resolve() not in finished_dirs:
+        settlement_file = Path(active_dir) / 'settlements.json'
         if settlement_file.is_file():
             active = json.loads(settlement_file.read_text(encoding='utf-8-sig'))
-            summary['completed_runs'] += active['completed_runs']
-            if active.get('last_settlement'):
+            already_archived = active.get('last_settlement') in completed
+            if not already_archived:
+                summary['completed_runs'] += active['completed_runs']
+            if active.get('last_settlement') and not already_archived:
                 summary['last_settlement'] = active['last_settlement']
     last = summary['last_settlement']
     if last:

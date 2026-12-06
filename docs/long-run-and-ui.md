@@ -12,6 +12,8 @@ python -m maa_agent daemon list --active
 
 守护工作进程正常结束、异常、看门狗停机或结算停机后，自动注销自己的计划任务。任务结果和结束时间继续保留；清理失败会在 `scheduler_cleanup` 中给出原因。更新前遗留的已结束任务，可通过 `daemon stop RUN_ID` 清理对应注册。
 
+`daemon status`、`daemon list` 和 `runs` 的退出码表示查询调用结果；历史任务的 `failed`、`cancelled`、`stalled` 继续保留在 `executor`。成功的 `daemon stop` 返回零，原任务终态仍单独报告。
+
 ## 假活时停止控制，保留当前探索
 
 受管肉鸽默认跟踪原生推进事件，而非日志文件时间。`StageGuidance` 连续命中同一任务、目标框和模板，达到默认 **30 次且持续 90 秒**、期间缺少实际推进时，执行器返回 `stalled` / `no_progress`，停止原生输入并保留截图、回调和当前对局。
@@ -26,6 +28,8 @@ python -m maa_agent why RUN_ID --since 2026-12-05T03:55:00+08:00 --until 2026-12
 `status` 分别给出 `process_alive`、`executor` 与 `progress`，包含最后推进距今时间、连续目标、次数和匹配分数。灰显循环停止后，由操作者检查当前节点，再选择已有保局恢复入口。
 
 `repeated_seconds` 仅统计当前连续目标区间；`repeated_step: null` 时为零。`settlements.completed_runs` 汇总当前托管任务各阶段已收到的结算回调数，`last_settlement` 给出最近一次回调的时间和详情。统计范围为该任务，游戏胜负以详情中的 `game_pass` 为准。
+
+恢复阶段通过 `active_phase_dir` 和各阶段的 `directory` 区分。原生回调先保留内存结算事实，再由主循环最多每两秒发布实时计数，结束时补齐；写盘占用时重试该诊断发布，原生回调继续工作。持续写入错误记入 `settlement_progress_error`，最终结算事实仍保留在执行结果中。
 
 可在项目 `agent.toml` 调整：
 
@@ -63,6 +67,8 @@ python -m maa_agent recover --goal home
 活动中的 `events.jsonl` 支持共享读取。实时读取可遇到尚在写入的末行；读取端继续等待换行后再解析。轮转和容量清理继续保留活动日志。
 
 `why` 同时识别 `.log.1`、`.jsonl.2` 等数字后缀。`stalled` 为已结束的执行状态，其日志继续参与容量清理。观察资产初始化采用独立文件锁；同尺寸、同修改时间的模型和模板复用已有副本，原生模板索引按资源目录与版本文件的修改时间刷新。手工添加模板后可在控制器收尾后移除 `.runtime/vision/template-index.json`，下次初始化会重建索引。
+
+框架目录先于资源对象初始化。冷启动的资产锁等待预算为 120 秒，资产通过临时文件替换发布，肉鸽结算模板按主题分别保留；损坏的派生模板索引会自动重建。账号写锁继续采用十秒预算。
 
 ## 动态 UI 使用 JSONL 会话
 

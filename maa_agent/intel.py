@@ -180,8 +180,8 @@ def lint_map(document, intel, directory=None):
     ranges = table('range_table', directory, False)
     skills = table('skill_table', directory, False)
     cells = {(c['x'], c['y']): c for c in intel['tiles']['cells']}
-    groups = {g['name']: g.get('opers', []) for g in document.get('groups', [])}
-    specs = {s['name']: s for s in document.get('opers', [])}
+    groups = {g['name']: (g.get('opers') or []) for g in (document.get('groups') or [])}
+    specs = {s['name']: s for s in (document.get('opers') or [])}
     checkpoints = {tuple(point) for route in intel.get('routes', []) for point in
                    [route['start'], *route.get('checkpoints', []), route['end']]}
     for index, action in enumerate(document['actions']):
@@ -214,7 +214,7 @@ def lint_map(document, intel, directory=None):
             entry = {'name': name, 'position': position, 'tile_compatible': position in accepted}
             range_ids = {phase['rangeId'] for phase in char.get('phases', []) if phase.get('rangeId')}
             skill_index = spec.get('skill', 1) - 1
-            if 0 <= skill_index < len(char.get('skills', [])):
+            if 0 <= skill_index < len(char.get('skills') or []):
                 skill = skills.get(char['skills'][skill_index]['skillId'], {})
                 range_ids.update(level['rangeId'] for level in skill.get('levels', []) if level.get('rangeId'))
             direction = (action.get('direction') or 'Right').upper()

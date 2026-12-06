@@ -92,7 +92,6 @@ def window_slice(path, start, end, budget):
                 middle = (low + high) // 2
                 file.seek(middle)
                 file.readline()
-                position = file.tell()
                 found = None
                 for _ in range(128):
                     line = file.readline(16384)

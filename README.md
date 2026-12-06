@@ -345,7 +345,7 @@ python -m unittest discover -s tests -v
 python scripts/check_sdk.py
 ```
 
-- 仓库开着 Windows CI，每次提交都会在 Python 3.11 / 3.12 / 3.13 上跑 **187 项离线测试**，外加 Ruff 关键静态检查、MaaFramework 离线 SDK 检查和最新 Windows 版 Core 6.23.3 / maa-cli 0.7.8 兼容性检查，也可以在 Actions 页面手动点跑。真机模拟器流程还是得在自己电脑上实测。
+- 仓库开着 Windows CI，每次提交都会在 Python 3.11 / 3.12 / 3.13 上跑 **263 项离线测试**，外加 Ruff 完整 F 系列静态检查、MaaFramework 离线 SDK 检查和最新 Windows 版 Core 6.23.3 / maa-cli 0.7.8 兼容性检查，也可以在 Actions 页面手动点跑。真机模拟器流程还是得在自己电脑上实测。
 - 文档以简体中文为主，英文版在 [README.en.md](./README.en.md)。
 
 感谢原项目 [TURLEing/Maa-Agent](https://github.com/TURLEing/Maa-Agent)，以及 [MAA](https://github.com/MaaAssistantArknights/MaaAssistantArknights)、[maa-cli](https://github.com/MaaAssistantArknights/maa-cli)、[MaaFramework](https://github.com/MaaXYZ/MaaFramework)、[PRTS Wiki](https://prts.wiki/)、[PRTS 作业站](https://prts.plus/) 与 [ArknightsGameData](https://github.com/Kengxxiao/ArknightsGameData) 的各位贡献者。战斗复盘、地图情报、Skills 与导航思路也参考了 [MaaPilot](https://github.com/mansicer/MaaPilot)、[arknights-auto-try](https://github.com/github19155/arknights-auto-try) 和 [MAA-PRTS](https://github.com/OriginiumLab/MAA-PRTS)。

@@ -19,7 +19,8 @@ def compact(value):
 
 class JSONParser(argparse.ArgumentParser):
     def error(self, message):
-        print(json.dumps({'error': message, 'error_code': 'bad_arguments', 'next': 'check_command_help'}, ensure_ascii=False))
+        if sys.stdout is not None:
+            print(json.dumps({'error': message, 'error_code': 'bad_arguments', 'next': 'check_command_help'}, ensure_ascii=False))
         self.exit(2)
 
 
@@ -184,23 +185,27 @@ def main():
                         if not result['stage_verified']:
                             result['error'] = 'navigation_not_verified: do not start battle'
         from .errors import result_exit
-        status = result_exit(result, args.command)
+        status = result_exit(result, args.command, getattr(args, 'operation', None))
         if args.command == 'ui' and getattr(args, 'compact', False):
             from .ui import compact_batch
             output = compact_batch(result)
         else:
             output = result if getattr(args, 'full', False) else compact(result)
-        print(json.dumps(output,ensure_ascii=False,indent=2))
+        if sys.stdout is not None:
+            print(json.dumps(output,ensure_ascii=False,indent=2))
         if status:
             sys.exit(status)
     except Exception as error:
+        if sys.stdout is None and args.command == '_daemon-worker':
+            raise
         from .errors import error_code
         code, status = error_code(error)
         detail = {'error':str(error), 'error_code':code, 'next':'inspect_evidence'}
         if hasattr(error, 'owners'):
             detail.update(device_owners=error.owners, next='confirm_external_controller_then_close_its_idle_window',
                           automatic_process_termination=False)
-        print(json.dumps(detail,ensure_ascii=False))
+        if sys.stdout is not None:
+            print(json.dumps(detail,ensure_ascii=False))
         sys.exit(status)
 
 

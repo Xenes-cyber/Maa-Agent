@@ -1,0 +1,242 @@
+from contextlib import nullcontext
+import importlib.util
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from unittest.mock import Mock, patch
+
+from maa_agent import __version__, account, copilot, daemon, diagnostics, intel, policy, roster, runs, storage, workflow
+from maa_agent.logio import BinaryLog
+from regression_helpers import IsolatedTest
+
+
+class SavedRunTests(IsolatedTest):
+    def setUp(self):
+        super().setUp()
+        self.replace(runs, 'RUNS', self.root / 'runs')
+        self.replace(runs, 'RUNTIME', self.root / 'runtime')
+
+    def task(self, name, executor='running', kind='fight', legacy=False, managed=False):
+        folder = (runs.RUNTIME / 'runs' if legacy else runs.RUNS) / (name * 32)
+        self.save(folder / 'request.json', {'context': {'kind': kind}})
+        self.save(folder / 'result.json', {'executor': executor})
+        if managed:
+            self.save(folder / 'host.json', {'task_name': 'Maa-Agent-' + name * 32})
+            self.save(folder / 'daemon-state.json', {'pid': 123, 'process_creation_time': 99})
+        return folder
+
+    def test_current_root_wins_over_legacy_duplicate(self):
+        self.task('a', legacy=True, executor='failed')
+        self.task('a')
+        result = runs.list_runs(active=True)
+        self.assertEqual([r['run_id'] for r in result['runs']], ['a' * 32])
+        self.assertEqual(result['runs'][0]['executor'], 'running')
+
+    def test_kind_and_activity_filters_keep_history_semantics(self):
+        self.task('a')
+        self.task('b', executor='completed')
+        self.task('c', kind='training')
+        self.assertEqual(runs.list_runs('fight', True)['total'], 1)
+        self.assertEqual(runs.list_runs('training')['runs'][0]['context']['kind'], 'training')
+
+    def test_process_queries_apply_only_to_returned_rows(self):
+        for name in 'abcde':
+            self.task(name, managed=True, kind='roguelike')
+        with patch.object(daemon, 'creation_time', return_value=99) as lookup:
+            result = runs.list_runs(limit=2, managed=True)
+        self.assertEqual(result['total'], 5)
+        self.assertEqual(lookup.call_count, 2)
+        self.assertTrue(all(r['process_alive'] for r in result['runs']))
+
+    def test_process_creation_time_distinguishes_reused_pid(self):
+        self.task('a', managed=True)
+        with patch.object(daemon, 'creation_time', return_value=100):
+            result = runs.list_runs(managed=True)
+        self.assertFalse(result['runs'][0]['process_alive'])
+
+    def test_stat_access_error_keeps_other_task_records(self):
+        self.task('a')
+        self.task('b')
+        original = Path.stat
+        def stat(path, *args, **kwargs):
+            if path.name in ('request.json', 'result.json') and path.parent.name == 'a' * 32:
+                raise PermissionError('fixture stat contention')
+            return original(path, *args, **kwargs)
+        with patch.object(Path, 'stat', stat):
+            result = runs.list_runs()
+        self.assertEqual([r['run_id'] for r in result['runs']], ['b' * 32])
+
+    def test_cli_discovery_is_available_before_device_configuration(self):
+        self.task('a')
+        environment = dict(os.environ, MAA_AGENT_RUNS_DIR=str(runs.RUNS), MAA_AGENT_RUNTIME_DIR=str(runs.RUNTIME))
+        process = subprocess.run([sys.executable, '-m', 'maa_agent', 'runs', '--active'],
+                                 env=environment, capture_output=True, text=True, encoding='utf-8')
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertEqual(json.loads(process.stdout)['runs'][0]['run_id'], 'a' * 32)
+
+
+class AgentWorkflowRegressions(IsolatedTest):
+    def setUp(self):
+        super().setUp()
+        self.replace(workflow, 'RUNS', self.root / 'runs')
+        self.stack.enter_context(patch.object(workflow, 'device_lock', side_effect=lambda: nullcontext()))
+        self.stack.enter_context(patch.object(workflow, 'retention_scope', side_effect=lambda *args: nullcontext()))
+        self.stack.enter_context(patch('maa_agent.vision.Vision'))
+        self.stack.enter_context(patch('maa_agent.intel.root', return_value=self.root / 'game-data'))
+
+    def document(self):
+        return {'stage_name': 'fixture', 'opers': [{'name': 'A'}],
+                'actions': [{'type': 'Deploy', 'name': 'A', 'location': [1, 1]}]}
+
+    def test_missing_mastery_is_reported_instead_of_crashing(self):
+        result = copilot.assess_roster({'opers': [{'name': 'Missing', 'skill': 3, 'requirements': {'skill_level': 10}}]},
+                                      {'operators': []}, {})
+        self.assertEqual(result['missing'], ['Missing'])
+        self.assertIsNone(result['operators'][0]['differences'][0]['actual'])
+
+    def test_empty_replacement_keeps_output_unwritten(self):
+        source = self.save(self.root / 'source.json', self.document())
+        output = self.root / 'output.json'
+        with self.assertRaises(ValueError):
+            copilot.adapt(source, output, replacements=['TYPO=B'])
+        self.assertFalse(output.exists())
+
+    def test_replacement_reports_actual_definition_and_action_hits(self):
+        source = self.save(self.root / 'source.json', self.document())
+        result = copilot.adapt(source, self.root / 'output.json', replacements=['A=B'])
+        self.assertEqual(result['changes'][0]['hits'], 2)
+        self.assertEqual(json.loads(source.read_text())['opers'][0]['name'], 'A')
+
+    def test_explicit_map_avoids_corrupt_default_and_runs_once(self):
+        cache = self.root / 'game-data/intel'
+        cache.mkdir(parents=True)
+        (cache / 'fixture.json').write_text('{bad default')
+        explicit = self.root / 'explicit.json'
+        with patch.object(intel, 'lint_map', return_value={'valid': True}) as lint:
+            self.assertTrue(copilot.lint(self.document(), intel=explicit)['valid'])
+        lint.assert_called_once_with(self.document(), explicit, None)
+
+    def test_null_local_operator_arrays_use_empty_sequences(self):
+        document = {'stage_name': 'fixture', 'opers': None, 'groups': None, 'actions': [{'type': 'SkillDaemon'}]}
+        self.assertTrue(copilot.lint(document)['valid'])
+        source = self.save(self.root / 'source.json', document)
+        copilot.adapt(source, self.root / 'adapted.json', relax=True)
+        self.assertEqual(json.loads((self.root / 'adapted.json').read_text())['groups'], [])
+        self.assertTrue(copilot.assess_roster(document, {'operators': []}, {})['all_owned'])
+
+    def test_null_character_skills_keep_static_lint_available(self):
+        stage = {'stage': {'stageId': 'fixture'}, 'tiles': {'cells': [{'x': 1, 'y': 1, 'buildableType': 2}]}, 'routes': []}
+        characters = {'A': {'name': 'A', 'profession': 'SNIPER', 'position': 'RANGED', 'skills': None, 'phases': []}}
+        with patch.object(intel, 'character_index', return_value=characters), patch.object(intel, 'table', return_value={}):
+            self.assertTrue(intel.lint_map(self.document(), stage)['valid'])
+
+    def test_null_routes_and_endpoints_retain_original_indices(self):
+        point = {'row': 0, 'col': 0}
+        level = {'mapData': {'map': [[0]], 'tiles': [{}]}, 'routes': [None, {'startPosition': None},
+                 {'startPosition': point, 'endPosition': point, 'checkpoints': [None]}]}
+        with patch.object(intel, 'table', return_value={}):
+            result = intel.build_stage({'stageId': 'fixture', 'levelId': 'fixture'}, level)
+        self.assertEqual(result['routes'][0]['index'], 2)
+        self.assertEqual(len(result['unavailable_routes']), 2)
+
+    def test_chain_suffix_and_story_wait_budgets(self):
+        source = self.save(self.root / 'chain.json', [{'stage': 'A-ST-1', 'type': 'story'},
+                           {'stage': 'A-ST-2', 'type': 'story'}, {'stage': 'A-ST-3', 'type': 'story', 'timeout': 22}])
+        with patch.object(workflow, 'advance_story', return_value={'executor': 'completed', 'story_result': 'completed'}) as story:
+            result = workflow.advance_chain(self.settings, source, from_stage='a-st-2', timeout=2400)
+        self.assertEqual([call.kwargs['timeout'] for call in story.call_args_list], [120, 22])
+        self.assertEqual(result['skipped_stages'], ['A-ST-1'])
+        self.assertEqual(result['completion_scope'], 'selected_manifest_suffix')
+
+    def test_ambiguous_suffix_fails_before_device_access(self):
+        source = self.save(self.root / 'chain.json', [{'stage': 'A-1'}, {'stage': 'A-1'}])
+        with patch.object(workflow, 'device_lock', side_effect=AssertionError('device accessed')):
+            with self.assertRaisesRegex(ValueError, 'unique stage'):
+                workflow.advance_chain(self.settings, source, from_stage='A-1')
+
+    def test_missing_battle_file_is_a_parameter_error(self):
+        source = self.save(self.root / 'chain.json', [{'stage': 'A-1'}])
+        with self.assertRaisesRegex(ValueError, 'copilot file'):
+            workflow.advance_chain(self.settings, source)
+
+    def test_story_failure_retains_immediate_evidence(self):
+        current = Mock()
+        current.open_stage.side_effect = ValueError('story fixture error')
+        with patch.object(diagnostics, 'failure_evidence', return_value={'shot_now': {'path': 'fixture.png'}}):
+            result = workflow.advance_story(self.settings, 'A-ST-1', current)
+        self.assertEqual(result['evidence']['shot_now']['path'], 'fixture.png')
+
+    def test_stalled_native_log_is_eligible_for_cleanup(self):
+        folder = self.root / 'task'
+        self.save(folder / 'result.json', {'executor': 'stalled'})
+        path = folder / 'debug/asst.log'
+        path.parent.mkdir()
+        path.write_text('finished')
+        self.assertFalse(storage._busy(path))
+
+    def test_numeric_rotated_log_participates_in_time_window(self):
+        event = {'observed_at': '2026-12-06T01:00:00+00:00', 'message': 10000, 'body': {'what': 'FixtureError'}}
+        (self.root / 'asst.log.1').write_text(json.dumps(event) + '\n')
+        result = diagnostics.explain(log_dir=self.root, since='2026-12-06T00:59:00+00:00', until='2026-12-06T01:01:00+00:00')
+        self.assertGreater(result['bytes_read'], 0)
+        self.assertTrue(result['logs'][0]['path'].endswith('asst.log.1'))
+
+    def test_active_binary_log_allows_cross_process_reading_and_stays_protected(self):
+        path = self.root / 'events.jsonl'
+        with BinaryLog(path) as log:
+            log.write(b'{"fixture":true}\n')
+            script = 'from pathlib import Path;import sys;from maa_agent.storage import _busy;p=Path(sys.argv[1]);print(p.read_text().strip());print(_busy(p))'
+            result = subprocess.run([sys.executable, '-c', script, str(path)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ['{"fixture":true}', 'True'])
+
+    def test_manual_operator_record_keeps_device_ownership_separate(self):
+        self.replace(account, 'DATA', self.root / 'data')
+        target = account.account_folder()
+        self.save(target / 'roster.json', {'observed_at': 'fixture', 'operators': [
+            {'id': 'a', 'name': 'A', 'elite': 2, 'rarity': 6, 'level': 60}]})
+        facts = self.save(self.root / 'facts.json', {'skill_level': 7})
+        evidence = self.root / 'evidence.png'
+        evidence.write_bytes(b'fixture')
+        with patch.object(account, 'device_lock', side_effect=AssertionError('device lock requested')):
+            result = account.record_operator('A', facts, evidence)
+        self.assertEqual(result['status'], 'updated')
+
+    def test_skill_refresh_keeps_extra_local_files(self):
+        spec = importlib.util.spec_from_file_location('installer_fixture', Path(__file__).resolve().parents[1] / 'scripts/install_skills.py')
+        installer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(installer)
+        destination = self.root / 'skills'
+        self.assertEqual(len(installer.install(destination)['installed']), 5)
+        extra = destination / 'maa-agent/local.md'
+        extra.write_text('local fixture')
+        (destination / 'maa-agent/SKILL.md').write_text('old bundle')
+        self.assertEqual(len(installer.install(destination, update=True)['updated']), 5)
+        self.assertEqual(extra.read_text(), 'local fixture')
+        with self.assertRaises(ValueError):
+            installer.install(destination)
+
+    def test_policy_covers_readonly_discovery_and_launcher_approval(self):
+        policy.export(self.root / 'policy')
+        rows = (self.root / 'policy/.codex/rules/maa-agent.rules').read_text()
+        self.assertIn(('runs',), policy.COMMANDS['allow'])
+        self.assertIn(('daemon', 'list'), policy.COMMANDS['allow'])
+        self.assertTrue(any('scripts/maa-agent.cmd' in line and 'annihilation' in line and 'prompt' in line for line in rows.splitlines()))
+
+    def test_http_sources_share_the_package_version(self):
+        expected = f'Maa-Agent/{__version__}'
+        with patch.object(copilot, 'urlopen') as request:
+            request.return_value.__enter__.return_value.read.return_value = b'{"status_code":200,"data":{}}'
+            copilot.request('query')
+        self.assertEqual(request.call_args.args[0].get_header('User-agent'), expected)
+        with patch.object(intel, 'urlopen') as request:
+            request.return_value.__enter__.return_value.read.return_value = b'{}'
+            intel.download('fixture', self.root / 'table.json')
+        self.assertEqual(request.call_args.args[0].get_header('User-agent'), expected)
+        content = ''.join(f'<div data-char-id="char_{index}" data-zh="Fixture"></div>' for index in range(300))
+        with patch.object(roster, 'urlopen') as request, patch.object(roster, 'CATALOG', self.root / 'catalog.json'):
+            request.return_value.__enter__.return_value.read.return_value = content.encode()
+            roster.refresh_catalog()
+        self.assertEqual(request.call_args.args[0].get_header('User-agent'), expected)

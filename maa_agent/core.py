@@ -270,6 +270,8 @@ class _NativeSession:
         self.event_count = 0
         self.completion_events = []
         self.settlement_images = []
+        self.settlements_dirty = threading.Event()
+        self.settlement_progress_error = None
         self.lock = threading.RLock()
         self.stack = ExitStack()
 
@@ -349,8 +351,7 @@ class _NativeSession:
                     self.progress.feed(message, body)
                 if body.get('what') == 'RoguelikeSettlement':
                     self.roguelike_settlements.append(event)
-                    write_json(self.execution_folder / 'settlements.json', {
-                        'completed_runs': len(self.roguelike_settlements), 'last_settlement': event})
+                    self.settlements_dirty.set()
                     self.at_settlement = True
                     if self.boundary_marker is not None and self.boundary_marker.is_file():
                         self.boundary_stop.set()
@@ -371,6 +372,20 @@ class _NativeSession:
                 self.errors.append({'callback_error': str(error)})
                 self.terminal.set()
 
+    def _publish_settlements(self, folder):
+        with self.lock:
+            if not self.settlements_dirty.is_set():
+                return
+            pending = {'completed_runs': len(self.roguelike_settlements),
+                       'last_settlement': self.roguelike_settlements[-1] if self.roguelike_settlements else None}
+            self.settlements_dirty.clear()
+        try:
+            write_json(folder / 'settlements.json', pending)
+            self.settlement_progress_error = None
+        except OSError as error:
+            self.settlement_progress_error = str(error)
+            self.settlements_dirty.set()
+
     def execute(self, tasks, folder, timeout=1800, cancel_paths=(), *, control=None):
         folder.mkdir(parents=True, exist_ok=True)
         write_json(folder / 'task.json', {'tasks': tasks})
@@ -387,17 +402,18 @@ class _NativeSession:
         self.at_settlement = False
         self.roguelike_settlements = []
         self.settlement_images = []
+        self.settlements_dirty.set()
+        self.settlement_progress_error = None
         cancellations = (folder / 'cancel', *(Path(path) for path in cancel_paths))
         with text_log(folder / 'events.jsonl') as output:
             with self.lock:
-                self.execution_folder = folder
-                write_json(folder / 'settlements.json', {'completed_runs': 0, 'last_settlement': None})
                 self.events, self.errors, self.task_ids = [], [], set()
                 self.event_count, self.completion_events = 0, []
                 self.terminal.clear()
                 self.log = None
             executor = 'completed'
             try:
+                self._publish_settlements(folder)
                 if any(path.exists() for path in cancellations):
                     executor = 'cancelled'
                 else:
@@ -416,11 +432,14 @@ class _NativeSession:
                         raise RuntimeError('MaaCore task start failed')
                     deadline = time.monotonic() + timeout
                     next_progress = 0
+                    next_settlements = 0
                     while self.lib.AsstRunning(self.handle) or (bool(tasks) and not self.terminal.is_set()):
                         from .guard import assert_clear
                         assert_clear()
                         if self.progress is not None:
                             progress = self.progress.state()
+                            if self.settlement_progress_error:
+                                progress['settlement_progress_error'] = self.settlement_progress_error
                             if time.monotonic() >= next_progress or progress['stalled']:
                                 write_json(folder / 'progress.json', progress)
                                 next_progress = time.monotonic() + 2
@@ -446,6 +465,9 @@ class _NativeSession:
                             self.lib.AsstStop(self.handle)
                             self.terminal.wait(1)
                             break
+                        if time.monotonic() >= next_settlements:
+                            self._publish_settlements(folder)
+                            next_settlements = time.monotonic() + 2
                         time.sleep(.05)
                 if self.failure_requested.is_set() and self.failure_capture is None:
                     self.failure_capture = self._capture_failure(folder, window['started_at'])
@@ -466,6 +488,7 @@ class _NativeSession:
             finally:
                 with self.lock:
                     self.log = None
+                self._publish_settlements(folder)
                 window['ended_at'] = now()
                 write_json(folder / 'execution-window.json', window)
             result = {'executor': executor, 'core_version': self.lib.AsstGetVersion().decode(),
@@ -478,6 +501,8 @@ class _NativeSession:
                               error_code='no_progress', next='inspect_then_resume')
             if self.failure_capture is not None:
                 result['evidence'] = self.failure_capture
+            if self.settlement_progress_error:
+                result['settlement_progress_error'] = self.settlement_progress_error
             if control:
                 result.update(roguelike_settlements=self.roguelike_settlements,
                               stopped_after_current=self.boundary_stop.is_set(), settlement_images=self.settlement_images)

@@ -28,7 +28,12 @@ def _copy_asset(source, target):
         original, copied = source.stat(), target.stat()
         if original.st_size == copied.st_size and original.st_mtime_ns == copied.st_mtime_ns:
             return
-    shutil.copy2(source, target)
+    temporary = target.with_name(f'.{target.name}.{uuid4().hex}.tmp')
+    try:
+        shutil.copy2(source, temporary)
+        temporary.replace(target)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def _native_index(root, bundle):
@@ -38,8 +43,13 @@ def _native_index(root, bundle):
     path = bundle / 'template-index.json'
     version = root.parent / 'version.json'
     stamp = [root.stat().st_mtime_ns, version.stat().st_mtime_ns if version.is_file() else None]
-    cached = json.loads(path.read_text(encoding='utf-8-sig')) if path.is_file() else {}
-    if cached.get('root') != str(root.resolve()) or cached.get('stamp') != stamp:
+    try:
+        cached = json.loads(path.read_text(encoding='utf-8-sig')) if path.is_file() else {}
+    except ValueError:
+        cached = {}
+    if not isinstance(cached, dict):
+        cached = {}
+    if cached.get('root') != str(root.resolve()) or cached.get('stamp') != stamp or not isinstance(cached.get('files'), dict):
         files = {}
         for template in sorted(root.rglob('*.png')):
             files.setdefault(template.name, str(template.relative_to(root)))
@@ -111,6 +121,7 @@ class Vision(ReadOnlyCapture):
         from maa.resource import Resource
         from maa.tasker import Tasker
         from maa.toolkit import Toolkit
+        Toolkit.init_option(str(RUNTIME / 'framework'))
         from maa.define import LoggingLevelEnum, MaaAdbInputMethodEnum, MaaAdbScreencapMethodEnum
         Tasker.set_stdout_level(LoggingLevelEnum.Off)
         self.settings = settings
@@ -118,7 +129,7 @@ class Vision(ReadOnlyCapture):
         self.currency_retry_missing = True
         self.resource_root = settings.resource_root()
         bundle = RUNTIME / 'vision'
-        with file_lock(RUNTIME / 'vision-init.lock'):
+        with file_lock(RUNTIME / 'vision-init.lock', timeout=120):
             model = bundle / 'model/ocr'
             model.mkdir(parents=True, exist_ok=True)
             for src, name in [('det/inference.onnx','det.onnx'), ('rec/inference.onnx','rec.onnx'), ('rec/keys.txt','keys.txt')]:
@@ -161,14 +172,14 @@ class Vision(ReadOnlyCapture):
                 files = _native_index(self.resource_root / 'template', bundle)
                 for key, (filename, roi) in native.items():
                     if filename in files and files[filename].is_file():
-                        _copy_asset(files[filename], bundle / 'image' / f'{key}.png')
-                        self.templates[key] = f'{key}.png'
+                        asset = f'{theme}-{key}.png' if recovery and key.startswith('roguelike_') else f'{key}.png'
+                        _copy_asset(files[filename], bundle / 'image' / asset)
+                        self.templates[key] = asset
                         self.template_rois[key] = roi
             if not (bundle / 'pipeline/observe.json').exists():
                 write_json(bundle / 'pipeline/observe.json', {'Observe': {'recognition':'DirectHit','action':'DoNothing'}})
             self.resource = Resource()
             wait(self.resource.post_bundle(bundle))
-        Toolkit.init_option(str(RUNTIME / 'framework'))
         methods = {'input_methods': MaaAdbInputMethodEnum.Null,
                    'screencap_methods': MaaAdbScreencapMethodEnum.RawWithGzip | MaaAdbScreencapMethodEnum.Encode} if readonly else {}
         self.controller = AdbController(settings.adb, settings.device, **methods)

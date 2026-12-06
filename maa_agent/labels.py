@@ -97,8 +97,16 @@ def assertions(observation, labels):
                         found.extend(matching(observation, list(aliases), roi, label.get('min_score', .9)))
         if not found:
             targets = [normalized(choice) for choice in choices]
+            x, y, width, height = roi
+            def relevance(word):
+                text = normalized(word['text'])
+                inside = x <= word['box'][0] < x + width and y <= word['box'][1] < y + height
+                return (text not in targets, not inside, -len(text), -word.get('score', 0))
             nearby = [word for word in joined_words(observation.get('words', []), [0, 0, 1280, 720], .6)
-                      if any(target in normalized(word['text']) or normalized(word['text']) in target for target in targets)]
+                      if any(target in normalized(word['text']) or normalized(word['text']) in target for target in targets)
+                      and (normalized(word['text']) in targets or len(normalized(word['text'])) >= 2
+                           or x <= word['box'][0] < x + width and y <= word['box'][1] < y + height)]
+            nearby.sort(key=relevance)
             evidence = {'expected': choices, 'roi': roi, 'match': label.get('match', 'exact'),
                         'candidates': [{key: word[key] for key in ('text', 'box', 'score')} for word in nearby[:20]]}
             raise LabelMismatch(f'Label assertion failed: expected {choices} in {roi}', evidence)
