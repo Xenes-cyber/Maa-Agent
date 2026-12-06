@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 from urllib.parse import quote
 from urllib.request import Request, urlopen
+from . import __version__
 
 from .config import DATA, write_json, file_lock
 
@@ -40,7 +41,7 @@ class OperatorParser(HTMLParser):
 
 
 def refresh_catalog():
-    with urlopen(Request(SOURCE, headers={'User-Agent': 'Maa-Agent-roster/0.1'}), timeout=45) as response:
+    with urlopen(Request(SOURCE, headers={'User-Agent': f'Maa-Agent/{__version__}'}), timeout=45) as response:
         raw = response.read()
     parser = OperatorParser()
     parser.feed(raw.decode('utf-8'))

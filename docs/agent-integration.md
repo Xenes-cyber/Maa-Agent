@@ -10,7 +10,13 @@
 python scripts/install_skills.py --target "$HOME/.agents/skills"
 ```
 
-Claude Code 可把目标改为 `$HOME/.claude/skills`。其他兼容 Agent Skills 的客户端使用各自的技能目录。安装器放入五个技能目录，并写入本机 `project_root` 定位信息；既有同名目录会要求先处理本地定制。
+Claude Code 可把目标改为 `$HOME/.claude/skills`。其他兼容 Agent Skills 的客户端使用各自的技能目录。安装器放入五个技能目录，并写入本机 `project_root` 定位信息。首次安装保留既有同名目录；更新时显式选择：
+
+```powershell
+python scripts/install_skills.py --target "$HOME/.agents/skills" --update
+```
+
+`--update` 覆写仓库提供的同名文件，刷新项目定位，并保留额外的本地文件。放在同名标准文件中的个人修改，应先由使用者决定如何保留。
 
 - `maa-agent`：观察当前画面、任务分流、执行约定。
 - `maa-agent-battle`：作业搜索、换人调轴、地图情报、演习与连推。

@@ -15,6 +15,8 @@ license: AGPL-3.0-only
 5. `advance-stage CODE FILE --record-frames 5` 默认先演习三星，再核对理智和关卡进入实战。连推用 `advance-chain`；旧活动先用 `navigate` 或提供 `--navigation ROUTE`，执行器停止后由导航接手。
 6. 演习失败时读取 `why RUN_ID` 与 `review-battle-frames RUN_ID`。先整理画面、动作和时间事实，再选择换人、改部署或调轴。每轮修改都通过演习验证，保持用户已定目标。
 
+改好作业后，用 `advance-chain FILE --from CODE` 从清单中的唯一目标关开始执行后缀。结果的 `skipped_stages` 标明跳过项，`completed` 表示该后缀完成。纯剧情关默认限时 120 秒，可在对应清单项的 `timeout` 明确调整；战斗入口继续使用原有超时参数。
+
 帧时间使用执行器墙钟，包含编队和剧情时段；以实际战斗开始证据对齐游戏轴。结算 `full_clear` 才作为三星依据。`poll` 查询返回成功表示查询完成，任务结果从 JSON 字段读取。
 
 详细命令与导航格式见项目 `docs/battle-analysis.md`。

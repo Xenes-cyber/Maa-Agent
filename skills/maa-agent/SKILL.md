@@ -10,6 +10,8 @@ license: AGPL-3.0-only
 
 调用 `doctor` 和 `observe --full`，核对当前账号、页面与用户目标。JSON 是工具结果；截图和 OCR 是画面证据。长任务通过 `run_id` 查询，执行器结束与游戏通关分别判断。
 
+新会话用 `runs --active` 或 `runs --kind fight --limit 10` 发现任务号，再调用 `poll` 或按用户目标 `cancel`。`--active` 对应落盘执行状态；托管任务另有进程存活字段。查询采用本地记录，设备控制继续由原执行器持有。
+
 ## 按任务加载细节
 
 - 推新关、找作业、换干员或调轴：加载同级技能目录 `maa-agent-battle/SKILL.md`。

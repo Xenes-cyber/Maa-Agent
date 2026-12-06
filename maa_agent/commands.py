@@ -6,6 +6,10 @@ from .config import Settings
 
 
 def add_commands(sub):
+    runs = sub.add_parser('runs', help='Discover current and recent task IDs from local records')
+    runs.add_argument('--kind')
+    runs.add_argument('--active', action='store_true')
+    runs.add_argument('--limit', type=int, default=20)
     rogue = sub.add_parser('roguelike', help='Native roguelike with safe resume and settlement-boundary stopping')
     rogue.add_argument('file', nargs='?', type=Path)
     rogue.add_argument('--theme', default='JieGarden')
@@ -42,6 +46,9 @@ def add_commands(sub):
         if name == 'stop':
             child.add_argument('--after-current', action='store_true')
             child.add_argument('--timeout', type=int, default=30)
+    daemon_list = daemon_ops.add_parser('list', help='List saved managed task IDs without scheduler changes')
+    daemon_list.add_argument('--active', action='store_true')
+    daemon_list.add_argument('--limit', type=int, default=20)
     copilot = sub.add_parser('copilot', help='Search, fetch, lint and adapt editable community strategies')
     operations = copilot.add_subparsers(dest='operation', required=True)
     search = operations.add_parser('search')
@@ -80,6 +87,7 @@ def add_commands(sub):
             parser.add_argument('file', type=Path)
         else:
             parser.add_argument('manifest', type=Path)
+            parser.add_argument('--from', dest='from_stage', metavar='CODE', help='Start at this unique manifest stage, including it')
         parser.add_argument('--practice-first', action=argparse.BooleanOptionalAction, default=True)
         parser.add_argument('--zero-ap', action='store_true', default=None, help='Require a verified zero-cost stage; otherwise detect each stage independently')
         parser.add_argument('--difficulty', choices=['standard', 'adverse'], default='standard')
@@ -183,6 +191,9 @@ def add_commands(sub):
 
 
 def dispatch(args):
+    if args.command == 'runs':
+        from .runs import list_runs
+        return True, list_runs(args.kind, args.active, args.limit)
     if args.command == 'roguelike':
         from .roguelike import task_plan, run, stop_after_current
         if args.run_id:
@@ -196,6 +207,9 @@ def dispatch(args):
         return True, run(Settings.load(), plan, args.stop_after_current, args.timeout)
     if args.command == 'daemon':
         from . import daemon
+        if args.operation == 'list':
+            from .runs import list_runs
+            return True, list_runs(active=args.active, limit=args.limit, managed=True)
         if args.operation == 'start':
             from .roguelike import task_plan
             plan = task_plan(args.file, times=args.times, startup=args.startup, resume=args.resume)
@@ -220,11 +234,7 @@ def dispatch(args):
             result = copilot.fetch(args.id, args.output)
         elif args.operation == 'lint':
             document = json.loads(args.file.read_text(encoding='utf-8-sig'))
-            result = copilot.lint(document)
-            if args.intel:
-                from .intel import lint_map
-                result['map_check'] = lint_map(document, args.intel, args.game_data)
-                result['valid'] = result['map_check']['valid']
+            result = copilot.lint(document, intel=args.intel, game_data=args.game_data)
         elif args.operation == 'strip':
             result = copilot.strip(args.file, args.output, args.note)
         else:
@@ -241,7 +251,7 @@ def dispatch(args):
         if args.command == 'advance-stage':
             result = advance_stage(Settings.load(), args.stage, args.file, **options)
         else:
-            result = advance_chain(Settings.load(), args.manifest, **options)
+            result = advance_chain(Settings.load(), args.manifest, from_stage=args.from_stage, **options)
         return True, result
     if args.command == 'why':
         from .diagnostics import explain

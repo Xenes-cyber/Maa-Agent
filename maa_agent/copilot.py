@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
+from . import __version__
 from .config import DATA, write_json
 from .resources import metadata
 
@@ -62,7 +63,7 @@ def copilot_request(path, formation=True, formation_index=4, document=None):
     return CopilotTask(task, content), content['stage_name']
 
 
-def lint(content):
+def lint(content, intel=None, game_data=None):
     validate(content)
     warnings = []
     requirements = []
@@ -77,9 +78,9 @@ def lint(content):
     result = {'valid': True, 'stage_id': content['stage_name'], 'requirements': requirements,
               'difficulty': content.get('difficulty'), 'warnings': warnings}
     from .intel import root, lint_map
-    local = root() / 'intel' / f'{content["stage_name"]}.json'
-    if local.resolve().is_relative_to((root() / 'intel').resolve()) and local.is_file():
-        result['map_check'] = lint_map(content, local)
+    local = root(game_data) / 'intel' / f'{content["stage_name"]}.json'
+    if intel is not None or local.resolve().is_relative_to((root(game_data) / 'intel').resolve()) and local.is_file():
+        result['map_check'] = lint_map(content, intel if intel is not None else local, game_data)
         result['valid'] = result['map_check']['valid']
     return result
 
@@ -126,7 +127,7 @@ def request(endpoint, params=None):
     url = 'https://prts.maa.plus/copilot/' + endpoint
     if params:
         url += '?' + urlencode(params)
-    with urlopen(Request(url, headers={'User-Agent': 'Maa-Agent/0.2'}), timeout=30) as response:
+    with urlopen(Request(url, headers={'User-Agent': f'Maa-Agent/{__version__}'}), timeout=30) as response:
         try:
             result = json.load(response)
         except (ValueError, UnicodeError) as error:
@@ -324,13 +325,18 @@ def adapt(path, output, replacements=(), actions=None, difficulty=None, relax=Fa
         old, sep, new = value.partition('=')
         if not sep or not old or not new:
             raise ValueError('Operator replacements use OLD=NEW')
+        hits = 0
         for operator in content.get('opers', []) + [o for g in content.get('groups', []) for o in g.get('opers', [])]:
             if operator.get('name') == old:
                 operator['name'] = new
+                hits += 1
         for action in content['actions']:
             if action.get('name') == old:
                 action['name'] = new
-        changes.append({'replace': [old, new]})
+                hits += 1
+        if not hits:
+            raise ValueError(f'Replacement source {old} is absent from this copilot; output stays unwritten')
+        changes.append({'replace': [old, new], 'hits': hits})
     if actions is not None:
         content['actions'] = actions
         changes.append({'actions': 'replaced'})

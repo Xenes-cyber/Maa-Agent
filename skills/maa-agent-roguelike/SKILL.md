@@ -6,11 +6,12 @@ license: AGPL-3.0-only
 
 # 托管当前探索
 
-项目位置由同目录 `project.json` 或仓库 `skills/` 确定。先查看现有 `daemon status` 或用户提供的任务号，确认当前控制器归属。
+项目位置由同目录 `project.json` 或仓库 `skills/` 确定。先用 `daemon list --active` 找到已有任务号，再用 `daemon status RUN_ID` 确认当前控制器归属。
 
 - 跨会话使用 `daemon start FILE --resume`。原终端结束后，Windows Task Scheduler 继续托管项目工作进程；用户保持 Windows 登录。
 - 已有直接启动的 MAA 进程先由原会话收尾，随后切入新托管入口。设备锁继续保护当前控制器。
 - `daemon status RUN_ID` 核对 PID、创建时间、任务和执行结果，避免仅凭 PID 归属操作。
+- `daemon list` 查看近期托管记录；`--active` 按落盘执行状态筛选，结合独立的 `process_alive` 判断进程。任务结束后保留结果，工作进程自动注销自己的计划任务。
 - 用户要求本局结束即停时，使用 `daemon stop RUN_ID --after-current`；前台任务使用 `roguelike --run-id RUN_ID --stop-after-current`。
 - 立即停止控制器使用 `daemon stop RUN_ID`，游戏对局继续保留；撤退和放弃由用户明确决定。
 

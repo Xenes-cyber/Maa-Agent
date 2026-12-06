@@ -66,7 +66,7 @@ Maa-Agent wraps common Arknights workflows into a JSON CLI with ready-to-install
 
 ### Agent Integration & Day-to-Day Reliability
 
-- **4 Agent Skills + permission templates + semantic exit codes**: install the 4 scenario-scoped Skills (`maa-agent`, `maa-agent-battle`, `maa-agent-account`, `maa-agent-diagnostics`) into Codex or Claude Code, optionally export Claude/Codex command approval templates via `policy export`, and rely on consistent exit codes (`0`–`5`).
+- **5 Agent Skills + permission templates + semantic exit codes**: install the 5 scenario-scoped Skills (`maa-agent`, `maa-agent-battle`, `maa-agent-account`, `maa-agent-diagnostics`, `maa-agent-roguelike`) into Codex or Claude Code, optionally export Claude/Codex command approval templates via `policy export`, and rely on consistent exit codes (`0`–`5`).
 - **Shared lock & clean cancellation**: local checkouts share one user-level device lock, conflicts report competing MAA / `maa-cli` processes and paths, and long tasks support `poll`, `cancel`, and `exit-battle`.
 - **Automatic cleanup & Windows ergonomics**: screenshots cap at **1 GiB** and logs at **256 MiB** by default (oldest deleted first, active files untouched); account files, strategies, game data, models, requests, and results stay intact. Supports `config/agent.toml`, `doctor --activity`, `sync-resources`, UTF-8 BOM JSON, transient Windows file-lock retries, and directory junctions.
 
@@ -120,11 +120,12 @@ python -m maa_agent sync-account --account current
 
 ### 4. Install Skills & Let Your AI Agent Run It
 
-Maa-Agent has no built-in LLM and needs no API keys. Install the 4 standard Skills into your agent client:
+Maa-Agent has no built-in LLM and needs no API keys. Install the 5 standard Skills into your agent client:
 
 ```powershell
 # Codex user skills directory (use "$HOME/.claude/skills" for Claude Code)
 .venv\Scripts\python.exe scripts\install_skills.py --target "$HOME/.agents/skills"
+# For an existing installation, add --update to this command.
 
 # Optional: export Claude / Codex command permission templates (review before merging)
 .venv\Scripts\python.exe -m maa_agent policy export --output .runtime/harness-policy
@@ -157,6 +158,8 @@ python -m maa_agent review-battle-frames RUN_ID --since 30 --until 120 --limit 8
 
 # Mixed chain & archived event navigation
 python -m maa_agent advance-chain data/plans/act56side.json
+# Continue from a unique stage in the manifest
+python -m maa_agent advance-chain data/plans/act56side.json --from CODE
 python -m maa_agent navigate OF-1 --event "火蓝之心" --startup
 
 # Native farming, batch UI inspection, detail recording & currency guard
@@ -186,10 +189,11 @@ Run `python -m maa_agent --help` for full flags.
 | `annihilation --expected-stage NAME` | Navigate to and verify an annihilation stage |
 | `copilot search/fetch/lint/adapt/strip` | Search (activity/difficulty/keyword/roster bands), fetch, intel-lint, edit, and strip requirements |
 | `intel sync` / `intel stage CODE` | Sync game tables and build local map, route, enemy, and range intel |
-| `advance-stage CODE FILE` / `advance-chain FILE` | Single stage or manifest chain (practice-first, tutorials, story-only, squad reuse, frames, navigation) |
+| `advance-stage CODE FILE` / `advance-chain FILE [--from CODE]` | Single stage or manifest chain (practice-first, tutorials, story-only, squad reuse, frames, navigation) |
 | `run-copilot FILE --expected-stage CODE [--sync]` | Low-level strategy runner (`--sync`, `--from-formation`, `--skip-story`, `--record-frames`, `--activity`, `--stage-id`, `--difficulty`) |
 | `why [RUN_ID]` / `review-battle-frames RUN_ID` | Read-only log fact extraction / sample saved battle frames |
-| `daemon start/stop/status` / `roguelike` | Cross-session hosting, preserved-run resume, settlement-boundary stop |
+| `runs [--kind KIND] [--active] [--limit N]` | Discover saved task IDs for polling and cancellation |
+| `daemon start/stop/status/list` / `roguelike` | Cross-session hosting, preserved-run resume, settlement-boundary stop |
 | `level-operator NAME --to max\|N` | Select an operator and verify the exact level before spending |
 | `fight STAGE --times N` / `farm ...` | Native auto-deploy farming (`--series`, `--drops`; no potions or stones) |
 | `poll RUN_ID [--observe]` / `cancel RUN_ID` | Check task progress, failure evidence, and frames / cancel a running task |
@@ -208,7 +212,7 @@ Run `python -m maa_agent --help` for full flags.
 ```text
 maa_agent/             Core Python package and CLI (tracked)
 .agents/rules/         Shared agent rules (tracked)
-skills/                4 scenario-scoped standard Agent Skills (tracked)
+skills/                5 scenario-scoped standard Agent Skills (tracked)
 docs/                  Guides and field notes (tracked)
 config/                Config templates (local agent.toml & profiles stay ignored)
 tasks/                 Reusable MAA task templates (tracked)
@@ -250,6 +254,6 @@ python -m unittest discover -s tests -v
 python scripts/check_sdk.py
 ```
 
-Windows CI runs **187 offline unit tests** on Python 3.11 / 3.12 / 3.13, an offline MaaFramework SDK check, and a Windows Core 6.23.3 / maa-cli 0.7.8 compatibility check (also triggerable manually from Actions). Live emulator and native Core runs still need local testing. Simplified Chinese ([README.md](./README.md)) is the primary documentation.
+Windows CI runs **187 offline unit tests** on Python 3.11 / 3.12 / 3.13, essential Ruff static checks, an offline MaaFramework SDK check, and a Windows Core 6.23.3 / maa-cli 0.7.8 compatibility check (also triggerable manually from Actions). Live emulator and native Core runs still need local testing. Simplified Chinese ([README.md](./README.md)) is the primary documentation.
 
 Thanks to [TURLEing/Maa-Agent](https://github.com/TURLEing/Maa-Agent), [MAA](https://github.com/MaaAssistantArknights/MaaAssistantArknights), [maa-cli](https://github.com/MaaAssistantArknights/maa-cli), [MaaFramework](https://github.com/MaaXYZ/MaaFramework), [PRTS Wiki](https://prts.wiki/), [PRTS Plus](https://prts.plus/), and [ArknightsGameData](https://github.com/Kengxxiao/ArknightsGameData) contributors. Battle review, intel, skills, and navigation designs also draw inspiration from [MaaPilot](https://github.com/mansicer/MaaPilot), [arknights-auto-try](https://github.com/github19155/arknights-auto-try), and [MAA-PRTS](https://github.com/OriginiumLab/MAA-PRTS). Licensed under [AGPL-3.0-only](./LICENSE); see [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).
