@@ -138,14 +138,15 @@ def run(settings, plan, stop_current=False, timeout=86400, *, folder=None, owns_
                 control['resource_overlays'] = [plan['boss_override']]
                 control['capture_settlement'] = True
                 result['experimental_boss_override'] = plan['boss_override']
-            result.update(active_phase=phase, progress_file=str(phase_folder / 'progress.json'),
+            result.update(active_phase=phase, active_phase_dir=str(phase_folder),
+                          progress_file=str(phase_folder / 'progress.json'),
                           logs={'native': str(phase_folder / 'debug/asst.log'), 'events': str(phase_folder / 'events.jsonl'),
                                 'output': str(phase_folder / 'core.log')})
             write_json(folder / 'result.json', result)
             params = {**plan['params'], 'starts_count': 0 if preserving else remaining}
             execution = execute_core(settings, [{'type': 'Roguelike', 'params': params}], phase_folder, remaining_time(),
                                      cancel_paths=cancellations, control=control)
-            result['phases'].append({'phase': phase, 'execution': execution})
+            result['phases'].append({'phase': phase, 'directory': str(phase_folder), 'execution': execution})
             result.update(executor=execution['executor'], stopped_after_current=execution.get('stopped_after_current', False))
             facts = execution.get('roguelike_settlements', [])
             result.setdefault('settlements', []).extend(facts)

@@ -2,6 +2,8 @@ from dataclasses import dataclass
 from contextlib import contextmanager
 from functools import cached_property
 import json
+import errno
+import math
 import os
 from pathlib import Path
 import shutil
@@ -17,25 +19,43 @@ _FILE_LOCKS_GUARD = threading.Lock()
 
 
 @contextmanager
-def file_lock(path):
-    """Serialize short local writes across threads and Windows processes."""
+def file_lock(path, timeout=10):
+    """Serialize local writers within an explicit monotonic wait budget."""
     import msvcrt
+    if type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout < 0:
+        raise ValueError('File lock timeout requires finite nonnegative seconds')
     path = Path(path).resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
     with _FILE_LOCKS_GUARD:
         mutex = _FILE_LOCKS.setdefault(path, threading.Lock())
-    with mutex, path.open('a+b') as file:
-        file.seek(0, os.SEEK_END)
-        if file.tell() == 0:
-            file.write(b'0')
-            file.flush()
-        file.seek(0)
-        msvcrt.locking(file.fileno(), msvcrt.LK_LOCK, 1)
-        try:
-            yield
-        finally:
-            file.seek(0)
-            msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
+    deadline = time.monotonic() + timeout
+    if not mutex.acquire(timeout=timeout):
+        raise TimeoutError(f'File lock wait exceeded {timeout:g}s: {path}')
+    try:
+        with path.open('a+b') as file:
+            file.seek(0, os.SEEK_END)
+            if file.tell() == 0:
+                file.write(b'0')
+                file.flush()
+            while True:
+                file.seek(0)
+                try:
+                    msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError as error:
+                    if error.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                        raise
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError(f'File lock wait exceeded {timeout:g}s: {path}') from error
+                    time.sleep(min(.05, remaining))
+            try:
+                yield
+            finally:
+                file.seek(0)
+                msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
+    finally:
+        mutex.release()
 
 
 def local_options():

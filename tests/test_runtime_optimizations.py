@@ -184,7 +184,7 @@ class RuntimeOptimizationTests(unittest.TestCase):
         vision.controller.post_screencap.assert_called_once()
 
     def test_story_observation_skips_formation_and_optional_template_work(self):
-        vision, frame, modules = self.observer()
+        vision, _frame, modules = self.observer()
         vision.templates = {key: key for key in ('menu', 'home_entry', 'battle', 'stars_3', 'stars_2',
                                                 'story_skip', 'story_confirm', 'formation_card')}
         counts = []
@@ -203,7 +203,7 @@ class RuntimeOptimizationTests(unittest.TestCase):
         vision.formation_evidence.assert_not_called()
 
     def test_regional_stage_ocr_keeps_the_full_observation_mode_serializable(self):
-        vision, frame, modules = self.observer()
+        vision, _frame, modules = self.observer()
         words = [{'text': text, 'score': .99, 'box': box} for text, box in (
             ('1-7', [900, 100, 100, 30]), ('地图', [1000, 300, 100, 30]),
             ('开始行动', [1050, 630, 200, 40]))]
@@ -225,7 +225,7 @@ class RuntimeOptimizationTests(unittest.TestCase):
         json.dumps(result)
 
     def test_story_cancellation_after_capture_prevents_a_skip_click(self):
-        vision, frame, modules = self.observer()
+        vision, _frame, _modules = self.observer()
         cancel = self.root / 'cancel'
         def observe(**kwargs):
             cancel.touch()
@@ -237,7 +237,7 @@ class RuntimeOptimizationTests(unittest.TestCase):
         vision.click_match.assert_not_called()
 
     def test_named_capture_retains_one_image_at_the_existing_milestone_path(self):
-        vision, frame, modules = self.observer()
+        vision, _frame, modules = self.observer()
         vision.recognize.return_value = SimpleNamespace(raw_detail={'all': []})
         folder = self.root / 'frames'
         with patch.dict('sys.modules', modules), patch.object(storage, 'retention_checkpoint'), \

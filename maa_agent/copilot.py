@@ -32,6 +32,9 @@ def validate(content):
         raise ValueError('A copilot stage_name and actions are required')
     if not isinstance(content.get('actions'), list) or not content['actions']:
         raise ValueError('A copilot stage_name and actions are required')
+    for field in ('opers', 'groups'):
+        if field in content and content[field] is None:
+            content = {**content, field: []}
     for action in content['actions']:
         if not isinstance(action, dict) or action.get('type', 'Deploy') not in ALLOWED:
             raise ValueError('Unsupported action type; review this copilot before execution')
@@ -64,10 +67,10 @@ def copilot_request(path, formation=True, formation_index=4, document=None):
 
 
 def lint(content, intel=None, game_data=None):
-    validate(content)
+    content = validate(content)
     warnings = []
     requirements = []
-    for operator in content.get('opers', []) + [o for g in content.get('groups', []) for o in g.get('opers', [])]:
+    for operator in (content.get('opers') or []) + [o for g in (content.get('groups') or []) for o in (g.get('opers') or [])]:
         if operator.get('requirements'):
             requirements.append({'name': operator.get('name'), 'requirements': operator['requirements']})
     for index, action in enumerate(content['actions']):
@@ -263,7 +266,7 @@ def assess_roster(content, roster, characters=None):
                 differences.append({'field': field, 'required': required, 'actual': None, 'status': 'unknown'})
         char = characters.get(spec.get('name'))
         index = spec.get('skill', 1) - 1
-        if char and 0 <= index < len(char.get('skills', [])):
+        if char and 0 <= index < len(char.get('skills') or []):
             phase = char['skills'][index].get('unlockCond', {}).get('phase')
             required_elite = int(phase[-1]) if isinstance(phase, str) and phase.startswith('PHASE_') else None
             if required_elite is not None and actual and actual.get('elite') is not None and actual['elite'] < required_elite:
@@ -275,9 +278,9 @@ def assess_roster(content, roster, characters=None):
                 'differences': differences, 'summon': False,
                 'requirements_checked': meaningful and not any(d['status'] != 'below_requirement' for d in differences)}
 
-    operators = [inspect(spec) for spec in content.get('opers', [])]
-    groups = [{'name': group.get('name'), 'alternatives': [inspect(spec) for spec in group.get('opers', [])]}
-              for group in content.get('groups', [])]
+    operators = [inspect(spec) for spec in (content.get('opers') or [])]
+    groups = [{'name': group.get('name'), 'alternatives': [inspect(spec) for spec in (group.get('opers') or [])]}
+              for group in (content.get('groups') or [])]
     def rank(o):
         return (0 if o.get('summon') or o['owned'] else 1,
                 sum(d['status'] == 'below_requirement' for d in o['differences']),
@@ -326,7 +329,7 @@ def adapt(path, output, replacements=(), actions=None, difficulty=None, relax=Fa
         if not sep or not old or not new:
             raise ValueError('Operator replacements use OLD=NEW')
         hits = 0
-        for operator in content.get('opers', []) + [o for g in content.get('groups', []) for o in g.get('opers', [])]:
+        for operator in (content.get('opers') or []) + [o for g in (content.get('groups') or []) for o in (g.get('opers') or [])]:
             if operator.get('name') == old:
                 operator['name'] = new
                 hits += 1
@@ -345,11 +348,11 @@ def adapt(path, output, replacements=(), actions=None, difficulty=None, relax=Fa
         changes.append({'difficulty': [original.get('difficulty'), difficulty]})
     if relax:
         requirements = []
-        for operator in content.get('opers', []) + [o for g in content.get('groups', []) for o in g.get('opers', [])]:
+        for operator in (content.get('opers') or []) + [o for g in (content.get('groups') or []) for o in (g.get('opers') or [])]:
             if 'requirements' in operator:
                 requirements.append({'name': operator.get('name'), 'requirements': operator.pop('requirements')})
         changes.append({'relaxed_requirements': requirements})
-    validate(content)
+    content = validate(content)
     content.setdefault('maa_agent_adaptations', []).append({'source_file': str(Path(path).resolve()),
                                                            'changes': changes, 'note': note})
     write_json(Path(output), content)

@@ -65,8 +65,8 @@ def confirm_identity(vision, observation, name, roi, *, native_selected=None, me
         operator_id, character = next(iter(candidates.items()))
         branch = (metadata or {}).get('branch') or catalog.get('operators', {}).get(operator_id, {}).get('branch')
         def talent_names(char):
-            return {candidate['name'] for talent in char.get('talents', [])
-                    for candidate in talent.get('candidates', []) if candidate.get('name')}
+            return {candidate['name'] for talent in (char.get('talents') or []) if talent
+                    for candidate in (talent.get('candidates') or []) if candidate and candidate.get('name')}
         talents = talent_names(character)
         others = set().union(*(talent_names(char) for key, char in characters.items()
                                if key != operator_id and isinstance(char, dict)
