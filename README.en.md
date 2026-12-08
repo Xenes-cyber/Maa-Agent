@@ -44,15 +44,15 @@ Copy and paste the block below into your AI client. It will download the repo, s
 ```text
 Please install https://github.com/Xenes-cyber/Maa-Agent on this Windows PC so I can use it right away.
 Read the guides in the repository, set up everything needed (runtime environment, emulator connection, dependencies, and bundled skills), test that you can read the game screen, and sync my Arknights account currently logged in on the homepage.
-If anything is missing or needs me to download a file, open the emulator, or approve a permission, tell me in plain language. Let me know once everything works.
+If anything is missing or needs me to download a file, open the emulator, or approve a permission, tell me in plain language. Wait for my instructions once everything works.
 ```
 
 ### 3. Just talk to your AI once it's set up
 
-- **Find a strategy & clear a stage**: *"Find a 4-3 strategy that fits my roster, swap operators or adjust timing if needed, practice to 3 stars first, then clear the real stage without using sanity potions or Originite Prime."*
+- **Find a strategy & clear a stage**: *"Clear stage xx-xx for me."*
 - **Push an event**: *"Clear the normal stages of this event in order, including story and tutorial stages, and stop if any stage fails."*
 - **Collect dailies**: *"Run my daily harvest (recruit, base, credit store, awards) without farming stages."*
-- **Farm materials**: *"Auto-deploy PR-D-1 four times with no sanity potions or Originite Prime, and tell me how many runs finished."*
+- **Farm materials**: *"Auto-deploy PR-D-1 four times with no sanity potions or Originite Prime."*
 - **Host roguelike in the background**: *"Continue my current JieGarden roguelike run in the background and stop after this exploration finishes."*
 - **Train operators**: *"Level Shamare to 60, promote her to Elite 1, raise her skill to 7, and update my local account file."*
 
