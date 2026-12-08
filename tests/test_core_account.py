@@ -1,8 +1,6 @@
 import io
 import json
-import os
 from pathlib import Path
-import platform
 import tempfile
 import unittest
 from contextlib import ExitStack, nullcontext
@@ -61,8 +59,7 @@ class CoreAccountTests(unittest.TestCase):
         folder = self.root / 'native'
         library = self.root / 'lib'
         library.mkdir()
-        name = {'Windows': 'MaaCore.dll', 'Linux': 'libMaaCore.so'}[platform.system()]
-        (library / name).touch()
+        (library / 'MaaCore.dll').touch()
         api = Mock()
         api.AsstCreateEx.return_value = 1
         api.AsstAppendTask.return_value = 1
@@ -76,8 +73,7 @@ class CoreAccountTests(unittest.TestCase):
         settings = Mock(data=self.root, adb=self.root / 'adb', device='device')
         settings.profile_content.return_value = {'connection': {'config': 'General'},
                                                  'instance_options': {'touch_mode': 'MaaTouch'}}
-        loader = 'WinDLL' if os.name == 'nt' else 'CDLL'
-        with patch.object(core, 'option', return_value=library), patch.object(core.ctypes, loader, return_value=api):
+        with patch.object(core, 'option', return_value=library), patch.object(core.ctypes, 'WinDLL', return_value=api):
             result = core._execute_native(settings, [{'type': 'OperBox', 'params': {}}], folder, 1)
         self.assertEqual(result['executor'], 'completed')
         self.assertEqual(api.AsstSetInstanceOption.call_args.args[2], b'maatouch')

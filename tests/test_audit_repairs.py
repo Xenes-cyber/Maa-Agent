@@ -1,6 +1,5 @@
 import io
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -178,9 +177,7 @@ class AuditRepairTests(unittest.TestCase):
     def test_native_api_observes_the_parent_cancel_and_stops(self):
         folder, library = self.root / 'native', self.root / 'lib'
         library.mkdir()
-        import platform
-        name = {'Windows': 'MaaCore.dll', 'Linux': 'libMaaCore.so'}[platform.system()]
-        (library / name).touch()
+        (library / 'MaaCore.dll').touch()
         cancel = self.root / 'parent-cancel'
         api = Mock()
         api.AsstCreateEx.return_value = 1
@@ -189,8 +186,7 @@ class AuditRepairTests(unittest.TestCase):
         api.AsstStart.side_effect = lambda handle: (cancel.touch() or True)
         settings = Mock(data=self.root, adb=self.root / 'adb', device='device')
         settings.profile_content.return_value = {'connection': {}, 'instance_options': {}}
-        loader = 'WinDLL' if os.name == 'nt' else 'CDLL'
-        with patch.object(core, 'option', return_value=library), patch.object(core.ctypes, loader, return_value=api):
+        with patch.object(core, 'option', return_value=library), patch.object(core.ctypes, 'WinDLL', return_value=api):
             result = core._execute_native(settings, [], folder, cancel_paths=(cancel,))
         self.assertEqual(result['executor'], 'cancelled')
         api.AsstStop.assert_called_with(1)

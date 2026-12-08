@@ -3,7 +3,6 @@ import itertools
 import json
 import os
 from pathlib import Path
-import platform
 import sys
 import tempfile
 import threading
@@ -250,8 +249,7 @@ class RuntimeOptimizationTests(unittest.TestCase):
     def test_native_session_connects_once_and_keeps_callback_batches_separate(self):
         library = self.root / 'lib'
         library.mkdir()
-        name = {'Windows': 'MaaCore.dll', 'Linux': 'libMaaCore.so'}[platform.system()]
-        (library / name).touch()
+        (library / 'MaaCore.dll').touch()
         api, ids = Mock(), itertools.count(1)
         current = [0]
         api.AsstCreateEx.return_value = 1
@@ -273,8 +271,7 @@ class RuntimeOptimizationTests(unittest.TestCase):
         api.AsstStart.side_effect = start
         settings = Mock(data=self.root, adb=self.root / 'adb', device='device')
         settings.profile_content.return_value = {'connection': {}, 'instance_options': {}}
-        loader = 'WinDLL' if os.name == 'nt' else 'CDLL'
-        with patch.object(core, 'option', return_value=library), patch.object(core.ctypes, loader, return_value=api):
+        with patch.object(core, 'option', return_value=library), patch.object(core.ctypes, 'WinDLL', return_value=api):
             with core._NativeSession(settings, self.root / 'session') as session:
                 first = session.execute([{'type': 'OperProgress'}], self.root / 'first')
                 second = session.execute([{'type': 'OperProgress'}], self.root / 'second')
@@ -401,16 +398,14 @@ class RuntimeOptimizationTests(unittest.TestCase):
     def test_empty_native_task_list_retains_its_initialization_use(self):
         library = self.root / 'lib'
         library.mkdir()
-        name = {'Windows': 'MaaCore.dll', 'Linux': 'libMaaCore.so'}[platform.system()]
-        (library / name).touch()
+        (library / 'MaaCore.dll').touch()
         api = Mock()
         api.AsstCreateEx.return_value = 1
         api.AsstRunning.return_value = False
         api.AsstGetVersion.return_value = b'fixture'
         settings = Mock(data=self.root, adb=self.root / 'adb', device='device')
         settings.profile_content.return_value = {}
-        loader = 'WinDLL' if os.name == 'nt' else 'CDLL'
-        with patch.object(core, 'option', return_value=library), patch.object(core.ctypes, loader, return_value=api):
+        with patch.object(core, 'option', return_value=library), patch.object(core.ctypes, 'WinDLL', return_value=api):
             result = core._execute_native(settings, [], self.root / 'native', timeout=.1)
         self.assertEqual(result['executor'], 'completed')
         api.AsstAppendTask.assert_not_called()
