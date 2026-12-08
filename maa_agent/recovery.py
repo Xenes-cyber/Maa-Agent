@@ -7,6 +7,7 @@ from .runner import device_lock
 from .storage import retention_scope
 from .cancellation import check_cancel
 from .labels import matching, normalized
+from .state import daily_supplies_prompt
 
 
 def game_running(settings, client):
@@ -27,6 +28,8 @@ def game_running(settings, client):
 
 def modal_target(observation):
     state, words = observation['state'], observation.get('words', [])
+    if state == 'daily_supplies' and daily_supplies_prompt(words):
+        return {'box': [1000, 1, 270, 340], 'source': 'native_daily_supplies_layout'}
     if state == 'data_sync_prompt':
         buttons = matching(observation, ['确定', '确认'], [300, 400, 680, 180], .8)
         if len(buttons) == 1:
@@ -87,7 +90,7 @@ def recover(settings, goal='resume', theme='JieGarden', *, vision=None, owns_loc
                 stable = 0
                 time.sleep(.5)
                 continue
-            if state in ('data_sync_prompt', 'announcement'):
+            if state in ('data_sync_prompt', 'announcement', 'daily_supplies'):
                 raise ValueError('recovery_target_not_verified: inspect the exact modal controls')
             if state == 'reward' and result['actions']:
                 check_cancel(paths)

@@ -64,6 +64,8 @@ def fight(settings, stage, times, series=0, drops=None, timeout=7200):
             result['executor'] = native['executor']
             if native.get('evidence'):
                 result['evidence'] = native['evidence']
+            if native.get('diagnostic_evidence'):
+                result['diagnostic_evidence'] = native['diagnostic_evidence']
             events = native.get('completion_events', native.get('events', []))
             result['progress'] = fight_summary(events, stage, times, targets)
             result['core_version'] = native.get('core_version')

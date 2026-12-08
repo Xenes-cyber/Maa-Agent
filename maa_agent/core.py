@@ -21,7 +21,7 @@ def completion_event(event):
     body = event.get('body', {})
     return ((body.get('what') in ('OperBoxInfo', 'DepotInfo') and body.get('details', {}).get('done') is True)
             or body.get('what') in ('OperProgressDetail', 'StageDrops', 'FightTimes', 'SanityBeforeStage', 'RoguelikeSettlement')
-            or event.get('message') in (0, 1, 10000))
+            or event.get('message') in (0, 1, 10000, 10002))
 
 
 def execute_core(settings, tasks, folder, timeout=1800, cancel_paths=(), *, control=None):
@@ -91,8 +91,12 @@ def _read_execution(folder, reason=None, returncode=None, log_capture_complete=T
         result['executor'] = reason
     result['log_capture_complete'] = log_capture_complete
     evidence = folder / 'failure-evidence.json'
-    if evidence.is_file():
-        result['evidence'] = json.loads(evidence.read_text(encoding='utf-8-sig'))
+    capture = result.get('evidence') or result.get('diagnostic_evidence')
+    if evidence.is_file() and (not capture or capture.get('status') == 'pending'):
+        capture = json.loads(evidence.read_text(encoding='utf-8-sig'))
+    if capture:
+        from .diagnostics import attach_evidence
+        attach_evidence(result, capture)
     result['events'] = []
     recover_completion = 'completion_events' not in result
     logged_completion = []
@@ -500,7 +504,8 @@ class _NativeSession:
                 result.update(error='no_progress: repeated StageGuidance target; current exploration retained',
                               error_code='no_progress', next='inspect_then_resume')
             if self.failure_capture is not None:
-                result['evidence'] = self.failure_capture
+                from .diagnostics import attach_evidence
+                attach_evidence(result, self.failure_capture)
             if self.settlement_progress_error:
                 result['settlement_progress_error'] = self.settlement_progress_error
             if control:

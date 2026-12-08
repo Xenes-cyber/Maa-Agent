@@ -1,7 +1,18 @@
 """Discover saved task IDs through local records."""
 from datetime import datetime, timezone
 import json
-from .config import RUNS, RUNTIME
+from .config import RUNS, RUNTIME, write_json
+
+
+def archive_run(run_id, reason=None):
+    from .runner import run_folder
+    folder = run_folder(run_id)
+    if not any((folder / name).is_file() for name in ('request.json', 'result.json')):
+        raise ValueError('Select an existing task record to archive')
+    record = {'archived': True, 'archived_at': datetime.now(timezone.utc).isoformat(),
+              'reason': reason or 'operator_archived_history'}
+    write_json(folder / 'archive.json', record)
+    return {'run_id': run_id, **record, 'record_only': True, 'process_stopped': False, 'evidence_dir': str(folder)}
 
 
 def list_runs(kind=None, active=False, limit=20, *, managed=False):
@@ -33,7 +44,18 @@ def list_runs(kind=None, active=False, limit=20, *, managed=False):
         request, result = saved['request'], saved['result']
         context = result.get('context') or request.get('context') or {}
         executor = result.get('executor', 'unknown')
-        is_active = executor in ('queued', 'starting', 'running', 'cancellation_requested')
+        archive = {}
+        try:
+            archive = json.loads((folder / 'archive.json').read_text(encoding='utf-8-sig'))
+            if not isinstance(archive, dict):
+                raise ValueError('Archive records require a JSON object')
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError) as error:
+            archive = {}
+            warnings.append(f'archive.json: {error}')
+        archived = archive.get('archived') is True
+        is_active = executor in ('queued', 'starting', 'running', 'cancellation_requested') and not archived
         if (kind is not None and context.get('kind') != kind) or (active and not is_active):
             continue
         if not stamps:
@@ -42,7 +64,7 @@ def list_runs(kind=None, active=False, limit=20, *, managed=False):
         row = {'run_id': run_id, 'context': context, 'executor': executor, 'active': is_active,
                'updated_at': datetime.fromtimestamp(updated, timezone.utc).isoformat(),
                'game_result': result.get('game_result', 'unknown'), 'evidence_dir': str(folder),
-               'managed': host_file.is_file(), 'warnings': warnings}
+               'managed': host_file.is_file(), 'archived': archived, 'archive': archive, 'warnings': warnings}
         rows.append(row)
     rows.sort(key=lambda row: (row['updated_at'], row['run_id']), reverse=True)
     selected = rows[:limit]
@@ -61,5 +83,5 @@ def list_runs(kind=None, active=False, limit=20, *, managed=False):
             except (OSError, ValueError, KeyError) as error:
                 warnings.append(f'daemon metadata: {error}')
     return {'runs': selected, 'total': len(rows), 'limit': limit,
-            'activity_basis': 'saved_executor; process_alive is reported separately for managed runs',
+            'activity_basis': 'saved_executor and explicit archive; process_alive is separate for managed runs',
             'device_access': False, 'scheduler_access': False}

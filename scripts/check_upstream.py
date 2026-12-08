@@ -62,6 +62,8 @@ def validate(args):
     settings = Settings(args.cli.resolve(), data, root / 'disabled-adb.exe', '127.0.0.1:1',
                         config=configuration, resources=resources)
     with _NativeSession(settings, root / 'native', connect=False) as native:
+        from maa_agent.daily import task_plan
+        daily_tasks = task_plan()
         core_version = native.lib.AsstGetVersion().decode('utf-8').removeprefix('v')
         if core_version != args.core_version:
             raise RuntimeError(f'Native Core version differs: {core_version}')
@@ -70,6 +72,10 @@ def validate(args):
                                                 json.dumps(task['params'], ensure_ascii=False).encode('utf-8'))
             if task_id <= 0:
                 raise RuntimeError(f'Core rejected project task parameters: {task["type"]}')
+        for task in daily_tasks:
+            if native.lib.AsstAppendTask(native.handle, task['type'].encode(),
+                                         json.dumps(task['params'], ensure_ascii=False).encode()) <= 0:
+                raise RuntimeError(f'Core rejected daily task parameters: {task["type"]}')
         if native.lib.AsstRunning(native.handle):
             raise RuntimeError('Offline Core validation must remain idle')
         feature_tasks = []
@@ -132,6 +138,7 @@ def validate(args):
         thread.join()
     print(json.dumps({'core_version': core_version, 'cli_version': found_cli[1],
                       'resource_loaded': True, 'tasks_accepted': [task['type'] for task in tasks],
+                      'daily_tasks_accepted': [task['type'] for task in daily_tasks],
                       'cli_dry_run': True, 'device_connected': False, 'tasks_started': False,
                       **({'field_tasks_accepted': feature_tasks, 'resume_overlay_loaded': True, 'boss_overlay_loaded': True}
                          if getattr(args, 'field_features', False) else {})}))

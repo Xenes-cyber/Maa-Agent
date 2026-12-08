@@ -65,9 +65,9 @@ def resume_overlay(settings, folder, theme):
     tasks = {prefix + 'Roguelike@Begin': {'algorithm': 'JustReturn', 'next': [prefix + node for node in order]}}
     tasks[prefix + 'Roguelike@Continue'] = {'next': [prefix + node for node in order if node != 'Roguelike@Continue']}
     for name in ('Roguelike@ExitThenAbandon', 'Roguelike@ExitThenAbandon_ToHardest', 'Roguelike@Abandon'):
-        tasks[prefix + name] = {'algorithm': 'JustReturn', 'action': 'DoNothing',
+        tasks[prefix + name] = {'action': 'DoNothing',
                                 'next': [prefix + 'RoguelikeControlTaskPlugin-Stop']}
-        tasks[name] = {'algorithm': 'JustReturn', 'action': 'DoNothing', 'next': ['RoguelikeControlTaskPlugin-Stop']}
+        tasks[name] = {'action': 'DoNothing', 'next': ['RoguelikeControlTaskPlugin-Stop']}
     overlay = Path(folder) / 'resume-resources'
     write_json(overlay / 'resource/tasks.json', tasks)
     return overlay

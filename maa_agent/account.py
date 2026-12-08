@@ -147,6 +147,8 @@ def sync_account(settings, key='current', refresh=False, timeout=1800):
             result['native_executor'] = execution['executor']
             if execution.get('evidence'):
                 result['evidence'] = execution['evidence']
+            if execution.get('diagnostic_evidence'):
+                result['diagnostic_evidence'] = execution['diagnostic_evidence']
             if execution['executor'] == 'cancelled':
                 raise InterruptedError('cancelled')
             if execution['executor'] != 'completed':

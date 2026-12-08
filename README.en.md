@@ -192,7 +192,9 @@ Run `python -m maa_agent --help` for full flags.
 | `advance-stage CODE FILE` / `advance-chain FILE [--from CODE]` | Single stage or manifest chain (practice-first, tutorials, story-only, squad reuse, frames, navigation) |
 | `run-copilot FILE --expected-stage CODE [--sync]` | Low-level strategy runner (`--sync`, `--from-formation`, `--skip-story`, `--record-frames`, `--activity`, `--stage-id`, `--difficulty`) |
 | `why [RUN_ID]` / `review-battle-frames RUN_ID` | Read-only log fact extraction / sample saved battle frames |
+| `daily [FILE]` | Native daily harvest with home summaries and one device owner |
 | `runs [--kind KIND] [--active] [--limit N]` | Discover saved task IDs for polling and cancellation |
+| `runs archive RUN_ID` | Explicitly archive history while preserving executor records and logs |
 | `daemon start/stop/status/list` / `roguelike` | Cross-session hosting, preserved-run resume, settlement-boundary stop |
 | `level-operator NAME --to max\|N` | Select an operator and verify the exact level before spending |
 | `fight STAGE --times N` / `farm ...` | Native auto-deploy farming (`--series`, `--drops`; no potions or stones) |
@@ -254,6 +256,6 @@ python -m unittest discover -s tests -v
 python scripts/check_sdk.py
 ```
 
-Windows CI runs **263 offline unit tests** on Python 3.11 / 3.12 / 3.13, Ruff E9/F static checks, an offline MaaFramework SDK check, and a Windows Core 6.23.3 / maa-cli 0.7.8 compatibility check (also triggerable manually from Actions). Live emulator and native Core runs still need local testing. Simplified Chinese ([README.md](./README.md)) is the primary documentation.
+Windows CI runs **294 offline unit tests** on Python 3.11 / 3.12 / 3.13, Ruff E9/F static checks, an offline MaaFramework SDK check, and a Windows Core 6.23.3 / maa-cli 0.7.8 compatibility check (also triggerable manually from Actions). Live emulator and native Core runs still need local testing. Simplified Chinese ([README.md](./README.md)) is the primary documentation.
 
 Thanks to [TURLEing/Maa-Agent](https://github.com/TURLEing/Maa-Agent), [MAA](https://github.com/MaaAssistantArknights/MaaAssistantArknights), [maa-cli](https://github.com/MaaAssistantArknights/maa-cli), [MaaFramework](https://github.com/MaaXYZ/MaaFramework), [PRTS Wiki](https://prts.wiki/), [PRTS Plus](https://prts.plus/), and [ArknightsGameData](https://github.com/Kengxxiao/ArknightsGameData) contributors. Battle review, intel, skills, and navigation designs also draw inspiration from [MaaPilot](https://github.com/mansicer/MaaPilot), [arknights-auto-try](https://github.com/github19155/arknights-auto-try), and [MAA-PRTS](https://github.com/OriginiumLab/MAA-PRTS). Licensed under [AGPL-3.0-only](./LICENSE); see [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).

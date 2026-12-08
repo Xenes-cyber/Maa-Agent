@@ -7,9 +7,15 @@ from .config import Settings
 
 def add_commands(sub):
     runs = sub.add_parser('runs', help='Discover current and recent task IDs from local records')
+    runs.add_argument('operation', nargs='?', choices=['list', 'archive'], default='list')
+    runs.add_argument('run_id', nargs='?')
+    runs.add_argument('--reason')
     runs.add_argument('--kind')
     runs.add_argument('--active', action='store_true')
     runs.add_argument('--limit', type=int, default=20)
+    daily = sub.add_parser('daily', help='Native daily harvest with home summaries and shared device ownership')
+    daily.add_argument('file', nargs='?', type=Path)
+    daily.add_argument('--timeout', type=int, default=1800)
     rogue = sub.add_parser('roguelike', help='Native roguelike with safe resume and settlement-boundary stopping')
     rogue.add_argument('file', nargs='?', type=Path)
     rogue.add_argument('--theme', default='JieGarden')
@@ -191,8 +197,17 @@ def add_commands(sub):
 
 
 def dispatch(args):
+    if args.command == 'daily':
+        from .daily import daily
+        return True, daily(Settings.load(), args.file, args.timeout)
     if args.command == 'runs':
-        from .runs import list_runs
+        from .runs import list_runs, archive_run
+        if args.operation == 'archive':
+            if not args.run_id:
+                raise ValueError('Use runs archive RUN_ID')
+            return True, archive_run(args.run_id, args.reason)
+        if args.run_id:
+            raise ValueError('runs list uses filters; use runs archive RUN_ID for a record change')
         return True, list_runs(args.kind, args.active, args.limit)
     if args.command == 'roguelike':
         from .roguelike import task_plan, run, stop_after_current
