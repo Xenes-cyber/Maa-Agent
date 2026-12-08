@@ -3,7 +3,7 @@ import re
 
 # Public UI measurements from the existing 1280x720 field captures.
 FIELDS = {'lmd': {'item': '4001', 'roi': [672, 44, 158, 68], 'threshold': .97},
-          'orundum': {'item': '4003', 'roi': [876, 25, 139, 70], 'threshold': .97},
+          'orundum': {'item': '4003', 'roi': [876, 38, 102, 50], 'threshold': .97},
           'originite': {'item': '4002', 'roi': [1070, 8, 140, 72], 'threshold': .8}}
 
 
@@ -17,7 +17,7 @@ def observations(words, observed_at):
     result = {}
     for name, spec in FIELDS.items():
         x, y, width, height = spec['roi']
-        candidates, hints, corroborated, regional = [], False, {}, []
+        candidates, hints, corroborated, regional, excluded = [], False, {}, [], []
         for word in words:
             box = word.get('box', [0, 0, 0, 0])
             value = exact_number(word.get('text', ''))
@@ -25,6 +25,12 @@ def observations(words, observed_at):
                 continue
             if x <= box[0] + box[2] / 2 < x + width and y <= box[1] + box[3] / 2 < y + height:
                 hints = True
+                if name == 'orundum' and not (x <= box[0] and y <= box[1]
+                        and box[0] + box[2] <= x + width and box[1] + box[3] <= y + height):
+                    excluded.append({'text': word['text'], 'value': value, 'box': box,
+                                     'score': word.get('score'), 'source': word.get('source', 'full_frame'),
+                                     'read_pass': word.get('read_pass'), 'reason': 'outside_digits_roi'})
+                    continue
                 if word.get('score', 0) >= spec['threshold']:
                     candidates.append((word, value))
                 if word.get('source') == 'home_currency_ocr' and word.get('score', 0) >= .9 and word.get('read_pass'):
@@ -39,7 +45,9 @@ def observations(words, observed_at):
         result[name] = {'item': spec['item'], 'value': next(iter(values)) if verified else None,
                         'precision': 'exact_home_ocr' if verified else 'unknown', 'observed_at': observed_at,
                         'has_numeric_hint': hints,
-                        'roi': spec['roi'], 'readings': [{'text': word['text'], 'value': value,
-                                                         'score': word['score'], 'source': word.get('source', 'full_frame')}
+                        'roi': spec['roi'], 'excluded_readings': excluded,
+                        'readings': [{'text': word['text'], 'value': value, 'box': word['box'],
+                                                         'score': word['score'], 'source': word.get('source', 'full_frame'),
+                                                         'read_pass': word.get('read_pass')}
                                                         for word, value in candidates]}
     return result

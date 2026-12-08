@@ -13,6 +13,17 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
+def attach_evidence(result, evidence):
+    """Classify an immediate capture using the final executor and game result."""
+    if result.get('executor') == 'completed' and not result.get('error') \
+            and result.get('game_result') not in ('failed', 'partial_clear'):
+        result['diagnostic_evidence'] = evidence
+        result.pop('evidence', None)
+    else:
+        result['evidence'] = evidence
+    return result
+
+
 def timestamp(value):
     if value is None:
         return None

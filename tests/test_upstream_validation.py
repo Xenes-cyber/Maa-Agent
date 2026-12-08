@@ -52,6 +52,7 @@ class UpstreamValidationTests(unittest.TestCase):
                 native.lib.AsstStart.assert_not_called()
             result = json.loads(output.getvalue())
             self.assertEqual(result['tasks_accepted'], ['Copilot', 'Fight', 'OperBox', 'Depot', 'OperProgress'])
+            self.assertEqual(result['daily_tasks_accepted'], ['Recruit', 'Infrast', 'Mall', 'Award'])
             self.assertFalse(result['device_connected'])
             self.assertFalse(result['tasks_started'])
             self.assertEqual(len(calls), 3)

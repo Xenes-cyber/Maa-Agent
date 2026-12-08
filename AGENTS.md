@@ -72,6 +72,10 @@ Use --resume for a preserved exploration and --startup only for a fresh login.
 Native settlement callbacks stop the controller before another exploration;
 report game_pass separately from executor completion. See docs/field-workflows.md.
 
+Resume overlays retain native recognition conditions on abandonment guards. Known
+daily supplies join sync and announcement recovery; difficulty remains the user's
+configured game difficulty, separately from native task mode.
+
 Discover existing IDs with runs --active or daemon list --active. Active filters
 saved executor states; process_alive is a separate managed-process observation.
 Finished managed workers remove their own scheduler registration and retain results.
@@ -106,6 +110,11 @@ For chip and material auto-deploy, use fight STAGE --times N (farm is an alias).
 It shares device ownership and task results while fixing all medicine/stone
 allowances at zero. Read progress.goal_status and completed_times separately
 from executor completion. Multiple drop goals use native Core's any-target rule.
+Use daily [FILE] for Recruit/Infrast/Mall/Award harvest, home summaries and one
+device owner. The default reads config/tasks/daily-no-fight.json when present;
+otherwise bundled defaults apply. Credit fighting and training stay outside this
+entry point. Inspect completed_taskchains and native_result_file before choosing
+follow-up work after a frontend failure.
 Use ui batch FILE --compact to reuse one Vision and retain full OCR only for the
 last output observation; --full preserves the complete output history. Assertions
 support same-row joining and explicit any_of alternatives. Identity checks keep
@@ -155,6 +164,11 @@ settings precedence, and docs/training.md for training plan semantics.
 Precise home currency observations live alongside rounded Depot quantities.
 Preserve precision_limited results and the last exact values; acknowledge a
 discrepancy while retaining any newer confirmed account observation.
+
+Successful transient captures use diagnostic_evidence; primary evidence describes
+failed executions or game goals. Historical records can be explicitly archived
+with runs archive RUN_ID. Original executor values and logs remain available;
+archiving changes task-list visibility rather than process or game state.
 
 Long-running health uses semantic progress, separately from process liveness and
 log mtime. Repeated StageGuidance targets pause with retained exploration evidence;

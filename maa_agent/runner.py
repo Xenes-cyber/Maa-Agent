@@ -190,7 +190,8 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
             'log_capture_complete': not log.drain_incomplete,
             'game_result': 'unknown', 'game_stopped': False}
     if evidence is not None:
-        result['evidence'] = evidence
+        from .diagnostics import attach_evidence
+        attach_evidence(result, evidence)
     return result
 
 
@@ -310,9 +311,12 @@ def poll(run_id):
     folder = run_folder(run_id)
     result = json.loads((folder / 'result.json').read_text(encoding='utf-8-sig'))
     evidence = folder / 'failure-evidence.json'
-    if evidence.is_file():
-        if result.get('evidence', {}).get('status') == 'pending' or 'evidence' not in result:
-            result['evidence'] = json.loads(evidence.read_text(encoding='utf-8-sig'))
+    capture = result.get('evidence') or result.get('diagnostic_evidence')
+    if evidence.is_file() and (not capture or capture.get('status') == 'pending'):
+        capture = json.loads(evidence.read_text(encoding='utf-8-sig'))
+    if capture:
+        from .diagnostics import attach_evidence
+        attach_evidence(result, capture)
     candidates = [folder / 'cli.log'] + sorted(folder.glob('cli.[0-9]*.log'), reverse=True)
     recent = []
     for path in candidates:

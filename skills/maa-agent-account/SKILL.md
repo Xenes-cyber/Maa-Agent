@@ -9,6 +9,7 @@ license: AGPL-3.0-only
 先通过同目录 `project.json` 定位项目，或从仓库 `skills/` 定位根目录。使用项目虚拟环境；通用执行约定见 `maa-agent/SKILL.md`。
 
 - `sync-account --account KEY` 同步干员和仓库。完整扫描保留既有已确认技能、专精和模组；已拥有而练度待核对的条目继续计为持有。
+- 日常收菜用 `daily [FILE]`：公招、基建、信用商店和奖励共用一个设备锁，保存首页前后摘要。默认优先读取 `config/tasks/daily-no-fight.json`，也可传入具体原生任务配置；信用作战与训练室由其他入口管理。首页归位失败时先看 `completed_taskchains` 与 `native_result_file`，再选择后续步骤。
 - 代理刷本使用 `fight STAGE --times N`。读取 `progress.completed_times` 与 `goal_status`；多掉落目标按原生 Core 任一目标达成即停。药物与源石参数均为零。
 - `raise-operator PLAN --account KEY` 执行明确目标。原生 `Completed` 或 `PrerequisiteTraining` 可能表示专精训练刚开始；以详细回调和实际训练结束证据确认等级。批次中的每位结果分别保留。
 - 精确升级使用 `level-operator NAME --to max|N`，或在养成计划顶层提供 `level`。原生晋升链自行完成当前阶段升满；特勤角色按 `special_training` 提醒核对专属页面。
@@ -24,5 +25,7 @@ license: AGPL-3.0-only
 对账发生在完整库存观察边界。连续任务期间仍由原生零药零石参数约束消耗；需要逐段核对时，把账号扫描安排在段间。
 
 主页精确货币与库存取整值分开保留。对账读取 `currency_observations`，精度较低的扫描报告 `precision_limited` 并保留此前精确记录；更晚的精确主页读数用于确认细微变化。
+
+合成玉采用排除加号和日期的数字区域。历史对账记录若含旧误读，先核对新实机证据，按现有 `guard check` 与用户认可后的 `guard acknowledge` 流程处理。
 
 动态清红点可用 `ui session` 复用同一连接，先按文字确定页面，再在页签/按钮 ROI 内识别颜色目标。像素请求省去 OCR，状态保持 unknown；涉及姓名、等级和消耗时采用完整文字证据。通过 JSONL 返回结果自行分支，结束时 close 或结束标准输入。

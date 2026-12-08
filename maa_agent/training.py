@@ -149,6 +149,8 @@ def collect_native_results(result, plan, execution):
     """Keep observed facts distinct from goals and newly started training."""
     if execution.get('evidence'):
         result['evidence'] = execution['evidence']
+    if execution.get('diagnostic_evidence'):
+        result['diagnostic_evidence'] = execution['diagnostic_evidence']
     native = plan.get('native', {})
     details = [e.get('body', {}).get('details', {}) for e in
                execution.get('completion_events', execution.get('events', []))]

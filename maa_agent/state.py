@@ -5,6 +5,11 @@ import re
 STAGE_CODE = r'(?:[A-Z]+\d*|\d+)(?:-[A-Z]+)*-\d+'
 
 
+def daily_supplies_prompt(words):
+    from .labels import matching
+    return bool(matching({'words': words}, ['今日配给'], [500, 50, 300, 150], .8))
+
+
 def button_matches(words, label):
     """Recognize merged or cropped labels only inside their game controls."""
     aliases = {'开始行动': ('开始行动', '开始行', '行动开始'), '演习': ('演习',),
@@ -106,7 +111,7 @@ def home_sanity_extended_roi(words, image=None):
     regional = {w['text'].strip() for w in words if w.get('source') == 'home_sanity_value_ocr'
                 and re.fullmatch(r'\d+', w.get('text', '').strip())}
     hinted |= any(re.fullmatch(r'\d{2}', w.get('text', '').strip()) and w.get('score', 0) >= .6
-                  and w['text'].strip() not in regional and abs(w['box'][1] - y) < height
+                  and (len(regional) > 1 or w['text'].strip() not in regional) and abs(w['box'][1] - y) < height
                   and w['box'][0] < x and w['box'][0] + w['box'][2] >= x for w in words
                   if not w.get('source', '').startswith('home_sanity'))
     left = max(0, label['box'][0] - 12)
@@ -260,6 +265,8 @@ def interpret(words, flags=None):
         state = 'video_resource_prompt'
     elif '数据已更新' in compact and '同步' in compact:
         state = 'data_sync_prompt'
+    elif not flags.get('battle') and daily_supplies_prompt(raw_words):
+        state = 'daily_supplies'
     elif (any('公告' in w['text'] and w['box'][1] < 220 for w in words) and any(flags.get(key) for key in
             ('announcement_close', 'announcement_close_alt', 'announcement_close_special'))) or \
             {'活动公告', '系统公告', '资讯速报'} <= {w['text'].replace(' ', '') for w in words if 70 <= w['box'][1] <= 170}:

@@ -259,7 +259,9 @@ python -m maa_agent gc --apply --screenshot-mb 1024 --log-mb 256
 | `ui session` / `ui click ... --wait SECONDS` | 单连接动态 JSONL 巡检与带等待的输入 |
 | `recover --goal resume\|home` | 核对同步/公告及已完成探索的页面恢复 |
 | `boss-override prepare FILE --output DIR` | 默认关闭的单局 Boss 候选资源覆盖 |
+| `daily [FILE]` | 公招、基建、信用商店和奖励；首页前后摘要与统一归档 |
 | `runs [--kind KIND] [--active] [--limit N]` | 从本地记录发现当前与近期任务号，供查询和取消 |
+| `runs archive RUN_ID` | 显式归档历史记录，保留原始执行状态与日志 |
 | `daemon start/stop/status/list` / `roguelike` | 跨会话肉鸽托管、保留现有探索、结算后停止 |
 | `level-operator NAME --to max\|N` | 自动选择干员并核对目标等级后升级 |
 | `fight STAGE --times N` / `farm ...` | 原生代理刷芯片和材料（支持 `--series`、`--drops`；不吃药不碎石） |
@@ -345,7 +347,7 @@ python -m unittest discover -s tests -v
 python scripts/check_sdk.py
 ```
 
-- 仓库开着 Windows CI，每次提交都会在 Python 3.11 / 3.12 / 3.13 上跑 **263 项离线测试**，外加 Ruff 完整 F 系列静态检查、MaaFramework 离线 SDK 检查和最新 Windows 版 Core 6.23.3 / maa-cli 0.7.8 兼容性检查，也可以在 Actions 页面手动点跑。真机模拟器流程还是得在自己电脑上实测。
+- 仓库开着 Windows CI，每次提交都会在 Python 3.11 / 3.12 / 3.13 上跑 **294 项离线测试**，外加 Ruff 完整 F 系列静态检查、MaaFramework 离线 SDK 检查和最新 Windows 版 Core 6.23.3 / maa-cli 0.7.8 兼容性检查，也可以在 Actions 页面手动点跑。真机模拟器流程还是得在自己电脑上实测。
 - 文档以简体中文为主，英文版在 [README.en.md](./README.en.md)。
 
 感谢原项目 [TURLEing/Maa-Agent](https://github.com/TURLEing/Maa-Agent)，以及 [MAA](https://github.com/MaaAssistantArknights/MaaAssistantArknights)、[maa-cli](https://github.com/MaaAssistantArknights/maa-cli)、[MaaFramework](https://github.com/MaaXYZ/MaaFramework)、[PRTS Wiki](https://prts.wiki/)、[PRTS 作业站](https://prts.plus/) 与 [ArknightsGameData](https://github.com/Kengxxiao/ArknightsGameData) 的各位贡献者。战斗复盘、地图情报、Skills 与导航思路也参考了 [MaaPilot](https://github.com/mansicer/MaaPilot)、[arknights-auto-try](https://github.com/github19155/arknights-auto-try) 和 [MAA-PRTS](https://github.com/OriginiumLab/MAA-PRTS)。
