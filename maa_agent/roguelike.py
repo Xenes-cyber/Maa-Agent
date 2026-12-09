@@ -13,6 +13,18 @@ from .cancellation import check_cancel
 THEMES = {'Phantom', 'Mizuki', 'Sami', 'Sarkaz', 'JieGarden', 'BlackFlow'}
 
 
+def theme_entry_limit(execution):
+    for event in execution.get('events', []):
+        body = event.get('body', {})
+        details = body.get('details') or {}
+        task = str(details.get('task', ''))
+        if body.get('what') == 'ExceededLimit' and task.rsplit('@', 1)[-1] == 'SelectTheme' \
+                and (body.get('taskchain') == 'Roguelike' or 'Roguelike@SelectTheme' in body.get('pre_task', '')):
+            return {'task': task, 'pre_task': body.get('pre_task'),
+                    'exec_times': details.get('exec_times'), 'max_times': details.get('max_times')}
+    return None
+
+
 def task_plan(source=None, theme='JieGarden', times=None, startup=False, resume=False):
     if source:
         content = json.loads(Path(source).read_text(encoding='utf-8-sig'))
@@ -138,7 +150,7 @@ def run(settings, plan, stop_current=False, timeout=86400, *, folder=None, owns_
                 control['resource_overlays'] = [plan['boss_override']]
                 control['capture_settlement'] = True
                 result['experimental_boss_override'] = plan['boss_override']
-            result.update(active_phase=phase, active_phase_dir=str(phase_folder),
+            result.update(executor='running', active_phase=phase, active_phase_dir=str(phase_folder),
                           progress_file=str(phase_folder / 'progress.json'),
                           logs={'native': str(phase_folder / 'debug/asst.log'), 'events': str(phase_folder / 'events.jsonl'),
                                 'output': str(phase_folder / 'core.log')})
@@ -162,9 +174,20 @@ def run(settings, plan, stop_current=False, timeout=86400, *, folder=None, owns_
                 recovery = recover(settings, 'resume', plan['params']['theme'], owns_lock=True,
                                    folder=folder / f'recovery-{attempts + 1}', cancel_paths=cancellations)
                 result.setdefault('recoveries', []).append(recovery)
+                if recovery.get('goal_status') == 'theme_entry_blocked':
+                    result.update(executor='error', goal_status='theme_entry_blocked',
+                                  error=recovery['error'], error_code='intervention_required',
+                                  next='resume_or_finish_existing_theme')
+                    break
                 if recovery.get('recovered') and recovery['executor'] == 'completed':
                     attempts, phase_index, preserving = attempts + 1, phase_index + 1, True
                     continue
+            limit = theme_entry_limit(execution)
+            if limit:
+                result.update(executor='error', goal_status='theme_entry_blocked', theme_entry=limit,
+                              error=f'theme_entry_blocked: entry retry limit reached for {plan["params"]["theme"]}; inspect an existing exploration or another entry restriction',
+                              error_code='intervention_required', next='inspect_current_theme')
+                break
             if not preserving and execution['executor'] == 'completed' and not execution.get('error'):
                 result.update(goal_status='native_stopped_before_requested_count', next='inspect_native_stop')
                 break

@@ -267,7 +267,8 @@ class Vision(ReadOnlyCapture):
             if numeric_roi is not None:
                 flags = {**{key: bool(value) for key, value in matches.items()}, 'home_sanity_checked': True}
                 for contrast in (False, True):
-                    words.extend({**word, 'source': 'home_sanity_value_ocr'} for word in
+                    words.extend({**word, 'source': 'home_sanity_value_ocr',
+                                  'read_pass': 'contrast' if contrast else 'normal'} for word in
                                  self.read_words(numeric_roi, contrast=contrast, image=image))
                     result = interpret(words, flags)
                     if result.get('sanity') is not None:

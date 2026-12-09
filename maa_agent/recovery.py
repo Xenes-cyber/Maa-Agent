@@ -80,6 +80,10 @@ def recover(settings, goal='resume', theme='JieGarden', *, vision=None, owns_loc
                 continue
             if state == 'sanity_prompt':
                 raise ValueError('sanity_prompt: consumption remains disabled during recovery')
+            if state == 'roguelike_theme_blocked' and goal == 'resume':
+                result.update(goal_status='theme_entry_blocked', error_code='intervention_required',
+                              next='resume_or_finish_existing_theme')
+                raise ValueError(f'theme_entry_blocked: another theme has an active exploration; inspect it before entering {theme}')
             if len(result['actions']) >= 6:
                 raise ValueError('recovery_limit: inspect the retained exploration and modal evidence')
             target = modal_target(observation)
@@ -92,7 +96,24 @@ def recover(settings, goal='resume', theme='JieGarden', *, vision=None, owns_loc
                 continue
             if state in ('data_sync_prompt', 'announcement', 'daily_supplies'):
                 raise ValueError('recovery_target_not_verified: inspect the exact modal controls')
-            if state == 'reward' and result['actions']:
+            if state == 'roguelike_battle_report':
+                if goal != 'resume':
+                    raise ValueError('battle_context_required: use resume for this in-exploration battle result')
+                if 'dismiss_battle_report' not in result['actions']:
+                    check_cancel(paths)
+                    wait(vision.controller.post_click(900, 600))
+                    result['actions'].append('dismiss_battle_report')
+                time.sleep(.5)
+                continue
+            if state == 'roguelike_special_exp' and goal == 'home':
+                if 'dismiss_special_exp' not in result['actions']:
+                    check_cancel(paths)
+                    wait(vision.controller.post_click(200, 100))
+                    result['actions'].append('dismiss_special_exp')
+                    settled = True
+                time.sleep(.5)
+                continue
+            if state == 'reward' and result['actions'] and 'dismiss_battle_report' not in result['actions']:
                 check_cancel(paths)
                 wait(vision.controller.post_click(640, 650))
                 result['actions'].append('dismiss_reward')

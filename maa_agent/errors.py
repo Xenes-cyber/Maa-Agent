@@ -11,7 +11,7 @@ def error_code(error):
     if lowered.startswith('not_found:'):
         return 'not_found', 2
     if any(word in lowered for word in ('currency_', 'unknown_page', 'not_verified', 'precondition_failed',
-                                       'story_waiting_for_user', 'battle_active', 'battle_context_required', 'ambiguous stage', 'special_training_required', 'no_progress')):
+                                       'story_waiting_for_user', 'battle_active', 'battle_context_required', 'ambiguous stage', 'special_training_required', 'no_progress', 'theme_entry_blocked')):
         return 'intervention_required', 3
     if isinstance(error, (OSError, ImportError)) or any(word in lowered for word in
             ('game_data_missing', 'not found:', 'core_dir', 'resource load failed', 'adb connection failed',
@@ -29,6 +29,9 @@ def result_exit(result, command, operation=None):
     if command == 'daemon' and operation == 'stop' and not result.get('error') and (
             result.get('scheduler_removed') is True or result.get('stop_after_current') in ('armed', 'already_stopped')):
         return 0
+    if result.get('goal_status') == 'theme_entry_blocked':
+        result.setdefault('error_code', 'intervention_required')
+        return 3
     if command == 'doctor' and result.get('ok') is False:
         result.setdefault('error_code', 'environment')
         return 1
