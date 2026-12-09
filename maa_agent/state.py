@@ -10,6 +10,26 @@ def daily_supplies_prompt(words):
     return bool(matching({'words': words}, ['今日配给'], [500, 50, 300, 150], .8))
 
 
+def roguelike_result_page(words):
+    from .labels import matching
+    observation = {'words': words}
+    return bool(matching(observation, ['成功通过'], [0, 460, 500, 200], .8, 'contains')
+                and matching(observation, ['目标生命值'], [580, 100, 360, 150], .8, 'contains')
+                and matching(observation, ['指挥等级'], [580, 230, 360, 150], .8, 'contains'))
+
+
+def special_exp_settlement(words):
+    from .labels import matching
+    observation = {'words': words}
+    return bool(matching(observation, ['特勤经验转化已达上限'], [780, 90, 450, 120], .8, 'contains')
+                and matching(observation, ['特勤干员升级'], [780, 210, 450, 100], .8, 'contains'))
+
+
+def theme_entry_blocked(words):
+    return any(word.get('score', 0) >= .8 and 600 <= word['box'][1] < 710
+               and '正在游玩其他主题无法进入' in re.sub(r'[\s,，]', '', word.get('text', '')) for word in words)
+
+
 def button_matches(words, label):
     """Recognize merged or cropped labels only inside their game controls."""
     aliases = {'开始行动': ('开始行动', '开始行', '行动开始'), '演习': ('演习',),
@@ -110,6 +130,7 @@ def home_sanity_extended_roi(words, image=None):
     # A full-frame two-digit value can expose a clipped tens digit as well.
     regional = {w['text'].strip() for w in words if w.get('source') == 'home_sanity_value_ocr'
                 and re.fullmatch(r'\d+', w.get('text', '').strip())}
+    hinted |= len(regional) > 1
     hinted |= any(re.fullmatch(r'\d{2}', w.get('text', '').strip()) and w.get('score', 0) >= .6
                   and (len(regional) > 1 or w['text'].strip() not in regional) and abs(w['box'][1] - y) < height
                   and w['box'][0] < x and w['box'][0] + w['box'][2] >= x for w in words
@@ -151,6 +172,14 @@ def home_sanity(words, checked=False):
     if len(capacities) != 1:
         return None, None
     capacity = capacities.pop()
+    regional = [word for word in words if word.get('source') == 'home_sanity_value_ocr'
+                and word.get('score', 0) >= .9 and re.fullmatch(r'\d+', word.get('text', '').strip())]
+    confirmed_regions = []
+    for value in {word['text'].strip() for word in regional}:
+        same = [word for word in regional if word['text'].strip() == value]
+        passes = {word.get('read_pass') for word in same}
+        if {'normal', 'contrast'} <= passes or passes <= {None} and len(same) >= 2:
+            confirmed_regions.extend(same)
     broad = set()
     for word in words:
         if word.get('score', 0) < .6 or word.get('source', '').startswith('home_sanity'):
@@ -159,6 +188,12 @@ def home_sanity(words, checked=False):
         if not re.fullmatch(r'\d+', text):
             continue
         x, y, width, height = word['box']
+        fragment = any(len(text) < len(full['text'].strip()) and text in full['text'].strip()
+                       and full['box'][0] <= x and full['box'][1] <= y
+                       and x + width <= full['box'][0] + full['box'][2]
+                       and y + height <= full['box'][1] + full['box'][3] for full in confirmed_regions)
+        if fragment:
+            continue
         for label, _ in labels:
             lx, ly, lw, lh = label['box']
             overlap = min(x + width, lx + lw) - max(x, lx)
@@ -271,6 +306,12 @@ def interpret(words, flags=None):
             ('announcement_close', 'announcement_close_alt', 'announcement_close_special'))) or \
             {'活动公告', '系统公告', '资讯速报'} <= {w['text'].replace(' ', '') for w in words if 70 <= w['box'][1] <= 170}:
         state = 'announcement'
+    elif not flags.get('battle') and roguelike_result_page(raw_words):
+        state = 'roguelike_battle_report'
+    elif not flags.get('battle') and special_exp_settlement(raw_words):
+        state = 'roguelike_special_exp'
+    elif not flags.get('battle') and theme_entry_blocked(raw_words):
+        state = 'roguelike_theme_blocked'
     elif state not in ('home', 'in_battle', 'stage_ready', 'formation') and (
             flags.get('roguelike_pass') or flags.get('roguelike_failed') or flags.get('roguelike_score')):
         state = 'roguelike_settlement'

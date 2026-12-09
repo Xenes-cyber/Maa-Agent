@@ -15,6 +15,7 @@ from .cancellation import check_cancel
 
 TARGET_ROI = [620, 380, 150, 80]
 NAME_ROI = [0, 380, 550, 300]
+WHEEL_ROI = [830, 245, 190, 165]
 
 
 def target_level(value):
@@ -27,9 +28,16 @@ def target_level(value):
     return value
 
 
-def selected_level(observation):
-    values = {int(match[1]) for word in joined_words(observation.get('words', []), TARGET_ROI, .75)
+def selection_values(observation, roi):
+    return {int(match[1]) for word in joined_words(observation.get('words', []), roi, .75)
               for match in [re.fullmatch(r'(?:LV[.\s]*)?(\d{1,2})', word['text'].replace(' ', ''), re.I)] if match}
+
+
+def selected_level(observation):
+    left, wheel = selection_values(observation, TARGET_ROI), selection_values(observation, WHEEL_ROI)
+    if left and wheel and left != wheel:
+        return None
+    values = left or wheel
     return values.pop() if len(values) == 1 else None
 
 
@@ -42,7 +50,8 @@ def maximum_level(observation):
 def current_level(observation):
     words = joined_words(observation.get('words', []), [880, 80, 180, 120], .75)
     labeled = {int(match[1]) for word in words for match in [re.fullmatch(r'LV[.\s]*(\d{1,2})', word['text'], re.I)] if match}
-    plain = {int(word['text']) for word in words if word['text'].isdecimal() and 1 <= int(word['text']) <= 90}
+    plain = {int(word['text']) for word in words if word['text'].isdecimal() and 1 <= int(word['text']) <= 90
+             and word['box'][3] >= 35 and word['box'][0] + word['box'][2] / 2 < 980}
     values = labeled or plain
     return values.pop() if len(values) == 1 else None
 
@@ -57,16 +66,50 @@ def read_selection(vision, observation):
     if value is not None:
         return value
     for contrast in (False, True):
-        words = vision.read_words(TARGET_ROI, contrast=contrast)
-        value = selected_level({'words': words})
+        options = {'image': vision.last_image} if getattr(vision, 'last_image', None) is not None else {}
+        words = vision.read_words(TARGET_ROI, contrast=contrast, **options)
+        x, y, width, height = TARGET_ROI
+        outside = [w for w in observation.get('words', [])
+                   if not (x <= w['box'][0] < x + width and y <= w['box'][1] < y + height)]
+        value = selected_level({'words': outside + words})
         if value is not None:
             return value
     raise ValueError('level_selection_not_verified: inspect the target-level field before confirming')
 
 
+def settled_selection(vision, observation, cancellations):
+    previous, stable = None, 0
+    for _ in range(12):
+        check_cancel(cancellations)
+        try:
+            value = read_selection(vision, observation)
+        except ValueError as error:
+            if not str(error).startswith('level_selection_not_verified'):
+                raise
+            value = None
+        stable = stable + 1 if value is not None and value == previous else 1 if value is not None else 0
+        if stable >= 3:
+            return observation, value
+        previous = value
+        time.sleep(.25)
+        observation = vision.observe(save=False, detail='state')
+    raise ValueError('level_selection_not_verified: wait for matching target and wheel readings to settle')
+
+
+def adjacent_level(vision, observation, value, step):
+    roi = [820, 90, 200, 155] if step > 0 else [820, 420, 200, 160]
+    choices = matching(observation, [str(value + step)], roi, .75)
+    if len(choices) != 1:
+        options = {'image': vision.last_image} if getattr(vision, 'last_image', None) is not None else {}
+        words = vision.read_words(roi, **options)
+        choices = matching({'words': words}, [str(value + step)], roi, .75)
+    if len(choices) != 1:
+        raise ValueError('level_wheel_target_not_verified: inspect the adjacent level before input')
+    return choices[0]
+
+
 def select_target(vision, observation, target, maximum, cancellations):
-    from .vision import wait
-    value = read_selection(vision, observation)
+    observation, value = settled_selection(vision, observation, cancellations)
     if target > maximum:
         raise ValueError(f'level_target_above_current_phase: target={target}, phase_max={maximum}; request promotion explicitly')
     if abs(maximum - target) < abs(value - target):
@@ -74,24 +117,20 @@ def select_target(vision, observation, target, maximum, cancellations):
         if button:
             check_cancel(cancellations)
             vision.click_match(button)
-            time.sleep(.4)
+            time.sleep(1)
             observation = vision.observe(save=False, detail='state')
-            value = read_selection(vision, observation)
-    previous, stagnant, overshot = value, 0, False
-    for _ in range(60):
+            observation, value = settled_selection(vision, observation, cancellations)
+    previous, stagnant = value, 0
+    for _ in range(100):
         check_cancel(cancellations)
         if value == target:
             return observation
-        delta = target - value
-        steps = min(abs(delta), 1 if overshot else 3)
-        distance = min(420, 140 * steps)
-        begin, end = (150, 150 + distance) if delta > 0 else (570, 570 - distance)
+        button = adjacent_level(vision, observation, value, 1 if target > value else -1)
         check_cancel(cancellations)
-        wait(vision.controller.post_swipe(924, begin, 924, end, max(400, distance * 2)))
+        vision.click_match(button)
         time.sleep(.3)
         observation = vision.observe(save=False, detail='state')
-        value = read_selection(vision, observation)
-        overshot |= (target - previous) * (target - value) < 0
+        observation, value = settled_selection(vision, observation, cancellations)
         stagnant = stagnant + 1 if value == previous else 0
         if stagnant >= 3:
             raise ValueError('level_wheel_not_advancing: current selection retained; inspect the wheel before spending')
@@ -135,6 +174,10 @@ def level_operator(settings, name, to, key='current', role=None, from_current=Fa
         phases = [phase for phase in range(3) if before.get('matches', {}).get(f'elite_{phase}')]
         elite = phases[0] if len(phases) == 1 else None
         initial = current_level(before)
+        if target != 'max' and initial is not None and initial >= target:
+            result.update(executor='completed', status='already_satisfied' if initial == target else 'already_above_target',
+                          actual_level=initial, confirmed_facts={'level': initial, **({'elite': elite} if elite is not None else {})})
+            return result
         if before.get('matches', {}).get('level_max'):
             caps = known.get('level_caps', [])
             actual = initial or (caps[elite] if elite is not None and elite < len(caps) else None)
@@ -158,25 +201,20 @@ def level_operator(settings, name, to, key='current', role=None, from_current=Fa
         if maximum is None or not text_target(panel, '目标等级', [300, 360, 240, 110]):
             raise ValueError('level_panel_not_verified: target label and phase maximum are required')
         desired = maximum if target == 'max' else target
-        initial = read_selection(vision, panel)
-        if initial >= desired:
-            result.update(executor='completed', status='already_satisfied' if initial == desired else 'already_above_target', actual_level=initial,
-                          confirmed_facts={'level': initial, **({'elite': elite} if elite is not None else {})})
-            return result
         selected = select_target(vision, panel, desired, maximum, cancellations)
+        selected = vision.observe(evidence_dir=folder, name='selected', detail='state')
         if read_selection(vision, selected) != desired:
-            raise ValueError('level_selection_not_verified')
-        book_confirm = selected.get('matches', {}).get('level_book_confirm')
-        if not book_confirm:
-            cancel = text_target(selected, '取消', [1080, 380, 200, 100])
-            if cancel:
-                x, y, width, height = cancel['box']
-                book_confirm = {'box': [x, y + 70, width, height]}
+            raise ValueError('level_changed_before_confirmation: inspect the fresh target reading')
+        book_confirm = text_target(selected, '确定', [1080, 400, 200, 150]) or selected.get('matches', {}).get('level_book_confirm')
         if book_confirm:
             check_cancel(cancellations)
             vision.click_match(book_confirm)
-            time.sleep(.4)
+            time.sleep(.8)
             selected = vision.observe(save=False, detail='state')
+        elif not (text_target(selected, '提升等级', [1040, 530, 240, 170]) or selected.get('matches', {}).get('level_confirm')):
+            raise ValueError('level_book_confirm_not_verified: inspect the level-selection confirm button')
+        selected, _ = settled_selection(vision, selected, cancellations)
+        selected = vision.observe(evidence_dir=folder, name='before-spend', detail='state')
         if read_selection(vision, selected) != desired:
             raise ValueError('level_changed_before_confirmation: inspect selection before spending')
         confirm = text_target(selected, '提升等级', [1040, 530, 240, 170]) or selected.get('matches', {}).get('level_confirm')
@@ -189,6 +227,7 @@ def level_operator(settings, name, to, key='current', role=None, from_current=Fa
             check_cancel(cancellations)
             time.sleep(.4)
             after = vision.observe(evidence_dir=folder, name='after')
+            result['after'] = after
             actual = current_level(after)
             if actual == desired:
                 break
