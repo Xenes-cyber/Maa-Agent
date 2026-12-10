@@ -10,7 +10,7 @@ COMMANDS = {
               ('copilot', 'adapt'), ('copilot', 'strip'), ('guard', 'status'),
               ('guard', 'record'), ('ui', 'shot'), ('intel', 'stage'), ('daemon', 'status'),
                ('intel', 'sync'), ('fight',), ('farm',), ('sync-account',), ('home',), ('stage',)],
-    'prompt': [('daily',), ('runs', 'archive'), ('ui', 'click'), ('ui', 'clickword'), ('ui', 'swipe'), ('ui', 'batch'),
+    'prompt': [('daily',), ('save-auto-deploy',), ('runs', 'archive'), ('ui', 'click'), ('ui', 'clickword'), ('ui', 'swipe'), ('ui', 'batch'),
                ('raise-operator',), ('record-operator',), ('navigate',), ('resume',),
                ('exit-battle',), ('cancel',), ('gc',), ('sync-resources',),
                ('guard', 'acknowledge'), ('guard', 'check'), ('advance-stage',), ('advance-chain',), ('run-copilot',),

@@ -478,6 +478,8 @@ class Vision(ReadOnlyCapture):
             observation = self.observe()
             from .guard import assert_clear
             assert_clear()
+            if observation['state'] == 'home':
+                raise ValueError('chapter_map_not_verified: stage searches the current chapter map; use navigate CODE --route FILE or inspect the activity entrance first')
             if observation['state'] in ('stage_ready', 'story_ready'):
                 if stage_matches(code, observation['stage_text']):
                     return {**observation, 'stage_verified':True}

@@ -67,6 +67,24 @@ python -m maa_agent copilot strip data/copilots/original.json --output data/copi
 
 账号结果包含 `band`：`ready`（已核对满足）、`unchecked`（含待核对项或作者省略要求）、`train`（存在已知练度差距）、`borrow_candidate`（一个席位可评估助战）与 `missing`。同时返回缺员、差距、未知项和干员组优选候选。助战提示表示选项，实际执行继续沿用用户授权与默认关闭策略。
 
+明确允许借助战时，Copilot 入口可加 `--borrow-missing`，例如：
+
+```powershell
+python -m maa_agent run-copilot data/copilots/clear.json --expected-stage DS-EX-8 --borrow-missing --sync
+```
+
+该选项使用 Core 的自动编队和“仅缺一名时补助战”模式，技能取自作业要求。`advance-stage`、`advance-chain` 及清单项同样支持 `borrow_missing`。多名缺员继续要求调整方案；已有手动助战与 `--no-formation --from-formation` 用法保持兼容。授权借助战与保存代理分别作为两种目标，录代理与信赖刷本选择自有干员方案。
+
+## 保存代理是单独的覆盖选择
+
+结算页出现保存代理问题时，默认保留页面并返回退出码 3，`next` 为 `save-auto-deploy`。三星结果仍按已识别星级保留。用户明确同意覆盖后，直接处理现有弹窗：
+
+```powershell
+python -m maa_agent save-auto-deploy
+```
+
+也可在本次 `run-copilot`、`advance-stage` 或 `advance-chain` 开始时加 `--save-auto-deploy`，授权处理该流程中实际出现的保存确认；清单字段名为 `save_auto_deploy`。确认点先核对正文与区域，点击后等待弹窗消失；授权仅针对保存选择，代理的实际可用性仍看关卡界面。借助战许可与该保存选项互斥，普通路径保持原行为。待选择的任务应处理已有结算页，再决定后续操作。
+
 本地角色表将召唤物/装置识别为系统实体，持有筛选跳过这些实体的缺员计算。缺少角色表时继续按原有持有证据展示，运行 `intel sync` 后获得更完整分类。`strip` 生成独立副本并记录移除的作者要求，原作业保留，适配后的通过能力由演习确认。
 
 ## 老活动采用独立导航阶段
@@ -88,6 +106,8 @@ route 使用 JSON 数组，支持 `home`、`clickword`、`click`、`swipe`。坐
 ```
 
 当前关卡编号和内部地图仍由原有流程核对。已知入口的具体实机效果由后续使用验证；其他布局先观察再补充路线。
+
+`stage CODE` 只在当前章节或活动地图内找关卡。从首页、活动普通图切 EX 图时，先观察入口并使用已有 `navigate CODE --route FILE` 或 `--navigation` 路线，再调用 `stage` 或刷本。路线描述当前布局，入口含义由调用者按实机确认。
 
 ## 在账号扫描边界核对货币
 

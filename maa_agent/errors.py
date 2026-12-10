@@ -11,7 +11,7 @@ def error_code(error):
     if lowered.startswith('not_found:'):
         return 'not_found', 2
     if any(word in lowered for word in ('currency_', 'unknown_page', 'not_verified', 'precondition_failed',
-                                       'story_waiting_for_user', 'battle_active', 'battle_context_required', 'ambiguous stage', 'special_training_required', 'no_progress', 'theme_entry_blocked')):
+                                       'story_waiting_for_user', 'auto_deploy_save_waiting_for_user', 'battle_active', 'battle_context_required', 'ambiguous stage', 'special_training_required', 'no_progress', 'theme_entry_blocked')):
         return 'intervention_required', 3
     if isinstance(error, (OSError, ImportError)) or any(word in lowered for word in
             ('game_data_missing', 'not found:', 'core_dir', 'resource load failed', 'adb connection failed',

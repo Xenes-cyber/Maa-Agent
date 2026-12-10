@@ -16,6 +16,7 @@ def add_commands(sub):
     daily = sub.add_parser('daily', help='Native daily harvest with home summaries and shared device ownership')
     daily.add_argument('file', nargs='?', type=Path)
     daily.add_argument('--timeout', type=int, default=1800)
+    sub.add_parser('save-auto-deploy', help='Explicitly confirm the currently visible proxy-save prompt')
     rogue = sub.add_parser('roguelike', help='Native roguelike with safe resume and settlement-boundary stopping')
     rogue.add_argument('file', nargs='?', type=Path)
     rogue.add_argument('--theme', default='JieGarden')
@@ -98,6 +99,8 @@ def add_commands(sub):
         parser.add_argument('--zero-ap', action='store_true', default=None, help='Require a verified zero-cost stage; otherwise detect each stage independently')
         parser.add_argument('--difficulty', choices=['standard', 'adverse'], default='standard')
         parser.add_argument('--formation', action=argparse.BooleanOptionalAction, default=True)
+        parser.add_argument('--borrow-missing', action='store_true', help='Explicitly permit native support selection for one missing operator')
+        parser.add_argument('--save-auto-deploy', action='store_true', help='Explicitly approve the visible proxy-save confirmation')
         parser.add_argument('--skip-story', action=argparse.BooleanOptionalAction, default=True)
         parser.add_argument('--timeout', type=int, default=2400)
         parser.add_argument('--activity')
@@ -173,9 +176,12 @@ def add_commands(sub):
     farm.add_argument('--series', type=int, default=0)
     farm.add_argument('--drops', action='append', default=[], metavar='ITEM_ID=COUNT')
     farm.add_argument('--timeout', type=int, default=7200)
+    farm.add_argument('--from-current-stage', action='store_true', help='Verify this stage-ready page and skip native stage navigation')
     record = sub.add_parser('record-operator', help='Record explicitly inspected operator details in the local account')
     record.add_argument('name')
-    record.add_argument('--facts', type=Path, required=True)
+    facts = record.add_mutually_exclusive_group(required=True)
+    facts.add_argument('--facts', type=Path)
+    facts.add_argument('--facts-json', help='Inline JSON object, or - for UTF-8 stdin')
     record.add_argument('--evidence', type=Path, required=True)
     record.add_argument('--account', default='current')
     record.add_argument('--operator-id')
@@ -191,12 +197,16 @@ def add_commands(sub):
     ui.add_argument('values', nargs='*')
     ui.add_argument('--wait', type=float, default=0, help='Post-input wait in seconds')
     ui.add_argument('--stop-on-error', action='store_true', help='Close a JSONL session after its first request error')
+    ui.add_argument('--fast-clicks', action='store_true', help='Same-page coordinate group: observe and validate once before and once after')
     output = ui.add_mutually_exclusive_group()
     output.add_argument('--full', action='store_true')
     output.add_argument('--compact', action='store_true', help='Keep full OCR only for the final batch observation')
 
 
 def dispatch(args):
+    if args.command == 'save-auto-deploy':
+        from .workflow import save_auto_deploy
+        return True, save_auto_deploy(Settings.load())
     if args.command == 'daily':
         from .daily import daily
         return True, daily(Settings.load(), args.file, args.timeout)
@@ -263,6 +273,7 @@ def dispatch(args):
                    ('practice_first', 'zero_ap', 'difficulty', 'formation', 'skip_story', 'timeout',
                     'activity', 'stage_id', 'reuse_practice_formation')}
         options.update({key: getattr(args, key) for key in ('frame_interval', 'navigation', 'startup', 'event')})
+        options.update({key: True for key in ('borrow_missing', 'save_auto_deploy') if getattr(args, key, False)})
         if args.command == 'advance-stage':
             result = advance_stage(Settings.load(), args.stage, args.file, **options)
         else:
@@ -306,10 +317,24 @@ def dispatch(args):
         return True, level_operator(Settings.load(), args.name, args.target, args.account, args.role, args.from_current, args.timeout)
     if args.command in ('fight', 'farm'):
         from .farming import fight
-        return True, fight(Settings.load(), args.stage, args.times, args.series, args.drops, args.timeout)
+        options = {'from_current_stage': True} if getattr(args, 'from_current_stage', False) else {}
+        return True, fight(Settings.load(), args.stage, args.times, args.series, args.drops, args.timeout, **options)
     if args.command == 'record-operator':
         from .account import record_operator
-        return True, record_operator(args.name, args.facts, args.evidence, args.account, args.operator_id)
+        facts = args.facts
+        if getattr(args, 'facts_json', None) is not None:
+            text = args.facts_json
+            if text == '-':
+                import sys
+                if sys.stdin is None:
+                    raise ValueError('--facts-json - requires a readable stdin stream')
+                if hasattr(sys.stdin, 'reconfigure'):
+                    sys.stdin.reconfigure(encoding='utf-8')
+                text = sys.stdin.read()
+            facts = json.loads(text.lstrip('\ufeff'))
+            if not isinstance(facts, dict):
+                raise ValueError('--facts-json requires a JSON object')
+        return True, record_operator(args.name, facts, args.evidence, args.account, args.operator_id)
     if args.command == 'gc':
         from .storage import trim_cache
         debug = args.maa_debug_dir
@@ -332,6 +357,8 @@ def dispatch(args):
         from .workflow import tap_text
         from .ui_session import wait_seconds
         delay = wait_seconds(getattr(args, 'wait', 0))
+        if getattr(args, 'fast_clicks', False) and args.action != 'batch':
+            raise ValueError('--fast-clicks is an explicit ui batch mode')
         if args.action == 'session':
             from .ui_session import session
             return True, session(Settings.load(), stop_on_error=args.stop_on_error)
@@ -339,7 +366,8 @@ def dispatch(args):
             from .ui import batch
             if len(args.values) != 1:
                 raise ValueError('Use ui batch FILE.json')
-            return True, batch(Settings.load(), args.values[0])
+            options = {'fast_clicks': True} if getattr(args, 'fast_clicks', False) else {}
+            return True, batch(Settings.load(), args.values[0], **options)
         if args.action == 'shot':
             return True, Vision(Settings.load(), readonly=True).observe()
         with device_lock():

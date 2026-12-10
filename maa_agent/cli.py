@@ -50,6 +50,8 @@ def main():
     run.add_argument('--formation', action=argparse.BooleanOptionalAction, default=True)
     run.add_argument('--from-formation', action='store_true', help='Caller has already confirmed the stage and entered its formation page')
     run.add_argument('--skip-story', action='store_true')
+    run.add_argument('--borrow-missing', action='store_true', help='Explicitly allow support selection for one missing operator')
+    run.add_argument('--save-auto-deploy', action='store_true', help='Explicitly approve proxy-save confirmation after the clear')
     run.add_argument('--activity')
     run.add_argument('--stage-id', dest='selected_stage_id')
     run.add_argument('--difficulty', choices=['standard', 'adverse'])
@@ -143,12 +145,15 @@ def main():
                         result['error'] = f'exit_succeeded_but_stage_not_verified: {error}'
                 write_json(folder / 'exit.json', result)
         elif args.command == 'run-copilot':
-            task,stage_id = copilot_request(args.file, formation=args.formation)
+            if args.borrow_missing and args.save_auto_deploy:
+                raise ValueError('Support-assisted clearing and auto-deploy recording are separate goals')
+            task,stage_id = copilot_request(args.file, formation=args.formation, borrow_missing=args.borrow_missing)
             result = start_job(task, {'kind':'copilot','expected_stage':args.expected_stage,
                 'stage_id':stage_id,'expected_kills':args.expected_kills,
                 'from_formation': args.from_formation, 'skip_story': args.skip_story,
                 'activity': args.activity, 'selected_stage_id': args.selected_stage_id,
-                'difficulty': args.difficulty, 'frame_interval': args.frame_interval}, args.timeout, sync=args.sync)
+                'difficulty': args.difficulty, 'frame_interval': args.frame_interval,
+                'borrow_missing': args.borrow_missing, 'save_auto_deploy': args.save_auto_deploy}, args.timeout, sync=args.sync)
         elif args.command == 'resume':
             parent = json.loads((run_folder(args.parent) / 'request.json').read_text(encoding='utf-8-sig'))
             actions = json.loads(args.actions.read_text(encoding='utf-8-sig'))

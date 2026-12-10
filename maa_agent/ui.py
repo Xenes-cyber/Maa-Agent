@@ -25,8 +25,39 @@ def coordinate_action(action, values):
     return result
 
 
-def batch(settings, source):
+def fast_click_group(vision, steps, folder, result):
+    import time
+    from .vision import wait
+    paths = (folder / 'cancel',)
+    check_cancel(paths)
+    before = vision.observe(evidence_dir=folder, name='before')
+    result['before'] = before
+    result['last_observation'] = before
+    check_cancel(paths)
+    if before['state'] in ('sanity_prompt', 'auto_deploy_save_prompt'):
+        raise ValueError('fast_click_page_not_verified: resolve this modal through its explicit workflow')
+    if steps[0].get('expect_state') and before['state'] != steps[0]['expect_state']:
+        raise ValueError('fast_click_page_not_verified: inspect the group starting page')
+    result['before_assertions'] = check_labels(before, steps[0].get('before', []))
+    for index, step in enumerate(steps):
+        check_cancel(paths)
+        action = coordinate_action('click', step['values'])
+        x, y, width, height = action['rect']
+        wait(vision.controller.post_click(x + width // 2, y + height // 2))
+        result['steps'].append({'index': index, 'action': 'click', 'values': step['values']})
+        time.sleep(step.get('wait', .1))
+    check_cancel(paths)
+    after = vision.observe(evidence_dir=folder, name='after')
+    result['last_observation'] = after
+    check_cancel(paths)
+    result['after_assertions'] = check_labels(after, steps[-1].get('after', []))
+    result['executor'] = 'completed'
+
+
+def batch(settings, source, *, fast_clicks=False):
     from .vision import Vision
+    if type(fast_clicks) is not bool:
+        raise ValueError('fast_clicks requires an explicit boolean')
     steps = json.loads(Path(source).read_text(encoding='utf-8-sig'))
     if not isinstance(steps, list) or not steps:
         raise ValueError('ui batch requires a JSON array of screen operations')
@@ -41,14 +72,25 @@ def batch(settings, source):
             validate_screen_action({'type': 'Click', 'rect': label.get('roi', [0, 0, 1280, 720])})
         from .ui_session import wait_seconds
         wait_seconds(step.get('wait', 0))
+    if fast_clicks:
+        if not (steps[0].get('before') or steps[0].get('expect_state')):
+            raise ValueError('Fast clicks require a starting-page assertion or expected state')
+        for index, step in enumerate(steps):
+            if step['action'] != 'click' or step.get('when') is not None:
+                raise ValueError('Fast clicks support one same-page coordinate group')
+            if index > 0 and (step.get('before') or step.get('expect_state')) or index < len(steps) - 1 and step.get('after'):
+                raise ValueError('Per-step checks use normal ui batch; fast mode keeps group-start and group-end checks')
     folder = RUNS / uuid4().hex
     result = {'run_id': folder.name, 'executor': 'running', 'steps': [], 'evidence_dir': str(folder)}
     with device_lock(), retention_scope(settings.data / 'debug'):
-        write_json(folder / 'request.json', {'context': {'kind': 'ui-batch'}, 'steps': steps})
+        write_json(folder / 'request.json', {'context': {'kind': 'ui-batch'}, 'steps': steps, 'fast_clicks': fast_clicks})
         write_json(folder / 'result.json', result)
         latest = None
         try:
             vision = Vision(settings)
+            if fast_clicks:
+                fast_click_group(vision, steps, folder, result)
+                return result
             for index, step in enumerate(steps):
                 check_cancel((folder / 'cancel',))
                 action = step['action']
@@ -79,9 +121,10 @@ def batch(settings, source):
             else:
                 result['executor'] = 'completed'
         except InterruptedError:
-            result.update(executor='cancelled', last_observation=latest)
+            result.update(executor='cancelled', last_observation=latest or result.get('last_observation'))
         except Exception as error:
-            result.update(executor='error', error=str(error), failed_step=len(result['steps']), last_observation=latest)
+            result.update(executor='error', error=str(error), failed_step=len(result['steps']),
+                          last_observation=latest or result.get('last_observation'))
         finally:
             write_json(folder / 'result.json', result)
     return result
@@ -91,6 +134,8 @@ def compact_batch(result):
     from .cli import compact
     value = compact(result)
     for step in value.get('steps', []):
+        if 'observation' not in step:
+            continue
         observation = step.get('observation', {})
         step['observation'] = {key: observation.get(key) for key in ('state', 'observed_at', 'screenshot')}
     latest = result.get('last_observation') or (result['steps'][-1]['observation'] if result.get('steps') else None)

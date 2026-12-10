@@ -10,6 +10,11 @@ def daily_supplies_prompt(words):
     return bool(matching({'words': words}, ['今日配给'], [500, 50, 300, 150], .8))
 
 
+def auto_deploy_save_prompt(words):
+    from .labels import matching
+    return bool(matching({'words': words}, ['是否将此阵容保存为代理指挥阵容'], [876, 155, 404, 125], .8, 'contains'))
+
+
 def roguelike_result_page(words):
     from .labels import matching
     observation = {'words': words}
@@ -302,6 +307,8 @@ def interpret(words, flags=None):
         state = 'data_sync_prompt'
     elif not flags.get('battle') and daily_supplies_prompt(raw_words):
         state = 'daily_supplies'
+    elif not flags.get('battle') and auto_deploy_save_prompt(raw_words):
+        state = 'auto_deploy_save_prompt'
     elif (any('公告' in w['text'] and w['box'][1] < 220 for w in words) and any(flags.get(key) for key in
             ('announcement_close', 'announcement_close_alt', 'announcement_close_special'))) or \
             {'活动公告', '系统公告', '资讯速报'} <= {w['text'].replace(' ', '') for w in words if 70 <= w['box'][1] <= 170}:
@@ -419,7 +426,7 @@ def interpret(words, flags=None):
 def verdict(observation, expected_kills=400):
     if observation['state'] == 'failure':
         return 'failed'
-    if observation['state'] == 'settlement':
+    if observation['state'] in ('settlement', 'auto_deploy_save_prompt'):
         if observation.get('stars') == 3:
             return 'full_clear'
         if observation.get('stars') == 2:

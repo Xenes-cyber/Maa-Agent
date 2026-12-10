@@ -57,12 +57,16 @@ class CopilotTask(dict):
         self.document = deepcopy(document)
 
 
-def copilot_request(path, formation=True, formation_index=4, document=None):
+def copilot_request(path, formation=True, formation_index=4, document=None, *, borrow_missing=False):
+    if type(borrow_missing) is not bool:
+        raise ValueError('borrow_missing requires an explicit boolean')
+    if borrow_missing and not formation:
+        raise ValueError('Borrowing missing operators uses native automatic formation')
     path = Path(path).resolve()
     content = validate(document if document is not None else json.loads(path.read_text(encoding='utf-8-sig')))
     task = {'tasks': [{'name': 'AgentCopilot', 'type': 'Copilot', 'params': {
         'filename': str(path), 'formation': formation, 'formation_index': formation_index,
-        'support_unit_usage': 0, 'ignore_requirements': False, 'use_sanity_potion': False}}]}
+        'support_unit_usage': 1 if borrow_missing else 0, 'ignore_requirements': False, 'use_sanity_potion': False}}]}
     return CopilotTask(task, content), content['stage_name']
 
 

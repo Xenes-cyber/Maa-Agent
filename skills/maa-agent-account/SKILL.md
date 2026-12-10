@@ -11,9 +11,12 @@ license: AGPL-3.0-only
 - `sync-account --account KEY` 同步干员和仓库。完整扫描保留既有已确认技能、专精和模组；已拥有而练度待核对的条目继续计为持有。
 - 日常收菜用 `daily [FILE]`：公招、基建、信用商店和奖励共用一个设备锁，保存首页前后摘要。默认优先读取 `config/tasks/daily-no-fight.json`，也可传入具体原生任务配置；信用作战与训练室由其他入口管理。首页归位失败时先看 `completed_taskchains` 与 `native_result_file`，再选择后续步骤。
 - 代理刷本使用 `fight STAGE --times N`。读取 `progress.completed_times` 与 `goal_status`；多掉落目标按原生 Core 任一目标达成即停。药物与源石参数均为零。
+- 活动关先打开已录代理的目标准备页，再用 `fight CODE --from-current-stage`；保留显示代号与掉落归属核对，连战交给原生处理。
 - `raise-operator PLAN --account KEY` 执行明确目标。原生 `Completed` 或 `PrerequisiteTraining` 可能表示专精训练刚开始；以详细回调和实际训练结束证据确认等级。批次中的每位结果分别保留。
 - 精确升级使用 `level-operator NAME --to max|N`，或在养成计划顶层提供 `level`。原生晋升链自行完成当前阶段升满；特勤角色按 `special_training` 提醒核对专属页面。
 - 批量巡检用 `ui batch --compact` 复用一次初始化。先核对干员列表排序、职业栏和浮层，再选择卡片。`record-operator` 仅回写当前截图确认的技能、专精和模组。
+- 同页坐标组可显式选 `ui batch --fast-clicks`，提供组前断言和所需组后断言；跨页和弹窗选择使用逐步路径。补录可用 `--facts-json`，PowerShell 用 `--facts-json -` 接收标准输入。
+- 模组等级与实际装备分别核对；解锁后按本次目标检查 `ORIG` 与目标模块的上场状态。
 - 芯片需求按合成关系计算：四个双芯片需要八个对应芯片组及四个芯片助剂。库存与实机晋升条件共同决定材料计划。
 
 ## 启用货币对账

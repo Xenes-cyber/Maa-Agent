@@ -17,6 +17,10 @@ license: AGPL-3.0-only
 
 改好作业后，用 `advance-chain FILE --from CODE` 从清单中的唯一目标关开始执行后缀。结果的 `skipped_stages` 标明跳过项，`completed` 表示该后缀完成。纯剧情关默认限时 120 秒，可在对应清单项的 `timeout` 明确调整；战斗入口继续使用原有超时参数。
 
+只有明确授权借用时，给 Copilot 入口加 `--borrow-missing`，复用原生仅缺一名的自动助战。记录代理与信赖刷本选自有干员方案；借用许可和 `--save-auto-deploy` 是分开的目标。保存弹窗默认暂停等待，用户同意覆盖后用 `save-auto-deploy` 处理现有页面；提前指定保存选项可处理本次流程中出现的确认。已有三星结算与待保存状态分别读取，后续步骤依据当前页面决定。
+
+`stage CODE` 限于当前地图。切换活动普通图、EX 图或主线入口时，先观察并复用 `navigate --route` 的核验路线，再开关卡。
+
 帧时间使用执行器墙钟，包含编队和剧情时段；以实际战斗开始证据对齐游戏轴。结算 `full_clear` 才作为三星依据。`poll` 查询返回成功表示查询完成，任务结果从 JSON 字段读取。
 
 详细命令与导航格式见项目 `docs/battle-analysis.md`。
