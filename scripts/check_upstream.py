@@ -87,11 +87,15 @@ def validate(args):
         feature_tasks = []
         if getattr(args, 'field_features', False):
             from maa_agent.roguelike import resume_overlay
-            overlay = resume_overlay(settings, root, 'JieGarden')
-            if not native.lib.AsstLoadResource(str(overlay).encode()):
-                raise RuntimeError('Core rejected the preserved-run resource overlay')
+            resume_themes = ['JieGarden', 'BlackFlow']
+            for theme in resume_themes:
+                overlay = resume_overlay(settings, root / theme, theme)
+                if not native.lib.AsstLoadResource(str(overlay).encode()):
+                    raise RuntimeError(f'Core rejected the {theme} preserved-run resource overlay')
             extra = [{'type': 'OperProgress', 'params': {'plans': [{'name': '巫恋'}]}},
                      {'type': 'Roguelike', 'params': {'theme': 'JieGarden', 'mode': 0, 'starts_count': 0,
+                                                     'investment_enabled': False}},
+                     {'type': 'Roguelike', 'params': {'theme': 'BlackFlow', 'mode': 0, 'starts_count': 0,
                                                      'investment_enabled': False}},
                      {'type': 'StartUp', 'params': {'client_type': 'Official', 'start_game_enabled': True}}]
             for task in extra:
@@ -147,7 +151,8 @@ def validate(args):
                       'daily_tasks_accepted': [task['type'] for task in daily_tasks],
                       'current_stage_fight_accepted': True, 'borrow_missing_copilot_accepted': True,
                       'cli_dry_run': True, 'device_connected': False, 'tasks_started': False,
-                      **({'field_tasks_accepted': feature_tasks, 'resume_overlay_loaded': True, 'boss_overlay_loaded': True}
+                      **({'field_tasks_accepted': feature_tasks, 'resume_overlay_loaded': True,
+                          'resume_themes_loaded': resume_themes, 'boss_overlay_loaded': True}
                          if getattr(args, 'field_features', False) else {})}))
 
 

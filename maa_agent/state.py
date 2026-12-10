@@ -10,6 +10,11 @@ def daily_supplies_prompt(words):
     return bool(matching({'words': words}, ['今日配给'], [500, 50, 300, 150], .8))
 
 
+def exploration_notes_prompt(words):
+    from .labels import matching
+    return bool(matching({'words': words}, ['探索笔记已更新'], [480, 330, 340, 85], .9))
+
+
 def auto_deploy_save_prompt(words):
     from .labels import matching
     return bool(matching({'words': words}, ['是否将此阵容保存为代理指挥阵容'], [876, 155, 404, 125], .8, 'contains'))
@@ -307,6 +312,8 @@ def interpret(words, flags=None):
         state = 'data_sync_prompt'
     elif not flags.get('battle') and daily_supplies_prompt(raw_words):
         state = 'daily_supplies'
+    elif not flags.get('battle') and exploration_notes_prompt(raw_words):
+        state = 'exploration_notes'
     elif not flags.get('battle') and auto_deploy_save_prompt(raw_words):
         state = 'auto_deploy_save_prompt'
     elif (any('公告' in w['text'] and w['box'][1] < 220 for w in words) and any(flags.get(key) for key in

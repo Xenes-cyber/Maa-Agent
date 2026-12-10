@@ -501,7 +501,8 @@ class _NativeSession:
             if self.progress is not None:
                 result['progress'] = self.progress.state()
             if executor == 'stalled':
-                result.update(error='no_progress: repeated StageGuidance target; current exploration retained',
+                repeated = result['progress'].get('repeated_step') or {}
+                result.update(error=f'no_progress: repeated {repeated.get("task", "native")} target; current exploration retained',
                               error_code='no_progress', next='inspect_then_resume')
             if self.failure_capture is not None:
                 from .diagnostics import attach_evidence

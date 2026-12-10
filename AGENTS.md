@@ -74,7 +74,10 @@ report game_pass separately from executor completion. See docs/field-workflows.m
 
 Resume overlays retain native recognition conditions on abandonment guards. Known
 daily supplies join sync and announcement recovery; difficulty remains the user's
-configured game difficulty, separately from native task mode.
+configured game difficulty, separately from native task mode. Theme-specific Begin
+routes retain their native order; BlackFlow recognizes the floor before routing.
+Exploration-notes recovery runs after the native owner exits. Check special-mode
+objective skills and hope costs before handing an inspected squad to the Core.
 
 Discover existing IDs with runs --active or daemon list --active. Active filters
 saved executor states; process_alive is a separate managed-process observation.
@@ -181,7 +184,8 @@ with runs archive RUN_ID. Original executor values and logs remain available;
 archiving changes task-list visibility rather than process or game state.
 
 Long-running health uses semantic progress, separately from process liveness and
-log mtime. Repeated StageGuidance targets pause with retained exploration evidence;
+log mtime. Repeated StageGuidance targets and BlackFlow floor-recognition loops
+pause with retained exploration evidence;
 inspect before choosing another node. Known daily-sync/announcement recovery runs
 after the native owner exits. ui session uses one locked connection and JSONL
 conditions; pixel-only observations retain unknown page state. Boss overlays remain

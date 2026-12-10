@@ -7,7 +7,7 @@ from .runner import device_lock
 from .storage import retention_scope
 from .cancellation import check_cancel
 from .labels import matching, normalized
-from .state import daily_supplies_prompt
+from .state import daily_supplies_prompt, exploration_notes_prompt
 
 
 def game_running(settings, client):
@@ -28,6 +28,8 @@ def game_running(settings, client):
 
 def modal_target(observation):
     state, words = observation['state'], observation.get('words', [])
+    if state == 'exploration_notes' and exploration_notes_prompt(words):
+        return {'box': [633, 501, 40, 42], 'source': 'verified_blackflow_notes_layout'}
     if state == 'daily_supplies' and daily_supplies_prompt(words):
         return {'box': [1000, 1, 270, 340], 'source': 'native_daily_supplies_layout'}
     if state == 'data_sync_prompt':
@@ -86,6 +88,12 @@ def recover(settings, goal='resume', theme='JieGarden', *, vision=None, owns_loc
                 raise ValueError(f'theme_entry_blocked: another theme has an active exploration; inspect it before entering {theme}')
             if len(result['actions']) >= 6:
                 raise ValueError('recovery_limit: inspect the retained exploration and modal evidence')
+            if state == 'exploration_notes':
+                if theme != 'BlackFlow':
+                    raise ValueError('recovery_target_not_verified: exploration notes require the BlackFlow context')
+                if 'exploration_notes' in result['actions']:
+                    time.sleep(.5)
+                    continue
             target = modal_target(observation)
             if target is not None:
                 check_cancel(paths)
@@ -94,7 +102,7 @@ def recover(settings, goal='resume', theme='JieGarden', *, vision=None, owns_loc
                 stable = 0
                 time.sleep(.5)
                 continue
-            if state in ('data_sync_prompt', 'announcement', 'daily_supplies'):
+            if state in ('data_sync_prompt', 'announcement', 'daily_supplies', 'exploration_notes'):
                 raise ValueError('recovery_target_not_verified: inspect the exact modal controls')
             if state == 'roguelike_battle_report':
                 if goal != 'resume':
