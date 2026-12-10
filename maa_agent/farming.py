@@ -4,7 +4,7 @@ from uuid import uuid4
 from .config import RUNS, write_json
 from .core import execute_core
 from .runner import device_lock
-from .state import STAGE_CODE
+from .state import STAGE_CODE, stage_matches
 from .storage import retention_scope, retain_observation
 
 
@@ -36,21 +36,23 @@ def fight_summary(events, stage, times, targets):
             'settlement_stars': [s.get('stars') for s in settlements]}
 
 
-def fight(settings, stage, times, series=0, drops=None, timeout=7200):
+def fight(settings, stage, times, series=0, drops=None, timeout=7200, *, from_current_stage=False):
     from .vision import Vision
+    if type(from_current_stage) is not bool:
+        raise ValueError('from_current_stage requires an explicit boolean')
     stage = stage.upper().strip()
     if not re.fullmatch(STAGE_CODE, stage):
         raise ValueError('Supply a complete stage code such as PR-D-1')
     if type(times) is not int or times < 1 or type(series) is not int or not 0 <= series <= 10:
         raise ValueError('times requires a positive integer; series uses 0 (automatic) or 1..10')
     targets = drop_targets(drops or [])
-    params = {'stage': stage, 'times': times, 'series': series, 'drops': targets,
+    params = {'stage': '' if from_current_stage else stage, 'times': times, 'series': series, 'drops': targets,
               'medicine': 0, 'medicine_expire_days': 0, 'expiring_medicine': 0, 'stone': 0,
               'report_to_penguin': False, 'report_to_yituliu': False}
     run_id = uuid4().hex
     folder = RUNS / run_id
     context = {'kind': 'fight', 'expected_stage': stage, 'requested_max_times': times,
-               'series': series, 'drop_targets': targets}
+               'series': series, 'drop_targets': targets, 'from_current_stage': from_current_stage}
     result = {'run_id': run_id, 'executor': 'running', 'game_result': 'unknown',
               'context': context, 'evidence_dir': str(folder)}
     with device_lock(), retention_scope(settings.data / 'debug'):
@@ -58,8 +60,19 @@ def fight(settings, stage, times, series=0, drops=None, timeout=7200):
         write_json(folder / 'result.json', result)
         try:
             vision = Vision(settings)
-            result['before'] = retain_observation(vision.home(evidence_dir=folder, name='before',
-                                                          cancel_paths=(folder / 'cancel',)), folder, 'before')
+            if from_current_stage:
+                from .cancellation import check_cancel
+                check_cancel((folder / 'cancel',))
+                before = vision.observe(evidence_dir=folder, name='before')
+                result['before'] = retain_observation(before, folder, 'before')
+                check_cancel((folder / 'cancel',))
+                if before['state'] != 'stage_ready' or not stage_matches(stage, before.get('stage_text', [])):
+                    raise ValueError('current_stage_not_verified: open the expected stage-ready page before farming')
+                if before.get('auto_deploy_unlocked') is False:
+                    raise ValueError('auto_deploy_not_verified: record an eligible auto-deploy team first')
+            else:
+                result['before'] = retain_observation(vision.home(evidence_dir=folder, name='before',
+                                                              cancel_paths=(folder / 'cancel',)), folder, 'before')
             native = execute_core(settings, [{'type': 'Fight', 'params': params}], folder, timeout)
             result['executor'] = native['executor']
             if native.get('evidence'):
@@ -68,6 +81,13 @@ def fight(settings, stage, times, series=0, drops=None, timeout=7200):
                 result['diagnostic_evidence'] = native['diagnostic_evidence']
             events = native.get('completion_events', native.get('events', []))
             result['progress'] = fight_summary(events, stage, times, targets)
+            if from_current_stage and native['executor'] == 'completed':
+                codes = {e.get('body', {}).get('details', {}).get('stage', {}).get('stageCode', '').upper()
+                         for e in events if e.get('body', {}).get('what') == 'StageDrops'}
+                if codes - {'', stage} or result['progress']['settlements_observed'] == 0:
+                    result.update(error='stage_result_not_verified: inspect the actual stage drop receipts',
+                                  executor='error')
+                    result['progress']['goal_status'] = 'unknown'
             result['core_version'] = native.get('core_version')
             if native.get('error'):
                 result['error'] = native['error']

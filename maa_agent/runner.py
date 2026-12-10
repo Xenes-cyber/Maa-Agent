@@ -278,7 +278,8 @@ def worker(run_id):
                                       frame_interval=context.get('frame_interval', 0)))
             if context.get('skip_story') and result['executor'] == 'completed':
                 from .workflow import settle
-                after = settle(vision, folder, True)
+                proxy_options = {'save_auto_deploy': True} if context.get('save_auto_deploy') is True else {}
+                after = settle(vision, folder, True, **proxy_options)
             else:
                 after = retain_observation(vision.observe(evidence_dir=folder, name='after'), folder, 'after')
             result['after'] = after
@@ -292,7 +293,13 @@ def worker(run_id):
                 result['after'] = after
                 write_json(folder / 'result.json', {**result, 'executor': 'running'})
             result['after'] = after
+            from .workflow import confirm_proxy_save, dismiss_settlement
+            if after['state'] == 'auto_deploy_save_prompt':
+                after = confirm_proxy_save(vision, after, context.get('save_auto_deploy') is True, (folder / 'cancel',))
+                result['after'] = retain_observation(after, folder, 'after')
             result['game_result'] = verdict(after, context.get('expected_kills',400))
+            if context.get('save_auto_deploy') is True and result['executor'] == 'completed' and result['game_result'] == 'full_clear':
+                result['settlement_return'] = dismiss_settlement(vision, folder, context.get('skip_story', False), save_auto_deploy=True)
             if after['state'] == 'in_battle':
                 result['next'] = 'monitor_or_resume'
             elif result['game_result'] == 'unknown':
@@ -303,6 +310,9 @@ def worker(run_id):
         result.update(executor='cancelled', game_stopped=False, next='observe_or_verify')
     except Exception as error:
         result.update(executor='error', error=str(error), next='inspect_evidence')
+        from .workflow import ProxySaveWaiting
+        if isinstance(error, ProxySaveWaiting):
+            result.update(after=error.observation, game_result=verdict(error.observation), next='save-auto-deploy')
     finally:
         write_json(folder / 'result.json', result)
 

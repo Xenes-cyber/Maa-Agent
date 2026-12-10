@@ -16,10 +16,20 @@ python -m maa_agent fight 1-7 --times 12 --drops 30012=6
 `settlement_stars` 保存已观察结算的星级；`executor=completed` 表示执行器结束，目标完成情况单独阅读 `progress`。
 
 命令持有共享设备锁，固定 `medicine=0`、`medicine_expire_days=0`、旧字段 `expiring_medicine=0`、`stone=0`；掉落上报保持关闭。
-进入原生任务前复用 `home`：处理已确认的基建退出弹窗，并等待加载页；游戏正在战斗时保留当前战斗。
+普通模式进入原生任务前复用 `home`：处理已确认的基建退出弹窗，并等待加载页；游戏正在战斗时保留当前战斗。
 结果、请求和原生完成回调写入 `data/runs/<run_id>/`。可用 `poll <run_id>` 查看记录，`cancel <run_id>` 请求结束原生任务。
 
 接口依据：官方 [FightTask](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/dev-v2/src/MaaCore/Task/Interface/FightTask.cpp)、[FightTimesTaskPlugin](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/dev-v2/src/MaaCore/Task/Fight/FightTimesTaskPlugin.cpp) 与 [StageDropsTaskPlugin](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/dev-v2/src/MaaCore/Task/Fight/StageDropsTaskPlugin.cpp)。
+
+### 活动关从当前准备页刷起
+
+先打开目标活动关、核对已记录的代理，再运行：
+
+```powershell
+python -m maa_agent fight DS-8 --times 3 --series 3 --from-current-stage
+```
+
+此模式先核对准备页与显示代号，再把空 `stage` 交给 Core，从当前位置开始。关卡导航保持关闭，代理勾选和连战由原生 Fight 处理；掉落回调须属于请求关卡。普通 `fight CODE` 继续沿用首页导航流程。连战菜单会随当前倍数和理智变化，手工操作时应先观察该帧，尤其留意蓝色加号区域。
 
 ## 多步操作共享一次初始化
 
@@ -44,6 +54,24 @@ python -m maa_agent ui batch data/plans/inspect-steps.json --full
 整个批次仅初始化一个 `Vision`，持有同一设备锁；每步重新观察。`shot` 保存截图，其他步骤保留识别结果，输出位于任务目录。
 识别结束后、输入动作前会再次检查取消，取消的最后一步保持停止状态。步骤图片直接使用 `step-N.png`，保留单份画面。
 
+### 已核对同页坐标时使用快速组
+
+```powershell
+python -m maa_agent ui batch data/plans/same-page-clicks.json --fast-clicks --compact
+```
+
+快速组只接受坐标点击，第一步提供 `before` 或 `expect_state`，最后一步可提供 `after`；中间点击保持同一页面，跨页判断继续使用普通批次。下面展示格式，坐标和文字由当前实机帧确定：
+
+```json
+[
+  {"action":"click","values":[250,300],"before":[{"text":"快捷编队"}]},
+  {"action":"click","values":[450,300]},
+  {"action":"click","values":[1150,650],"after":[{"text":"快捷编队"}]}
+]
+```
+
+该模式统一做组前和组后识别，每次输入仍核对取消与全局停止标记，默认点击间隔 0.1 秒，可逐点用 `wait` 调整。中间的断言、条件或滑动应放回逐步模式；快速模式会明确拒绝这些组合，保留原条件含义。失败结果保留已发送点位和最后一次观察。
+
 Python 接口使用 `device_lock()` 和 `Vision(settings).observe(save=False)`。`observe()` 本身返回完整识别对象；`--full` 属于 CLI 输出格式选项。
 内部心跳可选 `observe(save=False, detail='story')`；页面等待可选 `detail='state'`。完整识别仍是默认行为，区域补读始终复用当前帧。
 干员列表排序、职业栏与分支浮层的操作要点见 [实战经验](lessons.md)。
@@ -61,6 +89,16 @@ python -m maa_agent record-operator "干员完整姓名" --facts data/plans/obse
 ```
 
 `--operator-id` 可进一步指定干员 ID；姓名与可选 ID 必须唯一命中当前账号。先运行 `sync-account` 建立完整名单，再补录详情。
+支持直接传 `--facts-json` 对象，和原有 `--facts FILE` 二选一。Windows PowerShell 可通过标准输入保留 JSON 引号：
+
+```powershell
+$OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+@'
+{"skill_level":7,"masteries":[null,null,3],"modules":{"X":2}}
+'@ | python -m maa_agent record-operator "干员完整姓名" --facts-json - --evidence .runtime/observations/RECENT.json
+```
+
+具备原生参数数组的客户端可直接将 JSON 字符串作为一个参数传给 `--facts-json`。两种输入形式共用原有字段校验、账号写锁与图证要求。
 显式给出的字段更新，其他字段保留；专精 `null` 保留旧值，数字 `0` 记录实际零专精；模组按代号合并。
 更新同时刷新 `roster.json`、`elite2.json` 和账号 `README.md`，保留图证路径与观察时间。当前命令接收已核对事实，识别未知值继续保持未知。
 养成执行后的明确完成值也走同一写回路径；手工 `raising-plan.md` 保持原内容。

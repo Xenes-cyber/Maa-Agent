@@ -53,6 +53,8 @@ class UpstreamValidationTests(unittest.TestCase):
             result = json.loads(output.getvalue())
             self.assertEqual(result['tasks_accepted'], ['Copilot', 'Fight', 'OperBox', 'Depot', 'OperProgress'])
             self.assertEqual(result['daily_tasks_accepted'], ['Recruit', 'Infrast', 'Mall', 'Award'])
+            self.assertTrue(result['current_stage_fight_accepted'])
+            self.assertTrue(result['borrow_missing_copilot_accepted'])
             self.assertFalse(result['device_connected'])
             self.assertFalse(result['tasks_started'])
             self.assertEqual(len(calls), 3)

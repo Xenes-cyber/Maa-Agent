@@ -76,6 +76,12 @@ def validate(args):
             if native.lib.AsstAppendTask(native.handle, task['type'].encode(),
                                          json.dumps(task['params'], ensure_ascii=False).encode()) <= 0:
                 raise RuntimeError(f'Core rejected daily task parameters: {task["type"]}')
+        current_fight = {'type': 'Fight', 'params': {**tasks[1]['params'], 'stage': ''}}
+        support_copilot = copilot_request(copilot_path, formation=True, borrow_missing=True)[0]['tasks'][0]
+        for task in (current_fight, support_copilot):
+            if native.lib.AsstAppendTask(native.handle, task['type'].encode(),
+                                         json.dumps(task['params'], ensure_ascii=False).encode()) <= 0:
+                raise RuntimeError(f'Core rejected current-stage/support parameters: {task["type"]}')
         if native.lib.AsstRunning(native.handle):
             raise RuntimeError('Offline Core validation must remain idle')
         feature_tasks = []
@@ -130,7 +136,7 @@ def validate(args):
             f'[hot_update]\napi_url = "http://127.0.0.1:{server.server_port}"\ncheck_interval = 0\n'
             '[resource]\nauto_update = false\n', encoding='utf-8')
         request = root / 'tasks.json'
-        write_json(request, {'tasks': tasks})
+        write_json(request, {'tasks': [*tasks, support_copilot]})
         command('run', request, '--dry-run', '--batch', '--no-summary')
     finally:
         server.shutdown()
@@ -139,6 +145,7 @@ def validate(args):
     print(json.dumps({'core_version': core_version, 'cli_version': found_cli[1],
                       'resource_loaded': True, 'tasks_accepted': [task['type'] for task in tasks],
                       'daily_tasks_accepted': [task['type'] for task in daily_tasks],
+                      'current_stage_fight_accepted': True, 'borrow_missing_copilot_accepted': True,
                       'cli_dry_run': True, 'device_connected': False, 'tasks_started': False,
                       **({'field_tasks_accepted': feature_tasks, 'resume_overlay_loaded': True, 'boss_overlay_loaded': True}
                          if getattr(args, 'field_features', False) else {})}))

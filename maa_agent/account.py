@@ -116,7 +116,7 @@ def record_operator(name, source, evidence, key='current', operator_id=None):
     evidence = Path(evidence).resolve()
     if not evidence.is_file():
         raise ValueError('Supply the existing screenshot or observation file used to read these values')
-    facts = json.loads(Path(source).read_text(encoding='utf-8-sig'))
+    facts = source if isinstance(source, dict) else json.loads(Path(source).read_text(encoding='utf-8-sig'))
     stamp = datetime.fromtimestamp(evidence.stat().st_mtime, timezone.utc).isoformat()
     return update_operator_facts(key, name, facts, evidence, operator_id, stamp)
 

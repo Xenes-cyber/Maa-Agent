@@ -110,6 +110,12 @@ For chip and material auto-deploy, use fight STAGE --times N (farm is an alias).
 It shares device ownership and task results while fixing all medicine/stone
 allowances at zero. Read progress.goal_status and completed_times separately
 from executor completion. Multiple drop goals use native Core's any-target rule.
+For activity stages already opened, use fight CODE --from-current-stage. This
+binds the visible code, skips native stage navigation and checks drop receipts.
+Support selection is opt-in with --borrow-missing on Copilot entry points and
+uses native automatic formation. Proxy recording is a separate support-free goal.
+--save-auto-deploy authorizes visible overwrite confirmation; the default pauses.
+Resolve an existing prompt with save-auto-deploy rather than replaying the battle.
 Use daily [FILE] for Recruit/Infrast/Mall/Award harvest, home summaries and one
 device owner. The default reads config/tasks/daily-no-fight.json when present;
 otherwise bundled defaults apply. Credit fighting and training stay outside this
@@ -119,6 +125,10 @@ Use ui batch FILE --compact to reuse one Vision and retain full OCR only for the
 last output observation; --full preserves the complete output history. Assertions
 support same-row joining and explicit any_of alternatives. Identity checks keep
 complete operator names.
+ui batch --fast-clicks is an explicit same-page coordinate group with a starting
+assertion and one final observation. Keep page transitions and conditional checks
+in the normal per-step path. Inline record facts use --facts-json or UTF-8 stdin
+with --facts-json -, while existing --facts FILE keeps its original meaning.
 Observe remembered operator sort, profession-panel and branch-overlay states
 before choosing card targets. Locate module entry labels in the current frame.
 Use record-operator NAME --facts FILE --evidence PATH for explicitly inspected
