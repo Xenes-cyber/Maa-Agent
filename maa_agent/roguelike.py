@@ -25,7 +25,7 @@ def theme_entry_limit(execution):
     return None
 
 
-def task_plan(source=None, theme='JieGarden', times=None, startup=False, resume=False):
+def task_plan(source=None, theme='JieGarden', times=None, startup=False, resume=False, *, mode=None):
     if source:
         content = json.loads(Path(source).read_text(encoding='utf-8-sig'))
         tasks = content.get('tasks') if isinstance(content, dict) else None
@@ -41,8 +41,10 @@ def task_plan(source=None, theme='JieGarden', times=None, startup=False, resume=
         starts = []
     params.setdefault('theme', theme)
     params.setdefault('mode', 0)
-    if type(params['mode']) is not int or params['mode'] != 0:
-        raise ValueError('The managed clear/resume workflow uses Roguelike mode 0')
+    if mode is not None:
+        params['mode'] = mode
+    if type(params['mode']) is not int or params['mode'] not in (0, 6, 7):
+        raise ValueError('Managed Roguelike supports native modes 0, 6 and 7')
     if params['theme'] not in THEMES:
         raise ValueError('Select a supported roguelike theme')
     count = times if times is not None else params.get('starts_count', 1)
@@ -126,7 +128,8 @@ def run(settings, plan, stop_current=False, timeout=86400, *, folder=None, owns_
     marker = folder / 'stop-after-current'
     cancellations = (folder / 'cancel',)
     result = {'run_id': folder.name, 'executor': 'running', 'game_result': 'unknown',
-              'context': {'kind': 'roguelike', 'theme': plan['params']['theme'], 'resume': plan['resume']},
+              'context': {'kind': 'roguelike', 'theme': plan['params']['theme'],
+                          'mode': plan['params'].get('mode', 0), 'resume': plan['resume']},
               'requested_runs': plan['requested_runs'], 'phases': [], 'evidence_dir': str(folder)}
     write_json(folder / 'request.json', {'context': result['context'], 'plan': plan, 'timeout': timeout})
     write_json(folder / 'result.json', result)
@@ -165,6 +168,8 @@ def run(settings, plan, stop_current=False, timeout=86400, *, folder=None, owns_
             phase = 'resume' if preserving else 'roguelike'
             phase_folder = folder / (phase if phase_index == 0 else f'{phase}-{phase_index}')
             control = {'stop_after_current': str(marker), 'watchdog': plan.get('watchdog', {'repeats': 30, 'seconds': 90})}
+            if plan['params'].get('mode', 0) in (6, 7):
+                control['max_runs'] = remaining
             if preserving:
                 control['resource_overlay'] = str(resume_overlay(settings, phase_folder, plan['params']['theme']))
             if plan.get('boss_override'):
@@ -181,11 +186,13 @@ def run(settings, plan, stop_current=False, timeout=86400, *, folder=None, owns_
                                      cancel_paths=cancellations, control=control)
             result['phases'].append({'phase': phase, 'directory': str(phase_folder), 'execution': execution})
             result.update(executor=execution['executor'], stopped_after_current=execution.get('stopped_after_current', False))
+            if execution.get('mode_completion'):
+                result.update(mode_completion=execution['mode_completion'], goal_status='native_objectives_completed')
             facts = execution.get('roguelike_settlements', [])
             result.setdefault('settlements', []).extend(facts)
             result.setdefault('settlement_images', []).extend(execution.get('settlement_images', []))
             remaining = max(0, remaining - len(facts))
-            if execution.get('stopped_after_current') or remaining == 0 or execution['executor'] == 'cancelled':
+            if execution.get('mode_completion') or execution.get('stopped_after_current') or remaining == 0 or execution['executor'] == 'cancelled':
                 break
             if preserving and facts and execution['executor'] == 'completed':
                 preserving, phase_index = False, phase_index + 1
@@ -223,7 +230,8 @@ def run(settings, plan, stop_current=False, timeout=86400, *, folder=None, owns_
         result.update(executor='error', error=str(error))
     finally:
         if result.get('settlements'):
-            passed = result['settlements'][-1]['body'].get('details', {}).get('game_pass')
+            fact = result['settlements'][-1]
+            passed = fact.get('boundary', {}).get('game_pass', fact['body'].get('details', {}).get('game_pass'))
             result['game_result'] = 'full_clear' if passed is True else 'failed' if passed is False else 'unknown'
         write_json(folder / 'result.json', result)
     return result

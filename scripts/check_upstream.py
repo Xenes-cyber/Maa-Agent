@@ -98,6 +98,10 @@ def validate(args):
                      {'type': 'Roguelike', 'params': {'theme': 'BlackFlow', 'mode': 0, 'starts_count': 0,
                                                      'investment_enabled': False}},
                      {'type': 'StartUp', 'params': {'client_type': 'Official', 'start_game_enabled': True}}]
+            managed_modes = [{'type': 'Roguelike', 'params': {'theme': theme, 'mode': mode, 'starts_count': 0,
+                                                            'investment_enabled': False}}
+                             for theme in ('JieGarden', 'Sarkaz', 'Sami') for mode in (0, 6, 7)]
+            extra.extend(managed_modes)
             for task in extra:
                 if native.lib.AsstAppendTask(native.handle, task['type'].encode(),
                                              json.dumps(task['params'], ensure_ascii=False).encode()) <= 0:
@@ -152,7 +156,8 @@ def validate(args):
                       'current_stage_fight_accepted': True, 'borrow_missing_copilot_accepted': True,
                       'cli_dry_run': True, 'device_connected': False, 'tasks_started': False,
                       **({'field_tasks_accepted': feature_tasks, 'resume_overlay_loaded': True,
-                          'resume_themes_loaded': resume_themes, 'boss_overlay_loaded': True}
+                          'resume_themes_loaded': resume_themes, 'boss_overlay_loaded': True,
+                          'managed_modes_accepted': [task['params'] for task in managed_modes]}
                          if getattr(args, 'field_features', False) else {})}))
 
 

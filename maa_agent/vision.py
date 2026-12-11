@@ -150,7 +150,10 @@ class Vision(ReadOnlyCapture):
                 if original.is_file():
                     _copy_asset(original, bundle / 'image' / f'{name}.png')
                     self.templates[name] = f'{name}.png'
-            native = {}
+            native = {'offline_confirm': ('OfflineConfirm.png', [310, 409, 648, 165]),
+                      'announcement_close': ('CloseAnno.png', [950, 0, 330, 220]),
+                      'announcement_close_alt': ('CloseAnnoTexas.png', [950, 0, 330, 220]),
+                      'announcement_close_special': ('CloseAnnoSpecialAccess.png', [950, 0, 330, 220])}
             if operator_level:
                 native.update({'elite_0': ('OperFilesElite0.png', [866, 235, 119, 88]),
                           'elite_1': ('OperFilesElite1.png', [866, 235, 119, 88]),
@@ -160,11 +163,7 @@ class Vision(ReadOnlyCapture):
                           'level_book_confirm': ('LevelUpPageConfirm.png', [1071, 425, 209, 134]),
                           'level_confirm': ('LevelUpPageConfirm2.png', [1041, 533, 162, 143])})
             if recovery:
-                native.update({'offline_confirm': ('OfflineConfirm.png', [310, 409, 648, 165]),
-                               'announcement_close': ('CloseAnno.png', [950, 0, 330, 220]),
-                               'announcement_close_alt': ('CloseAnnoTexas.png', [950, 0, 330, 220]),
-                               'announcement_close_special': ('CloseAnnoSpecialAccess.png', [950, 0, 330, 220]),
-                               'roguelike_pass': (theme + '@Roguelike@GamePass.png', [350, 0, 600, 350]),
+                native.update({'roguelike_pass': (theme + '@Roguelike@GamePass.png', [350, 0, 600, 350]),
                                'roguelike_failed': (theme + '@Roguelike@MissionFailedFlag2.png', [350, 0, 600, 350]),
                                'roguelike_score': (theme + '@RoguelikeSettlementConfirm.png', [0, 0, 1280, 720]),
                                'roguelike_back': ('Roguelike@ExitThenAbandon.png', [0, 0, 320, 160])})
@@ -529,11 +528,13 @@ class Vision(ReadOnlyCapture):
             time.sleep(1)
         raise ValueError('stage_navigation_limit: target not verified')
 
-    def home(self, timeout=30, *, evidence_dir=None, name=None, cancel_paths=()):
+    def home(self, timeout=30, *, evidence_dir=None, name=None, cancel_paths=(), settle_seconds=0):
         if getattr(self, 'readonly', False):
             raise ValueError('readonly_connection: home navigation sends input')
         deadline = time.monotonic() + timeout
         actions = 0
+        home_since = None
+        closed_modals = set()
         observation = {}
         while time.monotonic() < deadline:
             check_cancel(cancel_paths)
@@ -541,7 +542,14 @@ class Vision(ReadOnlyCapture):
             check_cancel(cancel_paths)
             state = observation['state']
             if state == 'home':
+                if settle_seconds:
+                    if home_since is None:
+                        home_since = time.monotonic()
+                    if time.monotonic() - home_since < settle_seconds:
+                        time.sleep(.5)
+                        continue
                 return observation
+            home_since = None
             if state == 'in_battle':
                 raise ValueError('battle_active: home recovery does not abandon combat')
             if actions >= 5:
@@ -554,12 +562,19 @@ class Vision(ReadOnlyCapture):
                     self.click_match(buttons[0])
                 else:
                     wait(self.controller.post_click(843, 495))
-            elif state in ('data_sync_prompt', 'announcement', 'daily_supplies'):
+            elif state in ('data_sync_prompt', 'announcement', 'daily_supplies', 'roguelike_notes_update',
+                           'roguelike_tutorial', 'roguelike_interview_subpage'):
+                if state in ('roguelike_notes_update', 'roguelike_tutorial') and state in closed_modals:
+                    time.sleep(.5)
+                    continue
                 from .recovery import modal_target
                 target = modal_target(observation)
                 if target is None:
                     raise ValueError('recovery_target_not_verified: inspect the current modal before home navigation')
                 self.click_match(target)
+                closed_modals.add(state)
+                if state in ('data_sync_prompt', 'announcement'):
+                    settle_seconds = max(2, settle_seconds)
             elif state in ('settlement','battle_report','failure'):
                 wait(self.controller.post_click(1200,620))
             elif observation.get('matches', {}).get('home_entry'):

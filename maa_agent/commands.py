@@ -20,6 +20,7 @@ def add_commands(sub):
     rogue = sub.add_parser('roguelike', help='Native roguelike with safe resume and settlement-boundary stopping')
     rogue.add_argument('file', nargs='?', type=Path)
     rogue.add_argument('--theme', default='JieGarden')
+    rogue.add_argument('--mode', type=int, choices=[0, 6, 7], help='Override the native mode; task-file options otherwise stay intact')
     rogue.add_argument('--times', type=int)
     rogue.add_argument('--resume', action='store_true')
     rogue.add_argument('--startup', action='store_true')
@@ -33,6 +34,7 @@ def add_commands(sub):
     daemon_ops = daemon.add_subparsers(dest='operation', required=True)
     daemon_start = daemon_ops.add_parser('start')
     daemon_start.add_argument('file', type=Path)
+    daemon_start.add_argument('--mode', type=int, choices=[0, 6, 7])
     daemon_start.add_argument('--resume', action='store_true')
     daemon_start.add_argument('--startup', action='store_true')
     daemon_start.add_argument('--stop-after-current', action='store_true')
@@ -196,6 +198,7 @@ def add_commands(sub):
     ui = sub.add_parser('ui', help='Shared-lock interaction in normalized game coordinates')
     ui.add_argument('action', choices=['shot', 'clickword', 'click', 'swipe', 'batch', 'session'])
     ui.add_argument('values', nargs='*')
+    ui.add_argument('--timeout', type=int, default=60, help='Single-shot SDK worker budget in seconds; batch/session keep their own lifecycle')
     ui.add_argument('--wait', type=float, default=0, help='Post-input wait in seconds')
     ui.add_argument('--stop-on-error', action='store_true', help='Close a JSONL session after its first request error')
     ui.add_argument('--fast-clicks', action='store_true', help='Same-page coordinate group: observe and validate once before and once after')
@@ -226,7 +229,8 @@ def dispatch(args):
             if not args.stop_after_current:
                 raise ValueError('--run-id requires --stop-after-current')
             return True, stop_after_current(args.run_id)
-        plan = task_plan(args.file, args.theme, args.times, args.startup, args.resume)
+        options = {'mode': args.mode} if getattr(args, 'mode', None) is not None else {}
+        plan = task_plan(args.file, args.theme, args.times, args.startup, args.resume, **options)
         if args.boss_override:
             from .boss_override import selected_overlay
             plan['boss_override'] = str(selected_overlay(args.boss_override, plan, args.experimental_boss))
@@ -238,7 +242,8 @@ def dispatch(args):
             return True, list_runs(active=args.active, limit=args.limit, managed=True)
         if args.operation == 'start':
             from .roguelike import task_plan
-            plan = task_plan(args.file, times=args.times, startup=args.startup, resume=args.resume)
+            options = {'mode': args.mode} if getattr(args, 'mode', None) is not None else {}
+            plan = task_plan(args.file, times=args.times, startup=args.startup, resume=args.resume, **options)
             if args.boss_override:
                 from .boss_override import selected_overlay
                 plan['boss_override'] = str(selected_overlay(args.boss_override, plan, args.experimental_boss))
@@ -352,10 +357,6 @@ def dispatch(args):
                                            'fix': 'Set the MAA configuration or pass --maa-debug-dir PATH'}
         return True, result
     if args.command == 'ui':
-        from .vision import Vision
-        from .runner import device_lock
-        from .training import screen_action
-        from .workflow import tap_text
         from .ui_session import wait_seconds
         delay = wait_seconds(getattr(args, 'wait', 0))
         if getattr(args, 'fast_clicks', False) and args.action != 'batch':
@@ -369,20 +370,6 @@ def dispatch(args):
                 raise ValueError('Use ui batch FILE.json')
             options = {'fast_clicks': True} if getattr(args, 'fast_clicks', False) else {}
             return True, batch(Settings.load(), args.values[0], **options)
-        if args.action == 'shot':
-            return True, Vision(Settings.load(), readonly=True).observe()
-        with device_lock():
-            vision = Vision(Settings.load())
-            if args.action == 'clickword':
-                if len(args.values) != 1:
-                    raise ValueError('ui clickword requires one exact word')
-                tap_text(vision, vision.observe(save=False), args.values[0])
-            elif args.action in ('click', 'swipe'):
-                values = [int(value) for value in args.values]
-                from .ui import coordinate_action
-                screen_action(vision, coordinate_action(args.action, values))
-            if delay:
-                import time
-                time.sleep(delay)
-            return True, vision.observe()
+        from .ui_worker import single
+        return True, single(Settings.load(), args.action, args.values, delay, args.timeout)
     return False, None

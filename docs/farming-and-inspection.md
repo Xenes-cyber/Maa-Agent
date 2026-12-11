@@ -29,7 +29,7 @@ python -m maa_agent fight 1-7 --times 12 --drops 30012=6
 python -m maa_agent fight DS-8 --times 3 --series 3 --from-current-stage
 ```
 
-此模式先核对准备页与显示代号，再把空 `stage` 交给 Core，从当前位置开始。关卡导航保持关闭，代理勾选和连战由原生 Fight 处理；掉落回调须属于请求关卡。普通 `fight CODE` 继续沿用首页导航流程。连战菜单会随当前倍数和理智变化，手工操作时应先观察该帧，尤其留意蓝色加号区域。
+此模式先核对准备页与显示代号，再把空 `stage` 交给 Core，从当前位置开始。关卡导航保持关闭，代理勾选和连战由原生 Fight 处理；掉落回调须属于请求关卡。普通 `fight CODE` 继续沿用首页导航流程。若原生拒绝关卡导航，错误结果会给出 `open_expected_stage_then_use_from_current_stage` 和对应命令；操作者打开目标准备页后再显式选择该路径。连战菜单会随当前倍数和理智变化，手工操作时应先观察该帧，尤其留意蓝色加号区域。
 
 ## 多步操作共享一次初始化
 

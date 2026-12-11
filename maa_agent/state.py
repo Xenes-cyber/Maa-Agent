@@ -15,6 +15,35 @@ def exploration_notes_prompt(words):
     return bool(matching({'words': words}, ['探索笔记已更新'], [480, 330, 340, 85], .9))
 
 
+def roguelike_modal(words):
+    from .labels import matching, normalized
+    observation = {'words': words}
+    for theme, title in (('Sami', '队员访谈录已更新'), ('Sarkaz', '遐想交织录已更新')):
+        titles = matching(observation, [title], [480, 290, 340, 115], .9)
+        if len(titles) == 1:
+            x, _, width, _ = titles[0]['box']
+            return {'kind': 'roguelike_notes_update', 'theme': theme,
+                    'box': [x + width // 2 - 15, 507, 30, 30], 'source': 'verified_' + theme.lower() + '_notes_layout'}
+    close = matching(observation, ['×关闭', 'x关闭'], [90, 65, 150, 80], .8)
+    body = ''.join(normalized(w['text']) for w in words if w.get('score', 0) >= .8
+                   and 180 <= w['box'][0] < 1100 and 140 <= w['box'][1] < 640)
+    theme = 'Sami' if '萨米' in body and any(t in body for t in ('勘察设备', '坍缩范式', '密文板')) else \
+            'Sarkaz' if '思绪' in body and any(t in body for t in ('3种思绪', '思维负荷')) else None
+    if theme and len(close) == 1:
+        return {**close[0], 'kind': 'roguelike_tutorial', 'theme': theme, 'source': 'verified_theme_tutorial_close'}
+    return None
+
+
+def interview_subpage(words):
+    from .labels import matching
+    observation = {'words': words}
+    return bool(matching(observation, ['FILE'], [100, 300, 150, 100], .8)
+                and matching(observation, ['PART'], [650, 150, 180, 130], .8)
+                and matching(observation, ['已收录'], [300, 430, 320, 130], .8)
+                and any(w.get('score', 0) >= .8 and re.fullmatch(r'[0-3]\s*/\s*3', w['text'])
+                        and 400 <= w['box'][0] < 650 and 430 <= w['box'][1] < 550 for w in words))
+
+
 def auto_deploy_save_prompt(words):
     from .labels import matching
     return bool(matching({'words': words}, ['是否将此阵容保存为代理指挥阵容'], [876, 155, 404, 125], .8, 'contains'))
@@ -314,6 +343,10 @@ def interpret(words, flags=None):
         state = 'daily_supplies'
     elif not flags.get('battle') and exploration_notes_prompt(raw_words):
         state = 'exploration_notes'
+    elif not flags.get('battle') and roguelike_modal(raw_words):
+        state = roguelike_modal(raw_words)['kind']
+    elif not flags.get('battle') and interview_subpage(raw_words):
+        state = 'roguelike_interview_subpage'
     elif not flags.get('battle') and auto_deploy_save_prompt(raw_words):
         state = 'auto_deploy_save_prompt'
     elif (any('公告' in w['text'] and w['box'][1] < 220 for w in words) and any(flags.get(key) for key in

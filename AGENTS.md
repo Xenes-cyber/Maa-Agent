@@ -64,19 +64,23 @@ explanation of the substitution and relevant practice evidence.
 
 ## Host long roguelike runs independently of chat
 
-Use daemon start FILE --resume for managed mode-0 roguelike hosting through
+Use daemon start FILE --resume for managed native modes 0, 6 and 7 through
 Windows Task Scheduler. Inspect daemon status RUN_ID across sessions; stop at
 settlement with daemon stop RUN_ID --after-current. Existing external MAA
 controllers finish under their current owner before migrating to this entry point.
 Use --resume for a preserved exploration and --startup only for a fresh login.
-Native settlement callbacks stop the controller before another exploration;
+Mode 0 uses native settlement callbacks; modes 6/7 retain native terminal-page
+recognition as exploration boundaries and keep all-entry completion separate.
+These boundaries stop the controller before another exploration;
 report game_pass separately from executor completion. See docs/field-workflows.md.
 
 Resume overlays retain native recognition conditions on abandonment guards. Known
 daily supplies join sync and announcement recovery; difficulty remains the user's
 configured game difficulty, separately from native task mode. Theme-specific Begin
 routes retain their native order; BlackFlow recognizes the floor before routing.
-Exploration-notes recovery runs after the native owner exits. Check special-mode
+Exploration-notes, theme tutorial and interview-update recovery runs after the
+native owner exits. Verified interview subpages return through their known back
+control; daily-sync home navigation waits for a stable home interval. Check special-mode
 objective skills and hope costs before handing an inspected squad to the Core.
 
 Discover existing IDs with runs --active or daemon list --active. Active filters
@@ -188,7 +192,10 @@ log mtime. Repeated StageGuidance targets and BlackFlow floor-recognition loops
 pause with retained exploration evidence;
 inspect before choosing another node. Known daily-sync/announcement recovery runs
 after the native owner exits. ui session uses one locked connection and JSONL
-conditions; pixel-only observations retain unknown page state. Boss overlays remain
+conditions; pixel-only observations retain unknown page state. Single-shot UI
+commands use a bounded SDK worker under the parent device lease. Read
+input_status before deciding whether another input is justified; uncertain inputs
+require a fresh observation. The worker leaves the ADB service and emulator intact. Boss overlays remain
 single-exploration experiments, disabled until explicitly selected. Read
 docs/long-run-and-ui.md for the operational workflow and ROI requirements.
 

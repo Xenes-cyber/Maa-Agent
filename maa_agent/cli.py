@@ -78,6 +78,8 @@ def main():
     session.add_argument('folder')
     daemon_worker = sub.add_parser('_daemon-worker', help=argparse.SUPPRESS)
     daemon_worker.add_argument('folder')
+    ui_worker = sub.add_parser('_ui-worker', help=argparse.SUPPRESS)
+    ui_worker.add_argument('folder')
     from .commands import add_commands
     add_commands(sub)
     args = parser.parse_args()
@@ -100,6 +102,10 @@ def main():
         elif args.command == '_core-worker':
             from .core import core_worker
             core_worker(args.folder)
+            return
+        elif args.command == '_ui-worker':
+            from .ui_worker import worker as ui_worker
+            ui_worker(args.folder)
             return
         elif args.command == '_core-session':
             from .core import core_session_worker
