@@ -63,9 +63,9 @@ class UpstreamValidationTests(unittest.TestCase):
             self.assertTrue(result['current_stage_fight_accepted'])
             self.assertTrue(result['borrow_missing_copilot_accepted'])
             self.assertEqual(result['resume_themes_loaded'], ['JieGarden', 'BlackFlow'])
-            loaded = [Path(call.args[0].decode()) for call in native.lib.AsstLoadResource.call_args_list]
-            self.assertIn(args.work_dir / 'JieGarden/resume-resources', loaded)
-            self.assertIn(args.work_dir / 'BlackFlow/resume-resources', loaded)
+            loaded = [Path(call.args[0].decode()).resolve() for call in native.lib.AsstLoadResource.call_args_list]
+            self.assertIn((args.work_dir / 'JieGarden/resume-resources').resolve(), loaded)
+            self.assertIn((args.work_dir / 'BlackFlow/resume-resources').resolve(), loaded)
             self.assertFalse(result['device_connected'])
             self.assertFalse(result['tasks_started'])
             self.assertEqual(len(calls), 3)
