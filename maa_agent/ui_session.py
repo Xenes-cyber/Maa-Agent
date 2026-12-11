@@ -141,6 +141,8 @@ def session(settings, *, vision=None, input_stream=None, output_stream=None, sto
                         raise ValueError('Session actions use observe, shot, click, swipe, clickword, targets or close')
                     if action == 'clickword' and (not isinstance(request.get('text'), str) or not request['text'].strip()):
                         raise ValueError('clickword requires a nonempty text label')
+                    if action == 'click' and ('x' in request or 'y' in request):
+                        raise ValueError('Session click coordinates use "values": [x, y]')
                     if action in ('click', 'swipe', 'clickword'):
                         check_cancel((folder / 'cancel',))
                     detail = request.get('detail', 'full' if request.get('full') else 'state')

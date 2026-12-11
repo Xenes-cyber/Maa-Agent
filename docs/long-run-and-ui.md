@@ -37,7 +37,7 @@ python -m maa_agent daily config/tasks/daily-no-fight.json --timeout 1800
 
 ## 假活时停止控制，保留当前探索
 
-受管肉鸽默认跟踪原生推进事件，而非日志文件时间。`StageGuidance` 连续命中同一任务、目标框和模板，达到默认 **30 次且持续 90 秒**、期间缺少实际推进时，执行器返回 `stalled` / `no_progress`，停止原生输入并保留截图、回调和当前对局。
+受管肉鸽默认跟踪原生推进事件，而非日志文件时间。`StageGuidance` 连续命中同一任务、目标框和模板，或黑流 `NextLevel` 连续识别同一楼层文字与区域，达到默认 **30 次且持续 90 秒**、期间缺少实际推进时，执行器返回 `stalled` / `no_progress`，停止原生输入并保留截图、回调和当前对局。
 
 计数以该连续区间开始时的 `exec_times` 为起点，兼容跨局累加的原生计数。正常进入 `StageGuidanceEnter`、关卡信息或事件推进会重建区间；截图耗时等心跳事件仅更新“收到事件”时间。状态查询会计算报告本身的年龄；运行中的进度报告超过十秒时标记 progress_report_stale，提示检查原生工作进程。
 
@@ -83,6 +83,30 @@ python -m maa_agent recover --goal home
 
 账号选择、异地登录、消费授权交由操作者明确处理。跨日恢复沿用零药零石约束。
 
+## 黑流续局保留主题楼层识别顺序
+
+从已有地图接管黑流时，提供自己的既有任务文件：
+
+```powershell
+.\.venv\Scripts\python.exe -m maa_agent roguelike config/tasks/roguelike-blackflow-clear.json --resume --times 1 --stop-after-current --timeout 3000
+```
+
+续局覆盖层读取实际资源中的主题 `Begin.next`，保留黑流 `MapPrepare-FloorEnterZoom → NextLevel → Stages#next` 顺序和原生任务表达式。界园沿用通用主题继承顺序。新开局、难度选择与放弃入口从续局候选中移除，放弃守卫继续沿用原生识别条件。
+
+黑流战利品页可能保留顶部楼层名。若原生反复识别 `NextLevel` 而缺少领取、寻路等推进，看门狗按现有 30 次且 90 秒预算停止输入；结果保存楼层文字、识别区域和连续次数，供操作者检查奖励页面。正常领取或切换楼层会重建计时区间。奖励选择、招募和直接离开由当前目标决定。
+
+实践者的“探索笔记已更新”弹窗在原生退出后由恢复层处理：核对居中完整标题与黑流主题，点击下方已验证的单一对勾，然后等待弹窗离开，再接回原生续局。恢复层和原生执行器串行持有同一控制权。手动恢复该弹窗时显式使用 `recover --goal resume --theme BlackFlow`。
+
+单次完整五层示例采用 3000 秒（50 分钟）。`roguelike` 默认预算为 86400 秒（24 小时），`daemon start` 默认预算为 604800 秒（7 天）；`--timeout` 设置整项任务的总时长。
+
+### 特殊玩法开局先核对委托目标
+
+实践者、游览者属于游戏玩法，与 Core 的 `mode: 0` 分开记录。开局进入第一层后，核对委托要求的角色和技能，再检查当前编队实际选中的技能；例如杏仁“强力牵引”对应二技能。保留用户选择的难度和玩法。
+
+希望归零时先核对招募卡片费用，“进阶”仍可能需要希望。目标允许精简阵容时，可由操作者选择放弃当前招募券。页面过渡依据下一页可见控件再推进，“由此进入”动画期间继续观察；固定 4.5 秒等待仅作为采样间隔。
+
+需要演化算子时选择产出该资源的常规行动。实践者目标完成度和常规资源收益分别核对。知识树加点先处理可见节点，再切总览并逐页检查外围分支；投入范围由用户指定。
+
 ## 日志入口按任务号定位并兼容轮转
 
 `daemon status` 的 `logs` 指向当前阶段的原生日志、回调和输出；例如 `data/runs/RUN_ID/roguelike/debug/asst.log`。直接启动的旧 `maa.exe` 仍使用其原有数据目录。
@@ -114,7 +138,7 @@ python -m maa_agent recover --goal home
 {"request_id":"done","action":"close"}
 ```
 
-输入动作提供 `before`、`expect_state` 或 `when` 视觉条件。`when` 条件为假时返回 `skipped`；格式错误单独报告。错误响应携带最近观察，客户端可先重新观察再决定动作。`close` 或标准输入结束时释放设备锁。
+坐标点击使用 `{"action":"click","values":[640,360],"expect_state":"navigable_page"}`，坐标放在 `values` 数组内。输入动作提供 `before`、`expect_state` 或 `when` 视觉条件。`when` 条件为假时返回 `skipped`；格式错误单独报告。错误响应携带最近观察，客户端可先重新观察再决定动作。`close` 或标准输入结束时释放设备锁。
 
 一次预先输入多行操作时，使用 `ui session --stop-on-error`，首个请求失败后即关闭会话并释放设备锁，后续行保持未执行。交互客户端沿用默认的逐行错误恢复；单个请求也可显式设置 `"stop_on_error":true`。失败响应的 `assertion.candidates` 提供同一帧相关文字的 `text`、`box` 和 `score`，包括目标 ROI 外的候选，便于直接调整区域。
 
@@ -133,7 +157,7 @@ python -m maa_agent recover --goal home
 
 纯颜色查询默认只截取像素，省去文字和模板识别。请求可显式设置 `"detail":"pixels"`；此时页面状态为 `unknown`，条件使用当前像素事实。需要角色身份或标签条件时使用默认 `state` 或 `"full":true`。
 
-固定流程仍用 `ui batch`，步骤可添加 `when` 和 `wait`：
+需要步骤截图留档的固定流程使用 `ui batch FILE --compact`；同页连续坐标组可选择 `--fast-clicks`。普通批量步骤可添加 `when` 和 `wait`：
 
 ```json
 [{"action":"clickword","text":"解锁","when":{"text":"解锁","roi":[700,250,500,400]},"wait":0.4}]

@@ -25,7 +25,8 @@ def add_commands(sub):
     rogue.add_argument('--startup', action='store_true')
     rogue.add_argument('--stop-after-current', action='store_true')
     rogue.add_argument('--run-id', help='Arm an already-running managed task to stop at its next settlement')
-    rogue.add_argument('--timeout', type=int, default=86400)
+    rogue.add_argument('--timeout', type=int, default=86400,
+                       help='Total task budget in seconds (default: 86400); use 3000 for a single full exploration')
     rogue.add_argument('--boss-override', type=Path)
     rogue.add_argument('--experimental-boss', action='store_true')
     daemon = sub.add_parser('daemon', help='Windows Task Scheduler host for cross-session roguelike runs')

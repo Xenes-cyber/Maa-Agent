@@ -10,6 +10,7 @@ from urllib.request import urlopen
 import tomllib
 
 from scripts import check_upstream
+from maa_agent.config import write_json
 
 
 class UpstreamValidationTests(unittest.TestCase):
@@ -18,8 +19,12 @@ class UpstreamValidationTests(unittest.TestCase):
             root = Path(temp)
             resources = root / 'resource'
             resources.mkdir()
+            write_json(resources / 'tasks/Roguelike/base.json', {'Roguelike@Begin': {'next': [
+                'Roguelike@Stages#next', 'Roguelike@NextLevel']}})
+            write_json(resources / 'tasks/Roguelike/BlackFlow.json', {'BlackFlow@Roguelike@Begin': {'next': [
+                'BlackFlow@Roguelike@NextLevel', 'BlackFlow@Roguelike@Stages#next']}})
             args = SimpleNamespace(work_dir=root / 'work', core_dir=root, resource_dir=resources,
-                                   cli=root / 'maa.exe', cli_version='0.7.8', core_version='6.23.3')
+                                   cli=root / 'maa.exe', cli_version='0.7.8', core_version='6.23.3', field_features=True)
             calls = []
             def command(arguments, **kwargs):
                 calls.append(arguments)
@@ -39,6 +44,7 @@ class UpstreamValidationTests(unittest.TestCase):
                     output = ''
                 return SimpleNamespace(returncode=0, stdout=output, stderr='')
             with patch('maa_agent.core._NativeSession') as factory, \
+                 patch('maa_agent.boss_override.prepare'), \
                  patch.object(check_upstream.subprocess, 'run', side_effect=command), \
                  redirect_stdout(io.StringIO()) as output, \
                  patch.dict(check_upstream.os.environ, {}, clear=False):
@@ -46,6 +52,7 @@ class UpstreamValidationTests(unittest.TestCase):
                 native.lib.AsstGetVersion.return_value = b'v6.23.3'
                 native.lib.AsstAppendTask.return_value = 1
                 native.lib.AsstRunning.return_value = False
+                native.lib.AsstLoadResource.return_value = True
                 check_upstream.validate(args)
                 self.assertFalse(factory.call_args.kwargs['connect'])
                 native.lib.AsstConnect.assert_not_called()
@@ -55,6 +62,10 @@ class UpstreamValidationTests(unittest.TestCase):
             self.assertEqual(result['daily_tasks_accepted'], ['Recruit', 'Infrast', 'Mall', 'Award'])
             self.assertTrue(result['current_stage_fight_accepted'])
             self.assertTrue(result['borrow_missing_copilot_accepted'])
+            self.assertEqual(result['resume_themes_loaded'], ['JieGarden', 'BlackFlow'])
+            loaded = [Path(call.args[0].decode()).resolve() for call in native.lib.AsstLoadResource.call_args_list]
+            self.assertIn((args.work_dir / 'JieGarden/resume-resources').resolve(), loaded)
+            self.assertIn((args.work_dir / 'BlackFlow/resume-resources').resolve(), loaded)
             self.assertFalse(result['device_connected'])
             self.assertFalse(result['tasks_started'])
             self.assertEqual(len(calls), 3)

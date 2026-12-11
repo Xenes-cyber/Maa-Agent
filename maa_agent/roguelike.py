@@ -58,24 +58,45 @@ def task_plan(source=None, theme='JieGarden', times=None, startup=False, resume=
             'recovery_attempts': int(option('MAA_AGENT_RECOVERY_ATTEMPTS', 8))}
 
 
-def resume_overlay(settings, folder, theme):
-    """A resource overlay blocks abandonment and new starts during resumed play."""
-    resource = settings.resource_root()
-    candidates = [resource / 'tasks/Roguelike/base.json', resource / 'tasks/tasks.json', resource / 'tasks.json']
-    begin = None
-    for path in candidates:
+def resume_routes(resource, theme):
+    """Read the installed native Begin order, including explicit theme inheritance."""
+    directory = resource / 'tasks'
+    sources = directory.rglob('*.json') if directory.is_dir() else [resource / 'tasks.json']
+    definitions = {}
+    for path in sources:
         if path.is_file():
-            begin = json.loads(path.read_text(encoding='utf-8-sig')).get('Roguelike@Begin')
-            if begin:
-                break
-    if not isinstance(begin, dict) or not isinstance(begin.get('next'), list):
+            definitions.update(json.loads(path.read_text(encoding='utf-8-sig')))
+
+    def routes(name, visited):
+        if name in visited:
+            raise ValueError('upstream_format: cyclic native Begin inheritance')
+        entry = definitions.get(name, {})
+        if 'next' in entry:
+            order = entry['next']
+            if not isinstance(order, list) or any(not isinstance(node, str) for node in order):
+                raise ValueError('upstream_format: installed Begin.next requires task expressions')
+            return order
+        visited = {*visited, name}
+        if entry.get('baseTask'):
+            return routes(entry['baseTask'], visited)
+        if '@' in name:
+            prefix, base = name.split('@', 1)
+            return [prefix + ('' if node.startswith('#') else '@') + node for node in routes(base, visited)]
         raise ValueError('upstream_format: installed resources require Roguelike@Begin.next for safe resume')
-    excluded = {'Roguelike@ExitThenAbandon', 'Roguelike@Abandon', 'Roguelike@StartExplore'}
+
+    return routes(theme + '@Roguelike@Begin', set())
+
+
+def resume_overlay(settings, folder, theme):
+    """Preserve theme routing while blocking abandonment and fresh starts."""
     prefix = theme + '@'
-    order = ['Roguelike@GamePass', 'Roguelike@MissionFailedFlag2', 'Roguelike@Continue']
-    order += [node for node in begin['next'] if node not in excluded and node not in order and 'ChooseDifficulty' not in node]
-    tasks = {prefix + 'Roguelike@Begin': {'algorithm': 'JustReturn', 'next': [prefix + node for node in order]}}
-    tasks[prefix + 'Roguelike@Continue'] = {'next': [prefix + node for node in order if node != 'Roguelike@Continue']}
+    excluded_names = (
+        'ExitThenAbandon', 'Abandon', 'StartExplore', 'StartExploreCD', 'ChooseDifficulty')
+    excluded = {scope + 'Roguelike@' + name for scope in ('', prefix) for name in excluded_names}
+    order = [prefix + 'Roguelike@' + name for name in ('GamePass', 'MissionFailedFlag2', 'Continue')]
+    order += [node for node in resume_routes(settings.resource_root(), theme) if node not in excluded and node not in order]
+    tasks = {prefix + 'Roguelike@Begin': {'algorithm': 'JustReturn', 'next': order}}
+    tasks[prefix + 'Roguelike@Continue'] = {'next': [node for node in order if node != prefix + 'Roguelike@Continue']}
     for name in ('Roguelike@ExitThenAbandon', 'Roguelike@ExitThenAbandon_ToHardest', 'Roguelike@Abandon'):
         tasks[prefix + name] = {'action': 'DoNothing',
                                 'next': [prefix + 'RoguelikeControlTaskPlugin-Stop']}

@@ -27,13 +27,19 @@ class Progress:
             if what in ('StageInfo', 'RoguelikeStageInfo', 'RoguelikeFloorChange'):
                 self.stage = stage if stage is not None else self.stage
             self.context = context
-        task = str(details.get('task', '')).rsplit('@', 1)[-1]
+        native_task = str(details.get('task', ''))
+        task = native_task.rsplit('@', 1)[-1]
+        floor_read = task == 'NextLevel' and (native_task.startswith('BlackFlow@')
+                                              or str(body.get('pre_task', '')).startswith('BlackFlow@'))
+        if message == 20001 and self.key and self.key[0] == 'NextLevel' and task and not floor_read:
+            self.last_progress, self.key, self.count = now, None, 0
         if message == 20001 and task.endswith('Enter') and 'StageGuidance' not in task:
             self.last_progress, self.key, self.count = now, None, 0
-        if message != 20001 or 'StageGuidance' not in task:
+        if message != 20001 or not ('StageGuidance' in task or floor_read):
             return
         found = details.get('result') or {}
-        key = (task, str(self.stage), tuple(found.get('rect') or []), str(found.get('template', '')))
+        signature = str(found.get('text', '')) if floor_read else str(found.get('template', ''))
+        key = (task, str(self.stage), tuple(found.get('rect') or []), signature)
         if self.key and key[:2] == self.key[:2] and key[3] == self.key[3] and len(key[2]) == len(self.key[2]) \
                 and all(abs(a - b) <= 4 for a, b in zip(key[2], self.key[2])):
             key = self.key
@@ -45,8 +51,10 @@ class Progress:
         self.count += 1
         if type(counter) is int:
             self.count = max(self.count, counter - self.first_counter + 1)
-        self.latest = {'task': task, 'stage': self.stage, 'rect': list(key[2]), 'template': key[3],
+        self.latest = {'task': task, 'stage': self.stage, 'rect': list(key[2]), 'template': str(found.get('template', '')),
                        'exec_times': counter, 'attempts': self.count, 'match_score': found.get('score')}
+        if floor_read:
+            self.latest.update(native_task=native_task, text=found.get('text'))
 
     def state(self):
         now = time.monotonic()
