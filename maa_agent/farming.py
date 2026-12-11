@@ -91,6 +91,9 @@ def fight(settings, stage, times, series=0, drops=None, timeout=7200, *, from_cu
             result['core_version'] = native.get('core_version')
             if native.get('error'):
                 result['error'] = native['error']
+                if not from_current_stage and 'rejected task Fight' in native['error']:
+                    result.update(error=f'stage_navigation_not_verified: native Fight rejected {stage}; open its stage-ready page and use fight {stage} --from-current-stage',
+                                  next='open_expected_stage_then_use_from_current_stage')
             elif native['executor'] != 'completed':
                 result['error'] = f'Fight executor {native["executor"]}; inspect native-result.json'
             result['after'] = retain_observation(vision.observe(evidence_dir=folder, name='after'), folder, 'after')

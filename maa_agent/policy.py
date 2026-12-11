@@ -15,7 +15,7 @@ COMMANDS = {
                ('exit-battle',), ('cancel',), ('gc',), ('sync-resources',),
                ('guard', 'acknowledge'), ('guard', 'check'), ('advance-stage',), ('advance-chain',), ('run-copilot',),
                 ('annihilation',), ('roguelike',), ('daemon', 'start'), ('daemon', 'stop'), ('level-operator',), ('recover',), ('boss-override',), ('ui', 'session'),
-               ('_worker',), ('_core-worker',), ('_core-session',), ('_daemon-worker',)]}
+               ('_worker',), ('_core-worker',), ('_core-session',), ('_daemon-worker',), ('_ui-worker',)]}
 
 
 def export(directory):

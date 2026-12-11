@@ -19,8 +19,11 @@ from .storage import retention_scope
 
 def completion_event(event):
     body = event.get('body', {})
+    task = str(body.get('details', {}).get('task', '')).rsplit('@', 1)[-1]
     return ((body.get('what') in ('OperBoxInfo', 'DepotInfo') and body.get('details', {}).get('done') is True)
-            or body.get('what') in ('OperProgressDetail', 'StageDrops', 'FightTimes', 'SanityBeforeStage', 'RoguelikeSettlement')
+            or body.get('what') in ('OperProgressDetail', 'StageDrops', 'FightTimes', 'SanityBeforeStage', 'RoguelikeSettlement',
+                                   'MonthlySquadCompleted', 'DeepExplorationCompleted')
+            or event.get('message') == 20001 and task in ('GamePass', 'MissionFailedFlag2')
             or event.get('message') in (0, 1, 10000, 10002))
 
 
@@ -269,6 +272,7 @@ class _NativeSession:
         self.boundary_stop = threading.Event()
         self.boundary_marker = None
         self.at_settlement = False
+        self.roguelike_mode, self.max_runs, self.mode_completion = 0, None, None
         self.roguelike_settlements = []
         self.progress = None
         self.event_count = 0
@@ -353,6 +357,16 @@ class _NativeSession:
                     del self.events[:1024]
                 if self.progress is not None:
                     self.progress.feed(message, body)
+                task = str(body.get('details', {}).get('task', '')).rsplit('@', 1)[-1]
+                mode_end = self.roguelike_mode in (6, 7) and message == 20001 and task in ('GamePass', 'MissionFailedFlag2')
+                if mode_end and not self.at_settlement:
+                    self.roguelike_settlements.append({**event, 'source': 'native_process_boundary',
+                                                      'boundary': {'game_pass': task == 'GamePass', 'mode': self.roguelike_mode}})
+                    self.settlements_dirty.set()
+                    self.at_settlement = True
+                    if (self.boundary_marker is not None and self.boundary_marker.is_file()) or (
+                            self.max_runs and len(self.roguelike_settlements) >= self.max_runs):
+                        self.boundary_stop.set()
                 if body.get('what') == 'RoguelikeSettlement':
                     self.roguelike_settlements.append(event)
                     self.settlements_dirty.set()
@@ -365,6 +379,9 @@ class _NativeSession:
                         self.boundary_stop.set()
                 elif message == 20001 and body.get('details', {}).get('task', '').rsplit('@', 1)[-1] == 'StartExplore':
                     self.at_settlement = False
+                completed = {6: 'MonthlySquadCompleted', 7: 'DeepExplorationCompleted'}.get(self.roguelike_mode)
+                if completed and body.get('what') == completed:
+                    self.mode_completion = event
                 if message in (0, 1, 10000, 20000):
                     self.failure_requested.set()
                 if message in (0, 1, 10000):
@@ -403,7 +420,9 @@ class _NativeSession:
         self.progress = Progress(**control['watchdog']) if control.get('watchdog') else None
         self.boundary_marker = Path(control['stop_after_current']) if control.get('stop_after_current') else None
         self.boundary_stop.clear()
-        self.at_settlement = False
+        self.at_settlement = bool(control.get('at_exploration_boundary'))
+        self.roguelike_mode = next((task.get('params', {}).get('mode', 0) for task in tasks if task['type'] == 'Roguelike'), 0)
+        self.max_runs, self.mode_completion = control.get('max_runs'), None
         self.roguelike_settlements = []
         self.settlement_images = []
         self.settlements_dirty.set()
@@ -512,6 +531,10 @@ class _NativeSession:
             if control:
                 result.update(roguelike_settlements=self.roguelike_settlements,
                               stopped_after_current=self.boundary_stop.is_set(), settlement_images=self.settlement_images)
+                if self.roguelike_mode in (6, 7):
+                    result['at_exploration_boundary'] = self.at_settlement
+            if self.mode_completion:
+                result['mode_completion'] = self.mode_completion
             return result
 
     def _cached_frame(self, path):

@@ -35,6 +35,37 @@ python -m maa_agent daily config/tasks/daily-no-fight.json --timeout 1800
 
 `daemon status`、`daemon list` 和 `runs` 的退出码表示查询调用结果；历史任务的 `failed`、`cancelled`、`stalled` 继续保留在 `executor`。成功的 `daemon stop` 返回零，原任务终态仍单独报告。
 
+## 托管月度小队与深入调查
+
+将现有原生任务文件交给同一个托管入口即可，例如领奖优先的萨米计划：
+
+```json
+{"tasks":[{"type":"Roguelike","params":{"theme":"Sami","mode":6,"starts_count":150,"investment_enabled":false,"monthly_squad_auto_iterate":true,"monthly_squad_check_comms":false}}]}
+```
+
+保存为自己的 `config/tasks/sami-monthly.json` 后运行：
+
+```powershell
+python -m maa_agent daemon start config/tasks/sami-monthly.json
+python -m maa_agent daemon stop RUN_ID --after-current
+```
+
+已有探索使用同一份目标文件并加 `--resume`。`--mode 6` / `--mode 7` 可显式覆盖文件的模式，其余参数原样保留。游戏当前条目与编队继续保留；原生开局专用优化在新局初始化，接管已有条目时先核对目标角色与所选技能。
+
+模式 6 由原生月度小队逻辑决定如何完成部署、技能或到达楼层等目标。只取委托奖励时保持 `monthly_squad_check_comms:false`；明确补齐访谈/通信时选择 `true`，已领奖且访谈待补的条目仍会继续探索。游戏预设的开局干员与职业组由该模式控制。
+
+深入调查使用现有原生文件中的 `mode:7`、`deep_exploration_auto_iterate`、分队及干员参数：
+
+```powershell
+python -m maa_agent daemon start config/tasks/jiegarden-deep.json --mode 7
+```
+
+这些模式共同使用设备锁、独立计划任务、`runs` / `poll`、看门狗和已识别弹窗恢复。`mode` 与游戏难度分别保留。
+
+模式 0 沿用原生 `RoguelikeSettlement` 回调。模式 6/7 保留去重后的 `GamePass` / `MissionFailedFlag2` 原生终局识别，`source:native_process_boundary`、`boundary.mode` 和 `boundary.game_pass` 说明来源；结算即停可停在终局首屏，领奖由后续归位流程或操作者确认。正常单场战斗结算继续留给原生处理。
+
+`MonthlySquadCompleted` / `DeepExplorationCompleted` 单独保留为 `mode_completion`，对应 `goal_status:native_objectives_completed`，表示原生已核对全部条目。内部导航的 `RoguelikeControlTaskPlugin-Stop` 仍作为内部流程；单个终局、全部条目完成、委托领奖和访谈收录分别核对。
+
 ## 假活时停止控制，保留当前探索
 
 受管肉鸽默认跟踪原生推进事件，而非日志文件时间。`StageGuidance` 连续命中同一任务、目标框和模板，或黑流 `NextLevel` 连续识别同一楼层文字与区域，达到默认 **30 次且持续 90 秒**、期间缺少实际推进时，执行器返回 `stalled` / `no_progress`，停止原生输入并保留截图、回调和当前对局。
@@ -48,7 +79,7 @@ python -m maa_agent why RUN_ID --since 2026-12-05T03:55:00+08:00 --until 2026-12
 
 `status` 分别给出 `process_alive`、`executor` 与 `progress`，包含最后推进距今时间、连续目标、次数和匹配分数。灰显循环停止后，由操作者检查当前节点，再选择已有保局恢复入口。
 
-`repeated_seconds` 仅统计当前连续目标区间；`repeated_step: null` 时为零。`settlements.completed_runs` 汇总当前托管任务各阶段已收到的结算回调数，`last_settlement` 给出最近一次回调的时间和详情。统计范围为该任务，游戏胜负以详情中的 `game_pass` 为准。
+`repeated_seconds` 仅统计当前连续目标区间；`repeated_step: null` 时为零。`settlements.completed_runs` 在模式 0 汇总各阶段的原生结算回调，在模式 6/7 汇总去重后的原生终局识别；`last_settlement` 给出最近一次事实。统计范围为该任务，游戏胜负读取原生详情的 `game_pass` 或模式边界的 `boundary.game_pass`。
 
 恢复阶段通过 `active_phase_dir` 和各阶段的 `directory` 区分。原生回调先保留内存结算事实，再由主循环最多每两秒发布实时计数，结束时补齐；写盘占用时重试该诊断发布，原生回调继续工作。持续写入错误记入 `settlement_progress_error`，最终结算事实仍保留在执行结果中。
 
@@ -81,7 +112,9 @@ python -m maa_agent recover --goal home
 
 `resume` 识别单局战后的“成功通过 + 目标生命值 + 指挥等级”组合，以已验证空白点继续一次，再将奖励页面交回原生控制器。`home` 收尾最终探索时，识别特勤经验上限页并使用左上背景关闭，训练入口继续由操作者决定；单局战斗结果页则明确要求使用保局恢复。
 
-账号选择、异地登录、消费授权交由操作者明确处理。跨日恢复沿用零药零石约束。
+萨米与萨卡兹教学轮播使用左上“× 关闭”及对应主题正文组合识别；“队员访谈录已更新”“遐想交织录已更新”使用居中完整标题与已验证的下方关闭位置。访谈二级子页同时核对 FILE、PART、已收录与收录数量，再通过已验证的左上返回控件退回一级页。
+
+首页归位清理同步或公告后，连续观察两秒首页稳定区间；期间出现新公告则继续清理并重建区间。账号选择、异地登录、消费授权交由操作者明确处理。跨日恢复沿用零药零石约束。
 
 ## 黑流续局保留主题楼层识别顺序
 
@@ -163,7 +196,9 @@ python -m maa_agent recover --goal home
 [{"action":"clickword","text":"解锁","when":{"text":"解锁","roi":[700,250,500,400]},"wait":0.4}]
 ```
 
-单步入口支持 `ui click X Y --wait SECONDS`。旧 `--full` 和 `--compact` 输出含义保留。
+单步入口支持 `ui click X Y --wait SECONDS --timeout 60`。单步 shot/click/swipe/clickword 使用父进程持锁的 SDK 子进程，总预算默认 60 秒；SDK 已返回结果而析构滞留时，父进程给五秒收尾时间，再结束该次工作进程。只读 shot 保持免设备锁。ADB 服务、模拟器和其他控制器继续运行。
+
+返回的 `phase` 与 `input_status` 区分初始化、输入和观察：`not_sent` 表示尚未提交输入，`uncertain` 表示输入结果待核对，`completed` 表示输入作业已完成。出现超时后先用只读 observe 查看当前画面，再决定下一步。批量和 JSONL 会话继续复用原有单连接生命周期。旧 `--full` 和 `--compact` 输出含义保留。
 
 ## 数值与身份识别保留完整证据
 

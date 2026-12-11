@@ -63,6 +63,8 @@ class UpstreamValidationTests(unittest.TestCase):
             self.assertTrue(result['current_stage_fight_accepted'])
             self.assertTrue(result['borrow_missing_copilot_accepted'])
             self.assertEqual(result['resume_themes_loaded'], ['JieGarden', 'BlackFlow'])
+            self.assertEqual({(item['theme'], item['mode']) for item in result['managed_modes_accepted']},
+                             {(theme, mode) for theme in ('JieGarden', 'Sarkaz', 'Sami') for mode in (0, 6, 7)})
             loaded = [Path(call.args[0].decode()).resolve() for call in native.lib.AsstLoadResource.call_args_list]
             self.assertIn((args.work_dir / 'JieGarden/resume-resources').resolve(), loaded)
             self.assertIn((args.work_dir / 'BlackFlow/resume-resources').resolve(), loaded)

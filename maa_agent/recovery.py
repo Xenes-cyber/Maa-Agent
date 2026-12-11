@@ -7,7 +7,7 @@ from .runner import device_lock
 from .storage import retention_scope
 from .cancellation import check_cancel
 from .labels import matching, normalized
-from .state import daily_supplies_prompt, exploration_notes_prompt
+from .state import daily_supplies_prompt, exploration_notes_prompt, roguelike_modal, interview_subpage
 
 
 def game_running(settings, client):
@@ -28,6 +28,10 @@ def game_running(settings, client):
 
 def modal_target(observation):
     state, words = observation['state'], observation.get('words', [])
+    if state in ('roguelike_notes_update', 'roguelike_tutorial'):
+        return roguelike_modal(words)
+    if state == 'roguelike_interview_subpage' and interview_subpage(words):
+        return {'box': [55, 37, 10, 10], 'source': 'verified_interview_subpage_back'}
     if state == 'exploration_notes' and exploration_notes_prompt(words):
         return {'box': [633, 501, 40, 42], 'source': 'verified_blackflow_notes_layout'}
     if state == 'daily_supplies' and daily_supplies_prompt(words):
@@ -70,12 +74,14 @@ def recover(settings, goal='resume', theme='JieGarden', *, vision=None, owns_loc
     deadline = time.monotonic() + timeout
     try:
         vision = vision or Vision(settings, recovery=True, theme=theme)
-        settled, stable = False, 0
+        settled, stable, home_since = False, 0, None
         while time.monotonic() < deadline:
             check_cancel(paths)
             observation = vision.observe(evidence_dir=folder, name='after', detail='state')
             result['after'] = observation
             state = observation['state']
+            if state != 'home':
+                home_since = None
             text = observation.get('recognized_text', '').upper()
             if state == 'unknown' and (not observation.get('words') or any(value in text for value in ('RHODES', '正在同步', '正在连接', '加载中'))):
                 time.sleep(.5)
@@ -94,6 +100,13 @@ def recover(settings, goal='resume', theme='JieGarden', *, vision=None, owns_loc
                 if 'exploration_notes' in result['actions']:
                     time.sleep(.5)
                     continue
+            if state in ('roguelike_notes_update', 'roguelike_tutorial'):
+                modal = roguelike_modal(observation.get('words', []))
+                if modal is None or modal['theme'] != theme:
+                    raise ValueError('recovery_target_not_verified: inspect the selected theme and modal')
+                if state in result['actions']:
+                    time.sleep(.5)
+                    continue
             target = modal_target(observation)
             if target is not None:
                 check_cancel(paths)
@@ -102,7 +115,8 @@ def recover(settings, goal='resume', theme='JieGarden', *, vision=None, owns_loc
                 stable = 0
                 time.sleep(.5)
                 continue
-            if state in ('data_sync_prompt', 'announcement', 'daily_supplies', 'exploration_notes'):
+            if state in ('data_sync_prompt', 'announcement', 'daily_supplies', 'exploration_notes',
+                         'roguelike_notes_update', 'roguelike_tutorial', 'roguelike_interview_subpage'):
                 raise ValueError('recovery_target_not_verified: inspect the exact modal controls')
             if state == 'roguelike_battle_report':
                 if goal != 'resume':
@@ -127,6 +141,12 @@ def recover(settings, goal='resume', theme='JieGarden', *, vision=None, owns_loc
                 result['actions'].append('dismiss_reward')
                 time.sleep(.5)
                 continue
+            if state == 'home' and any(action in result['actions'] for action in ('data_sync_prompt', 'announcement')):
+                if home_since is None:
+                    home_since = time.monotonic()
+                if time.monotonic() - home_since < 2:
+                    time.sleep(.5)
+                    continue
             if goal == 'resume':
                 if state == 'in_battle':
                     raise ValueError('battle_context_required: current battle retained for inspected continuation')
@@ -152,7 +172,8 @@ def recover(settings, goal='resume', theme='JieGarden', *, vision=None, owns_loc
             if state == 'in_battle':
                 raise ValueError('battle_active: use preserved-run resume rather than fresh startup')
             if observation.get('matches', {}).get('menu') or observation.get('matches', {}).get('home_entry'):
-                result['after'] = vision.home(evidence_dir=folder, name='after', cancel_paths=paths)
+                result['after'] = vision.home(evidence_dir=folder, name='after', cancel_paths=paths,
+                                              settle_seconds=2 if result['actions'] else 0)
                 result.update(executor='completed', recovered=True)
                 break
             stable += 1
