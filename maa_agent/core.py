@@ -420,7 +420,7 @@ class _NativeSession:
         self.progress = Progress(**control['watchdog']) if control.get('watchdog') else None
         self.boundary_marker = Path(control['stop_after_current']) if control.get('stop_after_current') else None
         self.boundary_stop.clear()
-        self.at_settlement = False
+        self.at_settlement = bool(control.get('at_exploration_boundary'))
         self.roguelike_mode = next((task.get('params', {}).get('mode', 0) for task in tasks if task['type'] == 'Roguelike'), 0)
         self.max_runs, self.mode_completion = control.get('max_runs'), None
         self.roguelike_settlements = []
@@ -531,6 +531,8 @@ class _NativeSession:
             if control:
                 result.update(roguelike_settlements=self.roguelike_settlements,
                               stopped_after_current=self.boundary_stop.is_set(), settlement_images=self.settlement_images)
+                if self.roguelike_mode in (6, 7):
+                    result['at_exploration_boundary'] = self.at_settlement
             if self.mode_completion:
                 result['mode_completion'] = self.mode_completion
             return result

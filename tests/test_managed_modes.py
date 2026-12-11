@@ -136,3 +136,21 @@ class ModeBoundaryTests(IsolatedTest):
                                        control={'max_runs': 1})
         self.assertEqual(result['roguelike_settlements'][0]['boundary']['mode'], 6)
         self.assertTrue(result['stopped_after_current'])
+
+    def test_recovery_terminal_page_is_counted_once_across_native_phases(self):
+        api = Mock()
+        api.AsstAppendTask.return_value = 1
+        api.AsstGetVersion.return_value = b'fixture'
+        api.AsstRunning.return_value = False
+        self.session.lib, self.session.handle = api, 1
+        def started(handle):
+            self.feed('GamePass')
+            self.feed('StartExplore')
+            self.feed('GamePass')
+            self.session._receive(3, b'{"finished_tasks":[1]}', None)
+            return True
+        api.AsstStart.side_effect = started
+        result = self.session.execute([{'type': 'Roguelike', 'params': {'mode': 6}}], self.root,
+                                       control={'max_runs': 1, 'at_exploration_boundary': True})
+        self.assertEqual(len(result['roguelike_settlements']), 1)
+        self.assertTrue(result['at_exploration_boundary'])

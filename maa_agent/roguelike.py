@@ -163,6 +163,7 @@ def run(settings, plan, stop_current=False, timeout=86400, *, folder=None, owns_
                 result.update(executor=startup['executor'], error='startup_failed: inspect the retained current game state')
                 return result
         remaining, preserving, attempts, phase_index = plan['requested_runs'], plan['resume'], 0, 0
+        at_boundary = False
         while remaining > 0:
             check_cancel(cancellations)
             phase = 'resume' if preserving else 'roguelike'
@@ -170,6 +171,10 @@ def run(settings, plan, stop_current=False, timeout=86400, *, folder=None, owns_
             control = {'stop_after_current': str(marker), 'watchdog': plan.get('watchdog', {'repeats': 30, 'seconds': 90})}
             if plan['params'].get('mode', 0) in (6, 7):
                 control['max_runs'] = remaining
+                control['at_exploration_boundary'] = at_boundary
+                if at_boundary and marker.is_file():
+                    result.update(executor='completed', stopped_after_current=True)
+                    break
             if preserving:
                 control['resource_overlay'] = str(resume_overlay(settings, phase_folder, plan['params']['theme']))
             if plan.get('boss_override'):
@@ -185,6 +190,7 @@ def run(settings, plan, stop_current=False, timeout=86400, *, folder=None, owns_
             execution = execute_core(settings, [{'type': 'Roguelike', 'params': params}], phase_folder, remaining_time(),
                                      cancel_paths=cancellations, control=control)
             result['phases'].append({'phase': phase, 'directory': str(phase_folder), 'execution': execution})
+            at_boundary = execution.get('at_exploration_boundary', False)
             result.update(executor=execution['executor'], stopped_after_current=execution.get('stopped_after_current', False))
             if execution.get('mode_completion'):
                 result.update(mode_completion=execution['mode_completion'], goal_status='native_objectives_completed')
@@ -208,7 +214,7 @@ def run(settings, plan, stop_current=False, timeout=86400, *, folder=None, owns_
                                   next='resume_or_finish_existing_theme')
                     break
                 if recovery.get('recovered') and recovery['executor'] == 'completed':
-                    attempts, phase_index, preserving = attempts + 1, phase_index + 1, True
+                    attempts, phase_index, preserving = attempts + 1, phase_index + 1, not at_boundary
                     continue
             limit = theme_entry_limit(execution)
             if limit:
