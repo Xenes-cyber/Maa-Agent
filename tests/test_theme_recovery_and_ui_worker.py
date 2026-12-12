@@ -156,6 +156,49 @@ class UiWorkerTests(IsolatedTest):
         self.assertTrue(result['worker_terminated'])
         self.assertLess(self.clock[0], 6)
 
+    def test_locked_poll_and_incomplete_json_keep_one_input_worker(self):
+        self.process.poll.side_effect = [None, None, None, 0, 0]
+        completed = json.dumps({'executor': 'completed', 'input_status': 'completed', 'state': 'home'})
+        with patch.object(ui_worker.Path, 'read_text', side_effect=[
+                PermissionError(13, 'locked'), '{', completed, PermissionError(13, 'locked'), completed]):
+            result = ui_worker.single(self.settings, 'click', [100, 100])
+        self.assertEqual(result['state'], 'home')
+        self.assertEqual(result['input_status'], 'completed')
+        self.factory.assert_called_once()
+        self.process.terminate.assert_not_called()
+
+    def test_terminal_read_retries_after_fast_worker_exit(self):
+        self.process.poll.return_value = 0
+        with patch.object(ui_worker.Path, 'read_text', side_effect=[
+                FileNotFoundError(), PermissionError(), '{', '{"executor":"completed","state":"home"}']):
+            result = ui_worker.single(self.settings, 'shot', [])
+        self.assertEqual(result['state'], 'home')
+        self.assertLess(self.clock[0], 2)
+
+    def test_persistent_read_conflict_keeps_last_terminal_observation(self):
+        previous = {'executor': 'completed', 'state': 'roguelike_rewards'}
+        with patch.object(ui_worker.Path, 'read_text', side_effect=PermissionError(13, 'locked')):
+            result = ui_worker._read_result(self.root / 'result.json', previous, final=True)
+        self.assertEqual(result['state'], 'roguelike_rewards')
+        self.assertIn('locked', result['result_read_error'])
+        self.assertLess(self.clock[0], 2.1)
+
+    def test_old_result_cleanup_retries_before_start(self):
+        path = self.save(self.root / 'capture/result.json', {'executor': 'completed'})
+        original = ui_worker.Path.unlink
+        attempts = []
+        def unlink(current, **kwargs):
+            if current == path:
+                attempts.append(current)
+                if len(attempts) == 1:
+                    raise PermissionError(13, 'locked')
+            return original(current, **kwargs)
+        with patch.object(ui_worker.Path, 'unlink', unlink):
+            result = ui_worker.single(self.settings, 'shot', [], timeout=1, folder=path.parent)
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(result['executor'], 'error')
+        self.factory.assert_called_once()
+
     def test_force_end_stays_scoped_to_the_same_worker(self):
         self.process.wait.side_effect = [subprocess.TimeoutExpired('fixture', 2), 0]
         ui_worker.single(self.settings, 'click', [100, 100], timeout=1)

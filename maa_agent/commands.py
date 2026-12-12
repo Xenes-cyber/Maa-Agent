@@ -52,6 +52,7 @@ def add_commands(sub):
     recovery = sub.add_parser('recover', help='Handle verified daily-sync/announcement pages after the controller stops')
     recovery.add_argument('--goal', choices=['resume', 'home', 'settlement'], default='resume')
     recovery.add_argument('--theme')
+    recovery.add_argument('--timeout', type=int, default=40, help='Recovery budget in seconds (default: 40)')
     recovery.add_argument('--from-run', help='Use a retained completed exploration boundary after a daily sync')
     boss = sub.add_parser('boss-override', help='Prepare a disabled single-exploration boss candidate from current run facts')
     boss.add_argument('operation', choices=['prepare'])
@@ -267,7 +268,9 @@ def dispatch(args):
         return True, daemon.status(args.run_id) if args.operation == 'status' else daemon.stop(args.run_id, args.after_current, args.timeout, **stopping)
     if args.command == 'recover':
         from .recovery import recover, finished_context
-        options = {}
+        if args.timeout <= 0:
+            raise ValueError('Recovery timeout requires positive seconds')
+        options = {'timeout': args.timeout}
         theme = args.theme or 'JieGarden'
         if getattr(args, 'from_run', None):
             retained_theme = finished_context(args.from_run)

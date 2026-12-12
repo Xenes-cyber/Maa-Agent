@@ -12,6 +12,32 @@ from .storage import retention_scope
 from .logio import ProcessLog
 
 
+def _clear_result(path):
+    deadline = time.monotonic() + 2
+    while True:
+        try:
+            path.unlink(missing_ok=True)
+            return
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(.02)
+
+
+def _read_result(path, previous, *, final=False, terminated=False):
+    """Poll once during execution; after exit allow a short file sharing delay."""
+    deadline = time.monotonic() + 2 if final else None
+    while True:
+        try:
+            return json.loads(path.read_text(encoding='utf-8-sig'))
+        except (FileNotFoundError, PermissionError, json.JSONDecodeError) as error:
+            if not final or (terminated and isinstance(error, FileNotFoundError) and not previous):
+                return previous
+            if time.monotonic() >= deadline:
+                return {**previous, 'result_read_error': str(error)}
+            time.sleep(.02)
+
+
 def single(settings, action, values, delay=0, timeout=60, *, recovery=False, theme='JieGarden', detail='full', folder=None):
     from .ui import coordinate_action
     from .ui_session import wait_seconds
@@ -33,7 +59,8 @@ def single(settings, action, values, delay=0, timeout=60, *, recovery=False, the
     with device_lock() if action != 'shot' else nullcontext(), retention_scope(settings.data / 'debug'):
         write_json(folder / 'request.json', {'context': {'kind': 'ui', 'action': action, 'recovery': recovery, 'theme': theme},
                                             'settings': fields, 'values': values, 'delay': delay, 'detail': detail})
-        (folder / 'result.json').unlink(missing_ok=True)
+        path = folder / 'result.json'
+        _clear_result(path)
         with ProcessLog(folder / 'worker.log') as log:
             process = subprocess.Popen([sys.executable, '-m', 'maa_agent', '_ui-worker', str(folder)], cwd=str(ROOT),
                                        env=settings.cli_environment(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -46,11 +73,9 @@ def single(settings, action, values, delay=0, timeout=60, *, recovery=False, the
                     cancelled = (folder / 'cancel').exists()
                     if cancelled:
                         break
-                    path = folder / 'result.json'
-                    if path.is_file():
-                        result = json.loads(path.read_text(encoding='utf-8-sig'))
-                        if result.get('executor') != 'running' and finished is None:
-                            finished = time.monotonic()
+                    result = _read_result(path, result)
+                    if result.get('executor') in ('completed', 'error') and finished is None:
+                        finished = time.monotonic()
                     if time.monotonic() >= deadline or (finished is not None and time.monotonic() - finished >= 5):
                         break
                     time.sleep(.05)
@@ -63,16 +88,16 @@ def single(settings, action, values, delay=0, timeout=60, *, recovery=False, the
                     except subprocess.TimeoutExpired:
                         process.kill()
                         process.wait(2)
-            path = folder / 'result.json'
-            if path.is_file():
-                result = json.loads(path.read_text(encoding='utf-8-sig'))
+            result = _read_result(path, result, final=True, terminated=terminated)
             if result.get('executor') not in ('completed', 'error'):
+                if action != 'shot' and result.get('result_read_error') and result.get('input_status') != 'completed':
+                    result['input_status'] = 'uncertain'
                 result.update(executor='cancelled' if cancelled else 'error',
                               error='cancelled' if cancelled else 'ui_operation_not_verified: inspect the current game before another input',
                               input_status=result.get('input_status', 'not_sent'))
             result.update(run_id=folder.name, evidence_dir=str(folder), worker_terminated=terminated,
                           worker_exited=True, next='observe_before_next_input' if result.get('error') else 'inspect_result')
-            write_json(folder / 'result.json', result)
+            write_json(path, result)
             return result
 
 

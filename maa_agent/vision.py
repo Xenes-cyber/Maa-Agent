@@ -568,9 +568,9 @@ class Vision(ReadOnlyCapture):
                     self.click_match(buttons[0])
                 else:
                     wait(self.controller.post_click(843, 495))
-            elif state in ('data_sync_prompt', 'announcement', 'daily_supplies', 'roguelike_notes_update',
+            elif state in ('data_sync_prompt', 'announcement', 'daily_supplies', 'monthly_sign_in', 'roguelike_notes_update',
                            'roguelike_tutorial', 'roguelike_interview_subpage'):
-                if state in ('roguelike_notes_update', 'roguelike_tutorial') and state in closed_modals:
+                if state in ('monthly_sign_in', 'roguelike_notes_update', 'roguelike_tutorial') and state in closed_modals:
                     time.sleep(.5)
                     continue
                 from .recovery import modal_target
@@ -579,7 +579,7 @@ class Vision(ReadOnlyCapture):
                     raise ValueError('recovery_target_not_verified: inspect the current modal before home navigation')
                 self.click_match(target)
                 closed_modals.add(state)
-                if state in ('data_sync_prompt', 'announcement'):
+                if state in ('data_sync_prompt', 'monthly_sign_in', 'announcement'):
                     settle_seconds = max(2, settle_seconds)
             elif state in ('settlement','battle_report','failure'):
                 wait(self.controller.post_click(1200,620))

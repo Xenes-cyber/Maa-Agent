@@ -9,7 +9,7 @@ from .runner import device_lock
 from .storage import retention_scope
 from .cancellation import check_cancel
 from .labels import matching, normalized
-from .state import daily_supplies_prompt, exploration_notes_prompt, roguelike_modal, interview_subpage
+from .state import daily_supplies_prompt, monthly_sign_in_prompt, exploration_notes_prompt, roguelike_modal, interview_subpage
 
 
 def game_running(settings, client):
@@ -59,6 +59,8 @@ def modal_target(observation):
         return {'box': [633, 501, 40, 42], 'source': 'verified_blackflow_notes_layout'}
     if state == 'daily_supplies' and daily_supplies_prompt(words):
         return {'box': [1000, 1, 270, 340], 'source': 'native_daily_supplies_layout'}
+    if state == 'monthly_sign_in' and monthly_sign_in_prompt(words):
+        return {'box': [1201, 53, 30, 30], 'source': 'verified_monthly_sign_in_layout'}
     if state == 'data_sync_prompt':
         buttons = matching(observation, ['确定', '确认'], [300, 400, 680, 180], .8)
         if len(buttons) == 1:
@@ -114,7 +116,7 @@ def recover(settings, goal='resume', theme='JieGarden', *, vision=None, owns_loc
                 raise ValueError('sanity_prompt: consumption remains disabled during recovery')
             if goal == 'settlement' and state in ('in_battle', 'roguelike_map', 'roguelike_rewards'):
                 raise ValueError('settlement_context_required: the current page is an ongoing exploration; inspect before final recovery')
-            if state == 'home' and any(action in result['actions'] for action in ('data_sync_prompt', 'announcement')):
+            if state == 'home' and any(action in result['actions'] for action in ('data_sync_prompt', 'monthly_sign_in', 'announcement')):
                 if home_since is None:
                     home_since = time.monotonic()
                 if time.monotonic() - home_since < 2:
@@ -136,7 +138,8 @@ def recover(settings, goal='resume', theme='JieGarden', *, vision=None, owns_loc
                 result['finished_entry'] = located
                 result['settlement_committed'] = True
                 if goal == 'home':
-                    result['after'] = vision.home(evidence_dir=folder, name='after', cancel_paths=paths, settle_seconds=2)
+                    result['after'] = vision.home(timeout=max(0, deadline - time.monotonic()), evidence_dir=folder,
+                                                  name='after', cancel_paths=paths, settle_seconds=2)
                 else:
                     result['after'] = located['after']
                 result.update(executor='completed', recovered=True)
@@ -211,6 +214,9 @@ def recover(settings, goal='resume', theme='JieGarden', *, vision=None, owns_loc
                 if state in result['actions']:
                     time.sleep(.5)
                     continue
+            if state == 'monthly_sign_in' and state in result['actions']:
+                time.sleep(.5)
+                continue
             target = modal_target(observation)
             if target is not None:
                 check_cancel(paths)
@@ -219,7 +225,7 @@ def recover(settings, goal='resume', theme='JieGarden', *, vision=None, owns_loc
                 stable = 0
                 time.sleep(.5)
                 continue
-            if state in ('data_sync_prompt', 'announcement', 'daily_supplies', 'exploration_notes',
+            if state in ('data_sync_prompt', 'announcement', 'daily_supplies', 'monthly_sign_in', 'exploration_notes',
                          'roguelike_notes_update', 'roguelike_tutorial', 'roguelike_interview_subpage'):
                 raise ValueError('recovery_target_not_verified: inspect the exact modal controls')
             if state == 'roguelike_battle_report':
@@ -277,8 +283,8 @@ def recover(settings, goal='resume', theme='JieGarden', *, vision=None, owns_loc
             preserved_back = state in ('roguelike_map', 'roguelike_rewards', 'roguelike_hall_active', 'roguelike_hall_fresh') \
                              and navigation.get('roguelike_back')
             if goal == 'home' and (navigation.get('menu') or navigation.get('home_entry') or preserved_back):
-                result['after'] = vision.home(evidence_dir=folder, name='after', cancel_paths=paths,
-                                              settle_seconds=2 if result['actions'] else 0)
+                result['after'] = vision.home(timeout=max(0, deadline - time.monotonic()), evidence_dir=folder,
+                                              name='after', cancel_paths=paths, settle_seconds=2 if result['actions'] else 0)
                 result.update(executor='completed', recovered=True)
                 break
             stable += 1
