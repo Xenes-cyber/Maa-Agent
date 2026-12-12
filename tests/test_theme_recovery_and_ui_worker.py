@@ -141,7 +141,9 @@ class UiWorkerTests(IsolatedTest):
         self.assertTrue(result['worker_terminated'])
         self.process.terminate.assert_called_once()
         self.process.wait.assert_called_once_with(2)
-        self.assertNotIn('adb', ' '.join(self.factory.call_args.args[0]))
+        self.factory.assert_called_once()
+        self.assertEqual(self.factory.call_args.args[0],
+                         [sys.executable, '-m', 'maa_agent', '_ui-worker', result['evidence_dir']])
         self.assertLess(self.clock[0], 2)
 
     def test_terminal_result_is_returned_even_when_sdk_destructor_stays_blocked(self):
