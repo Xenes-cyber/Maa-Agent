@@ -14,7 +14,8 @@ def capture(settings, folder, theme, timeout):
     result = single(settings, 'shot', [], timeout=max(1, math.ceil(timeout)), recovery=True,
                     theme=theme, detail='state', folder=folder / 'capture')
     if result.get('error') or 'state' not in result:
-        raise ValueError(f'observation_not_verified: inspect {result.get("evidence_dir")} before further input')
+        reason = result.get('result_read_error') or result.get('error') or 'missing page state'
+        raise ValueError(f'observation_not_verified: {reason}; inspect {result.get("evidence_dir")} before further input')
     return result
 
 
@@ -81,15 +82,21 @@ def prepare_entry(settings, plan, folder, *, finished_exploration=False, cancel_
     return result
 
 
-def verify_battle_pause(settings, folder, theme, *, cancel_paths=(), timeout=15):
+def verify_battle_pause(settings, folder, theme, *, cancel_paths=(), timeout=60):
     deadline = time.monotonic() + timeout
-    frame = {}
+    frame, attempt, reason = {}, 0, 'inspect the retained game before further input'
     while time.monotonic() < deadline:
         check_cancel(cancel_paths)
-        frame = capture(settings, folder / 'battle-pause', theme, max(1, deadline - time.monotonic()))
+        attempt += 1
+        directory = folder / 'battle-pause' / f'attempt-{attempt}'
+        try:
+            frame = capture(settings, directory, theme, min(30, deadline - time.monotonic()))
+            reason = f"observed {frame['state']}; inspect the retained game before further input"
+        except (PermissionError, ValueError) as error:
+            reason = str(error)
         check_cancel(cancel_paths)
-        if frame['state'] in FINAL_PAGES | {'roguelike_battle_report', 'roguelike_rewards', 'roguelike_map',
-                                          'roguelike_hall_fresh', 'roguelike_hall_active'}:
+        if frame.get('state') in FINAL_PAGES | {'roguelike_battle_report', 'roguelike_rewards', 'roguelike_map',
+                                                'roguelike_hall_fresh', 'roguelike_hall_active'}:
             return {'verified': True, 'observation': frame}
-        time.sleep(.5)
-    return {'verified': False, 'observation': frame, 'error': 'battle_pause_not_verified: inspect the retained game before further input'}
+        time.sleep(min(.5, max(0, deadline - time.monotonic())))
+    return {'verified': False, 'observation': frame, 'error': f'battle_pause_not_verified: {reason}'}

@@ -10,6 +10,18 @@ def daily_supplies_prompt(words):
     return bool(matching({'words': words}, ['今日配给'], [500, 50, 300, 150], .8))
 
 
+def monthly_sign_in_prompt(words):
+    from .labels import joined_words, normalized
+    if not any('签' in w.get('text', '') for w in words):
+        return False
+    titles = joined_words(words, [0, 0, 1200, 260], .8)
+    if not any(re.fullmatch(r'(?:十[一二]?|[一二三四五六七八九]|0?[1-9]|1[0-2])月签到', normalized(w['text']))
+               for w in titles):
+        return False
+    labels = [normalized(w['text']) for w in joined_words(words, [0, 0, 1280, 720], .8)]
+    return any('月卡配给' in label for label in labels) and any('已签到' in label for label in labels)
+
+
 def exploration_notes_prompt(words):
     from .labels import matching
     return bool(matching({'words': words}, ['探索笔记已更新'], [480, 330, 340, 85], .9))
@@ -370,6 +382,8 @@ def interpret(words, flags=None):
         state = 'video_resource_prompt'
     elif '数据已更新' in compact and '同步' in compact:
         state = 'data_sync_prompt'
+    elif not flags.get('battle') and monthly_sign_in_prompt(raw_words):
+        state = 'monthly_sign_in'
     elif not flags.get('battle') and daily_supplies_prompt(raw_words):
         state = 'daily_supplies'
     elif not flags.get('battle') and exploration_notes_prompt(raw_words):

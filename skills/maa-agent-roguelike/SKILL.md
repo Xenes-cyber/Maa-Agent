@@ -15,6 +15,8 @@ license: AGPL-3.0-only
 - 用户要求本局结束即停时，使用 `daemon stop RUN_ID --after-current`；前台任务使用 `roguelike --run-id RUN_ID --stop-after-current`。
 - 临时换班或切换任务时，使用 `daemon stop RUN_ID --after-battle`；等待控制器退出及 `battle_pause.verified:true` 后再接管。新登记的边界替换尚未触发的旧请求。
 - 立即停止控制器使用 `daemon stop RUN_ID`，游戏对局继续保留；撤退和放弃由用户明确决定。
+- 战后只读验图预算为 60 秒。`stopped_after_battle:true` 仅表示 Core 已在战后停止；若 `battle_pause.verified:false`，先查看失败原因和当前画面。
+- 跨日回首页可用 `recover --goal home --timeout 90`，依次处理已识别的同步、今日配给、已签到月卡页和公告。三个恢复目标默认均为 40 秒。
 
 模式 0/6/7 统一通过 `roguelike` / `daemon` 启动，复用启动检查与边界暂停。包装支持原生 `mode: 0 / 6 / 7`，沿用任务文件的模式、迭代条件和难度；`--mode` 可显式覆盖模式。恢复已有探索时使用 `--resume`，省略启动游戏步骤，并由覆盖层拦住放弃路径。模式 0 以原生结算回调为边界；模式 6/7 以原生终局页识别为探索边界，并单独保留全部条目完成回调。探索胜负、委托领奖与访谈收录分别核对。
 

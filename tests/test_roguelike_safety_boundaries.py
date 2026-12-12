@@ -287,6 +287,36 @@ class BattleBoundaryTests(IsolatedTest):
         self.assertEqual(factory.call_args.args[2], 'Phantom')
         current.controller.post_click.assert_not_called()
 
+    def test_pause_retries_cold_shots_in_separate_directories(self):
+        clock = [0.]
+        shots = iter([PermissionError(13, 'locked'), {'error': 'worker timed out'}, frame('roguelike_rewards')])
+        def shot(*args, **kwargs):
+            clock[0] += 13
+            result = next(shots)
+            if isinstance(result, Exception):
+                raise result
+            return result
+        with patch('maa_agent.ui_worker.single', side_effect=shot) as single, patch('maa_agent.guard.assert_clear'), \
+                patch.object(safety.time, 'monotonic', side_effect=lambda: clock[0]), patch.object(safety.time, 'sleep'):
+            result = safety.verify_battle_pause(self.settings, self.root, 'Sami')
+        self.assertTrue(result['verified'])
+        self.assertEqual(len({call.kwargs['folder'] for call in single.call_args_list}), 3)
+        self.assertTrue(all(call.args[1] == 'shot' for call in single.call_args_list))
+
+    def test_pause_exhaustion_preserves_error_and_cancellation(self):
+        clock = [0.]
+        with patch.object(safety, 'capture', side_effect=PermissionError(13, 'result locked')), \
+                patch.object(safety.time, 'monotonic', side_effect=lambda: clock[0]), \
+                patch.object(safety.time, 'sleep', side_effect=lambda t: clock.__setitem__(0, clock[0] + t)), \
+                patch('maa_agent.guard.assert_clear'):
+            result = safety.verify_battle_pause(self.settings, self.root, 'Sami', timeout=1)
+            self.assertFalse(result['verified'])
+            self.assertIn('result locked', result['error'])
+            marker = self.root / 'cancel'
+            marker.touch()
+            with self.assertRaises(InterruptedError):
+                safety.verify_battle_pause(self.settings, self.root, 'Sami', cancel_paths=(marker,))
+
     def test_latest_stop_boundary_replaces_the_previous_request(self):
         folder = self.root / ('a' * 32)
         self.save(folder / 'request.json', {'context': {'kind': 'roguelike'}, 'plan': {}})

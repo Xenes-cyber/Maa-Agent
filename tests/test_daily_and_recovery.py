@@ -77,6 +77,65 @@ class ResumeAndOcrTests(IsolatedTest):
             self.assertEqual(vision.home()['state'], 'home')
         self.assertEqual(vision.click_match.call_args.args[0]['box'], [1000, 1, 270, 340])
 
+    def test_monthly_calendar_requires_signed_supply_and_month_title(self):
+        labels = [word('月卡配给'), word('已签到', (960, 520, 90, 30))]
+        for title in ('一月签到', '十月签到', '十一月签到', '十二月签到', '12月签到'):
+            words = [word(title, (108, 55, 180, 40)), *labels]
+            self.assertEqual(interpret(words)['state'], 'monthly_sign_in')
+            self.assertEqual(interpret(words, {'battle': True})['state'], 'in_battle')
+        for partial in (labels, words[:2], words[::2], [word('十二月签到'), *labels]):
+            self.assertNotEqual(interpret(partial)['state'], 'monthly_sign_in')
+            self.assertIsNone(recovery.modal_target({'state': 'monthly_sign_in', 'words': partial}))
+
+    def test_cross_day_calendar_closes_once_then_waits_for_announcement(self):
+        words = [word('十二月', (90, 90, 90, 40)), word('签到', (185, 90, 60, 40)), word('月卡配给（已签到）')]
+        calendar = {**interpret(words), 'words': words}
+        for direct in (False, True):
+            clock = [0.]
+            frames = [{'state': 'data_sync_prompt', 'words': [word('确认', (760, 480, 80, 30))]},
+                      {'state': 'daily_supplies', 'words': [word('今日配给', (560, 70, 160, 40))]},
+                      calendar, calendar, {'state': 'home'},
+                      {'state': 'announcement', 'matches': {'announcement_close': {'box': [1175, 40, 58, 58]}}}]
+            vision = Vision.__new__(Vision)
+            vision.observe = Mock(side_effect=lambda **kwargs: frames.pop(0) if frames else {'state': 'home'})
+            vision.click_match = Mock()
+            with patch.object(recovery.time, 'monotonic', side_effect=lambda: clock[0]), \
+                    patch.object(recovery.time, 'sleep', side_effect=lambda t: clock.__setitem__(0, clock[0] + t)):
+                if direct:
+                    self.assertEqual(vision.home()['state'], 'home')
+                else:
+                    result = recovery.recover(self.settings, 'home', vision=vision, owns_lock=True, folder=self.root / 'home')
+                    self.assertTrue(result['recovered'])
+                    self.assertEqual(result['actions'], ['data_sync_prompt', 'daily_supplies', 'monthly_sign_in', 'announcement'])
+            self.assertEqual(vision.click_match.call_count, 4)
+            self.assertEqual(vision.click_match.call_args_list[2].args[0]['box'], [1201, 53, 30, 30])
+
+    def test_recover_cli_timeout_for_all_goals_and_retained_theme(self):
+        import argparse
+        from maa_agent import commands
+        parser = argparse.ArgumentParser()
+        commands.add_commands(parser.add_subparsers(dest='command'))
+        with patch.object(commands.Settings, 'load', return_value=self.settings), \
+                patch.object(recovery, 'finished_context', return_value='Sami'), patch.object(recovery, 'recover') as run:
+            commands.dispatch(parser.parse_args(['recover']))
+            self.assertEqual(run.call_args.kwargs['timeout'], 40)
+            for goal in ('resume', 'home', 'settlement'):
+                commands.dispatch(parser.parse_args(['recover', '--goal', goal, '--timeout', '90', '--from-run', 'prior']))
+                run.assert_called_with(self.settings, goal, 'Sami', timeout=90, finished_exploration=True)
+            with self.assertRaisesRegex(ValueError, 'positive'):
+                commands.dispatch(parser.parse_args(['recover', '--timeout', '0']))
+
+    def test_home_navigation_uses_remaining_recovery_budget(self):
+        clock, vision = [0.], Mock()
+        def observe(**kwargs):
+            clock[0] += 12
+            return {'state': 'navigable_page', 'matches': {'menu': True}}
+        vision.observe.side_effect = observe
+        vision.home.return_value = {'state': 'home'}
+        with patch.object(recovery.time, 'monotonic', side_effect=lambda: clock[0]):
+            recovery.recover(self.settings, 'home', vision=vision, owns_lock=True, timeout=90, folder=self.root / 'home')
+        self.assertEqual(vision.home.call_args.kwargs['timeout'], 78)
+
     def test_orundum_roi_stops_before_the_measured_plus_button(self):
         x, y, width, height = currency.FIELDS['orundum']['roi']
         self.assertLess(x + width, 981)
