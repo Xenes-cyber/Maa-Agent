@@ -16,6 +16,9 @@ def add_commands(sub):
     daily = sub.add_parser('daily', help='Native daily harvest with home summaries and shared device ownership')
     daily.add_argument('file', nargs='?', type=Path)
     daily.add_argument('--timeout', type=int, default=1800)
+    daily.add_argument('--skip-infrast', action='store_true')
+    daily.add_argument('--infrast-file', type=Path)
+    daily.add_argument('--plan-index', type=int, help='Zero-based custom infrastructure shift index')
     sub.add_parser('save-auto-deploy', help='Explicitly confirm the currently visible proxy-save prompt')
     rogue = sub.add_parser('roguelike', help='Native roguelike with safe resume and settlement-boundary stopping')
     rogue.add_argument('file', nargs='?', type=Path)
@@ -24,7 +27,9 @@ def add_commands(sub):
     rogue.add_argument('--times', type=int)
     rogue.add_argument('--resume', action='store_true')
     rogue.add_argument('--startup', action='store_true')
-    rogue.add_argument('--stop-after-current', action='store_true')
+    stopping = rogue.add_mutually_exclusive_group()
+    stopping.add_argument('--stop-after-current', action='store_true')
+    stopping.add_argument('--stop-after-battle', action='store_true')
     rogue.add_argument('--run-id', help='Arm an already-running managed task to stop at its next settlement')
     rogue.add_argument('--timeout', type=int, default=86400,
                        help='Total task budget in seconds (default: 86400); use 3000 for a single full exploration')
@@ -37,14 +42,17 @@ def add_commands(sub):
     daemon_start.add_argument('--mode', type=int, choices=[0, 6, 7])
     daemon_start.add_argument('--resume', action='store_true')
     daemon_start.add_argument('--startup', action='store_true')
-    daemon_start.add_argument('--stop-after-current', action='store_true')
+    start_stopping = daemon_start.add_mutually_exclusive_group()
+    start_stopping.add_argument('--stop-after-current', action='store_true')
+    start_stopping.add_argument('--stop-after-battle', action='store_true')
     daemon_start.add_argument('--timeout', type=int, default=604800)
     daemon_start.add_argument('--boss-override', type=Path)
     daemon_start.add_argument('--experimental-boss', action='store_true')
     daemon_start.add_argument('--times', type=int)
     recovery = sub.add_parser('recover', help='Handle verified daily-sync/announcement pages after the controller stops')
-    recovery.add_argument('--goal', choices=['resume', 'home'], default='resume')
-    recovery.add_argument('--theme', default='JieGarden')
+    recovery.add_argument('--goal', choices=['resume', 'home', 'settlement'], default='resume')
+    recovery.add_argument('--theme')
+    recovery.add_argument('--from-run', help='Use a retained completed exploration boundary after a daily sync')
     boss = sub.add_parser('boss-override', help='Prepare a disabled single-exploration boss candidate from current run facts')
     boss.add_argument('operation', choices=['prepare'])
     boss.add_argument('roster', type=Path)
@@ -54,7 +62,9 @@ def add_commands(sub):
         child = daemon_ops.add_parser(name)
         child.add_argument('run_id')
         if name == 'stop':
-            child.add_argument('--after-current', action='store_true')
+            stop_boundary = child.add_mutually_exclusive_group()
+            stop_boundary.add_argument('--after-current', action='store_true')
+            stop_boundary.add_argument('--after-battle', action='store_true')
             child.add_argument('--timeout', type=int, default=30)
     daemon_list = daemon_ops.add_parser('list', help='List saved managed task IDs without scheduler changes')
     daemon_list.add_argument('--active', action='store_true')
@@ -213,7 +223,10 @@ def dispatch(args):
         return True, save_auto_deploy(Settings.load())
     if args.command == 'daily':
         from .daily import daily
-        return True, daily(Settings.load(), args.file, args.timeout)
+        options = {key: getattr(args, key) for key in ('skip_infrast', 'infrast_file', 'plan_index') if getattr(args, key, None)}
+        if getattr(args, 'plan_index', None) == 0:
+            options['plan_index'] = 0
+        return True, daily(Settings.load(), args.file, args.timeout, **options)
     if args.command == 'runs':
         from .runs import list_runs, archive_run
         if args.operation == 'archive':
@@ -224,17 +237,18 @@ def dispatch(args):
             raise ValueError('runs list uses filters; use runs archive RUN_ID for a record change')
         return True, list_runs(args.kind, args.active, args.limit)
     if args.command == 'roguelike':
-        from .roguelike import task_plan, run, stop_after_current
+        from .roguelike import task_plan, run, stop_after_current, stop_after_battle
         if args.run_id:
-            if not args.stop_after_current:
-                raise ValueError('--run-id requires --stop-after-current')
-            return True, stop_after_current(args.run_id)
+            if not args.stop_after_current and not getattr(args, 'stop_after_battle', False):
+                raise ValueError('--run-id requires --stop-after-current or --stop-after-battle')
+            return True, stop_after_battle(args.run_id) if getattr(args, 'stop_after_battle', False) else stop_after_current(args.run_id)
         options = {'mode': args.mode} if getattr(args, 'mode', None) is not None else {}
         plan = task_plan(args.file, args.theme, args.times, args.startup, args.resume, **options)
         if args.boss_override:
             from .boss_override import selected_overlay
             plan['boss_override'] = str(selected_overlay(args.boss_override, plan, args.experimental_boss))
-        return True, run(Settings.load(), plan, args.stop_after_current, args.timeout)
+        stopping = {'stop_battle': True} if getattr(args, 'stop_after_battle', False) else {}
+        return True, run(Settings.load(), plan, args.stop_after_current, args.timeout, **stopping)
     if args.command == 'daemon':
         from . import daemon
         if args.operation == 'list':
@@ -247,11 +261,20 @@ def dispatch(args):
             if args.boss_override:
                 from .boss_override import selected_overlay
                 plan['boss_override'] = str(selected_overlay(args.boss_override, plan, args.experimental_boss))
-            return True, daemon.start(Settings.load(), plan, args.stop_after_current, args.timeout)
-        return True, daemon.status(args.run_id) if args.operation == 'status' else daemon.stop(args.run_id, args.after_current, args.timeout)
+            stopping = {'stop_battle': True} if getattr(args, 'stop_after_battle', False) else {}
+            return True, daemon.start(Settings.load(), plan, args.stop_after_current, args.timeout, **stopping)
+        stopping = {'after_battle': True} if getattr(args, 'after_battle', False) else {}
+        return True, daemon.status(args.run_id) if args.operation == 'status' else daemon.stop(args.run_id, args.after_current, args.timeout, **stopping)
     if args.command == 'recover':
-        from .recovery import recover
-        return True, recover(Settings.load(), args.goal, args.theme)
+        from .recovery import recover, finished_context
+        options = {}
+        theme = args.theme or 'JieGarden'
+        if getattr(args, 'from_run', None):
+            retained_theme = finished_context(args.from_run)
+            if args.theme and retained_theme != args.theme:
+                raise ValueError('Settlement context must match the selected theme')
+            theme, options['finished_exploration'] = retained_theme, True
+        return True, recover(Settings.load(), args.goal, theme, **options)
     if args.command == 'boss-override':
         from .boss_override import prepare
         return True, prepare(Settings.load(), args.roster, args.output, args.game_data)

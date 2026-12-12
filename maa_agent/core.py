@@ -23,6 +23,7 @@ def completion_event(event):
     return ((body.get('what') in ('OperBoxInfo', 'DepotInfo') and body.get('details', {}).get('done') is True)
             or body.get('what') in ('OperProgressDetail', 'StageDrops', 'FightTimes', 'SanityBeforeStage', 'RoguelikeSettlement',
                                    'MonthlySquadCompleted', 'DeepExplorationCompleted')
+            or body.get('what') == 'RoguelikeCombatEnd'
             or event.get('message') == 20001 and task in ('GamePass', 'MissionFailedFlag2')
             or event.get('message') in (0, 1, 10000, 10002))
 
@@ -271,6 +272,10 @@ class _NativeSession:
         self.failure_requested = threading.Event()
         self.boundary_stop = threading.Event()
         self.boundary_marker = None
+        self.battle_marker = None
+        self.battle_stop = threading.Event()
+        self.at_battle_boundary = False
+        self.last_combat_end = None
         self.at_settlement = False
         self.roguelike_mode, self.max_runs, self.mode_completion = 0, None, None
         self.roguelike_settlements = []
@@ -357,6 +362,14 @@ class _NativeSession:
                     del self.events[:1024]
                 if self.progress is not None:
                     self.progress.feed(message, body)
+                if body.get('what') == 'RoguelikeCombatEnd':
+                    self.at_battle_boundary = True
+                    self.last_combat_end = event
+                    if self.battle_marker is not None and self.battle_marker.is_file():
+                        self.battle_stop.set()
+                elif body.get('what') in ('StageInfo', 'RoguelikeBattleStart') or (
+                        message == 20001 and body.get('details', {}).get('task', '').rsplit('@', 1)[-1] == 'StartAction'):
+                    self.at_battle_boundary = False
                 task = str(body.get('details', {}).get('task', '')).rsplit('@', 1)[-1]
                 mode_end = self.roguelike_mode in (6, 7) and message == 20001 and task in ('GamePass', 'MissionFailedFlag2')
                 if mode_end and not self.at_settlement:
@@ -419,6 +432,9 @@ class _NativeSession:
         from .progress import Progress
         self.progress = Progress(**control['watchdog']) if control.get('watchdog') else None
         self.boundary_marker = Path(control['stop_after_current']) if control.get('stop_after_current') else None
+        self.battle_marker = Path(control['stop_after_battle']) if control.get('stop_after_battle') else None
+        self.battle_stop.clear()
+        self.at_battle_boundary, self.last_combat_end = False, None
         self.boundary_stop.clear()
         self.at_settlement = bool(control.get('at_exploration_boundary'))
         self.roguelike_mode = next((task.get('params', {}).get('mode', 0) for task in tasks if task['type'] == 'Roguelike'), 0)
@@ -459,6 +475,12 @@ class _NativeSession:
                     while self.lib.AsstRunning(self.handle) or (bool(tasks) and not self.terminal.is_set()):
                         from .guard import assert_clear
                         assert_clear()
+                        if self.battle_marker is not None and self.at_battle_boundary and self.battle_marker.is_file():
+                            self.battle_stop.set()
+                        if self.battle_stop.is_set():
+                            self.lib.AsstStop(self.handle)
+                            self.terminal.wait(1)
+                            break
                         if self.progress is not None:
                             progress = self.progress.state()
                             if self.settlement_progress_error:
@@ -531,8 +553,8 @@ class _NativeSession:
             if control:
                 result.update(roguelike_settlements=self.roguelike_settlements,
                               stopped_after_current=self.boundary_stop.is_set(), settlement_images=self.settlement_images)
-                if self.roguelike_mode in (6, 7):
-                    result['at_exploration_boundary'] = self.at_settlement
+                result.update(stopped_after_battle=self.battle_stop.is_set(), last_combat_end=self.last_combat_end)
+                result['at_exploration_boundary'] = self.at_settlement
             if self.mode_completion:
                 result['mode_completion'] = self.mode_completion
             return result

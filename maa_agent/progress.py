@@ -18,11 +18,11 @@ class Progress:
         now = time.monotonic()
         self.last_event = now
         what, details = body.get('what'), body.get('details') or {}
-        if what in ('RoguelikeStageInfo', 'StageInfo', 'RoguelikeSettlement', 'RoguelikeFloorChange', 'RoguelikeBattleStart',
+        if what in ('RoguelikeStageInfo', 'StageInfo', 'RoguelikeSettlement', 'RoguelikeFloorChange', 'RoguelikeBattleStart', 'RoguelikeCombatEnd',
                     'RoguelikeEvent', 'RoguelikeEventSelected', 'RoguelikeRecruit'):
             stage = details.get('stage_name') or details.get('name') or details.get('stage') or details.get('floor')
             context = (what, str(stage))
-            if what in ('RoguelikeSettlement', 'RoguelikeBattleStart') or context != self.context:
+            if what in ('RoguelikeSettlement', 'RoguelikeBattleStart', 'RoguelikeCombatEnd') or context != self.context:
                 self.last_progress, self.key, self.count = now, None, 0
             if what in ('StageInfo', 'RoguelikeStageInfo', 'RoguelikeFloorChange'):
                 self.stage = stage if stage is not None else self.stage

@@ -5,7 +5,7 @@ import math
 from pathlib import Path
 from uuid import uuid4
 
-from .config import ROOT, RUNS, write_json
+from .config import ROOT, RUNS, write_json, project_path
 from .core import execute_core
 from .runner import device_lock
 from .storage import retention_scope, retain_observation
@@ -20,7 +20,13 @@ DEFAULT_TASKS = [
     {'type': 'Award', 'params': {'award': True}}]
 
 
-def task_plan(source=None):
+def task_plan(source=None, *, skip_infrast=False, infrast_file=None, plan_index=None):
+    if type(skip_infrast) is not bool:
+        raise ValueError('skip_infrast requires an explicit boolean')
+    if skip_infrast and (infrast_file is not None or plan_index is not None):
+        raise ValueError('Choose either skip-infrast or a custom infrastructure plan')
+    if infrast_file is not None and plan_index is None:
+        raise ValueError('infrast-file requires an explicit zero-based plan-index')
     if source is None and (ROOT / 'config/tasks/daily-no-fight.json').is_file():
         source = ROOT / 'config/tasks/daily-no-fight.json'
     if source is None:
@@ -40,20 +46,43 @@ def task_plan(source=None):
             raise ValueError('daily task enable flags require JSON booleans')
         if task.get('enable') is False or task.get('enabled') is False:
             continue
+        if task['type'] == 'Infrast' and skip_infrast:
+            continue
         params = task.setdefault('params', {})
         if task['type'] == 'Mall':
             params['credit_fight'] = False
         if task['type'] == 'Infrast':
-            if type(params.get('mode', 0)) is not int or params.get('mode', 0) != 0 \
+            if infrast_file is not None:
+                params.update(mode=10000, filename=str(project_path(infrast_file)), plan_index=plan_index)
+            elif plan_index is not None:
+                params['plan_index'] = plan_index
+            if type(params.get('mode', 0)) is not int or params.get('mode', 0) not in (0, 10000) \
                     or not isinstance(params.get('facility'), list) \
                     or not all(isinstance(name, str) for name in params['facility']):
-                raise ValueError('daily Infrast uses mode 0 and an explicit facility array')
+                raise ValueError('daily Infrast supports modes 0/10000 and an explicit facility array')
             if 'Training' in params['facility']:
                 raise ValueError('daily harvest leaves the training room under its current owner')
+            if params.get('mode', 0) == 10000:
+                if not isinstance(params.get('filename'), str) or not params['filename'].strip():
+                    raise ValueError('Custom Infrast requires a filename')
+                index = params.get('plan_index')
+                if type(index) is not int or index < 0:
+                    raise ValueError('Custom Infrast requires an explicit nonnegative plan_index')
+                path = project_path(params['filename'])
+                document = json.loads(path.read_text(encoding='utf-8-sig'))
+                plans = document.get('plans') if isinstance(document, dict) else None
+                if not isinstance(plans, list) or index >= len(plans) or not isinstance(plans[index], dict) \
+                        or not isinstance(plans[index].get('rooms'), dict):
+                    raise ValueError('Custom Infrast plan_index must select a plan with rooms')
+                params['filename'] = str(path)
+            elif plan_index is not None:
+                raise ValueError('plan-index requires a custom mode-10000 infrastructure task')
             params['continue_training'] = False
         selected.append({'type': task['type'], 'params': params})
     if not selected:
         raise ValueError('daily requires at least one enabled harvest task')
+    if (infrast_file is not None or plan_index is not None) and not any(t['type'] == 'Infrast' for t in selected):
+        raise ValueError('Custom infrastructure options require an enabled Infrast task')
     return selected
 
 
@@ -63,15 +92,18 @@ def home_summary(observation):
     return {key: observation.get(key) for key in ('observed_at', 'sanity', 'sanity_capacity', 'currencies', 'screenshot')}
 
 
-def daily(settings, source=None, timeout=1800):
+def daily(settings, source=None, timeout=1800, *, skip_infrast=False, infrast_file=None, plan_index=None):
     from .vision import Vision
     from .diagnostics import failure_evidence, now
     if type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0:
         raise ValueError('daily timeout requires finite positive seconds')
-    tasks = task_plan(source)
+    tasks = task_plan(source, skip_infrast=skip_infrast, infrast_file=infrast_file, plan_index=plan_index)
     folder = RUNS / uuid4().hex
     paths = (folder / 'cancel',)
     context = {'kind': 'daily', 'tasks': [task['type'] for task in tasks]}
+    for task in tasks:
+        if task['type'] == 'Infrast' and task['params'].get('mode') == 10000:
+            context['infrastructure'] = {key: task['params'][key] for key in ('mode', 'filename', 'plan_index')}
     result = {'run_id': folder.name, 'context': context, 'executor': 'running', 'evidence_dir': str(folder),
               'resource_limits': {'medicine': 0, 'stone': 0, 'credit_fight': False, 'training': False}}
     with device_lock(), retention_scope(settings.data / 'debug'):

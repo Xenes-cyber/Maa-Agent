@@ -62,6 +62,8 @@ class UpstreamValidationTests(unittest.TestCase):
             self.assertEqual(result['daily_tasks_accepted'], ['Recruit', 'Infrast', 'Mall', 'Award'])
             self.assertTrue(result['current_stage_fight_accepted'])
             self.assertTrue(result['borrow_missing_copilot_accepted'])
+            self.assertTrue(result['custom_infrast_accepted'])
+            self.assertEqual(result['entry_themes_loaded'], ['Phantom', 'Mizuki', 'Sami', 'Sarkaz', 'JieGarden', 'BlackFlow'])
             self.assertEqual(result['resume_themes_loaded'], ['JieGarden', 'BlackFlow'])
             self.assertEqual({(item['theme'], item['mode']) for item in result['managed_modes_accepted']},
                              {(theme, mode) for theme in ('JieGarden', 'Sarkaz', 'Sami') for mode in (0, 6, 7)})

@@ -10,6 +10,7 @@ from regression_helpers import IsolatedTest, settlement
 class DaemonContractTests(IsolatedTest):
     def setUp(self):
         super().setUp()
+        self.stack.enter_context(patch.object(roguelike, 'prepare_entry', return_value={'verified': True}))
         self.folder = self.root / ('a' * 32)
         self.save(self.folder / 'host.json', {'task_name': 'Maa-Agent-fixture'})
         self.actual_scheduler = daemon.scheduler

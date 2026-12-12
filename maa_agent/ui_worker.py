@@ -12,7 +12,7 @@ from .storage import retention_scope
 from .logio import ProcessLog
 
 
-def single(settings, action, values, delay=0, timeout=60):
+def single(settings, action, values, delay=0, timeout=60, *, recovery=False, theme='JieGarden', detail='full', folder=None):
     from .ui import coordinate_action
     from .ui_session import wait_seconds
     wait_seconds(delay)
@@ -26,13 +26,14 @@ def single(settings, action, values, delay=0, timeout=60):
             raise ValueError('ui clickword requires one exact word')
     elif action != 'shot' or values:
         raise ValueError('Single UI operations use shot, click, swipe or clickword')
-    folder = RUNS / uuid4().hex
+    folder = Path(folder) if folder is not None else RUNS / uuid4().hex
     fields = {name: str(getattr(settings, name)) if getattr(settings, name) is not None else None
               for name in ('cli', 'data', 'adb', 'device', 'profile', 'config')}
     fields['resources'] = str(settings.resource_root())
     with device_lock() if action != 'shot' else nullcontext(), retention_scope(settings.data / 'debug'):
-        write_json(folder / 'request.json', {'context': {'kind': 'ui', 'action': action}, 'settings': fields,
-                                            'values': values, 'delay': delay})
+        write_json(folder / 'request.json', {'context': {'kind': 'ui', 'action': action, 'recovery': recovery, 'theme': theme},
+                                            'settings': fields, 'values': values, 'delay': delay, 'detail': detail})
+        (folder / 'result.json').unlink(missing_ok=True)
         with ProcessLog(folder / 'worker.log') as log:
             process = subprocess.Popen([sys.executable, '-m', 'maa_agent', '_ui-worker', str(folder)], cwd=str(ROOT),
                                        env=settings.cli_environment(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -92,7 +93,8 @@ def worker(folder):
         write_json(folder / 'result.json', result)
     publish()
     try:
-        current = Vision(Settings(**fields), readonly=request['context']['action'] == 'shot')
+        options = {'recovery': True, 'theme': request['context']['theme']} if request['context'].get('recovery') else {}
+        current = Vision(Settings(**fields), readonly=request['context']['action'] == 'shot', **options)
         action, values = request['context']['action'], request['values']
         check_cancel((folder / 'cancel',))
         if action != 'shot':
@@ -111,7 +113,7 @@ def worker(folder):
         publish()
         if request['delay']:
             time.sleep(request['delay'])
-        observation = current.observe(evidence_dir=folder, name='after')
+        observation = current.observe(evidence_dir=folder, name='after', detail=request.get('detail', 'full'))
         result.update(observation, executor='completed', phase='completed')
     except Exception as error:
         message = f'ui_operation_not_verified: {error}' if result['input_status'] == 'uncertain' else str(error)

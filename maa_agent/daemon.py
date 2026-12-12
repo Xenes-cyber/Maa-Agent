@@ -68,7 +68,9 @@ switch ($env:MAA_AGENT_SCHEDULER_ACTION) {
     return json.loads(result.stdout) if action == 'status' and result.stdout.strip() else {}
 
 
-def start(settings, plan, stop_current=False, timeout=604800):
+def start(settings, plan, stop_current=False, timeout=604800, *, stop_battle=False):
+    if stop_current and stop_battle:
+        raise ValueError('Choose one stop boundary: current exploration or battle')
     from .runner import device_lock
     run_id = uuid4().hex
     folder = RUNS / run_id
@@ -86,7 +88,7 @@ def start(settings, plan, stop_current=False, timeout=604800):
     with device_lock():
         write_json(folder / 'host.json', host)
         write_json(folder / 'daemon-request.json', {'settings': fields, 'plan': plan, 'stop_current': stop_current,
-                                                  'timeout': timeout, 'environment': environment})
+                                                  'stop_battle': stop_battle, 'timeout': timeout, 'environment': environment})
         (folder / 'bootstrap.py').write_text(
             "import json, os, runpy, sys, subprocess, traceback\nfrom pathlib import Path\n"
             "folder=Path(__file__).resolve().parent\n"
@@ -133,6 +135,8 @@ def status(run_id):
     result = json.loads((folder / 'result.json').read_text(encoding='utf-8-sig'))
     progress_file = Path(result['progress_file']) if result.get('progress_file') else None
     progress = json.loads(progress_file.read_text(encoding='utf-8-sig')) if progress_file and progress_file.is_file() else None
+    if result.get('stopped_after_battle') and result.get('phases'):
+        progress = result['phases'][-1].get('execution', {}).get('progress', progress)
     if progress is not None:
         from .diagnostics import timestamp
         age = max(0, (datetime.now(timezone.utc) - timestamp(progress['observed_at'])).total_seconds())
@@ -164,19 +168,30 @@ def status(run_id):
     if last:
         summary['last_settlement'] = {'observed_at': last.get('observed_at'),
                                       'details': last.get('body', {}).get('details', {})}
+        if last.get('boundary'):
+            summary['last_settlement']['boundary'] = last['boundary']
+        if last.get('source'):
+            summary['last_settlement']['source'] = last['source']
     return {'run_id': run_id, 'task': host['task_name'], 'state': state, 'executor': result.get('executor'),
             'process_alive': current is not None and current == state.get('process_creation_time'),
             'progress': progress, 'settlements': summary, 'logs': logs,
+            'stopped_after_battle': result.get('stopped_after_battle', False),
+            'battle_pause': result.get('battle_pause'),
             'scheduler': scheduler('status', folder), 'evidence_dir': str(folder)}
 
 
-def stop(run_id, after_current=False, timeout=30):
+def stop(run_id, after_current=False, timeout=30, *, after_battle=False):
+    if after_current and after_battle:
+        raise ValueError('Choose one stop boundary: current exploration or battle')
     folder = run_folder(run_id)
     if not (folder / 'host.json').is_file():
         raise ValueError('Select a managed daemon run')
     if after_current:
         from .roguelike import stop_after_current
         return stop_after_current(run_id)
+    if after_battle:
+        from .roguelike import stop_after_battle
+        return stop_after_battle(run_id)
     (folder / 'cancel').touch()
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -206,7 +221,8 @@ def worker(folder):
             fields = request['settings']
             for key in ('cli', 'data', 'adb', 'config', 'resources'):
                 fields[key] = Path(fields[key]) if fields.get(key) is not None else None
-            result = run(Settings(**fields), request['plan'], request['stop_current'], request['timeout'], folder=folder)
+            stopping = {'stop_battle': True} if request.get('stop_battle') else {}
+            result = run(Settings(**fields), request['plan'], request['stop_current'], request['timeout'], folder=folder, **stopping)
         except Exception as error:
             traceback.print_exc()
             result.update(executor='error', error=str(error))

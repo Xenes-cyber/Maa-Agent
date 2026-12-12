@@ -95,6 +95,7 @@ def notes_words():
 class NotesRecoveryTests(IsolatedTest):
     def setUp(self):
         super().setUp()
+        self.stack.enter_context(patch.object(roguelike, 'prepare_entry', return_value={'verified': True}))
         self.replace(recovery.time, 'sleep', Mock())
         self.stack.enter_context(patch('maa_agent.guard.assert_clear'))
         self.frame = {**interpret(notes_words()), 'words': notes_words()}

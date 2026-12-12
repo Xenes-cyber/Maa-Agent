@@ -183,7 +183,7 @@ def main():
                     result['outcome'] = verdict(result,args.expected_kills)
             else:
                 with device_lock():
-                    vision = Vision(settings)
+                    vision = Vision(settings, recovery=args.command in ('home', 'annihilation'))
                     result = vision.open_stage(args.code) if args.command == 'stage' else vision.home()
                     if args.command == 'annihilation':
                         folder = RUNS / 'navigation' / uuid4().hex

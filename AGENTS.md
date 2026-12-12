@@ -69,10 +69,17 @@ Windows Task Scheduler. Inspect daemon status RUN_ID across sessions; stop at
 settlement with daemon stop RUN_ID --after-current. Existing external MAA
 controllers finish under their current owner before migrating to this entry point.
 Use --resume for a preserved exploration and --startup only for a fresh login.
+Before a fresh exploration, verify the current page; protected zero-start
+navigation can reach the theme hall while retaining continue/abandon controls.
+A live exploration requires resume, and active combat requires a safe handoff.
 Mode 0 uses native settlement callbacks; modes 6/7 retain native terminal-page
 recognition as exploration boundaries and keep all-entry completion separate.
 These boundaries stop the controller before another exploration;
-report game_pass separately from executor completion. See docs/field-workflows.md.
+report game_pass separately from executor completion. --after-battle waits for
+RoguelikeCombatEnd, stops the native owner, and verifies a postbattle frame with
+a read-only bounded worker. Check battle_pause.verified before task handoff.
+recover --goal settlement completes archive confirmation; --from-run supplies a
+retained terminal context after sync. See docs/field-workflows.md.
 
 Resume overlays retain native recognition conditions on abandonment guards. Known
 daily supplies join sync and announcement recovery; difficulty remains the user's
@@ -125,7 +132,10 @@ uses native automatic formation. Proxy recording is a separate support-free goal
 Resolve an existing prompt with save-auto-deploy rather than replaying the battle.
 Use daily [FILE] for Recruit/Infrast/Mall/Award harvest, home summaries and one
 device owner. The default reads config/tasks/daily-no-fight.json when present;
-otherwise bundled defaults apply. Credit fighting and training stay outside this
+otherwise bundled defaults apply. --skip-infrast leaves base staffing alone;
+--infrast-file FILE --plan-index N selects a native mode-10000 shift with an
+explicit zero-based index. Preserve its source file and facility order.
+Credit fighting and training stay outside this
 entry point. Inspect completed_taskchains and native_result_file before choosing
 follow-up work after a frontend failure.
 Use ui batch FILE --compact to reuse one Vision and retain full OCR only for the

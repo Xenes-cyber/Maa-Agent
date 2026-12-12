@@ -1,0 +1,371 @@
+import io
+import json
+from unittest.mock import Mock, patch
+from maa_agent import core, daemon, errors, recovery, roguelike, roguelike_safety as safety
+from maa_agent.state import interpret
+from regression_helpers import IsolatedTest, settlement, word
+
+
+def frame(state, words=None, matches=None):
+    return {'state': state, 'words': words or [], 'matches': matches or {}}
+
+
+def final_words(archive=False):
+    words = [word('查看数据回溯', (62, 27, 159, 27)), word('风雪蔽目', (525, 64, 220, 71))]
+    if archive:
+        words.append(word('通讯记录已收录（3/3）', (808, 207, 202, 27), score=.9409))
+    return words
+
+
+class EntrySafetyTests(IsolatedTest):
+    def setUp(self):
+        super().setUp()
+        self.observer = Mock()
+        self.factory = self.stack.enter_context(patch.object(safety, 'capture', side_effect=lambda *args, **kwargs: self.observer.observe()))
+        self.native = self.stack.enter_context(patch.object(safety, 'execute_core', return_value={'executor': 'completed'}))
+        self.finalize = self.stack.enter_context(patch.object(safety, 'recover'))
+        self.stack.enter_context(patch('maa_agent.guard.assert_clear'))
+        self.plan = {'params': {'theme': 'Phantom', 'mode': 6, 'monthly_squad_check_comms': True}, 'resume': False}
+
+    def prepare(self, *frames, **options):
+        self.observer.observe.side_effect = frames
+        return safety.prepare_entry(self.settings, self.plan, self.root / 'entry', **options)
+
+    def test_existing_map_reward_and_hall_require_resume_without_inputs(self):
+        for state in ('roguelike_map', 'roguelike_rewards', 'roguelike_battle_report', 'roguelike_hall_active'):
+            with self.subTest(state=state), self.assertRaisesRegex(ValueError, 'resume_required'):
+                self.prepare(frame(state))
+        self.native.assert_not_called()
+        self.finalize.assert_not_called()
+        self.observer.controller.post_click.assert_not_called()
+
+    def test_active_battle_retains_the_existing_controller_context(self):
+        for resume in (True, False):
+            self.plan['resume'] = resume
+            with self.subTest(resume=resume), self.assertRaisesRegex(ValueError, 'battle_context_required'):
+                self.prepare(frame('in_battle'))
+        self.native.assert_not_called()
+
+    def test_fresh_hall_keeps_the_native_goal_mode(self):
+        original = json.loads(json.dumps(self.plan))
+        result = self.prepare(frame('roguelike_hall_fresh'))
+        self.assertEqual(result['route'], 'fresh_exploration')
+        self.assertEqual(self.plan, original)
+        self.native.assert_not_called()
+        self.assertEqual(self.factory.call_args.args[2], 'Phantom')
+
+    def test_home_navigation_uses_a_zero_start_guard_before_the_goal(self):
+        result = self.prepare(frame('home'), frame('roguelike_hall_fresh'))
+        self.assertTrue(result['verified'])
+        params = self.native.call_args.args[1][0]['params']
+        self.assertEqual((params['mode'], params['starts_count']), (0, 0))
+        self.assertEqual(self.plan['params']['mode'], 6)
+        overlay = self.native.call_args.kwargs['control']['resource_overlay']
+        tasks = json.loads((self.root / 'entry/entry-resources/resource/tasks.json').read_text())
+        self.assertIn('entry-resources', overlay)
+        for name in ('Continue', 'StartExplore', 'ExitThenAbandon', 'Abandon'):
+            guard = tasks['Phantom@Roguelike@' + name]
+            self.assertEqual(guard['action'], 'DoNothing')
+            self.assertNotIn('algorithm', guard)
+        self.assertFalse(any('Stages' in name or 'GetDrops' in name for name in tasks['Phantom@Roguelike@Begin']['next']))
+
+    def test_navigation_to_an_existing_exploration_stops_before_continue(self):
+        with self.assertRaisesRegex(ValueError, 'resume_required'):
+            self.prepare(frame('home'), frame('roguelike_hall_active'))
+        self.finalize.assert_not_called()
+
+    def test_completed_context_opens_and_commits_the_retained_settlement(self):
+        self.finalize.return_value = {'executor': 'completed', 'settlement_committed': True,
+                                     'after': frame('roguelike_hall_fresh')}
+        result = self.prepare(frame('home'), frame('roguelike_hall_active'), finished_exploration=True)
+        self.assertTrue(self.finalize.call_args.kwargs['finished_exploration'])
+        self.assertNotIn('previous_completion', result)
+
+    def test_uncommitted_collection_stops_before_any_new_goal(self):
+        self.finalize.return_value = {'executor': 'error', 'settlement_committed': False}
+        with self.assertRaisesRegex(ValueError, 'settlement_not_verified'):
+            self.prepare(frame('roguelike_settlement_overview'))
+        self.native.assert_not_called()
+
+    def test_resume_of_a_finished_exploration_only_closes_that_exploration(self):
+        self.plan.update(resume=True, requested_runs=1, startup=[])
+        self.finalize.return_value = {'executor': 'completed', 'settlement_committed': True,
+                                     'after': frame('roguelike_hall_fresh')}
+        self.observer.observe.return_value = frame('roguelike_settlement_overview')
+        with patch.object(roguelike, 'execute_core') as goal:
+            result = roguelike.run(self.settings, self.plan, folder=self.root / 'run', owns_lock=True)
+        self.assertEqual(result['goal_status'], 'existing_exploration_settled')
+        self.assertEqual(len(result['settlements']), 1)
+        goal.assert_not_called()
+
+    def test_other_theme_progress_is_an_intervention_result(self):
+        with self.assertRaisesRegex(ValueError, 'theme_entry_blocked'):
+            self.prepare(frame('roguelike_theme_blocked'))
+        self.native.assert_not_called()
+
+    def test_preserved_map_uses_the_original_mode(self):
+        self.plan['resume'] = True
+        result = self.prepare(frame('roguelike_map'))
+        self.assertEqual(result['mode'], 6)
+        self.assertEqual(result['route'], 'preserved_exploration')
+
+    def test_recorded_hall_markers_precede_a_conflicting_start_template(self):
+        words = [word('探索', (1052, 574, 68, 104)), word('放弃本次探索', (1060, 350, 162, 32)),
+                 word('始于', (1028, 395, 46, 27)), word('驻足于', (1028, 431, 65, 25))]
+        self.assertEqual(interpret(words, {'roguelike_start': True})['state'], 'roguelike_hall_active')
+
+    def test_recorded_mizuki_vertical_start_label_is_a_fresh_hall(self):
+        words = [word('开始', (1098, 536, 88, 46)), word('探索', (1081, 587, 141, 53))]
+        self.assertEqual(interpret(words)['state'], 'roguelike_hall_fresh')
+
+
+class CaptureWorkerContractTests(IsolatedTest):
+    def test_capture_reuses_the_bounded_readonly_worker_with_theme_assets(self):
+        with patch('maa_agent.ui_worker.single', return_value={'state': 'roguelike_hall_fresh'}) as single:
+            safety.capture(self.settings, self.root, 'Sami', 14.2)
+        self.assertEqual(single.call_args.args[1], 'shot')
+        self.assertEqual(single.call_args.kwargs['timeout'], 15)
+        self.assertTrue(single.call_args.kwargs['recovery'])
+        self.assertEqual(single.call_args.kwargs['theme'], 'Sami')
+
+
+class SettlementRecoveryTests(IsolatedTest):
+    def setUp(self):
+        super().setUp()
+        self.current = Mock()
+        self.current.controller.post_click.return_value = Mock(done=True, succeeded=True)
+        self.stack.enter_context(patch('maa_agent.guard.assert_clear'))
+        self.stack.enter_context(patch.object(recovery.time, 'sleep'))
+
+    def recover(self, *frames, **options):
+        self.current.observe.side_effect = frames
+        return recovery.recover(self.settings, options.pop('goal', 'settlement'), 'Sami', vision=self.current,
+                                owns_lock=True, folder=self.root / 'recover', **options)
+
+    def test_recorded_overview_and_archive_are_distinct_pages(self):
+        self.assertEqual(interpret(final_words())['state'], 'roguelike_settlement_overview')
+        self.assertEqual(interpret(final_words(True))['state'], 'roguelike_archive_settlement')
+        self.assertEqual(interpret(final_words(), {'battle': True})['state'], 'in_battle')
+
+    def test_recorded_right_arrow_and_final_check_commit_before_new_start(self):
+        first = frame('roguelike_settlement_overview', final_words())
+        last = frame('roguelike_archive_settlement', final_words(True))
+        result = self.recover(first, first, last, last, frame('roguelike_hall_fresh'))
+        self.assertTrue(result['settlement_committed'])
+        self.assertEqual(result['executor'], 'completed')
+        self.assertEqual([call.args for call in self.current.controller.post_click.call_args_list], [(1225, 360), (640, 650)])
+        self.assertEqual(result['collection_observation']['words'][-1]['text'], '通讯记录已收录（3/3）')
+        self.assertEqual(result['collection_record']['collected'], 3)
+        self.assertEqual(result['collection_record']['total'], 3)
+
+    def test_normal_score_page_uses_its_native_confirm_template(self):
+        target = {'box': [620, 620, 40, 40], 'score': .99}
+        result = self.recover(frame('roguelike_settlement', matches={'roguelike_score': target}), frame('roguelike_hall_fresh'))
+        self.assertTrue(result['settlement_committed'])
+        self.current.click_match.assert_called_once_with(target)
+        self.current.controller.post_click.assert_not_called()
+
+    def test_current_hall_requires_a_terminal_receipt_before_continue(self):
+        result = self.recover(frame('roguelike_hall_active', [word('继续探索', (1052, 587, 164, 50))]))
+        self.assertEqual(result['executor'], 'error')
+        self.assertIn('resume_required', result['error'])
+        self.current.click_match.assert_not_called()
+
+    def test_retained_terminal_context_reopens_then_commits_the_archive(self):
+        hall = frame('roguelike_hall_active', [word('继续探索', (1052, 587, 164, 50))])
+        result = self.recover(hall, frame('roguelike_settlement_overview', final_words()),
+                              frame('roguelike_archive_settlement', final_words(True)), frame('roguelike_hall_fresh'),
+                              finished_exploration=True)
+        self.assertTrue(result['settlement_committed'])
+        self.assertEqual(self.current.click_match.call_count, 1)
+        self.assertIn('open_completed_exploration', result['actions'])
+
+    def test_home_without_terminal_context_keeps_hidden_exploration_untouched(self):
+        result = self.recover(frame('home'))
+        self.assertIn('settlement_context_required', result['error'])
+        self.current.controller.post_click.assert_not_called()
+
+    def test_sync_home_uses_the_retained_finished_context_for_guarded_entry(self):
+        with patch.object(safety, 'prepare_entry', return_value={'verified': True, 'after': frame('roguelike_hall_fresh')}) as entry:
+            result = self.recover(frame('home'), finished_exploration=True)
+        self.assertTrue(result['settlement_committed'])
+        self.assertTrue(entry.call_args.kwargs['finished_exploration'])
+
+    def test_missing_final_confirmation_is_an_intervention_result(self):
+        result = self.recover(frame('roguelike_settlement_overview', final_words()),
+                              *[frame('unknown', [word('unclassified')])] * 3)
+        self.assertFalse(result['settlement_committed'])
+        self.assertEqual(result['executor'], 'error')
+        self.assertEqual(errors.result_exit(result, 'recover'), 3)
+
+    def test_cancel_after_observation_precedes_final_confirmation(self):
+        def observed(**kwargs):
+            (self.root / 'cancel').touch()
+            return frame('roguelike_archive_settlement', final_words(True))
+        self.current.observe.side_effect = observed
+        result = recovery.recover(self.settings, 'settlement', 'Sami', vision=self.current, owns_lock=True,
+                                  folder=self.root / 'recover', cancel_paths=(self.root / 'cancel',))
+        self.assertEqual(result['executor'], 'cancelled')
+        self.current.controller.post_click.assert_not_called()
+
+    def test_native_confirm_filename_follows_the_theme_resource_definition(self):
+        resource = self.root / 'resource'
+        self.save(resource / 'tasks/Roguelike/Sami.json', {'Sami@RoguelikeSettlementConfirm': {'template': 'RoguelikeSettlementConfirm.png'}})
+        self.save(resource / 'tasks/Roguelike/Phantom.json', {'Phantom@Roguelike@GamePass': {'template': ['ending1.png', 'ending4.png']}})
+        self.assertEqual(roguelike.recovery_assets(resource, 'Sami')['roguelike_score'][0], 'RoguelikeSettlementConfirm.png')
+        self.assertEqual(roguelike.recovery_assets(resource, 'Phantom')['roguelike_pass'][0], ['ending1.png', 'ending4.png'])
+
+    def test_retained_old_boundary_does_not_turn_a_live_map_into_a_final_page(self):
+        result = self.recover(frame('roguelike_map', matches={'roguelike_back': {'box': [21, 9, 48, 49]}}),
+                              finished_exploration=True)
+        self.assertFalse(result['settlement_committed'])
+        self.assertEqual(result['executor'], 'error')
+        self.current.click_match.assert_not_called()
+        self.current.home.assert_not_called()
+
+    def test_from_run_uses_the_last_boundary_instead_of_an_earlier_success(self):
+        folder = self.root / ('a' * 32)
+        self.save(folder / 'request.json', {'context': {'kind': 'roguelike', 'theme': 'Sami'}})
+        self.save(folder / 'result.json', {'phases': [{'execution': {'at_exploration_boundary': True}},
+                                                    {'execution': {'at_exploration_boundary': False}}]})
+        with patch('maa_agent.runner.run_folder', return_value=folder), self.assertRaisesRegex(ValueError, 'settlement_context_required'):
+            recovery.finished_context(folder.name)
+        self.save(folder / 'result.json', {'phases': [{'execution': {'at_exploration_boundary': True}}]})
+        with patch('maa_agent.runner.run_folder', return_value=folder):
+            self.assertEqual(recovery.finished_context(folder.name), 'Sami')
+
+    def test_visual_final_page_after_battle_is_also_a_retained_terminal_context(self):
+        folder = self.root / ('a' * 32)
+        self.save(folder / 'request.json', {'context': {'kind': 'roguelike', 'theme': 'Sami'}})
+        self.save(folder / 'result.json', {'battle_pause': {'verified': True,
+                                                           'observation': frame('roguelike_settlement_overview')}})
+        with patch('maa_agent.runner.run_folder', return_value=folder):
+            self.assertEqual(recovery.finished_context(folder.name), 'Sami')
+
+
+class BattleBoundaryTests(IsolatedTest):
+    def setUp(self):
+        super().setUp()
+        self.session = core._NativeSession(self.settings, self.root)
+        self.session.log = io.StringIO()
+        self.session.connection_log = io.StringIO()
+        self.session.lib = Mock()
+
+    def combat_end(self):
+        self.session._receive(20003, json.dumps({'what': 'RoguelikeCombatEnd', 'taskchain': 'Roguelike',
+                              'class': 'asst::RoguelikeBattleTaskPlugin', 'subtask': 'RoguelikeBattleTask', 'details': {}}).encode(), None)
+
+    def test_native_combat_end_arms_battle_pause_without_stopping_inside_callback(self):
+        marker = self.root / 'stop-after-battle'
+        marker.touch()
+        self.session.battle_marker = marker
+        self.combat_end()
+        self.assertTrue(self.session.battle_stop.is_set())
+        self.assertEqual(self.session.roguelike_settlements, [])
+        self.assertTrue(core.completion_event(self.session.last_combat_end))
+        self.session.lib.AsstStop.assert_not_called()
+
+    def test_exploration_stop_still_waits_beyond_an_individual_battle(self):
+        self.session.boundary_marker = self.root / 'stop-after-current'
+        self.session.boundary_marker.touch()
+        self.combat_end()
+        self.assertFalse(self.session.boundary_stop.is_set())
+        self.assertFalse(self.session.battle_stop.is_set())
+
+    def test_next_battle_clears_the_previous_safe_window(self):
+        self.combat_end()
+        self.session._receive(20001, b'{"details":{"task":"StartAction"}}', None)
+        self.assertFalse(self.session.at_battle_boundary)
+
+    def test_visual_handoff_uses_readonly_capture_and_requires_a_postbattle_page(self):
+        current = Mock()
+        current.observe.side_effect = [frame('in_battle'), frame('roguelike_battle_report')]
+        with patch.object(safety, 'capture', side_effect=lambda *args, **kwargs: current.observe()) as factory, \
+                patch.object(safety.time, 'sleep'), patch('maa_agent.guard.assert_clear'):
+            result = safety.verify_battle_pause(self.settings, self.root, 'Phantom')
+        self.assertTrue(result['verified'])
+        self.assertEqual(factory.call_args.args[2], 'Phantom')
+        current.controller.post_click.assert_not_called()
+
+    def test_latest_stop_boundary_replaces_the_previous_request(self):
+        folder = self.root / ('a' * 32)
+        self.save(folder / 'request.json', {'context': {'kind': 'roguelike'}, 'plan': {}})
+        self.save(folder / 'result.json', {'executor': 'running'})
+        self.save(folder / 'host.json', {})
+        with patch.object(roguelike, 'run_folder', return_value=folder), patch.object(daemon, 'run_folder', return_value=folder):
+            roguelike.stop_after_current(folder.name)
+            result = daemon.stop(folder.name, after_battle=True)
+        self.assertEqual(result['stop_after_battle'], 'armed')
+        self.assertTrue((folder / 'stop-after-battle').is_file())
+        self.assertFalse((folder / 'stop-after-current').exists())
+        self.assertEqual(errors.result_exit(result, 'daemon', 'stop'), 0)
+
+    def test_raw_core_task_requires_a_managed_owner_for_new_pause_requests(self):
+        folder = self.root / ('a' * 32)
+        self.save(folder / 'request.json', {'context': {'kind': 'roguelike'}})
+        with patch.object(roguelike, 'run_folder', return_value=folder), self.assertRaisesRegex(ValueError, 'managed_run_required'):
+            roguelike.stop_after_battle(folder.name)
+
+    def test_parent_returns_after_verified_pause_and_preserves_prior_exploration_facts(self):
+        plan = {'params': {'theme': 'Phantom', 'mode': 6}, 'resume': True, 'requested_runs': 20, 'startup': []}
+        native = {'executor': 'completed', 'stopped_after_battle': True, 'roguelike_settlements': [settlement()]}
+        with patch.object(roguelike, 'prepare_entry', return_value={'verified': True}), \
+                patch.object(roguelike, 'resume_overlay', return_value=self.root / 'overlay'), \
+                patch.object(roguelike, 'execute_core', return_value=native) as execute, \
+                patch.object(roguelike, 'verify_battle_pause', return_value={'verified': True}), \
+                patch.object(recovery, 'recover') as recover:
+            result = roguelike.run(self.settings, plan, folder=self.root / 'run', owns_lock=True, stop_battle=True)
+        self.assertTrue(result['stopped_after_battle'])
+        self.assertEqual(len(result['settlements']), 1)
+        self.assertIn('stop_after_battle', execute.call_args.kwargs['control'])
+        self.assertTrue((self.root / 'run/stop-after-battle').is_file())
+        recover.assert_not_called()
+
+    def test_main_loop_stops_native_execution_after_the_callback_returns(self):
+        api = self.session.lib
+        api.AsstAppendTask.return_value = 1
+        api.AsstGetVersion.return_value = b'fixture'
+        api.AsstRunning.return_value = True
+        self.session.handle = 1
+        marker = self.root / 'stop-after-battle'
+        marker.touch()
+        def start(handle):
+            self.combat_end()
+            api.AsstStop.assert_not_called()
+            return True
+        def stop(handle):
+            api.AsstRunning.return_value = False
+            self.session._receive(10004, b'{"taskchain":"Roguelike"}', None)
+            return True
+        api.AsstStart.side_effect, api.AsstStop.side_effect = start, stop
+        result = self.session.execute([{'type': 'Roguelike', 'params': {'mode': 6}}], self.root,
+                                       control={'stop_after_battle': str(marker)})
+        api.AsstStop.assert_called_once()
+        self.assertTrue(result['stopped_after_battle'])
+        self.assertEqual(result['last_combat_end']['body']['what'], 'RoguelikeCombatEnd')
+        self.assertEqual(result['executor'], 'completed')
+
+    def test_unverified_battle_pause_is_reported_without_attempting_recovery(self):
+        plan = {'params': {'theme': 'Phantom'}, 'resume': True, 'requested_runs': 1, 'startup': []}
+        with patch.object(roguelike, 'prepare_entry', return_value={'verified': True}), \
+                patch.object(roguelike, 'resume_overlay', return_value=self.root / 'overlay'), \
+                patch.object(roguelike, 'execute_core', return_value={'executor': 'completed', 'stopped_after_battle': True}), \
+                patch.object(roguelike, 'verify_battle_pause', return_value={'verified': False, 'error': 'battle_pause_not_verified'}), \
+                patch.object(recovery, 'recover') as recover:
+            result = roguelike.run(self.settings, plan, folder=self.root / 'run', owns_lock=True)
+        self.assertEqual(errors.result_exit(result, 'roguelike'), 3)
+        recover.assert_not_called()
+
+    def test_postbattle_home_handoff_uses_only_verified_back_controls(self):
+        from maa_agent.vision import Vision
+        current = Vision.__new__(Vision)
+        current.settings = self.settings
+        back = {'box': [21, 9, 48, 49]}
+        current.observe = Mock(side_effect=[frame('roguelike_rewards', matches={'roguelike_back': back}),
+                                            frame('roguelike_hall_active', matches={'roguelike_back': back}), frame('home')])
+        current.click_match = Mock()
+        with patch('maa_agent.guard.assert_clear'), patch('maa_agent.vision.time.sleep'):
+            result = current.home()
+        self.assertEqual(result['state'], 'home')
+        self.assertEqual(current.click_match.call_count, 2)
+        self.assertTrue(all(call.args[0] == back for call in current.click_match.call_args_list))

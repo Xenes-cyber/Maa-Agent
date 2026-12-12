@@ -23,6 +23,7 @@ class PhaseAndRecoveryTests(IsolatedTest):
         self.replace(runs, 'RUNS', self.root / 'runs')
         self.replace(runs, 'RUNTIME', self.root / 'runtime')
         self.stack.enter_context(patch.object(roguelike, 'resume_overlay', return_value=self.root / 'overlay'))
+        self.stack.enter_context(patch.object(roguelike, 'prepare_entry', return_value={'verified': True}))
         self.stack.enter_context(patch.object(recovery.time, 'sleep'))
         self.stack.enter_context(patch('maa_agent.guard.assert_clear'))
 
@@ -97,7 +98,7 @@ class PhaseAndRecoveryTests(IsolatedTest):
                                       {'state': 'home', 'words': []}]
         result = recovery.recover(self.settings, 'home', vision=current, owns_lock=True, folder=self.folder)
         self.assertEqual(result['executor'], 'completed')
-        self.assertEqual([call.args for call in current.controller.post_click.call_args_list], [(276, 656), (276, 656), (200, 100)])
+        self.assertEqual([call.args for call in current.controller.post_click.call_args_list], [(276, 656), (200, 100)])
         current.click_match.assert_not_called()
 
     def test_special_training_label_alone_is_a_separate_page(self):
