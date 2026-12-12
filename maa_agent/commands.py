@@ -35,7 +35,11 @@ def add_commands(sub):
                        help='Total task budget in seconds (default: 86400); use 3000 for a single full exploration')
     rogue.add_argument('--boss-override', type=Path)
     rogue.add_argument('--experimental-boss', action='store_true')
-    daemon = sub.add_parser('daemon', help='Windows Task Scheduler host for cross-session roguelike runs')
+    ra = sub.add_parser('reclamation', help='Managed RelaunchAnchor RA-1 construction and settlement')
+    ra.add_argument('file', type=Path)
+    ra.add_argument('--times', type=int, help='Finish N new rounds; omit to run until cancellation or timeout')
+    ra.add_argument('--timeout', type=int, default=86400, help='Total task budget in seconds')
+    daemon = sub.add_parser('daemon', help='Windows Task Scheduler host for Roguelike and Reclamation RA-1')
     daemon_ops = daemon.add_subparsers(dest='operation', required=True)
     daemon_start = daemon_ops.add_parser('start')
     daemon_start.add_argument('file', type=Path)
@@ -250,15 +254,29 @@ def dispatch(args):
             plan['boss_override'] = str(selected_overlay(args.boss_override, plan, args.experimental_boss))
         stopping = {'stop_battle': True} if getattr(args, 'stop_after_battle', False) else {}
         return True, run(Settings.load(), plan, args.stop_after_current, args.timeout, **stopping)
+    if args.command == 'reclamation':
+        from . import reclamation
+        plan = reclamation.task_plan(json.loads(args.file.read_text(encoding='utf-8-sig')), args.times)
+        return True, reclamation.run(Settings.load(), plan, args.timeout)
     if args.command == 'daemon':
         from . import daemon
         if args.operation == 'list':
             from .runs import list_runs
             return True, list_runs(active=args.active, limit=args.limit, managed=True)
         if args.operation == 'start':
+            document = json.loads(args.file.read_text(encoding='utf-8-sig'))
+            if not isinstance(document, dict) or not isinstance(document.get('tasks'), list):
+                raise ValueError('Use a task file containing a tasks array')
+            if any(isinstance(t, dict) and t.get('type') == 'Reclamation' for t in document['tasks']):
+                from . import reclamation
+                if (args.mode is not None or args.startup or args.resume or args.stop_after_current
+                        or args.stop_after_battle or args.boss_override or args.experimental_boss):
+                    raise ValueError('Reclamation uses the RA-1 task file, --times and --timeout')
+                plan = reclamation.task_plan(document, args.times)
+                return True, daemon.start(Settings.load(), plan, timeout=args.timeout)
             from .roguelike import task_plan
             options = {'mode': args.mode} if getattr(args, 'mode', None) is not None else {}
-            plan = task_plan(args.file, times=args.times, startup=args.startup, resume=args.resume, **options)
+            plan = task_plan(document, times=args.times, startup=args.startup, resume=args.resume, **options)
             if args.boss_override:
                 from .boss_override import selected_overlay
                 plan['boss_override'] = str(selected_overlay(args.boss_override, plan, args.experimental_boss))

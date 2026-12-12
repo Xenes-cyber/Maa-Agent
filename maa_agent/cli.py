@@ -114,7 +114,8 @@ def main():
         elif args.command == '_daemon-worker':
             from .daemon import worker as daemon_worker
             from .errors import result_exit
-            raise SystemExit(result_exit(daemon_worker(args.folder), 'roguelike'))
+            result = daemon_worker(args.folder)
+            raise SystemExit(result_exit(result, result.get('context', {}).get('kind', 'roguelike')))
         elif args.command == 'doctor':
             from .doctor import diagnose
             result = diagnose(observe=args.observe, activity=args.activity)

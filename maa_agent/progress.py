@@ -4,6 +4,48 @@ import time
 import math
 
 
+class ReclamationProgress:
+    """RA-1 repeats wait tasks normally. Only new steps advance the clock."""
+    def __init__(self):
+        self.last_event = self.last_progress = time.monotonic()
+        self.seen = set()
+        self.task = None
+        self.completed = self.repeats = 0
+        self.settling = False
+
+    def feed(self, message, body):
+        task = str((body.get('details') or {}).get('task', '')).rsplit('@', 1)[-1]
+        if message not in (20001, 20002) or not task.startswith('RA1-'):
+            return
+        self.last_event = time.monotonic()
+        if message == 20002:
+            if task == 'RA1-FinishConstruction' and task in self.seen:
+                self.completed += 1
+                self.seen.clear()
+                self.last_progress = self.last_event
+                self.settling = False
+            return
+        self.repeats = self.repeats + 1 if self.task == task else 1
+        self.task = task
+        if task not in self.seen:
+            self.last_progress = self.last_event
+            self.seen.add(task)
+        if task in ('RA1-SettleNow', 'RA1-WaitContinueAfterSettlement', 'RA1-ContinueAfterSettlement',
+                    'RA1-WaitFinishConstruction', 'RA1-FinishConstruction'):
+            self.settling = True
+
+    def state(self):
+        now = time.monotonic()
+        seconds = 35 if self.settling else 90
+        stalled = now - self.last_progress >= seconds
+        return {'observed_at': datetime.now(timezone.utc).isoformat(), 'completed_runs': self.completed,
+                'status': 'no_progress' if stalled else 'progressing' if self.task else 'observing',
+                'last_signal': self.task, 'settling': self.settling, 'stalled': stalled,
+                'last_event_seconds_ago': round(now - self.last_event, 2),
+                'last_progress_seconds_ago': round(now - self.last_progress, 2),
+                'repeated_step': {'task': self.task, 'attempts': self.repeats}, 'watchdog': {'seconds': seconds}}
+
+
 class Progress:
     def __init__(self, repeats=30, seconds=90):
         if type(repeats) is not int or repeats < 0 or type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds < 0:

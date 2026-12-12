@@ -107,7 +107,8 @@ def start(settings, plan, stop_current=False, timeout=604800, *, stop_battle=Fal
             " result['scheduler_cleanup']={'removed':cleanup.returncode==0}\n"
             " (folder/'result.json').write_text(json.dumps(result,ensure_ascii=False),encoding='utf-8')\n"
             " raise SystemExit(1)\n", encoding='utf-8')
-        write_json(folder / 'request.json', {'context': {'kind': 'roguelike', 'theme': plan['params']['theme']}, 'plan': plan})
+        context = {'kind': plan.get('kind', 'roguelike'), 'theme': plan['params']['theme']}
+        write_json(folder / 'request.json', {'context': context, 'plan': plan})
         write_json(folder / 'result.json', {'run_id': run_id, 'executor': 'queued', 'evidence_dir': str(folder)})
     try:
         scheduler('start', folder)
@@ -164,6 +165,11 @@ def status(run_id):
                 summary['completed_runs'] += active['completed_runs']
             if active.get('last_settlement') and not already_archived:
                 summary['last_settlement'] = active['last_settlement']
+    if result.get('context', {}).get('kind') == 'reclamation':
+        summary['completed_runs'] = result['completed_runs']
+        if progress and result.get('active_phase') == 'native' and result['executor'] == 'running':
+            summary['completed_runs'] += progress['completed_runs']
+        summary['requested_runs'] = result['requested_runs']
     last = summary['last_settlement']
     if last:
         summary['last_settlement'] = {'observed_at': last.get('observed_at'),
@@ -214,15 +220,20 @@ def worker(folder):
         try:
             state['process_creation_time'] = creation_time(os.getpid())
             request = json.loads((folder / 'daemon-request.json').read_text(encoding='utf-8-sig'))
-            state['task'] = {'type': 'Roguelike', 'theme': request['plan']['params']['theme'],
+            is_ra = request['plan'].get('kind') == 'reclamation'
+            state['task'] = {'type': 'Reclamation' if is_ra else 'Roguelike', 'theme': request['plan']['params']['theme'],
                              'mode': request['plan']['params'].get('mode', 0),
                              'requested_runs': request['plan']['requested_runs']}
             write_json(folder / 'daemon-state.json', state)
             fields = request['settings']
             for key in ('cli', 'data', 'adb', 'config', 'resources'):
                 fields[key] = Path(fields[key]) if fields.get(key) is not None else None
-            stopping = {'stop_battle': True} if request.get('stop_battle') else {}
-            result = run(Settings(**fields), request['plan'], request['stop_current'], request['timeout'], folder=folder, **stopping)
+            if is_ra:
+                from . import reclamation
+                result = reclamation.run(Settings(**fields), request['plan'], request['timeout'], folder=folder)
+            else:
+                stopping = {'stop_battle': True} if request.get('stop_battle') else {}
+                result = run(Settings(**fields), request['plan'], request['stop_current'], request['timeout'], folder=folder, **stopping)
         except Exception as error:
             traceback.print_exc()
             result.update(executor='error', error=str(error))

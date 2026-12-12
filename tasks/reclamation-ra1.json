@@ -1,0 +1,8 @@
+{
+  "tasks": [
+    {
+      "type": "Reclamation",
+      "params": {"enable": true, "theme": "RelaunchAnchor", "mode": 16}
+    }
+  ]
+}

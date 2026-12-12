@@ -16,6 +16,7 @@ license: AGPL-3.0-only
 
 - 推新关、找作业、换干员或调轴：加载同级技能目录 `maa-agent-battle/SKILL.md`。
 - 肉鸽长挂和跨会话接续：加载 `maa-agent-roguelike/SKILL.md`。
+- 生息演算「重启锚点」RA-1：用 `reclamation tasks/reclamation-ra1.json --times 1` 试跑；长挂用 `daemon start tasks/reclamation-ra1.json --times N`。查看 `daemon status RUN_ID` 的 `settlements.completed_runs`，立即停止用 `daemon stop RUN_ID`。入口和跨日恢复见 `docs/long-run-and-ui.md`。
 - 扫账号、刷材料、干员养成：加载 `maa-agent-account/SKILL.md`。
 - 执行失败、陌生弹窗、卡加载：加载 `maa-agent-diagnostics/SKILL.md`。
 - 参数和完整方案：按需阅读项目 `docs/workflows.md`、`docs/agent-integration.md` 与命令 `--help`。

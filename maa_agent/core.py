@@ -24,6 +24,7 @@ def completion_event(event):
             or body.get('what') in ('OperProgressDetail', 'StageDrops', 'FightTimes', 'SanityBeforeStage', 'RoguelikeSettlement',
                                    'MonthlySquadCompleted', 'DeepExplorationCompleted')
             or body.get('what') == 'RoguelikeCombatEnd'
+            or event.get('message') == 20002 and task == 'RA1-FinishConstruction'
             or event.get('message') == 20001 and task in ('GamePass', 'MissionFailedFlag2')
             or event.get('message') in (0, 1, 10000, 10002))
 
@@ -429,8 +430,11 @@ class _NativeSession:
         self.failure_requested.clear()
         self.failure_capture = None
         control = control or {}
-        from .progress import Progress
-        self.progress = Progress(**control['watchdog']) if control.get('watchdog') else None
+        from .progress import Progress, ReclamationProgress
+        if control.get('reclamation'):
+            self.progress = ReclamationProgress()
+        else:
+            self.progress = Progress(**control['watchdog']) if control.get('watchdog') else None
         self.boundary_marker = Path(control['stop_after_current']) if control.get('stop_after_current') else None
         self.battle_marker = Path(control['stop_after_battle']) if control.get('stop_after_battle') else None
         self.battle_stop.clear()
@@ -482,7 +486,8 @@ class _NativeSession:
                             self.terminal.wait(1)
                             break
                         if self.progress is not None:
-                            progress = self.progress.state()
+                            with self.lock:
+                                progress = self.progress.state()
                             if self.settlement_progress_error:
                                 progress['settlement_progress_error'] = self.settlement_progress_error
                             if time.monotonic() >= next_progress or progress['stalled']:
@@ -541,7 +546,10 @@ class _NativeSession:
                     'evidence_dir': str(folder), 'session_directory': str(self.folder)}
             if self.progress is not None:
                 result['progress'] = self.progress.state()
-            if executor == 'stalled':
+            if executor == 'stalled' and control.get('reclamation'):
+                result.update(error=f"no_progress: RA-1 stopped at {result['progress']['last_signal']}",
+                              error_code='no_progress', next='inspect_reclamation')
+            elif executor == 'stalled':
                 repeated = result['progress'].get('repeated_step') or {}
                 result.update(error=f'no_progress: repeated {repeated.get("task", "native")} target; current exploration retained',
                               error_code='no_progress', next='inspect_then_resume')
@@ -550,7 +558,7 @@ class _NativeSession:
                 attach_evidence(result, self.failure_capture)
             if self.settlement_progress_error:
                 result['settlement_progress_error'] = self.settlement_progress_error
-            if control:
+            if control and not control.get('reclamation'):
                 result.update(roguelike_settlements=self.roguelike_settlements,
                               stopped_after_current=self.boundary_stop.is_set(), settlement_images=self.settlement_images)
                 result.update(stopped_after_battle=self.battle_stop.is_set(), last_combat_end=self.last_combat_end)
