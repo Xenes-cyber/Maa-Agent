@@ -44,6 +44,37 @@ def interview_subpage(words):
                         and 400 <= w['box'][0] < 650 and 430 <= w['box'][1] < 550 for w in words))
 
 
+def roguelike_hall(words, flags):
+    from .labels import matching, normalized
+    observation = {'words': words}
+    right = [950, 470, 330, 250]
+    active_labels = [w for w in words if w.get('score', 0) >= .8 and w['box'][0] >= 950
+                     and 300 <= w['box'][1] < 470 and any(t in normalized(w['text']) for t in ('放弃本次探索', '始于', '驻足于'))]
+    if active_labels or flags.get('roguelike_continue') or matching(observation, ['继续探索'], right, .8):
+        return 'roguelike_hall_active'
+    if flags.get('roguelike_start') or matching(observation, ['开始探索'], right, .8):
+        return 'roguelike_hall_fresh'
+    labels = {normalized(w['text']) for w in words if w.get('score', 0) >= .8 and w['box'][0] >= 950
+              and 490 <= w['box'][1] < 650}
+    if {'开始', '探索'} <= labels:
+        return 'roguelike_hall_fresh'
+    return None
+
+
+def roguelike_archive_page(words, flags):
+    from .labels import matching
+    observation = {'words': words}
+    header = matching(observation, ['查看数据回溯'], [20, 0, 300, 90], .8, 'contains')
+    if not header:
+        return None
+    if matching(observation, ['通讯记录已收录'], [750, 160, 450, 150], .8, 'contains'):
+        return 'roguelike_archive_settlement'
+    title = matching(observation, ['风雪蔽目', '浪离灯熄'], [400, 30, 450, 150], .8)
+    if title or flags.get('roguelike_pass') or flags.get('roguelike_failed'):
+        return 'roguelike_settlement_overview'
+    return None
+
+
 def auto_deploy_save_prompt(words):
     from .labels import matching
     return bool(matching({'words': words}, ['是否将此阵容保存为代理指挥阵容'], [876, 155, 404, 125], .8, 'contains'))
@@ -359,9 +390,17 @@ def interpret(words, flags=None):
         state = 'roguelike_special_exp'
     elif not flags.get('battle') and theme_entry_blocked(raw_words):
         state = 'roguelike_theme_blocked'
+    elif not flags.get('battle') and roguelike_archive_page(raw_words, flags):
+        state = roguelike_archive_page(raw_words, flags)
     elif state not in ('home', 'in_battle', 'stage_ready', 'formation') and (
             flags.get('roguelike_pass') or flags.get('roguelike_failed') or flags.get('roguelike_score')):
         state = 'roguelike_settlement'
+    elif state not in ('home', 'in_battle', 'stage_ready', 'formation') and roguelike_hall(raw_words, flags):
+        state = roguelike_hall(raw_words, flags)
+    elif state in ('unknown', 'navigable_page') and not flags.get('battle') and \
+            sum(label in compact for label in ('收藏品', '编队', '干员', '密文板', '思绪')) >= 2 and \
+            (flags.get('roguelike_back') or flags.get('menu')):
+        state = 'roguelike_rewards' if any(label in compact for label in ('收下', '直接离开', '不要了')) else 'roguelike_map'
     elif base_exit_prompt(raw_words):
         state = 'base_exit_confirm'
     elif any(

@@ -27,13 +27,33 @@ python -m maa_agent daily config/tasks/daily-no-fight.json --timeout 1800
 
 默认优先读取项目的 `config/tasks/daily-no-fight.json`；该文件缺席时使用内置公招、基建、信用商店、奖励任务。自定义文件采用具体的原生结构，例如 `{"tasks":[{"type":"Award","params":{"award":true}}]}`。支持上述四类任务及布尔启用标记，动态条件和分支须先解析成具体计划。
 
-基建采用模式 0 和明确设施列表，训练室由原控制者管理；信用商店的 `credit_fight` 固定关闭。默认 `shopping:true` 沿用现有收菜配置，会使用信用点购物；购物偏好可在计划中明确设置。该入口沿用零药零石约束。
+默认基建采用模式 0 和明确设施列表，训练室由原控制者管理；信用商店的 `credit_fight` 固定关闭。默认 `shopping:true` 沿用现有收菜配置，会使用信用点购物；购物偏好可在计划中明确设置。该入口沿用零药零石约束。
 
 结果包含首页前后的理智、货币与截图摘要、实际观察到的 `completed_taskchains` 和 `native_result_file`。执行中的任务可用 `runs --kind daily --active` 找到，再 `poll` 或取消。原生完成与首页归位结果分别保留；前端步骤失败时，先查已完成事实再选择后续操作。取消后保留当前游戏状态，后续首页输入交由操作者安排。
 
 守护工作进程正常结束、异常、看门狗停机或结算停机后，自动注销自己的计划任务。任务结果和结束时间继续保留；清理失败会在 `scheduler_cleanup` 中给出原因。更新前遗留的已结束任务，可通过 `daemon stop RUN_ID` 清理对应注册。
 
 `daemon status`、`daemon list` 和 `runs` 的退出码表示查询调用结果；历史任务的 `failed`、`cancelled`、`stalled` 继续保留在 `executor`。成功的 `daemon stop` 返回零，原任务终态仍单独报告。
+
+### 保留自定义基建排班
+
+只收菜、保留现有基建人员时使用：
+
+```powershell
+python -m maa_agent daily --skip-infrast
+```
+
+执行已经准备好的原生自定义排班时，明确指定班次：
+
+```powershell
+python -m maa_agent daily --infrast-file config/infrast/243.json --plan-index 1
+```
+
+`plan-index` 从零开始，0 为第一班、1 为第二班。该选项把启用的 Infrast 任务切为原生 `mode:10000`，保留其他收菜步骤、设施顺序、设备锁和零药零石约束。排班文件继续使用原生 `plans` / `rooms` 结构；文件内容保持原状，读取接受 UTF-8 BOM。
+
+已有 `daily FILE` 也可直接提供 `mode:10000`、`filename` 和明确的 `plan_index`。训练室继续由其原控制者管理，`continue_training` 固定关闭。`--skip-infrast` 与自定义班次选项分别使用；仅提供 `--infrast-file` 时要求补齐索引。
+
+结果的 `context.infrastructure` 记录选用的模式、文件和班次；实际完成情况读取 `completed_taskchains` 与原生结果。延迟送达的换班请求先核对已有完成记录，再决定是否执行该班次。
 
 ## 托管月度小队与深入调查
 
@@ -66,6 +86,48 @@ python -m maa_agent daemon start config/tasks/jiegarden-deep.json --mode 7
 
 `MonthlySquadCompleted` / `DeepExplorationCompleted` 单独保留为 `mode_completion`，对应 `goal_status:native_objectives_completed`，表示原生已核对全部条目。内部导航的 `RoguelikeControlTaskPlugin-Stop` 仍作为内部流程；单个终局、全部条目完成、委托领奖和访谈收录分别核对。
 
+## 新开局先确认现场，已有探索明确续接
+
+`roguelike` 与 `daemon start` 在原生目标执行前观察当前画面。地图、战后奖励、战报或“继续探索”大厅会返回 `resume_required`，提示用同一模式与目标文件加 `--resume`；战中画面要求先由当前控制者完成战后交接。模式、难度与小队目标沿用用户参数。
+
+从首页或终端启动时，先用独立的零新开局导航进入目标大厅。导航阶段的开始、继续、放弃和难度入口均保留识别条件并转为停止，再由画面确认新开局按钮。发现已有探索时保持现场。此导航阶段的内部模式 0 仅用于到达大厅，实际目标仍使用请求的模式 0/6/7。
+
+### 将探索结算与收录确认一起收尾
+
+当前已显示胜败结算时使用：
+
+```powershell
+python -m maa_agent recover --goal settlement --theme Sami
+```
+
+月度结算页的“查看数据回溯 + 终局标题”先通过右侧箭头进入收录页，再依据“通讯记录已收录”确认底部对勾。普通统计页使用实际资源定义的确认模板，兼容主题模板文件名与多种通关画面。等待回到新开局大厅或首页后才标记 `settlement_committed:true`；`collection_observation` 保留该次实际收录画面，`collection_record` 给出识别到的 collected/total，2/3 与 3/3 分开解读。
+
+跨日重登后，使用保存的终局上下文接回待收尾页面：
+
+```powershell
+python -m maa_agent recover --goal settlement --from-run RUN_ID
+```
+
+`--from-run` 读取该任务最后阶段的终局事实或已核对的战后终局画面，并绑定记录的主题。首页经过受保护导航抵达“继续探索”入口后，才打开这局已结束的探索完成确认。缺少终局上下文时，保留现有探索并要求核对。`recover --goal home` 同样可结合 `--from-run` 先收尾再回首页；受管跨日恢复会直接传递已观察到的结束状态。
+
+已有探索已经到终局时，`--resume --times 1` 完成这一局的收尾即返回；接续多局时先提交收录确认，再启动后续目标。
+
+### 换班前暂停当前战斗后的窗口
+
+`--after-current` 等整局探索结算；`--after-battle` 等当前单场战斗结束：
+
+```powershell
+python -m maa_agent daemon stop RUN_ID --after-battle
+python -m maa_agent roguelike --run-id RUN_ID --stop-after-battle
+python -m maa_agent daemon status RUN_ID
+```
+
+返回 `stop_after_battle:armed` 表示请求已登记。原生 `RoguelikeCombatEnd` 到达后，主控制循环停止 Core，再用只读观察核对战报、掉落、地图或终局页。`stopped_after_battle` 与 `battle_pause.verified` 分别说明停止来源和画面确认；确认控制器退出后再执行基建或其他任务。战报、掉落和地图页返回首页时仅使用已匹配的返回控件，继续保留当前探索；若已到整局终局页，先用 `recover --goal home --from-run RUN_ID` 完成收录确认再换班。画面待确认时返回干预提示，输入继续保持停止。
+
+新任务也可带 `--stop-after-battle`。单场战后暂停与整局暂停选项分别使用；新登记的边界替换尚未触发的旧请求。直接 `execute_core` 调用继续保留原生能力，受管暂停请求通过正式 `roguelike` / `daemon` 入口使用。
+
+启动和交接的只读观察复用有限时 SDK 子进程，继续保持免输入服务、免额外设备锁。聊天宿主的定时消息投递仍由宿主负责；换班命令通过上述交接方式接管设备。
+
 ## 假活时停止控制，保留当前探索
 
 受管肉鸽默认跟踪原生推进事件，而非日志文件时间。`StageGuidance` 连续命中同一任务、目标框和模板，或黑流 `NextLevel` 连续识别同一楼层文字与区域，达到默认 **30 次且持续 90 秒**、期间缺少实际推进时，执行器返回 `stalled` / `no_progress`，停止原生输入并保留截图、回调和当前对局。
@@ -79,7 +141,7 @@ python -m maa_agent why RUN_ID --since 2026-12-05T03:55:00+08:00 --until 2026-12
 
 `status` 分别给出 `process_alive`、`executor` 与 `progress`，包含最后推进距今时间、连续目标、次数和匹配分数。灰显循环停止后，由操作者检查当前节点，再选择已有保局恢复入口。
 
-`repeated_seconds` 仅统计当前连续目标区间；`repeated_step: null` 时为零。`settlements.completed_runs` 在模式 0 汇总各阶段的原生结算回调，在模式 6/7 汇总去重后的原生终局识别；`last_settlement` 给出最近一次事实。统计范围为该任务，游戏胜负读取原生详情的 `game_pass` 或模式边界的 `boundary.game_pass`。
+`repeated_seconds` 仅统计当前连续目标区间；`repeated_step: null` 时为零。`settlements.completed_runs` 在模式 0 汇总各阶段的原生结算回调，在模式 6/7 汇总去重后的原生终局识别；续接已结束探索时，提交完成的现场结算还会标记 `source:observed_final_page` 并计入本次预算，保留原始画面。`last_settlement` 给出最近一次事实及其来源。统计范围为该任务，游戏胜负读取原生详情的 `game_pass` 或模式边界的 `boundary.game_pass`。
 
 恢复阶段通过 `active_phase_dir` 和各阶段的 `directory` 区分。原生回调先保留内存结算事实，再由主循环最多每两秒发布实时计数，结束时补齐；写盘占用时重试该诊断发布，原生回调继续工作。持续写入错误记入 `settlement_progress_error`，最终结算事实仍保留在执行结果中。
 

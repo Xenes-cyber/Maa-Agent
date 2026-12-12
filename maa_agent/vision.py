@@ -163,17 +163,22 @@ class Vision(ReadOnlyCapture):
                           'level_book_confirm': ('LevelUpPageConfirm.png', [1071, 425, 209, 134]),
                           'level_confirm': ('LevelUpPageConfirm2.png', [1041, 533, 162, 143])})
             if recovery:
-                native.update({'roguelike_pass': (theme + '@Roguelike@GamePass.png', [350, 0, 600, 350]),
-                               'roguelike_failed': (theme + '@Roguelike@MissionFailedFlag2.png', [350, 0, 600, 350]),
-                               'roguelike_score': (theme + '@RoguelikeSettlementConfirm.png', [0, 0, 1280, 720]),
-                               'roguelike_back': ('Roguelike@ExitThenAbandon.png', [0, 0, 320, 160])})
+                from .roguelike import recovery_assets
+                native.update(recovery_assets(self.resource_root, theme))
             if native:
                 files = _native_index(self.resource_root / 'template', bundle)
                 for key, (filename, roi) in native.items():
-                    if filename in files and files[filename].is_file():
-                        asset = f'{theme}-{key}.png' if recovery and key.startswith('roguelike_') else f'{key}.png'
+                    selected = []
+                    filenames = filename if isinstance(filename, list) else [filename]
+                    for index, filename in enumerate(filenames):
+                        if filename not in files or not files[filename].is_file():
+                            continue
+                        suffix = f'-{index}' if index else ''
+                        asset = f'{theme}-{key}{suffix}.png' if recovery and key.startswith('roguelike_') else f'{key}{suffix}.png'
                         _copy_asset(files[filename], bundle / 'image' / asset)
-                        self.templates[key] = asset
+                        selected.append(asset)
+                    if selected:
+                        self.templates[key] = selected[0] if len(selected) == 1 else selected
                         self.template_rois[key] = roi
             if not (bundle / 'pipeline/observe.json').exists():
                 write_json(bundle / 'pipeline/observe.json', {'Observe': {'recognition':'DirectHit','action':'DoNothing'}})
@@ -222,7 +227,8 @@ class Vision(ReadOnlyCapture):
                    'stars_3':(50,270,250,100), 'stars_2':(50,270,250,100),
                    'story_skip':(1000,0,280,120), 'story_confirm':(640,300,560,350)}
         region = regions.get(name, getattr(self, 'template_rois', {}).get(name))
-        result = self.recognize('TemplateMatch', JTemplateMatch(template=[self.templates[name]], threshold=[.9], roi=region), image)
+        templates = self.templates[name] if isinstance(self.templates[name], list) else [self.templates[name]]
+        result = self.recognize('TemplateMatch', JTemplateMatch(template=templates, threshold=[.9] * len(templates), roi=region), image)
         return result.raw_detail.get('best') if result.hit else None
 
     def observe(self, save=True, evidence_dir=None, *, detail='full', name=None):
@@ -577,6 +583,9 @@ class Vision(ReadOnlyCapture):
                     settle_seconds = max(2, settle_seconds)
             elif state in ('settlement','battle_report','failure'):
                 wait(self.controller.post_click(1200,620))
+            elif state in ('roguelike_map', 'roguelike_rewards', 'roguelike_battle_report',
+                           'roguelike_hall_active', 'roguelike_hall_fresh') and observation.get('matches', {}).get('roguelike_back'):
+                self.click_match(observation['matches']['roguelike_back'])
             elif observation.get('matches', {}).get('home_entry'):
                 self.click_match(observation['matches']['home_entry'])
             elif observation.get('matches', {}).get('menu'):

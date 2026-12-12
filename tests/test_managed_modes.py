@@ -6,6 +6,10 @@ from regression_helpers import IsolatedTest, settlement
 
 
 class ManagedModeTests(IsolatedTest):
+    def setUp(self):
+        super().setUp()
+        self.stack.enter_context(patch.object(roguelike, 'prepare_entry', return_value={'verified': True}))
+
     def task_file(self, mode):
         params = {'theme': 'Sarkaz', 'mode': mode, 'starts_count': 150, 'difficulty': 2,
                   'monthly_squad_auto_iterate': True, 'monthly_squad_check_comms': True,

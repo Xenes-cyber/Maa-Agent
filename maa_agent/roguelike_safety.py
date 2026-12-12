@@ -1,0 +1,95 @@
+"""Entry and handoff checks under the managed roguelike device owner."""
+import time
+import math
+from .cancellation import check_cancel
+from .core import execute_core
+from .recovery import recover
+
+FINAL_PAGES = {'roguelike_settlement', 'roguelike_settlement_overview', 'roguelike_archive_settlement',
+               'roguelike_special_exp'}
+
+
+def capture(settings, folder, theme, timeout):
+    from .ui_worker import single
+    result = single(settings, 'shot', [], timeout=max(1, math.ceil(timeout)), recovery=True,
+                    theme=theme, detail='state', folder=folder / 'capture')
+    if result.get('error') or 'state' not in result:
+        raise ValueError(f'observation_not_verified: inspect {result.get("evidence_dir")} before further input')
+    return result
+
+
+def prepare_entry(settings, plan, folder, *, finished_exploration=False, cancel_paths=(), timeout=120):
+    from .roguelike import entry_overlay
+    theme = plan['params']['theme']
+    result = {'theme': theme, 'mode': plan['params'].get('mode', 0)}
+    deadline = time.monotonic() + timeout
+    def observe():
+        transition_deadline = min(deadline, time.monotonic() + 10)
+        while True:
+            check_cancel(cancel_paths)
+            frame = capture(settings, folder, theme, min(45, max(1, deadline - time.monotonic())))
+            check_cancel(cancel_paths)
+            loading = frame['state'] == 'unknown' and (not frame.get('words') or any(
+                text in frame.get('recognized_text', '').upper() for text in ('RHODES', '加载中', '正在连接', '正在同步')))
+            if not loading or time.monotonic() >= transition_deadline:
+                break
+            time.sleep(.5)
+        return frame
+    frame = observe()
+    if frame['state'] == 'roguelike_theme_blocked':
+        raise ValueError('theme_entry_blocked: resume or finish the active theme before changing themes')
+    if frame['state'] == 'in_battle':
+        raise ValueError('battle_context_required: wait for the current controller to pause after battle before resuming')
+    if not plan['resume'] and not finished_exploration and frame['state'] in (
+            'roguelike_hall_active', 'roguelike_map', 'roguelike_rewards', 'roguelike_battle_report'):
+        raise ValueError('resume_required: existing exploration retained; repeat with --resume and the same native mode')
+    if frame['state'] in ('home', 'terminal') and (not plan['resume'] or finished_exploration):
+        native = execute_core(settings, [{'type': 'Roguelike', 'params': {'theme': theme, 'mode': 0,
+                              'starts_count': 0, 'investment_enabled': False}}], folder / 'navigation',
+                              max(1, deadline - time.monotonic()), cancel_paths=cancel_paths,
+                              control={'resource_overlay': str(entry_overlay(settings, folder, theme))})
+        result['navigation'] = {key: native.get(key) for key in ('executor', 'evidence_dir', 'error')}
+        result['navigation']['native_result_file'] = str(folder / 'navigation/native-result.json')
+        frame = observe()
+        if frame['state'] == 'roguelike_theme_blocked':
+            raise ValueError('theme_entry_blocked: resume or finish the active theme before changing themes')
+    result['before'] = frame
+    if frame['state'] in FINAL_PAGES or finished_exploration and frame['state'] == 'roguelike_hall_active':
+        completion = {'source': 'observed_final_page', 'observed_at': frame.get('observed_at'),
+                      'body': {'details': {'game_pass': False if frame.get('matches', {}).get('roguelike_failed') else
+                                          True if frame.get('matches', {}).get('roguelike_pass') else None}},
+                      'observation': frame}
+        final = recover(settings, 'settlement', theme, owns_lock=True, folder=folder / 'settlement',
+                        cancel_paths=cancel_paths, timeout=max(1, deadline - time.monotonic()),
+                        finished_exploration=finished_exploration)
+        result['settlement'] = final
+        if not final.get('settlement_committed'):
+            raise ValueError('settlement_not_verified: inspect the final confirmation and collection page')
+        frame = final['after']
+        if not finished_exploration:
+            result['previous_completion'] = completion
+    if plan['resume'] and 'previous_completion' not in result:
+        if frame['state'] == 'roguelike_hall_fresh' and not finished_exploration:
+            raise ValueError('resume_not_verified: the theme hall has no current exploration')
+        result.update(verified=True, route='preserved_exploration', after=frame)
+        return result
+    if frame['state'] == 'roguelike_hall_active':
+        raise ValueError('resume_required: existing exploration retained; repeat with --resume and the same native mode')
+    if frame['state'] != 'roguelike_hall_fresh':
+        raise ValueError('roguelike_entry_not_verified: inspect the current game or open the requested theme hall; preserved games use --resume')
+    result.update(verified=True, route='fresh_exploration', after=frame)
+    return result
+
+
+def verify_battle_pause(settings, folder, theme, *, cancel_paths=(), timeout=15):
+    deadline = time.monotonic() + timeout
+    frame = {}
+    while time.monotonic() < deadline:
+        check_cancel(cancel_paths)
+        frame = capture(settings, folder / 'battle-pause', theme, max(1, deadline - time.monotonic()))
+        check_cancel(cancel_paths)
+        if frame['state'] in FINAL_PAGES | {'roguelike_battle_report', 'roguelike_rewards', 'roguelike_map',
+                                          'roguelike_hall_fresh', 'roguelike_hall_active'}:
+            return {'verified': True, 'observation': frame}
+        time.sleep(.5)
+    return {'verified': False, 'observation': frame, 'error': 'battle_pause_not_verified: inspect the retained game before further input'}

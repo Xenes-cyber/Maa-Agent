@@ -54,8 +54,13 @@ def run(root):
         template=['sdk-template.png'], threshold=[.99], roi=(250, 150, 150, 150)), captured)
     if not match.hit or match.raw_detail['best']['box'][:2] != [300, 200]:
         raise RuntimeError(f'Offline template recognition failed: {match.raw_detail}')
+    observer.templates = {'offline_variants': ['sdk-template.png', 'sdk-template.png']}
+    observer.template_rois = {'offline_variants': (250, 150, 150, 150)}
+    variants = observer.match('offline_variants', captured)
+    if variants is None or variants['box'][:2] != [300, 200]:
+        raise RuntimeError('Offline multi-template recovery recognition failed')
     print(json.dumps({'sdk_version': Library.version(), 'capture_shape': list(captured.shape),
-                      'template_box': match.raw_detail['best']['box'], 'offline': True}))
+                      'template_box': match.raw_detail['best']['box'], 'recovery_variants_checked': True, 'offline': True}))
     tasker.post_stop().wait()
     del observer, tasker, controller, resource
 

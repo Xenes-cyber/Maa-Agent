@@ -180,6 +180,17 @@ class UiWorkerTests(IsolatedTest):
         ui_worker.single(self.settings, 'shot', [], timeout=1)
         ui_worker.device_lock.assert_not_called()
 
+    def test_reused_capture_directory_clears_the_previous_terminal_result(self):
+        folder = self.root / 'capture'
+        self.save(folder / 'result.json', {'executor': 'completed', 'state': 'old_frame'})
+        def started(*args, **kwargs):
+            self.assertFalse((folder / 'result.json').exists())
+            return self.process
+        self.factory.side_effect = started
+        result = ui_worker.single(self.settings, 'shot', [], timeout=1, folder=folder)
+        self.assertEqual(result['executor'], 'error')
+        self.assertNotEqual(result.get('state'), 'old_frame')
+
     def test_bad_coordinates_fail_before_acquiring_device_or_starting_sdk(self):
         with self.assertRaises(ValueError):
             ui_worker.single(self.settings, 'click', [2000, 2000])

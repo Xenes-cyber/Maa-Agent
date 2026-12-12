@@ -64,6 +64,10 @@ def validate(args):
     with _NativeSession(settings, root / 'native', connect=False) as native:
         from maa_agent.daily import task_plan
         daily_tasks = task_plan()
+        schedule = root / 'offline-infrast.json'
+        write_json(schedule, {'plans': [{'name': 'Offline shift', 'rooms': {}}]})
+        custom_tasks = task_plan(infrast_file=schedule, plan_index=0)
+        custom_infrast = next(task for task in custom_tasks if task['type'] == 'Infrast')
         core_version = native.lib.AsstGetVersion().decode('utf-8').removeprefix('v')
         if core_version != args.core_version:
             raise RuntimeError(f'Native Core version differs: {core_version}')
@@ -76,6 +80,8 @@ def validate(args):
             if native.lib.AsstAppendTask(native.handle, task['type'].encode(),
                                          json.dumps(task['params'], ensure_ascii=False).encode()) <= 0:
                 raise RuntimeError(f'Core rejected daily task parameters: {task["type"]}')
+        if native.lib.AsstAppendTask(native.handle, b'Infrast', json.dumps(custom_infrast['params']).encode()) <= 0:
+            raise RuntimeError('Core rejected custom infrastructure shift parameters')
         current_fight = {'type': 'Fight', 'params': {**tasks[1]['params'], 'stage': ''}}
         support_copilot = copilot_request(copilot_path, formation=True, borrow_missing=True)[0]['tasks'][0]
         for task in (current_fight, support_copilot):
@@ -86,12 +92,17 @@ def validate(args):
             raise RuntimeError('Offline Core validation must remain idle')
         feature_tasks = []
         if getattr(args, 'field_features', False):
-            from maa_agent.roguelike import resume_overlay
+            from maa_agent.roguelike import resume_overlay, entry_overlay
             resume_themes = ['JieGarden', 'BlackFlow']
             for theme in resume_themes:
                 overlay = resume_overlay(settings, root / theme, theme)
                 if not native.lib.AsstLoadResource(str(overlay).encode()):
                     raise RuntimeError(f'Core rejected the {theme} preserved-run resource overlay')
+            entry_themes = ['Phantom', 'Mizuki', 'Sami', 'Sarkaz', 'JieGarden', 'BlackFlow']
+            for theme in entry_themes:
+                overlay = entry_overlay(settings, root / ('entry-' + theme), theme)
+                if not native.lib.AsstLoadResource(str(overlay).encode()):
+                    raise RuntimeError(f'Core rejected the {theme} guarded-entry resource overlay')
             extra = [{'type': 'OperProgress', 'params': {'plans': [{'name': '巫恋'}]}},
                      {'type': 'Roguelike', 'params': {'theme': 'JieGarden', 'mode': 0, 'starts_count': 0,
                                                      'investment_enabled': False}},
@@ -153,10 +164,12 @@ def validate(args):
     print(json.dumps({'core_version': core_version, 'cli_version': found_cli[1],
                       'resource_loaded': True, 'tasks_accepted': [task['type'] for task in tasks],
                       'daily_tasks_accepted': [task['type'] for task in daily_tasks],
+                      'custom_infrast_accepted': True,
                       'current_stage_fight_accepted': True, 'borrow_missing_copilot_accepted': True,
                       'cli_dry_run': True, 'device_connected': False, 'tasks_started': False,
                       **({'field_tasks_accepted': feature_tasks, 'resume_overlay_loaded': True,
-                          'resume_themes_loaded': resume_themes, 'boss_overlay_loaded': True,
+                          'resume_themes_loaded': resume_themes, 'entry_themes_loaded': entry_themes,
+                          'boss_overlay_loaded': True,
                           'managed_modes_accepted': [task['params'] for task in managed_modes]}
                          if getattr(args, 'field_features', False) else {})}))
 
