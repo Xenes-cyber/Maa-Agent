@@ -35,7 +35,7 @@ def validate(args):
         'instance_options': {'touch_mode': 'MaaTouch', 'kill_adb_on_exit': False}})
 
     def command(*arguments):
-        result = subprocess.run([str(args.cli), *map(str, arguments)], env=env, cwd=root,
+        result = subprocess.run([str(args.cli.resolve()), *map(str, arguments)], env=env, cwd=root,
                                 capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=120,
                                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         if result.returncode:
