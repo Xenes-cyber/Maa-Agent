@@ -11,8 +11,8 @@ python -m maa_agent exit-battle --run-id RUN_ID --expected-stage H8-4
 
 - 当前属于独立手动对局时可省略 `--run-id`；仍有执行器占用设备时先处理设备占用。
 - 省略 `--expected-stage` 时停在已核对的战斗外页面。关卡导航限当前章节。
-- `exit_verified:true` 表示退出已确认；指定关卡时还需 `stage.stage_verified:true`。
-- 返回 `error` 时退出码为 1。`exit_succeeded_but_stage_not_verified` 表示已退出，目标关卡仍待确认。
+- 退出码 `0` 表示 `exit_verified:true`；指定关卡时还需 `stage.stage_verified:true`。`executor` 保留原任务的终态，例如主动停止后常见的 `cancelled`。
+- 退出码 `3` 提示查看现场。`exit_not_verified` 表示仍需确认是否已退出；`exit_succeeded_but_stage_not_verified` 表示已退出，下一步只需核对目标关卡。
 - 悖论模拟的 `paradox_ready` 页面也作为已退出页面识别。
 
 执行器停止等待最多 30 秒，退出观察循环最多 90 秒，单次底层识别可能额外耗时。

@@ -172,8 +172,8 @@ def stage_matches(expected, texts):
     if not expected:
         return False
     if re.fullmatch(STAGE_CODE, expected):
-        left = r'(?<![0-9-])' if expected[0].isalpha() else r'(?<![A-Z0-9-])'
-        pattern = left + re.escape(expected) + r'(?![0-9-])'
+        # OCR can join the OPERATION heading to the code, reading it as PEFTON on JT8-3.
+        pattern = r'(?<![A-Z0-9-])(?:OPERATION|PEFTON)?' + re.escape(expected) + r'(?![A-Z0-9-])'
         return any(re.search(pattern, re.sub(r'\s+', '', t).upper()) for t in texts)
     return any(expected == re.sub(r'\s+', '', t).upper() for t in texts)
 

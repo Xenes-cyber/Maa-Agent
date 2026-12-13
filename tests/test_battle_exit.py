@@ -1,3 +1,5 @@
+from contextlib import nullcontext, redirect_stdout
+import io
 import unittest
 import json
 import tempfile
@@ -5,7 +7,8 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from maa_agent.battle_exit import exit_action, exit_battle
-from maa_agent import runner
+from maa_agent import cli, errors, runner
+from maa_agent.vision import Vision
 
 
 def word(text, x=500, y=300, score=.99):
@@ -17,6 +20,67 @@ def observation(state='unknown', words=()):
 
 
 class ExitTests(unittest.TestCase):
+    def run_exit(self, current, expected=None):
+        argv = ['maa-agent', 'exit-battle', '--run-id', 'prior']
+        if expected:
+            argv.extend(['--expected-stage', expected])
+        output = io.StringIO()
+        vision = Vision.__new__(Vision)
+        vision.controller = Mock()
+        vision.observe = Mock(return_value={**current, 'stage_text': ['OPERATIONDS-8']})
+        vision.open_stage = Mock(wraps=vision.open_stage)
+        with tempfile.TemporaryDirectory() as directory, patch.object(cli, 'RUNS', Path(directory)), \
+                patch('sys.argv', argv), redirect_stdout(output), patch.object(cli.Settings, 'load'), \
+                patch.object(cli, 'device_lock', return_value=nullcontext()), \
+                patch.object(runner, 'cancel_and_wait', return_value='cancelled') as stop, \
+                patch('maa_agent.vision.Vision', return_value=vision), patch('maa_agent.guard.assert_clear'), \
+                patch('maa_agent.vision.wait'), patch('maa_agent.vision.time.sleep'):
+            status = 0
+            try:
+                cli.main()
+            except SystemExit as error:
+                status = error.code
+            stop.assert_called_once_with('prior')
+            result = json.loads(output.getvalue())
+            saved = json.loads((Path(result['evidence_dir']) / 'exit.json').read_text(encoding='utf-8'))
+            self.assertEqual(saved['executor'], 'cancelled')
+            self.assertEqual(result['executor'], 'cancelled')
+            self.assertEqual(saved['exit_verified'], result['exit_verified'])
+            if expected and result['exit_verified']:
+                vision.open_stage.assert_called_once_with(expected)
+            else:
+                vision.open_stage.assert_not_called()
+            return status, result
+
+    def test_verified_exit_succeeds_after_worker_cancellation(self):
+        for expected in (None, 'DS-8'):
+            with self.subTest(expected=expected):
+                status, result = self.run_exit(observation('stage_ready'), expected)
+                self.assertTrue(result['exit_verified'])
+                self.assertEqual(status, 0)
+                self.assertNotIn('error_code', result)
+                if expected:
+                    self.assertTrue(result['stage']['stage_verified'])
+
+    def test_exit_and_reopen_failures_require_intervention(self):
+        for page, verified, reason in [('unknown', False, 'exit_not_verified'),
+                                       ('stage_ready', True, 'exit_succeeded_but_stage_not_verified')]:
+            with self.subTest(page=page):
+                status, result = self.run_exit(observation(page), 'S-8')
+                self.assertEqual(result['exit_verified'], verified)
+                self.assertEqual(status, 3)
+                self.assertEqual(result['error_code'], 'intervention_required')
+                self.assertIn(reason, result['error'])
+                if verified:
+                    self.assertIn('different_stage_open', result['error'])
+
+    def test_exit_status_uses_its_own_goal_only(self):
+        for previous in ('completed', 'failed', 'error', 'timed_out', 'stalled', 'cancelled', None):
+            result = {'executor': previous, 'exit_verified': True}
+            self.assertEqual(errors.result_exit(result, 'exit-battle'), 0)
+        self.assertEqual(errors.result_exit({'exit_verified': True, 'stage': {'stage_verified': False}}, 'exit-battle'), 3)
+        self.assertEqual(errors.result_exit({'executor': 'cancelled'}, 'run-copilot'), 1)
+
     def test_pause_needs_battle_counter(self):
         self.assertEqual(exit_action(observation(words=[word('PAUSE')]))[0], 'unknown')
         self.assertEqual(exit_action(observation(words=[word('PAUSE'), word('38/51', 540, 20)]))[0], 'open_quit')
@@ -81,7 +145,6 @@ class ExitTests(unittest.TestCase):
             self.assertTrue((folder / 'cancel').exists())
 
     def test_cancelled_queued_worker_never_initializes_device(self):
-        from contextlib import nullcontext
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
             (folder / 'request.json').write_text('{}')

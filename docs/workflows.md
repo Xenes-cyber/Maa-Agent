@@ -101,6 +101,7 @@ python -m maa_agent run-copilot data/copilots/17-3-adapted.json --expected-stage
 `advance-stage`、`advance-chain`、`sync-account` 和 `raise-operator` 本身采用同步执行。运行期间保持终端存活。
 低阶入口可额外指定 `--from-formation`，表示调用方已确认目标关卡且已进入编队页；默认入口仍核对关卡准备页。
 两种入口都会将实际作业的 `stage_name` 与所选关卡资源关联；中文关卡标题继续可用于 `--expected-stage`。
+关卡准备页按完整编号核对。例如当前标题为 `OPERATIONDS-8` 时，`fight DS-8 --times 1 --from-current-stage` 可通过编号核对，`fight S-8 --times 1 --from-current-stage` 会在启动战斗前返回 `current_stage_not_verified`。
 `run-copilot` 也接受 `--activity`、`--stage-id` 和可选 `--difficulty`，用于活动重名、指定资源条目与明确模式。
 `run-copilot --skip-story` 为运行期间及结算阶段接入相同剧情处理。
 其他控制器应先结束其当前任务，再由同一套 ADB 接管。设备占用提示会列出命中的 MAA/maa-cli 进程名、PID 和可读取的执行路径，方便辨认空载桌面窗口。
@@ -113,6 +114,7 @@ python -m maa_agent run-copilot data/copilots/17-3-adapted.json --expected-stage
 `advance-stage` 要求实战三星；失败、部分通关或结算待确认时返回非零退出码，保留 `executor` 和 `game_result` 的实际值。
 任务命令的执行器失败、超时或取消也返回非零。`run-copilot --sync` 观察到失败或部分通关时返回非零；执行器结束后仍在战斗的交接状态继续通过 JSON 的 `next` 指引后续操作。
 `poll` 和 `verify` 属于查询，成功读取结果时返回零，即使其读取的是历史失败结果。养成返回 `waiting_for_training` 表示训练已启动，后续完成情况按养成文档核对。
+[`exit-battle`](./battle-exit.md) 按撤退和可选的目标关卡核对结果返回退出码；`executor` 描述原任务。
 
 ## 新活动资源诊断与本地同步
 
