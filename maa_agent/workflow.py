@@ -233,6 +233,8 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
             from .navigation import navigate
             result['navigation'] = navigate(settings, code, navigation, startup, event=event, vision=vision, owns_lock=True,
                                             cancel_paths=(folder / 'cancel',))
+            if result['navigation']['executor'] == 'cancelled':
+                raise InterruptedError('cancelled')
             if result['navigation']['executor'] != 'completed':
                 raise ValueError('navigation_failed: inspect the separate startup/navigation phases')
         if skip_story:
@@ -240,7 +242,7 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
                 if not vision.story_step(cancel_paths=(folder / 'cancel',)):
                     break
                 time.sleep(1)
-        before = vision.open_stage(code)
+        before = vision.open_stage(code, cancel_paths=(folder / 'cancel',))
         verify_stage(before, code, difficulty)
         if internal not in stage_ids(settings, code, activity=activity, stage_id=stage_id, observation=before, difficulty=difficulty):
             raise ValueError(f'Copilot stage {internal} differs from the selected activity/stage ID for {code}')
@@ -283,12 +285,11 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
             if after['state'] != 'settlement':
                 raise ValueError('practice_settlement_not_verified')
             dismiss_settlement(vision, folder / 'practice', skip_story)
-            before = vision.open_stage(code)
+            before = vision.open_stage(code, cancel_paths=(folder / 'cancel',))
             verify_stage(before, code, difficulty)
             if before.get('sanity') is None or before.get('ap_cost') is None or before['sanity'] < before['ap_cost']:
                 raise ValueError('low_or_unknown_sanity_before_real: inspect the current stage')
-        if (folder / 'cancel').exists():
-            raise InterruptedError('cancelled')
+        check_cancel((folder / 'cancel',))
         tap_text(vision, before, '开始行动', min_x=900)
         prepared = prepared_page(vision, folder, skip_story, allow_battle=bool(zero_ap and not formation),
                                  detail='full' if reuse_practice_formation and formation else 'state')
@@ -332,9 +333,10 @@ def advance_story(settings, code, vision, skip_story=True, timeout=120, **option
     from .diagnostics import failure_evidence, now
     started = now()
     try:
-        before = vision.open_stage(code)
+        before = vision.open_stage(code, cancel_paths=(folder / 'cancel',))
         if before['state'] != 'story_ready' or not stage_matches(code, before.get('stage_text', [])):
             raise ValueError('story_stage_not_verified')
+        check_cancel((folder / 'cancel',))
         tap_text(vision, before, '开始剧情', min_x=900)
         result['after'] = dismiss_settlement(vision, folder, skip_story, timeout, require_transition=True)
         result.update(executor='completed', story_result='completed')
@@ -367,6 +369,11 @@ def advance_chain(settings, manifest, from_stage=None, **options):
             raise ValueError(f'Chain entry {index} type must be battle or story')
         if entry.get('type', 'battle') == 'battle' and (not isinstance(entry.get('file'), str) or not entry['file'].strip()):
             raise ValueError(f'Chain battle entry {index} requires a copilot file')
+        for key in ('practice_first', 'zero_ap', 'formation', 'skip_story', 'reuse_practice_formation',
+                    'borrow_missing', 'save_auto_deploy', 'startup'):
+            value = entry.get(key, options.get(key))
+            if value is not None and type(value) is not bool:
+                raise ValueError(f'{key} requires a JSON boolean')
         borrow = entry.get('borrow_missing', options.get('borrow_missing', False))
         save = entry.get('save_auto_deploy', options.get('save_auto_deploy', False))
         formation = entry.get('formation', options.get('formation', True))
@@ -379,8 +386,6 @@ def advance_chain(settings, manifest, from_stage=None, **options):
         first_startup = options.pop('startup', False)
         first_event = options.pop('event', None)
         for index, entry in enumerate(entries):
-            if entry.get('type', 'battle') not in ('battle', 'story'):
-                raise ValueError('Chain entry type must be battle or story')
             stage_options = dict(options)
             for key in ('practice_first', 'zero_ap', 'difficulty', 'formation', 'skip_story', 'timeout',
                         'activity', 'stage_id', 'reuse_practice_formation', 'frame_interval', 'navigation', 'startup', 'event',
@@ -401,9 +406,6 @@ def advance_chain(settings, manifest, from_stage=None, **options):
                 if navigation_result['executor'] != 'completed':
                     results.append(navigation_result)
                     break
-            for key in ('practice_first', 'zero_ap', 'formation', 'skip_story', 'reuse_practice_formation', 'borrow_missing', 'save_auto_deploy'):
-                if key in stage_options and stage_options[key] is not None and type(stage_options[key]) is not bool:
-                    raise ValueError(f'{key} requires a JSON boolean')
             if entry.get('type', 'battle') == 'story':
                 stage_options['timeout'] = entry.get('timeout', 120)
                 result = advance_story(settings, entry['stage'], vision, **stage_options)
@@ -428,7 +430,7 @@ def advance_chain(settings, manifest, from_stage=None, **options):
                     and (r.get('story_result') == 'completed' or r['game_result'] == 'full_clear') for r in results)
     result = {'stages': results, 'completed': completed}
     if from_stage is not None:
-        result.update(from_stage=entries[0]['stage'], skipped_stages=[entry.get('stage') for entry in skipped],
+        result.update(from_stage=entries[0]['stage'], skipped_stages=[entry.get('stage') for entry in skipped if isinstance(entry, dict)],
                       completion_scope='selected_manifest_suffix')
     if not completed:
         result['error'] = (results[-1].get('error') if results else None) or 'Chain stopped at the last reported stage; inspect or adapt that strategy'

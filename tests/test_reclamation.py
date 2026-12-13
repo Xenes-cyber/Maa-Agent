@@ -60,6 +60,11 @@ class ManagedTests(IsolatedTest):
         with self.assertRaises(ValueError):
             ra.task_plan({'tasks': [*DOCUMENT['tasks'], {'type': 'Fight'}]})
 
+    def test_disabled_ra1_task_stays_disabled(self):
+        for key in ('enable', 'enabled'):
+            with self.assertRaises(ValueError):
+                ra.task_plan({'tasks': [{**DOCUMENT['tasks'][0], key: False}]})
+
     def test_armed_loop_uses_native_count_and_panel_identity(self):
         for count in (None, 1, 3):
             root = ra.loop_overlay(self.root, count)

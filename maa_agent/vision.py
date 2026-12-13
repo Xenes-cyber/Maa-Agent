@@ -467,7 +467,7 @@ class Vision(ReadOnlyCapture):
                 return True
         return False
 
-    def open_stage(self, code):
+    def open_stage(self, code, *, cancel_paths=()):
         """Open a stage within the current chapter; never press Start Operation."""
         if getattr(self, 'readonly', False):
             raise ValueError('readonly_connection: stage navigation sends input')
@@ -479,10 +479,12 @@ class Vision(ReadOnlyCapture):
         repeated = 0
         closed_drawer = False
         clicked_candidate = False
+        prefix = code.partition('-')[0]
+        hard_stage = re.fullmatch(r'H\d+', prefix)
         for attempt in range(18):
+            check_cancel(cancel_paths)
             observation = self.observe()
-            from .guard import assert_clear
-            assert_clear()
+            check_cancel(cancel_paths)
             if observation['state'] == 'home':
                 raise ValueError('chapter_map_not_verified: stage searches the current chapter map; use navigate CODE --route FILE or inspect the activity entrance first')
             if observation['state'] in ('stage_ready', 'story_ready'):
@@ -505,18 +507,16 @@ class Vision(ReadOnlyCapture):
             target = next((w for w in words if w['text'].replace(' ','') == code),None)
             # Stylized hard-stage badges sometimes OCR only the chapter prefix.
             # This is only a candidate click: stage-ready title must still match fully.
-            prefix_matches = [w for w in words if re.fullmatch(r'H\d+', code.split('-')[0])
-                              and w['text'].rstrip('-') == code.split('-')[0]
-                              and w['box'][1] >= 100]
-            if target is None and len(prefix_matches) == 1:
-                target = prefix_matches[0]
+            if target is None and hard_stage:
+                prefix_matches = [w for w in words if w['text'].rstrip('-') == prefix and w['box'][1] >= 100]
+                if len(prefix_matches) == 1:
+                    target = prefix_matches[0]
             if enter:
                 self.click_match(enter)
             elif target:
                 self.click_match(target)
                 clicked_candidate = True
-            elif any(re.fullmatch(STAGE_CODE,w['text']) for w in words):
-                codes = tuple(sorted(w['text'] for w in words if re.fullmatch(STAGE_CODE,w['text'])))
+            elif codes := tuple(sorted(w['text'] for w in words if re.fullmatch(STAGE_CODE, w['text']))):
                 repeated = repeated + 1 if codes == previous_codes else 0
                 previous_codes = codes
                 if direction == -1 and (repeated >= 2 or attempt >= 7):
@@ -546,6 +546,8 @@ class Vision(ReadOnlyCapture):
             check_cancel(cancel_paths)
             observation = self.observe(evidence_dir=evidence_dir, name=name)
             check_cancel(cancel_paths)
+            if time.monotonic() >= deadline:
+                break
             state = observation['state']
             if state == 'home':
                 if settle_seconds:

@@ -27,6 +27,8 @@ def attach_evidence(result, evidence):
 def timestamp(value):
     if value is None:
         return None
+    if not isinstance(value, str):
+        raise ValueError('Expected an ISO timestamp')
     value = datetime.fromisoformat(value.replace('Z', '+00:00'))
     return value.astimezone(timezone.utc)
 
@@ -188,9 +190,13 @@ def explain(run_id=None, log_dir=None, since=None, until=None, limit=100):
         paths = sorted((p for p in root.rglob('*') if p.is_file() and re.search(r'\.(?:log|jsonl)(?:\.\d+)?$', p.name, re.I)),
                        key=lambda p: p.stat().st_mtime, reverse=True) if root.is_dir() else []
         for path in paths:
-            if path.is_symlink() or path.resolve() in seen:
+            if path.is_symlink():
                 continue
-            seen.add(path.resolve())
+            resolved = path.resolve()
+            if resolved in seen:
+                continue
+            seen.add(resolved)
+            source_path = str(resolved)
             remaining = budget - total_bytes
             if remaining <= 0:
                 truncated = True
@@ -198,12 +204,12 @@ def explain(run_id=None, log_dir=None, since=None, until=None, limit=100):
             try:
                 data, offset, indexed, cut = window_slice(path, start, end, remaining)
             except OSError as error:
-                files.append({'path': str(path.resolve()), 'error': str(error)})
+                files.append({'path': source_path, 'error': str(error)})
                 truncated = True
                 continue
             total_bytes += len(data)
             truncated |= cut
-            files.append({'path': str(path.resolve()), 'bytes_read': len(data), 'tail_only': bool(offset and not indexed), 'window_indexed': indexed})
+            files.append({'path': source_path, 'bytes_read': len(data), 'tail_only': bool(offset and not indexed), 'window_indexed': indexed})
             for number, line in enumerate(data.decode('utf-8-sig', errors='replace').splitlines(), 1):
                 match = STAMP.match(line)
                 at = timestamp(match[1]) if match else None
@@ -216,7 +222,7 @@ def explain(run_id=None, log_dir=None, since=None, until=None, limit=100):
                         pass
                 if at and ((start and at < start - timedelta(seconds=3)) or (end and at > end + timedelta(seconds=5))):
                     continue
-                records.append((at, len(records), line, parsed, {'path': str(path.resolve()), 'line': number, 'tail_offset': offset}))
+                records.append((at, len(records), line, parsed, {'path': source_path, 'line': number, 'tail_offset': offset}))
     records.sort(key=lambda r: (r[0] or datetime.min.replace(tzinfo=timezone.utc), r[1]))
     ocr_seen = {}
     for at, _, line, parsed, source in records:
@@ -230,10 +236,20 @@ def explain(run_id=None, log_dir=None, since=None, until=None, limit=100):
                 pass
         if isinstance(parsed, dict) and ('body' in parsed or 'cur_task' in parsed):
             body = parsed.get('body', parsed)
+            if not isinstance(body, dict):
+                truncated = True
+                continue
             message = parsed.get('event', parsed.get('message'))
-            details = body.get('details') or {}
-            if message in ('SubTaskStart', 20001) and body.get('class', '').endswith('ProcessTask'):
+            if message in ('SubTaskStart', 20001) and (
+                    body.get('subtask') == 'ProcessTask' or str(body.get('class', '')).endswith('ProcessTask')):
+                details = body.get('details') or {}
+                if not isinstance(details, dict) or not isinstance(details.get('task') or '', str):
+                    truncated = True
+                    continue
                 found = details.get('result') or {}
+                if not isinstance(found, dict):
+                    truncated = True
+                    found = {}
                 matched = found.get('text') or found.get('template')
                 step = {'at': stamp, 'task': details.get('task'), 'action': details.get('action'), 'matched': matched, 'source': source}
                 facts['steps'].append(step)
@@ -292,18 +308,20 @@ def review_frames(run_id, since=0, until=None, limit=12):
         raise ValueError('Unknown run')
     if since < 0 or (until is not None and until < since):
         raise ValueError('Frame review requires 0 <= since <= until')
+    if type(limit) is not int or not 1 <= limit <= 100:
+        raise ValueError('limit uses 1..100')
     selected = []
     for path in root.rglob('frames.json'):
         document = json.loads(path.read_text(encoding='utf-8-sig'))
+        phase = str(path.parent.relative_to(root))
         for row in document.get('frames', []):
             if row['elapsed_seconds'] >= since and (until is None or row['elapsed_seconds'] <= until):
-                selected.append({**row, 'phase': str(path.parent.relative_to(root)),
-                                 'screenshot_available': Path(row['path']).is_file()})
-    if type(limit) is not int or not 1 <= limit <= 100:
-        raise ValueError('limit uses 1..100')
+                selected.append({**row, 'phase': phase})
     total = len(selected)
     if total > limit:
         indices = sorted({round(i * (total - 1) / (limit - 1)) for i in range(limit)}) if limit > 1 else [total - 1]
         selected = [selected[index] for index in indices]
+    for row in selected:
+        row['screenshot_available'] = Path(row['path']).is_file()
     return {'run_id': run_id, 'frames': selected, 'frames_total': total, 'time_base': 'executor_wall_seconds',
             'interpretation': 'Captured observations; compare with action/log facts to assess battle timing', 'device_access': False}

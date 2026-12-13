@@ -44,9 +44,7 @@ def result_exit(result, command, operation=None):
             return 0
         result.setdefault('error_code', 'execution_failed')
         return 1
-    failed = (result.get('error') or result.get('executor') in ('failed', 'cancelled', 'timed_out', 'error', 'stalled')
-              or (command == 'run-copilot' and result.get('game_result') in ('failed', 'partial_clear')))
-    if failed:
+    if result.get('error') or result.get('executor') in ('failed', 'cancelled', 'timed_out', 'error', 'stalled'):
         code, status = error_code(RuntimeError(str(result.get('error', 'execution_failed'))))
         result.setdefault('error_code', code)
         return status

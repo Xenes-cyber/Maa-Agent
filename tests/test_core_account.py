@@ -180,6 +180,38 @@ class CoreAccountTests(unittest.TestCase):
         self.assertIn('物品种类：1', summary)
         self.assertEqual((target / 'raising-plan.md').read_text(), '# P0-P3 manual plan')
 
+    def test_cancelled_parent_prevents_cli_launch(self):
+        marker = self.root / 'cancel'
+        marker.touch()
+        with patch.object(runner.subprocess, 'Popen') as launch, patch('maa_agent.vision.ReadOnlyCapture'), \
+                self.assertRaises(InterruptedError):
+            runner.execute(self.settings, {'tasks': []}, self.root / 'real', cancel_paths=(marker,))
+        launch.assert_not_called()
+
+    def test_cancellation_during_cli_setup_closes_window_before_launch(self):
+        folder = self.root / 'real'
+        def environment():
+            (folder / 'cancel').touch()
+            return {}
+        with patch.object(Settings, 'cli_environment', side_effect=environment), \
+                patch.object(runner.subprocess, 'Popen') as launch, self.assertRaises(InterruptedError):
+            runner.execute(self.settings, {'tasks': []}, folder)
+        launch.assert_not_called()
+        self.assertIn('ended_at', json.loads((folder / 'execution-window.json').read_text()))
+
+    def test_running_cli_cancellation_reaps_process_once(self):
+        folder = self.root / 'real'
+        process = Mock(stdout=io.BytesIO(), returncode=1)
+        process.poll.return_value = None
+        def launch(*args, **kwargs):
+            (folder / 'cancel').touch()
+            return process
+        with patch.object(runner.subprocess, 'Popen', side_effect=launch), patch('maa_agent.vision.ReadOnlyCapture'):
+            result = runner.execute(self.settings, {'tasks': []}, folder)
+        self.assertEqual(result['executor'], 'cancelled')
+        process.terminate.assert_called_once()
+        process.wait.assert_called_with()
+
     def test_executor_captures_output_without_shell_interpolation(self):
         process = Mock(stdout=io.BytesIO(b'run complete\n'), returncode=0)
         process.poll.return_value = 0

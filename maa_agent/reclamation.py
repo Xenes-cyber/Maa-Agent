@@ -27,6 +27,7 @@ def task_plan(document, times=None):
     task = tasks[0]
     params = task.get('params')
     if (task.get('type') != 'Reclamation' or 'variants' in task or not isinstance(params, dict)
+            or task.get('enable', True) is not True or task.get('enabled', True) is not True
             or params.get('theme') != 'RelaunchAnchor' or type(params.get('mode')) is not int or params['mode'] != 16
             or params.get('enable', True) is not True):
         raise ValueError('RA-1 requires an enabled Reclamation task with theme RelaunchAnchor and mode 16')

@@ -6,10 +6,59 @@ import unittest
 from contextlib import nullcontext, redirect_stdout
 from unittest.mock import Mock, patch
 
-from maa_agent import cli, doctor, runner
+from maa_agent import cli, diagnostics, doctor, runner
 
 
 class DiagnosticsTests(unittest.TestCase):
+    def test_poll_observe_uses_saved_request_goal_and_normalized_context(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            (folder / 'request.json').write_text('{"context":{"expected_kills":80}}')
+            for fields, expected in (({}, 'full_clear'), ({'context': None}, 'full_clear'),
+                                     ({'context': ['bad']}, 'partial_clear')):
+                (folder / 'result.json').write_text(json.dumps({'executor': 'failed', **fields}))
+                output = io.StringIO()
+                with patch('sys.argv', ['maa-agent', 'poll', 'abc', '--observe']), redirect_stdout(output), \
+                        patch.object(runner, 'run_folder', return_value=folder), patch.object(cli.Settings, 'load'), \
+                        patch('maa_agent.vision.Vision') as vision:
+                    vision.return_value.observe.return_value = {'state': 'battle_report', 'kills': 80, 'leaks': 0}
+                    cli.main()
+                result = json.loads(output.getvalue())
+                self.assertEqual(result['current_observation']['outcome'], expected)
+                self.assertEqual(result['executor'], 'failed')
+                self.assertTrue(vision.call_args.kwargs['readonly'])
+
+    def test_why_keeps_later_process_steps_after_malformed_events(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            rows = [{'message': 20001, 'body': None}, {'observed_at': 42, 'message': 20001,
+                    'body': {'class': 'ProcessTask', 'details': ['bad']}},
+                    {'message': 20001, 'body': {'subtask': 'ProcessTask', 'details': {
+                        'task': 'RA1-FinishConstruction', 'result': {'text': '完成建设'}}}}]
+            (folder / 'events.jsonl').write_text('\n'.join(json.dumps(row) for row in rows))
+            result = diagnostics.explain(log_dir=folder)
+            self.assertEqual(result['facts']['last_match']['task'], 'RA1-FinishConstruction')
+            self.assertEqual(result['totals']['steps'], 1)
+            self.assertTrue(result['truncated'])
+
+    def test_frame_review_checks_only_returned_images(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            frames = [{'path': str(folder / f'{i}.png'), 'elapsed_seconds': i} for i in range(100)]
+            (folder / 'frames.json').write_text(json.dumps({'frames': frames}))
+            (folder / '50.png').touch()
+            visited = []
+            original = Path.is_file
+            def is_file(path):
+                if path.suffix == '.png':
+                    visited.append(path.name)
+                return original(path)
+            with patch.object(runner, 'run_folder', return_value=folder), patch.object(Path, 'is_file', is_file):
+                result = diagnostics.review_frames('abc', since=10, until=90, limit=3)
+            self.assertEqual(result['frames_total'], 81)
+            self.assertEqual(visited, ['10.png', '50.png', '90.png'])
+            self.assertEqual([row['screenshot_available'] for row in result['frames']], [False, True, False])
+
     def test_doctor_observe_uses_read_only_observer(self):
         observation = {'state': 'in_battle', 'screenshot': 'capture.png'}
         settings = doctor.Settings(Path('maa'), Path('data'), Path('adb'), 'test-device', resources=Path('data/resource'))
