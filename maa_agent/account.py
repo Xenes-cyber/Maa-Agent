@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 from pathlib import Path
 import json
+import math
 from uuid import uuid4
 from .config import DATA, RUNS, write_json, file_lock
 from . import roster
@@ -31,29 +32,25 @@ def depot_items(event):
     data = details.get('data')
     if isinstance(data, str):
         data = json.loads(data)
-    if isinstance(data, dict):
-        if any(type(value) not in (int, float) or value < 0 for value in data.values()):
-            raise ValueError('Depot quantities must be nonnegative numbers')
-        return {str(key): value for key, value in data.items()}
-    legacy = details.get('arkplanner')
-    if isinstance(legacy, str):
-        legacy = json.loads(legacy)
-    if isinstance(legacy, dict) and isinstance(legacy.get('items'), list):
-        return {str(item['id']): item['have'] for item in legacy['items']}
-    raise ValueError('Installed Core depot format differs; inspect local events.jsonl')
+    if not isinstance(data, dict):
+        legacy = details.get('arkplanner')
+        if isinstance(legacy, str):
+            legacy = json.loads(legacy)
+        if not isinstance(legacy, dict) or not isinstance(legacy.get('items'), list):
+            raise ValueError('Installed Core depot format differs; inspect local events.jsonl')
+        if any(not isinstance(item, dict) or not {'id', 'have'} <= item.keys() for item in legacy['items']):
+            raise ValueError('Depot items require id and have fields')
+        data = {str(item['id']): item['have'] for item in legacy['items']}
+    if any(type(value) not in (int, float) or value < 0
+           or type(value) is float and not math.isfinite(value) for value in data.values()):
+        raise ValueError('Depot quantities must be finite nonnegative numbers')
+    return {str(key): value for key, value in data.items()}
 
 
 def merge_roster(event, catalog, previous, account):
     current = roster.build_roster(event, catalog, datetime.now(timezone.utc).isoformat())
     current['account'] = {**current['account'], **(previous or {}).get('account', {}), 'key': account}
-    if previous:
-        if len(current['operators']) < len(previous['operators']):
-            raise ValueError('Reduced scan coverage: clear operator filters and rescan the complete roster')
-        old = {operator['id']: operator for operator in previous['operators']}
-        for operator in current['operators']:
-            for field in ('skill_level', 'masteries', 'modules', 'detail_observations', 'training_verified_at', 'training_evidence'):
-                if old.get(operator['id'], {}).get(field) is not None:
-                    operator[field] = old[operator['id']][field]
+    roster.retain_confirmed_details(current, previous)
     return current
 
 

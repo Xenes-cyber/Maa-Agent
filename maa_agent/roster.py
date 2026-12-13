@@ -126,7 +126,8 @@ def build_roster(event, catalog, observed_at):
         if operator['id'] in ids:
             raise ValueError('Duplicate operator id')
         ids.add(operator['id'])
-        if not (operator['own'] and 0 <= operator['elite'] <= 2 and operator['level'] >= 1):
+        if not (operator['own'] is True and type(operator['elite']) is int and 0 <= operator['elite'] <= 2
+                and type(operator['level']) is int and operator['level'] >= 1):
             raise ValueError('Invalid ownership or promotion data')
         metadata = catalog['operators'].get(operator['id'], {})
         operators.append({**operator, 'profession': metadata.get('profession'),
@@ -161,6 +162,22 @@ def build_roster(event, catalog, observed_at):
             'recognition_limitations': ['MAA 图像识别可能误识别；done 仅表示扫描流程完成',
               '技能等级、专精、模组另行确认；替换需要比较战术作用',
               '各形态的持有与解锁情况需分别核验']}
+
+
+def retain_confirmed_details(current, previous):
+    if not previous:
+        return
+    old = {operator['id']: operator for operator in previous['operators']}
+    detailed_ids = {operator['id'] for operator in current['operators']}
+    owned_ids = detailed_ids | {operator['id'] for operator in current.get('owned_without_details', [])}
+    owned_ids.update(alias['catalog_id'] for alias in current.get('ownership_alias_candidates', []))
+    previous_unknown = {operator['id'] for operator in previous.get('owned_without_details', [])}
+    if not old.keys() <= detailed_ids or not previous_unknown <= owned_ids:
+        raise ValueError('Reduced scan coverage: clear operator filters and rescan the complete roster')
+    for operator in current['operators']:
+        for field in ('skill_level', 'masteries', 'modules', 'detail_observations', 'training_verified_at', 'training_evidence'):
+            if old.get(operator['id'], {}).get(field) is not None:
+                operator[field] = old[operator['id']][field]
 
 
 def lookup(roster, all_opers, name):
@@ -208,14 +225,7 @@ def _import_scan(log_path, account):
     if (account / 'roster.json').exists():
         previous = json.loads((account / 'roster.json').read_text(encoding='utf-8-sig'))
         roster['account'] = previous.get('account', roster['account'])
-        if len(roster['operators']) < len(previous['operators']):
-            raise ValueError('Reduced scan coverage (possibly active filters); refusing to replace full roster')
-        retained = {o['id']: o for o in previous['operators']}
-        for operator in roster['operators']:
-            old = retained.get(operator['id'], {})
-            for field in ('skill_level', 'masteries', 'modules', 'detail_observations', 'training_verified_at', 'training_evidence'):
-                if old.get(field) is not None:
-                    operator[field] = old[field]
+        retain_confirmed_details(roster, previous)
     roster['evidence'] = {'cli_log': str(log_path.resolve()),
                           'raw_scan': 'scan.json'}
     save(account / 'scan.json', event)
@@ -223,7 +233,7 @@ def _import_scan(log_path, account):
     elite = [o for o in roster['operators'] if o['elite'] >= 2]
     save(account / 'elite2.json', {**{k: v for k, v in roster.items() if k != 'operators'}, 'operators': elite})
     lines = ['# 当前账号精二干员', '', f'扫描时间：{roster["observed_at"]}。精二 {len(elite)} 名；扫描到已拥有 {len(roster["operators"])} 名。',
-             '', '等级和精英阶段来自 MAA 截图识别；职业/分支来自 PRTS，按干员 ID 关联。技能专精和模组尚未识别。',
+             '', '等级和精英阶段来自 MAA 截图识别；职业/分支来自 PRTS，按干员 ID 关联。技能、专精和模组以 roster.json 中已确认记录为准。',
              '', '| 干员 | 星级 | 等级 | 职业 | 分支（副职业） | 标签 |', '|---|---:|---:|---|---|---|']
     for o in elite:
         lines.append(f'| {o["name"]} | {o["rarity"]} | 精二 {o["level"]} | {o["profession"] or "待确认"} | {o["branch"] or "待确认"} | {"、".join(o["tags"])} |')

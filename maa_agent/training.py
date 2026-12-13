@@ -103,6 +103,12 @@ def screen_action(vision, action):
     time.sleep(1)
 
 
+def _exact_label(label, value):
+    choices = label.get('any_of', [label.get('text')])
+    return (label.get('match', 'exact') == 'exact' and isinstance(choices, list) and bool(choices)
+            and all(str(choice) == str(value) for choice in choices))
+
+
 def validate_plan(plan):
     if not isinstance(plan.get('operator'), str) or not plan['operator'].strip():
         raise ValueError('Training requires an exact operator name')
@@ -135,13 +141,16 @@ def validate_plan(plan):
         for label in step['before'] + step['selected'] + step['after']:
             validate_screen_action({'type': 'Click', 'rect': label['roi']})
         if step.get('kind') == 'module':
-            if not step.get('module') or not any(str(step['module']) == str(x['text']) for x in step['selected']):
+            if (not isinstance(step.get('module'), str) or not step['module'].strip()
+                    or not any(_exact_label(x, step['module']) for x in step['selected'])):
                 raise ValueError('Module consumption requires the exact module code among selected labels')
-        if step.get('kind') in ('level', 'skill', 'module'):
-            if type(step.get('target')) is not int or not any(str(step['target']) == str(x['text']) for x in step['selected']):
-                raise ValueError('The exact numeric target must appear among selected labels before confirmation')
-            if not any(str(step['target']) == str(x['text']) for x in step['after']):
-                raise ValueError('The final observation must confirm the exact target value')
+        low, high = {'level': (1, 90), 'skill': (1, 7), 'module': (0, 3)}[step['kind']]
+        if type(step.get('target')) is not int or not low <= step['target'] <= high:
+            raise ValueError(f'{step["kind"]} target requires an integer in {low}..{high}')
+        if not any(_exact_label(x, step['target']) for x in step['selected']):
+            raise ValueError('The exact numeric target must appear among selected labels before confirmation')
+        if not any(_exact_label(x, step['target']) for x in step['after']):
+            raise ValueError('The final observation must confirm the exact target value')
     return plan
 
 

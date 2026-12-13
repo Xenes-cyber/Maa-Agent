@@ -10,8 +10,9 @@ python -m maa_agent sync-account --account current
 The command starts from the homepage, scans `OperBox` and `Depot` through the
 installed official MaaCore API, imports complete callback data, and returns home.
 Operator scans update ownership, elite phase and level. Existing confirmed skills,
-masteries, modules and account identity metadata are retained. Partial/reduced
-operator coverage leaves the previous roster in place and reports the reason.
+masteries, modules and account identity metadata are retained. Missing previously
+observed operator IDs leave the previous roster in place even when the total count
+is unchanged or larger. Owned operators with unknown details also retain coverage.
 
 Each synchronization publishes a `run_id`, `request.json` and `result.json` under
 `data/runs/`. Use `poll RUN_ID` or `cancel RUN_ID` from another terminal while it
