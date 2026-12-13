@@ -27,8 +27,8 @@ def theme_entry_limit(execution):
 
 
 def task_plan(source=None, theme='JieGarden', times=None, startup=False, resume=False, *, mode=None):
-    if source:
-        content = json.loads(Path(source).read_text(encoding='utf-8-sig'))
+    if source is not None:
+        content = source if isinstance(source, dict) else json.loads(Path(source).read_text(encoding='utf-8-sig'))
         tasks = content.get('tasks') if isinstance(content, dict) else None
         if not isinstance(tasks, list) or any(t.get('type') not in ('StartUp', 'Roguelike') for t in tasks):
             raise ValueError('Use a task file containing StartUp and one Roguelike task')

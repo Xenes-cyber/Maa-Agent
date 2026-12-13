@@ -18,6 +18,27 @@ python -m maa_agent runs archive RUN_ID --reason "confirmed historical interrupt
 
 归档仅新增 `archive.json`；原有 `executor`、请求、结果和日志保持原内容。默认历史列表标出 `archived`，`--active` 排除已归档记录；进程和游戏仍由当前控制者管理。记录年龄只提供时间信息，归档由操作者决定。
 
+## 托管生息演算「重启锚点」RA-1
+
+先完成 RA-1 教程并切到辅助建设模式。首次使用建议在 RA-1「开启建设」面板试跑一轮：
+
+```powershell
+python -m maa_agent reclamation tasks/reclamation-ra1.json --times 1
+```
+
+长挂用同一份任务文件，示例目标为 100 轮。将返回的任务号填入 `RUN_ID`：
+
+```powershell
+python -m maa_agent daemon start tasks/reclamation-ra1.json --times 100
+python -m maa_agent daemon status RUN_ID
+python -m maa_agent daemon stop RUN_ID
+```
+
+- 任务使用原生 `Reclamation`、`theme: RelaunchAnchor`、`mode: 16`。省略 `--times` 时循环至取消或超时，前台默认 86400 秒，后台默认 604800 秒；用 `--timeout` 指定总秒数。立即停止会保留游戏现场。肉鸽专用的 `--resume` 和边界暂停参数仅供肉鸽任务使用。
+- 支持从首页、带“生息演算 / 重启锚点”卡片的终端、主题大厅及大地图进入。地图上优先定位 RA-1；镜头偏向 RA-2 且关卡编号缺失时，核对地图上下两组控件后选择实测地块。每次开启建设前核对右侧 RA-1 编号。未知页面保留现场，用 `poll RUN_ID` 查看 `entries` 中的截图和动作。
+- `daemon status` 的 `settlements.completed_runs` 为任务累计完成轮数，`progress` 描述当前原生阶段。按“完成建设”的完成回调计轮；启动前遗留的 10/10 先收尾，单独记录。本任务结算中断后，恢复层完成收尾并确认回到地图时计入一轮。达到目标后原生流程直接停止。
+- 常规阶段连续 90 秒、结算阶段连续 35 秒缺少新步骤时，先停止 Core，再识别当前页面。跨日同步沿用首页弹窗恢复；错误号 10000 需同时命中战斗记录同步失败和重试询问，单次恢复最多重试三次。每次恢复沿用剩余轮数和总时间，恢复次数沿用 `recovery_attempts`（默认 8）。
+
 ## 一条命令完成日常收菜
 
 ```powershell

@@ -92,7 +92,13 @@ def validate(args):
             raise RuntimeError('Offline Core validation must remain idle')
         feature_tasks = []
         if getattr(args, 'field_features', False):
+            from maa_agent.reclamation import task_plan as ra_plan, loop_overlay
             from maa_agent.roguelike import resume_overlay, entry_overlay
+            source = Path(__file__).resolve().parents[1] / 'tasks/reclamation-ra1.json'
+            ra = ra_plan(json.loads(source.read_text(encoding='utf-8-sig')), 2)
+            overlay = loop_overlay(root / 'ra1', ra['requested_runs'])
+            if not native.lib.AsstLoadResource(str(overlay).encode()):
+                raise RuntimeError('Core rejected the RA-1 loop overlay')
             resume_themes = ['JieGarden', 'BlackFlow']
             for theme in resume_themes:
                 overlay = resume_overlay(settings, root / theme, theme)
@@ -113,6 +119,7 @@ def validate(args):
                                                             'investment_enabled': False}}
                              for theme in ('JieGarden', 'Sarkaz', 'Sami') for mode in (0, 6, 7)]
             extra.extend(managed_modes)
+            extra.append({'type': 'Reclamation', 'params': ra['params']})
             for task in extra:
                 if native.lib.AsstAppendTask(native.handle, task['type'].encode(),
                                              json.dumps(task['params'], ensure_ascii=False).encode()) <= 0:
