@@ -22,8 +22,7 @@ def completion_event(event):
     task = str(body.get('details', {}).get('task', '')).rsplit('@', 1)[-1]
     return ((body.get('what') in ('OperBoxInfo', 'DepotInfo') and body.get('details', {}).get('done') is True)
             or body.get('what') in ('OperProgressDetail', 'StageDrops', 'FightTimes', 'SanityBeforeStage', 'RoguelikeSettlement',
-                                   'MonthlySquadCompleted', 'DeepExplorationCompleted')
-            or body.get('what') == 'RoguelikeCombatEnd'
+                                   'RoguelikeCombatEnd', 'MonthlySquadCompleted', 'DeepExplorationCompleted')
             or event.get('message') == 20002 and task == 'RA1-FinishConstruction'
             or event.get('message') == 20001 and task in ('GamePass', 'MissionFailedFlag2')
             or event.get('message') in (0, 1, 10000, 10002))
@@ -47,8 +46,8 @@ def execute_core(settings, tasks, folder, timeout=1800, cancel_paths=(), *, cont
         process = subprocess.Popen([sys.executable, '-m', 'maa_agent', '_core-worker', str(folder)],
                                    cwd=str(ROOT), env=settings.cli_environment(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                    creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-        log.attach(process.stdout)
         try:
+            log.attach(process.stdout)
             deadline = time.monotonic() + timeout + 30
             while True:
                 from .guard import assert_clear
@@ -115,6 +114,11 @@ def _read_execution(folder, reason=None, returncode=None, log_capture_complete=T
                 for line in events:
                     try:
                         event = json.loads(line)
+                        if not isinstance(event, dict):
+                            raise ValueError('Native events require JSON objects')
+                        body = event.get('body', {})
+                        if not isinstance(body, dict) or not isinstance(body.get('details', {}), dict):
+                            raise ValueError('Native event body and details require JSON objects')
                         result['events'].append(event)
                         if len(result['events']) > 4096:
                             del result['events'][:1024]

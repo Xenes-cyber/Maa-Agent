@@ -137,11 +137,11 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
         process = subprocess.Popen([str(settings.cli), 'run', str(folder / 'task.json'), '--batch', '-' + 'v' * verbosity, '-p', settings.profile, '-a', settings.device],
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=settings.cli_environment(),
                                    creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
-        log.attach(process.stdout)
-        deadline = time.monotonic() + timeout
-        reason = None
-        next_tick = 0
         try:
+            log.attach(process.stdout)
+            deadline = time.monotonic() + timeout
+            reason = None
+            next_tick = 0
             while process.poll() is None:
                 from .guard import assert_clear
                 assert_clear()
@@ -356,6 +356,10 @@ def handoff_summary(folder, result):
         except (OSError, ValueError, AttributeError) as error:
             context = {}
             warnings.append(f'Request unavailable: {error}')
+    if not isinstance(context, dict):
+        if context is not None:
+            warnings.append('Task context requires a JSON object')
+        context = {}
     last_observation = result.get('after') or result.get('before') or {}
     evidence = {name: str(folder / name) for name in (
         'request.json', 'result.json', 'copilot.json', 'task.json',

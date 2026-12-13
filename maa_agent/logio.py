@@ -113,8 +113,9 @@ class ProcessLog:
                     self.on_failure()
                 except Exception as error:
                     self.failure_callback_error = str(error)
-            self.failure_thread = threading.Thread(target=capture, name='maa-failure-capture', daemon=True)
-            self.failure_thread.start()
+            thread = threading.Thread(target=capture, name='maa-failure-capture', daemon=True)
+            thread.start()
+            self.failure_thread = thread
 
     def __enter__(self):
         self.writer.__enter__()
@@ -144,8 +145,9 @@ class ProcessLog:
                             self.error = error
             except OSError as error:
                 self.error = error
-        self.thread = threading.Thread(target=consume, name='maa-log-output', daemon=True)
-        self.thread.start()
+        thread = threading.Thread(target=consume, name='maa-log-output', daemon=True)
+        thread.start()
+        self.thread = thread
 
     def __exit__(self, *args):
         if self.thread is not None:

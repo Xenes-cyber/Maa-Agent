@@ -7,7 +7,7 @@ import subprocess
 import sys
 from unittest.mock import Mock, patch
 
-from maa_agent import __version__, account, copilot, daemon, diagnostics, intel, policy, roster, runs, storage, workflow
+from maa_agent import __version__, account, copilot, daemon, diagnostics, intel, policy, roster, runner, runs, storage, workflow
 from maa_agent.logio import BinaryLog
 from regression_helpers import IsolatedTest
 
@@ -40,6 +40,71 @@ class SavedRunTests(IsolatedTest):
         self.task('c', kind='training')
         self.assertEqual(runs.list_runs('fight', True)['total'], 1)
         self.assertEqual(runs.list_runs('training')['runs'][0]['context']['kind'], 'training')
+
+    def test_non_object_result_context_falls_back_to_request(self):
+        folder = self.task('a')
+        for context in ('invalid', [{'kind': 'training'}], True, 7, [], False, 0):
+            with self.subTest(context=context):
+                self.save(folder / 'result.json', {'executor': 'running', 'context': context})
+                row = runs.list_runs('fight', active=True)['runs'][0]
+                self.assertEqual(row['context'], {'kind': 'fight'})
+                self.assertEqual(row['executor'], 'running')
+                self.assertTrue(any('result.json' in warning and 'context' in warning for warning in row['warnings']))
+
+    def test_non_object_request_context_keeps_other_typed_runs(self):
+        folder = self.task('a')
+        self.task('b')
+        self.save(folder / 'request.json', {'context': ['invalid']})
+        filtered = runs.list_runs('fight')
+        self.assertEqual([row['run_id'] for row in filtered['runs']], ['b' * 32])
+        row = next(row for row in runs.list_runs()['runs'] if row['run_id'] == 'a' * 32)
+        self.assertEqual(row['context'], {})
+        self.assertTrue(any('request.json' in warning for warning in row['warnings']))
+
+    def test_valid_result_context_takes_precedence_over_invalid_request(self):
+        folder = self.task('a')
+        self.save(folder / 'request.json', {'context': 'invalid'})
+        self.save(folder / 'result.json', {'executor': 'completed', 'context': {'kind': 'training'}})
+        self.assertEqual(runs.list_runs('training')['runs'][0]['context'], {'kind': 'training'})
+        self.assertEqual(runs.list_runs('fight')['total'], 0)
+
+    def test_null_context_keeps_optional_context_semantics(self):
+        folder = self.task('a')
+        self.save(folder / 'result.json', {'executor': 'running', 'context': None})
+        self.assertEqual(runs.list_runs('fight')['runs'][0]['warnings'], [])
+
+    def test_poll_handoff_reports_non_object_context_and_keeps_executor(self):
+        for source in ('request', 'result'):
+            for context in ('invalid', [], True, 7):
+                with self.subTest(source=source, context=context):
+                    folder = self.task('a')
+                    self.save(folder / f'{source}.json', {'executor': 'running', 'context': context})
+                    with patch.object(runner, 'run_folder', return_value=folder):
+                        result = runner.poll(folder.name)
+                    self.assertEqual(result['executor'], 'running')
+                    self.assertEqual(result['handoff']['context'], {})
+                    self.assertTrue(any('context' in warning for warning in result['handoff']['warnings']))
+
+    def test_poll_handoff_accepts_optional_null_context(self):
+        folder = self.task('a')
+        self.save(folder / 'request.json', {'context': None})
+        with patch.object(runner, 'run_folder', return_value=folder):
+            result = runner.poll(folder.name)
+        self.assertEqual(result['handoff']['context'], {})
+        self.assertEqual(result['handoff']['warnings'], [])
+
+    def test_non_object_managed_metadata_is_reported_as_a_warning(self):
+        folder = self.task('a', managed=True)
+        for filename in ('daemon-state.json', 'host.json'):
+            for value in (None, [], 'invalid', 7, True):
+                with self.subTest(filename=filename, value=value):
+                    self.save(folder / 'daemon-state.json', {'pid': 123, 'process_creation_time': 99})
+                    self.save(folder / 'host.json', {'task_name': 'fixture'})
+                    self.save(folder / filename, value)
+                    with patch.object(daemon, 'creation_time', return_value=99):
+                        row = runs.list_runs(managed=True)['runs'][0]
+                    self.assertTrue(row['managed'])
+                    self.assertTrue(any('daemon metadata' in warning for warning in row['warnings']))
 
     def test_process_queries_apply_only_to_returned_rows(self):
         for name in 'abcde':
@@ -75,6 +140,19 @@ class SavedRunTests(IsolatedTest):
                                  env=environment, capture_output=True, text=True, encoding='utf-8')
         self.assertEqual(process.returncode, 0, process.stderr)
         self.assertEqual(json.loads(process.stdout)['runs'][0]['run_id'], 'a' * 32)
+
+    def test_cli_kind_query_keeps_json_output_with_malformed_context(self):
+        folder = self.task('a')
+        self.save(folder / 'result.json', {'executor': 'completed', 'context': ['invalid']})
+        folder = self.task('b')
+        self.save(folder / 'request.json', {'context': 'invalid'})
+        environment = dict(os.environ, MAA_AGENT_RUNS_DIR=str(runs.RUNS), MAA_AGENT_RUNTIME_DIR=str(runs.RUNTIME))
+        process = subprocess.run([sys.executable, '-m', 'maa_agent', 'runs', '--kind', 'fight'],
+                                 env=environment, capture_output=True, text=True, encoding='utf-8')
+        self.assertEqual(process.returncode, 0, process.stderr)
+        result = json.loads(process.stdout)
+        self.assertEqual([row['run_id'] for row in result['runs']], ['a' * 32])
+        self.assertTrue(result['runs'][0]['warnings'])
 
 
 class AgentWorkflowRegressions(IsolatedTest):

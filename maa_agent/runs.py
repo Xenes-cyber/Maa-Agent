@@ -42,6 +42,11 @@ def list_runs(kind=None, active=False, limit=20, *, managed=False):
                 saved[name] = {}
                 warnings.append(f'{path.name}: {error}')
         request, result = saved['request'], saved['result']
+        for name, record in saved.items():
+            context = record.get('context')
+            if context is not None and not isinstance(context, dict):
+                warnings.append(f'{name}.json: Task context requires a JSON object')
+                record['context'] = {}
         context = result.get('context') or request.get('context') or {}
         executor = result.get('executor', 'unknown')
         archive = {}
@@ -76,10 +81,15 @@ def list_runs(kind=None, active=False, limit=20, *, managed=False):
             state_file = folder / 'daemon-state.json'
             try:
                 state = json.loads(state_file.read_text(encoding='utf-8-sig')) if state_file.is_file() else {}
+                if not isinstance(state, dict):
+                    raise ValueError('Daemon state requires a JSON object')
                 from .daemon import creation_time
                 row['process_alive'] = (creation_time(state['pid']) == state.get('process_creation_time')
                                         if state.get('pid') and state.get('process_creation_time') is not None else None)
-                row['task'] = json.loads(host_file.read_text(encoding='utf-8-sig'))['task_name']
+                host = json.loads(host_file.read_text(encoding='utf-8-sig'))
+                if not isinstance(host, dict):
+                    raise ValueError('Daemon host requires a JSON object')
+                row['task'] = host['task_name']
             except (OSError, ValueError, KeyError) as error:
                 warnings.append(f'daemon metadata: {error}')
     return {'runs': selected, 'total': len(rows), 'limit': limit,

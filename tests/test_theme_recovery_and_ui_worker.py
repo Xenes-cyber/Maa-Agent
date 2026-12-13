@@ -1,4 +1,4 @@
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 import json
 import subprocess
 import sys
@@ -205,6 +205,53 @@ class UiWorkerTests(IsolatedTest):
         self.process.wait.side_effect = [subprocess.TimeoutExpired('fixture', 2), 0]
         ui_worker.single(self.settings, 'click', [100, 100], timeout=1)
         self.process.kill.assert_called_once()
+
+    def test_log_start_failure_reaps_the_worker_before_releasing_the_lock(self):
+        failure = RuntimeError('fixture log startup')
+        events = []
+        @contextmanager
+        def lease():
+            events.append('acquired')
+            try:
+                yield
+            finally:
+                events.append('released')
+        ui_worker.device_lock.side_effect = lease
+        self.process.terminate.side_effect = lambda: events.append('terminated')
+        self.process.wait.side_effect = lambda *args: events.append('reaped') or 0
+        ui_worker.ProcessLog.return_value.__enter__.return_value.attach.side_effect = failure
+        with self.assertRaisesRegex(RuntimeError, 'fixture log startup') as raised:
+            ui_worker.single(self.settings, 'click', [100, 100])
+        self.assertIs(raised.exception, failure)
+        self.process.terminate.assert_called_once()
+        self.process.wait.assert_called_once_with(2)
+        ui_worker.device_lock.assert_called_once()
+        self.assertEqual(events, ['acquired', 'terminated', 'reaped', 'released'])
+
+    def test_log_start_failure_kills_a_worker_that_ignores_termination(self):
+        ui_worker.ProcessLog.return_value.__enter__.return_value.attach.side_effect = KeyboardInterrupt()
+        self.process.wait.side_effect = [subprocess.TimeoutExpired('fixture', 2), 0]
+        with self.assertRaises(KeyboardInterrupt):
+            ui_worker.single(self.settings, 'shot', [])
+        self.process.terminate.assert_called_once()
+        self.process.kill.assert_called_once()
+        self.assertEqual(self.process.wait.call_count, 2)
+
+    def test_non_object_result_keeps_last_observation_then_recovers(self):
+        previous = {'executor': 'running', 'input_status': 'uncertain'}
+        path = self.root / 'result.json'
+        for value in (None, [], 'invalid', 7, True):
+            with self.subTest(value=value), patch.object(ui_worker.Path, 'read_text', return_value=json.dumps(value)):
+                self.assertEqual(ui_worker._read_result(path, previous), previous)
+        with patch.object(ui_worker.Path, 'read_text', side_effect=['[]', '{"executor":"completed","state":"home"}']):
+            self.assertEqual(ui_worker._read_result(path, previous, final=True)['state'], 'home')
+
+    def test_persistent_non_object_result_records_read_error(self):
+        previous = {'executor': 'running', 'input_status': 'uncertain'}
+        with patch.object(ui_worker.Path, 'read_text', return_value='[]'):
+            result = ui_worker._read_result(self.root / 'result.json', previous, final=True)
+        self.assertEqual(result['input_status'], 'uncertain')
+        self.assertIn('JSON object', result['result_read_error'])
 
     def test_real_blocked_child_is_reaped_before_the_device_lease_returns(self):
         from maa_agent.logio import ProcessLog

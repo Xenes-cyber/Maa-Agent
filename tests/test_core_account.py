@@ -1,6 +1,8 @@
 import io
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import ExitStack, nullcontext
@@ -54,6 +56,80 @@ class CoreAccountTests(unittest.TestCase):
         self.assertTrue(result['events_truncated'])
         self.assertEqual(result['completion_events'], [complete])
         self.assertIn('native diagnostics', (folder / 'core.log').read_text())
+
+    def test_log_start_failure_reaps_core_and_cli_workers(self):
+        for module, task in ((core, []), (runner, {'tasks': []})):
+            with self.subTest(module=module.__name__):
+                process = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'],
+                                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                try:
+                    with patch.object(module.subprocess, 'Popen', return_value=process), \
+                         patch.object(module.ProcessLog, 'attach', side_effect=RuntimeError('fixture log startup')):
+                        execute = core.execute_core if module is core else runner.execute
+                        with self.assertRaisesRegex(RuntimeError, 'fixture log startup'):
+                            execute(self.settings, task, self.root / module.__name__, timeout=1)
+                    self.assertIsNotNone(process.poll())
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+                    process.wait(5)
+                    process.stdout.close()
+
+    def test_core_log_start_failure_kills_a_worker_that_ignores_termination(self):
+        process = Mock(stdout=io.BytesIO())
+        process.poll.return_value = None
+        process.wait.side_effect = [subprocess.TimeoutExpired('fixture', 10), 0]
+        failure = KeyboardInterrupt()
+        with patch.object(core.subprocess, 'Popen', return_value=process), \
+             patch.object(core.ProcessLog, 'attach', side_effect=failure):
+            with self.assertRaises(KeyboardInterrupt) as raised:
+                core.execute_core(self.settings, [], self.root / 'native', timeout=1)
+        self.assertIs(raised.exception, failure)
+        process.terminate.assert_called_once()
+        process.kill.assert_called_once()
+        self.assertEqual(process.wait.call_count, 2)
+
+    def test_parent_recovers_completion_after_non_object_event(self):
+        folder = self.root / 'native'
+        folder.mkdir()
+        complete = {'message': 20003, 'body': {'what': 'DepotInfo', 'details': {'done': True}}}
+        (folder / 'events.jsonl').write_text('[]\n' + json.dumps(complete) + '\n')
+        result = core._read_execution(folder)
+        self.assertEqual(result['events'], [complete])
+        self.assertEqual(result['completion_events'], [complete])
+        self.assertTrue(result['events_truncated'])
+
+    def test_parent_keeps_valid_completion_events_with_optional_body_fields(self):
+        folder = self.root / 'native'
+        folder.mkdir()
+        events = [{'message': 0}, {'message': 1, 'body': {}}, {'body': {'what': 'RoguelikeCombatEnd'}}]
+        (folder / 'native-result.json').write_text(json.dumps({'executor': 'completed', 'event_count': len(events)}))
+        (folder / 'events.jsonl').write_text('\n'.join(map(json.dumps, events)) + '\n', encoding='utf-8-sig')
+        result = core._read_execution(folder)
+        self.assertEqual(result['events'], events)
+        self.assertEqual(result['completion_events'], events)
+        self.assertFalse(result['events_truncated'])
+
+    def test_parent_skips_malformed_shapes_and_reads_later_segments(self):
+        folder = self.root / 'native'
+        folder.mkdir()
+        first = {'message': 20003, 'body': {'what': 'OperProgressDetail'}}
+        last = {'message': 20003, 'body': {'what': 'DepotInfo', 'details': {'done': True}}}
+        malformed = [None, True, 7, 'invalid', [], {'body': None}, {'body': []}, {'body': 'invalid'}]
+        malformed += [{'body': {'details': value}} for value in (None, [], 'invalid', 7, False)]
+        for event in malformed:
+            for durable in (False, True):
+                with self.subTest(event=event, durable=durable):
+                    payload = {'executor': 'completed', 'event_count': 3}
+                    if durable:
+                        payload['completion_events'] = [first, last]
+                    (folder / 'native-result.json').write_text(json.dumps(payload))
+                    (folder / 'events.1.jsonl').write_text(json.dumps(event) + '\n' + json.dumps(first) + '\n')
+                    (folder / 'events.jsonl').write_text(json.dumps(last) + '\n')
+                    result = core._read_execution(folder)
+                    self.assertEqual(result['events'], [first, last])
+                    self.assertEqual(result['completion_events'], [first, last])
+                    self.assertTrue(result['events_truncated'])
 
     def test_native_api_callback_contract_and_touch_mode(self):
         folder = self.root / 'native'

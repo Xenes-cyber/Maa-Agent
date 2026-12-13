@@ -29,8 +29,11 @@ def _read_result(path, previous, *, final=False, terminated=False):
     deadline = time.monotonic() + 2 if final else None
     while True:
         try:
-            return json.loads(path.read_text(encoding='utf-8-sig'))
-        except (FileNotFoundError, PermissionError, json.JSONDecodeError) as error:
+            result = json.loads(path.read_text(encoding='utf-8-sig'))
+            if not isinstance(result, dict):
+                raise ValueError('UI worker result requires a JSON object')
+            return result
+        except (FileNotFoundError, PermissionError, ValueError) as error:
             if not final or (terminated and isinstance(error, FileNotFoundError) and not previous):
                 return previous
             if time.monotonic() >= deadline:
@@ -65,10 +68,10 @@ def single(settings, action, values, delay=0, timeout=60, *, recovery=False, the
             process = subprocess.Popen([sys.executable, '-m', 'maa_agent', '_ui-worker', str(folder)], cwd=str(ROOT),
                                        env=settings.cli_environment(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-            log.attach(process.stdout)
-            deadline, finished, cancelled = time.monotonic() + timeout, None, False
-            result = {}
             try:
+                log.attach(process.stdout)
+                deadline, finished, cancelled = time.monotonic() + timeout, None, False
+                result = {}
                 while process.poll() is None:
                     cancelled = (folder / 'cancel').exists()
                     if cancelled:

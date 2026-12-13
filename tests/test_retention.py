@@ -1,3 +1,4 @@
+import io
 import os
 from pathlib import Path
 import subprocess
@@ -159,3 +160,29 @@ class RetentionTests(unittest.TestCase):
         release.set()
         output.thread.join(1)
         self.assertFalse(output.thread.is_alive())
+
+    def test_log_thread_start_failure_closes_writer_and_preserves_error(self):
+        path = self.runs / 'job/core.log'
+        output = ProcessLog(path)
+        self.addCleanup(output.writer.__exit__, None, None, None)
+        failure = RuntimeError('fixture thread startup')
+        with patch.object(threading.Thread, 'start', side_effect=failure):
+            with self.assertRaisesRegex(RuntimeError, 'fixture thread startup') as raised:
+                with output:
+                    output.attach(io.BytesIO())
+        self.assertIs(raised.exception, failure)
+        self.assertIsNone(output.writer.file)
+        self.assertNotIn(path.resolve(), storage._ACTIVE_LOGS)
+
+    def test_capture_thread_start_failure_closes_writer_and_preserves_error(self):
+        path = self.runs / 'job/cli.log'
+        output = ProcessLog(path, on_failure=lambda: None)
+        self.addCleanup(output.writer.__exit__, None, None, None)
+        failure = RuntimeError('fixture capture startup')
+        with patch.object(threading.Thread, 'start', side_effect=failure):
+            with self.assertRaisesRegex(RuntimeError, 'fixture capture startup') as raised:
+                with output:
+                    output.mark_failure()
+        self.assertIs(raised.exception, failure)
+        self.assertIsNone(output.writer.file)
+        self.assertNotIn(path.resolve(), storage._ACTIVE_LOGS)
