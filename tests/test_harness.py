@@ -4,7 +4,7 @@ import json
 import unittest
 from unittest.mock import Mock, patch
 from contextlib import nullcontext
-from maa_agent.state import interpret, verdict
+from maa_agent.state import interpret, stage_matches, verdict
 from maa_agent.cli import copilot_request
 from maa_agent.runner import run_folder
 from maa_agent import runner
@@ -94,6 +94,21 @@ class StateTests(unittest.TestCase):
         self.assertEqual(verdict(interpret([],{'stars_3':True}),44),'full_clear')
         self.assertEqual(verdict(interpret([],{'stars_2':True}),44),'partial_clear')
         self.assertEqual(verdict(interpret([],{'stars_3':True,'stars_2':True}),44),'unknown')
+
+    def test_stage_codes_require_both_boundaries_even_in_merged_titles(self):
+        for expected, text in [('S-8', 'DS-8'), ('S-8', 'OPERATIONDS-8'), ('T8-3', 'PEFTONJT8-3'),
+                               ('DS-8', 'XDS-8'), ('DS-8', 'DS-8A'), ('DS-8', 'DS-80'),
+                               ('D-1', 'PR-D-1'), ('1-7', '11-7'), ('8-3', 'JT8-3')]:
+            with self.subTest(expected=expected, text=text):
+                self.assertFalse(stage_matches(expected, [text]))
+
+    def test_stage_titles_preserve_ocr_headings_and_exact_names(self):
+        for expected, text in [('DS-8', 'operation DS - 8'), ('JT8-3', 'PEFTONJT8-3'),
+                               ('DS-TR-1', '【DS-TR-1】'), ('17-3', '关卡17-3标准'),
+                               ('灰石剧场', '灰石 剧场')]:
+            with self.subTest(expected=expected, text=text):
+                self.assertTrue(stage_matches(expected, [text]))
+        self.assertFalse(stage_matches('剧场', ['灰石剧场']))
 
     def test_stage_navigation_accepts_merged_operation_title(self):
         vision = Vision.__new__(Vision)

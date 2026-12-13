@@ -58,6 +58,12 @@ class CurrentStageFarmTests(IsolatedTest):
             self.assertEqual(result['executor'], 'error')
             execute.assert_not_called()
 
+    def test_current_stage_suffix_stops_before_native_fight(self):
+        with patch.object(farming, 'execute_core', return_value=self.native()) as execute:
+            result = farming.fight(self.settings, 'S-8', 3, from_current_stage=True)
+        execute.assert_not_called()
+        self.assertIn('current_stage_not_verified', result['error'])
+
     def test_normal_farming_keeps_its_home_navigation_and_stage_name(self):
         with patch.object(farming, 'execute_core', return_value=self.native('PR-D-1')) as execute:
             result = farming.fight(self.settings, 'PR-D-1', 3)

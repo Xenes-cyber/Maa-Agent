@@ -30,6 +30,12 @@ def result_exit(result, command, operation=None):
             result.get('scheduler_removed') is True or result.get('stop_after_current') in ('armed', 'already_stopped')
             or result.get('stop_after_battle') in ('armed', 'already_stopped')):
         return 0
+    if command == 'exit-battle' and not result.get('error'):
+        # executor describes the previous run; the current goal is the observed exit and optional reopen.
+        if result.get('exit_verified') is True and ('stage' not in result or result['stage'].get('stage_verified') is True):
+            return 0
+        result.setdefault('error_code', 'intervention_required')
+        return 3
     if result.get('goal_status') == 'theme_entry_blocked':
         result.setdefault('error_code', 'intervention_required')
         return 3
