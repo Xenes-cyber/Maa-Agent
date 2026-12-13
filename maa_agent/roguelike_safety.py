@@ -24,11 +24,16 @@ def prepare_entry(settings, plan, folder, *, finished_exploration=False, cancel_
     theme = plan['params']['theme']
     result = {'theme': theme, 'mode': plan['params'].get('mode', 0)}
     deadline = time.monotonic() + timeout
+    def remaining_time():
+        seconds = deadline - time.monotonic()
+        if seconds <= 0:
+            raise TimeoutError('roguelike_entry_timeout: current game retained')
+        return seconds
     def observe():
         transition_deadline = min(deadline, time.monotonic() + 10)
         while True:
             check_cancel(cancel_paths)
-            frame = capture(settings, folder, theme, min(45, max(1, deadline - time.monotonic())))
+            frame = capture(settings, folder, theme, min(45, remaining_time()))
             check_cancel(cancel_paths)
             loading = frame['state'] == 'unknown' and (not frame.get('words') or any(
                 text in frame.get('recognized_text', '').upper() for text in ('RHODES', '加载中', '正在连接', '正在同步')))
@@ -47,10 +52,12 @@ def prepare_entry(settings, plan, folder, *, finished_exploration=False, cancel_
     if frame['state'] in ('home', 'terminal') and (not plan['resume'] or finished_exploration):
         native = execute_core(settings, [{'type': 'Roguelike', 'params': {'theme': theme, 'mode': 0,
                               'starts_count': 0, 'investment_enabled': False}}], folder / 'navigation',
-                              max(1, deadline - time.monotonic()), cancel_paths=cancel_paths,
+                              remaining_time(), cancel_paths=cancel_paths,
                               control={'resource_overlay': str(entry_overlay(settings, folder, theme))})
         result['navigation'] = {key: native.get(key) for key in ('executor', 'evidence_dir', 'error')}
         result['navigation']['native_result_file'] = str(folder / 'navigation/native-result.json')
+        if native.get('executor') == 'cancelled':
+            raise InterruptedError('cancelled')
         frame = observe()
         if frame['state'] == 'roguelike_theme_blocked':
             raise ValueError('theme_entry_blocked: resume or finish the active theme before changing themes')
@@ -61,9 +68,12 @@ def prepare_entry(settings, plan, folder, *, finished_exploration=False, cancel_
                                           True if frame.get('matches', {}).get('roguelike_pass') else None}},
                       'observation': frame}
         final = recover(settings, 'settlement', theme, owns_lock=True, folder=folder / 'settlement',
-                        cancel_paths=cancel_paths, timeout=max(1, deadline - time.monotonic()),
+                        cancel_paths=cancel_paths, timeout=remaining_time(),
                         finished_exploration=finished_exploration)
         result['settlement'] = final
+        check_cancel(cancel_paths)
+        if final.get('executor') == 'cancelled':
+            raise InterruptedError('cancelled')
         if not final.get('settlement_committed'):
             raise ValueError('settlement_not_verified: inspect the final confirmation and collection page')
         frame = final['after']

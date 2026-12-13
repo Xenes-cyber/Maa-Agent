@@ -30,11 +30,14 @@ def task_plan(source=None, theme='JieGarden', times=None, startup=False, resume=
     if source is not None:
         content = source if isinstance(source, dict) else json.loads(Path(source).read_text(encoding='utf-8-sig'))
         tasks = content.get('tasks') if isinstance(content, dict) else None
-        if not isinstance(tasks, list) or any(t.get('type') not in ('StartUp', 'Roguelike') for t in tasks):
+        if not isinstance(tasks, list) or any(not isinstance(t, dict) or t.get('type') not in ('StartUp', 'Roguelike') for t in tasks):
             raise ValueError('Use a task file containing StartUp and one Roguelike task')
         rogues = [t for t in tasks if t['type'] == 'Roguelike']
         if len(rogues) != 1 or 'variants' in rogues[0]:
             raise ValueError('Select one concrete Roguelike params object before starting the task')
+        if (not isinstance(rogues[0].get('params', {}), dict)
+                or rogues[0].get('enable', True) is not True or rogues[0].get('enabled', True) is not True):
+            raise ValueError('Select one enabled Roguelike task with concrete params')
         params = deepcopy(rogues[0].get('params', {}))
         starts = [deepcopy(t) for t in tasks if t['type'] == 'StartUp']
     else:
@@ -202,7 +205,8 @@ def run(settings, plan, stop_current=False, timeout=86400, *, folder=None, owns_
         if plan['startup']:
             from .recovery import recover
             preflight = recover(settings, 'home', plan['params']['theme'], owns_lock=True,
-                                folder=folder / 'startup-recovery', cancel_paths=cancellations)
+                                folder=folder / 'startup-recovery', cancel_paths=cancellations,
+                                timeout=min(40, remaining_time()))
             result['startup_recovery'] = preflight
             if preflight['executor'] != 'completed':
                 result.update(executor=preflight['executor'], error=preflight.get('error'))
@@ -285,8 +289,10 @@ def run(settings, plan, stop_current=False, timeout=86400, *, folder=None, owns_
                 from .recovery import recover
                 recovery = recover(settings, 'resume', plan['params']['theme'], owns_lock=True,
                                    folder=folder / f'recovery-{attempts + 1}', cancel_paths=cancellations,
-                                   finished_exploration=at_boundary)
+                                   finished_exploration=at_boundary, timeout=min(40, remaining_time()))
                 result.setdefault('recoveries', []).append(recovery)
+                if recovery.get('executor') == 'cancelled':
+                    raise InterruptedError('cancelled')
                 if recovery.get('goal_status') == 'theme_entry_blocked':
                     result.update(executor='error', goal_status='theme_entry_blocked',
                                   error=recovery['error'], error_code='intervention_required',

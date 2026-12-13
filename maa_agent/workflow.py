@@ -123,6 +123,7 @@ def dismiss_settlement(vision, folder, skip_story, timeout=60, require_transitio
             vision.story_step(cancel_paths=cancellations)
         elif state in ('settlement', 'battle_report', 'reward'):
             if clicks.get(state, 0) < 3 and time.monotonic() - last_click >= 3:
+                check_cancel(cancellations)
                 wait(vision.controller.post_click(*( (640, 650) if state == 'reward' else (1200, 620))))
                 clicks[state] = clicks.get(state, 0) + 1
                 last_click = time.monotonic()
@@ -161,6 +162,7 @@ def settle(vision, folder, skip_story, seconds=90, *, save_auto_deploy=False):
         after = vision.observe(save=False, detail='state')
     check_cancel(cancellations)
     final = vision.observe(evidence_dir=folder, name='after')
+    check_cancel(cancellations)
     if final['state'] == 'auto_deploy_save_prompt':
         final = confirm_proxy_save(vision, final, save_auto_deploy, cancellations)
     return retain_observation(final, folder, 'after')
@@ -303,7 +305,7 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
         if save_auto_deploy:
             phase_options['save_auto_deploy'] = True
         real = run_phase(settings, vision, task.document, folder / 'real', timeout, real_formation, skip_story, **phase_options)
-        result.update(real=real, executor=real['executor'], game_result=real['game_result'], after=real.get('after'))
+        result.update(real=real, executor=real['executor'], game_result=real.get('game_result', 'unknown'), after=real.get('after'))
         if real.get('error'):
             result['error'] = real['error']
             result['next'] = real.get('next', 'inspect_real_result')
@@ -424,8 +426,15 @@ def advance_chain(settings, manifest, from_stage=None, **options):
                 except ProxySaveWaiting as pending:
                     result.update(executor='error', error=str(pending), after=pending.observation,
                                   game_result=verdict(pending.observation), next='save-auto-deploy')
-                    write_json(Path(result['evidence_dir']) / 'result.json', result)
-                    break
+                except InterruptedError:
+                    result.update(executor='cancelled', game_stopped=False)
+                except Exception as error:
+                    result.update(executor='timed_out' if isinstance(error, TimeoutError) else 'error',
+                                  error=str(error), next='inspect_return_page')
+                else:
+                    continue
+                write_json(Path(result['evidence_dir']) / 'result.json', result)
+                break
     completed = len(results) == len(entries) and all(r['executor'] == 'completed' and not r.get('error')
                     and (r.get('story_result') == 'completed' or r['game_result'] == 'full_clear') for r in results)
     result = {'stages': results, 'completed': completed}
