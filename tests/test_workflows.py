@@ -15,6 +15,59 @@ def word(text, x=1050, y=640, width=180, score=.8):
 
 
 class WorkflowTests(unittest.TestCase):
+    def test_cancel_during_map_recognition_prevents_input(self):
+        vision = Vision.__new__(Vision)
+        vision.controller = Mock()
+        marker = self.root / 'cancel'
+        def observe():
+            marker.touch()
+            return {'state': 'navigable_page', 'words': [word('17-13', score=1)]}
+        vision.observe = observe
+        with self.assertRaises(InterruptedError):
+            vision.open_stage('17-13', cancel_paths=(marker,))
+        vision.controller.post_click.assert_not_called()
+        vision.controller.post_swipe.assert_not_called()
+
+    def test_cancelled_navigation_phase_keeps_the_cancelled_status(self):
+        from maa_agent import navigation
+        vision = Mock()
+        with patch.object(navigation, 'RUNS', self.root / 'runs'), \
+                patch('maa_agent.runner.execute', return_value={'executor': 'cancelled'}):
+            result = navigation.navigate(Mock(), '17-13', event='event', vision=vision, owns_lock=True)
+        self.assertEqual(result['executor'], 'cancelled')
+        vision.open_stage.assert_not_called()
+        vision.capture.assert_not_called()
+
+    def test_story_cancelled_on_open_keeps_start_untouched(self):
+        vision = Mock()
+        def opened(code, **kwargs):
+            folder = next(workflow.RUNS.iterdir())
+            (folder / 'cancel').touch()
+            return {'state': 'story_ready', 'stage_text': [code], 'words': [word('开始剧情', score=1)]}
+        vision.open_stage.side_effect = opened
+        with patch.object(workflow, 'tap_text') as tap:
+            result = workflow.advance_story(Mock(), 'A-ST-1', vision)
+        self.assertEqual(result['executor'], 'cancelled')
+        tap.assert_not_called()
+
+    def test_chain_rejects_invalid_later_flags_before_first_action(self):
+        source = self.root / 'chain.json'
+        for key in ('skip_story', 'startup'):
+            source.write_text(json.dumps([{'stage': 'A-ST-1', 'type': 'story'},
+                                          {'stage': 'A-ST-2', 'type': 'story', key: 'false'}]))
+            with patch.object(workflow, 'device_lock', side_effect=AssertionError('device accessed')), \
+                    self.assertRaisesRegex(ValueError, key):
+                workflow.advance_chain(Mock(), source)
+
+    def test_chain_suffix_reports_only_stages_from_skipped_items(self):
+        source = self.root / 'chain.json'
+        source.write_text(json.dumps([None, {'stage': 'A-ST-1'}, {'stage': 'A-ST-2', 'type': 'story'}]))
+        with patch.object(workflow, 'device_lock', return_value=nullcontext()), patch('maa_agent.vision.Vision'), \
+                patch.object(workflow, 'advance_story', return_value={'executor': 'completed', 'story_result': 'completed'}):
+            result = workflow.advance_chain(Mock(data=self.root), source, from_stage='A-ST-2')
+        self.assertEqual(result['skipped_stages'], ['A-ST-1'])
+        self.assertTrue(result['completed'])
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -94,7 +147,8 @@ class WorkflowTests(unittest.TestCase):
         (self.root / 'a.json').write_text(json.dumps({'stage_name': 'map', 'actions': [{'type': 'SkillDaemon'}]}))
         vision = Mock()
         vision.observe.return_value = {'state': 'formation'}
-        def opened(stage):
+        def opened(stage, *, cancel_paths):
+            self.assertEqual(cancel_paths[0].name, 'cancel')
             cost = {'17-13': 21, '17-14': 0, '17-15': 24}[stage]
             return {'state': 'stage_ready', 'stage_text': [stage], 'ap_cost': cost, 'sanity': 100,
                     'difficulty': 'standard', 'words': [] if cost == 0 else [word('演习')], 'screenshot': None}

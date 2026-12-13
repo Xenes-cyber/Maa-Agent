@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 from uuid import uuid4
+from .cancellation import check_cancel
 from .config import RUNTIME, RUNS, Settings, child_environment, write_json
 from .state import stage_matches
 from .storage import retain_observation, retention_scope
@@ -111,11 +112,9 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
     from .diagnostics import now, failure_evidence
     if not math.isfinite(frame_interval) or (frame_interval != 0 and frame_interval < 2):
         raise ValueError('frame_interval requires at least two seconds')
-    window = {'started_at': now(), 'debug_dir': str(settings.data / 'debug')}
-    write_json(folder / 'execution-window.json', window)
     evidence, frames = None, []
     cancellations = (folder / 'cancel', *(Path(path) for path in cancel_paths))
-    started, next_frame = time.monotonic(), 0
+    check_cancel(cancellations)
     prepared = {}
     def prepare_capture():
         try:
@@ -124,7 +123,6 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
         except Exception as error:
             prepared['error'] = error
     capture_setup = threading.Thread(target=prepare_capture, name='maa-readonly-capture-setup', daemon=True)
-    capture_setup.start()
     asynchronous = []
     def capture_failure():
         capture_setup.join(1.5)
@@ -134,10 +132,18 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
             raise RuntimeError(str(prepared.get('error', 'Read-only screenshot connection still initializing')))
         asynchronous.append(failure_evidence(settings, folder, window['started_at'], snapshot))
     with retention_scope(settings.data / 'debug'), ProcessLog(folder / 'cli.log', on_failure=capture_failure) as log:
-        process = subprocess.Popen([str(settings.cli), 'run', str(folder / 'task.json'), '--batch', '-' + 'v' * verbosity, '-p', settings.profile, '-a', settings.device],
-                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=settings.cli_environment(),
-                                   creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+        window = {'started_at': now(), 'debug_dir': str(settings.data / 'debug')}
+        write_json(folder / 'execution-window.json', window)
+        started, next_frame = time.monotonic(), 0
+        process = None
         try:
+            env = settings.cli_environment()
+            check_cancel(cancellations)
+            process = subprocess.Popen([str(settings.cli), 'run', str(folder / 'task.json'), '--batch',
+                                        '-' + 'v' * verbosity, '-p', settings.profile, '-a', settings.device],
+                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
+                                       creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            capture_setup.start()
             log.attach(process.stdout)
             deadline = time.monotonic() + timeout
             reason = None
@@ -150,11 +156,6 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
                     reason = 'cancelled' if cancelled else 'timed_out'
                     if reason == 'timed_out' and evidence is None:
                         evidence = failure_evidence(settings, folder, window['started_at'], capture)
-                    process.terminate()
-                    try:
-                        process.wait(10)
-                    except subprocess.TimeoutExpired:
-                        process.kill()
                     break
                 if frame_interval and capture is not None and time.monotonic() >= next_frame:
                     try:
@@ -169,13 +170,14 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
                     next_tick = time.monotonic() + 3
                 time.sleep(.25)
         finally:
-            if process.poll() is None:
-                process.terminate()
-                try:
-                    process.wait(10)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-            process.wait()
+            if process is not None:
+                if process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(10)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                process.wait()
             window['ended_at'] = now()
             write_json(folder / 'execution-window.json', window)
     if asynchronous:
@@ -292,7 +294,6 @@ def worker(run_id):
                 after = retain_observation(vision.observe(evidence_dir=folder, name='after'), folder, 'after')
                 result['after'] = after
                 write_json(folder / 'result.json', {**result, 'executor': 'running'})
-            result['after'] = after
             from .workflow import confirm_proxy_save, dismiss_settlement
             if after['state'] == 'auto_deploy_save_prompt':
                 after = confirm_proxy_save(vision, after, context.get('save_auto_deploy') is True, (folder / 'cancel',))

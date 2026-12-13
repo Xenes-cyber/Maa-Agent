@@ -198,6 +198,29 @@ class SettlementRecoveryTests(IsolatedTest):
         self.assertEqual(result['executor'], 'error')
         self.assertEqual(errors.result_exit(result, 'recover'), 3)
 
+    def test_cancel_during_home_recognition_precedes_success(self):
+        def observed(**kwargs):
+            (self.root / 'cancel').touch()
+            return frame('home')
+        self.current.observe.side_effect = observed
+        result = recovery.recover(self.settings, 'home', vision=self.current, owns_lock=True,
+                                  folder=self.root / 'recover', cancel_paths=(self.root / 'cancel',))
+        self.assertEqual(result['executor'], 'cancelled')
+        self.assertFalse(result['recovered'])
+
+    def test_expired_observation_preserves_announcement(self):
+        clock = [0]
+        def observed(**kwargs):
+            clock[0] = 12
+            return frame('announcement', matches={'announcement_close': {'box': [1175, 40, 58, 58]}})
+        self.current.observe.side_effect = observed
+        with patch.object(recovery.time, 'monotonic', side_effect=lambda: clock[0]):
+            result = recovery.recover(self.settings, 'home', vision=self.current, owns_lock=True,
+                                      folder=self.root / 'recover', timeout=10)
+        self.assertIn('recovery_transition_timeout', result['error'])
+        self.assertEqual(result['after']['state'], 'announcement')
+        self.current.click_match.assert_not_called()
+
     def test_cancel_after_observation_precedes_final_confirmation(self):
         def observed(**kwargs):
             (self.root / 'cancel').touch()

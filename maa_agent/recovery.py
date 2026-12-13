@@ -98,13 +98,20 @@ def recover(settings, goal='resume', theme='JieGarden', *, vision=None, owns_loc
               'evidence_dir': str(folder), 'settlement_committed': False}
     write_json(folder / 'request.json', {'context': {'kind': 'recovery', 'goal': goal}})
     deadline = time.monotonic() + timeout
+
+    def check_active():
+        check_cancel(paths)
+        if time.monotonic() >= deadline:
+            raise TimeoutError('recovery_transition_timeout: inspect loading or announcement state')
+
     try:
         vision = vision or Vision(settings, recovery=True, theme=theme)
         settled, stable, home_since, final_confirmed = False, 0, None, False
-        while time.monotonic() < deadline:
-            check_cancel(paths)
+        while True:
+            check_active()
             observation = vision.observe(evidence_dir=folder, name='after', detail='state')
             result['after'] = observation
+            check_active()
             state = observation['state']
             if state != 'home':
                 home_since = None
@@ -155,7 +162,7 @@ def recover(settings, goal='resume', theme='JieGarden', *, vision=None, owns_loc
                     target = target or (labels[0] if len(labels) == 1 else None)
                     if target is None:
                         raise ValueError('settlement_target_not_verified: inspect the completed exploration entry')
-                    check_cancel(paths)
+                    check_active()
                     vision.click_match(target)
                     result['actions'].append('open_completed_exploration')
                 time.sleep(.5)
@@ -168,7 +175,7 @@ def recover(settings, goal='resume', theme='JieGarden', *, vision=None, owns_loc
                     time.sleep(.5)
                     continue
                 if state == 'roguelike_archive_settlement' or score:
-                    check_cancel(paths)
+                    check_active()
                     if score:
                         vision.click_match(score)
                     else:
@@ -183,7 +190,7 @@ def recover(settings, goal='resume', theme='JieGarden', *, vision=None, owns_loc
                     result['actions'].append('confirm_final_settlement')
                     final_confirmed = True
                 elif 'advance_settlement_summary' not in result['actions']:
-                    check_cancel(paths)
+                    check_active()
                     if state == 'roguelike_settlement_overview':
                         wait(vision.controller.post_click(1225, 360))
                     else:
@@ -219,7 +226,7 @@ def recover(settings, goal='resume', theme='JieGarden', *, vision=None, owns_loc
                 continue
             target = modal_target(observation)
             if target is not None:
-                check_cancel(paths)
+                check_active()
                 vision.click_match(target)
                 result['actions'].append(state)
                 stable = 0
@@ -232,21 +239,21 @@ def recover(settings, goal='resume', theme='JieGarden', *, vision=None, owns_loc
                 if goal != 'resume':
                     target = observation.get('matches', {}).get('roguelike_back')
                     if goal == 'home' and target:
-                        check_cancel(paths)
+                        check_active()
                         vision.click_match(target)
                         result['actions'].append('leave_battle_report_preserving_exploration')
                         time.sleep(.5)
                         continue
                     raise ValueError('battle_context_required: use resume for this in-exploration battle result')
                 if 'dismiss_battle_report' not in result['actions']:
-                    check_cancel(paths)
+                    check_active()
                     wait(vision.controller.post_click(900, 600))
                     result['actions'].append('dismiss_battle_report')
                 time.sleep(.5)
                 continue
             if state == 'roguelike_special_exp' and goal in ('home', 'settlement'):
                 if 'dismiss_special_exp' not in result['actions']:
-                    check_cancel(paths)
+                    check_active()
                     wait(vision.controller.post_click(200, 100))
                     result['actions'].append('dismiss_special_exp')
                     settled = True
@@ -254,7 +261,7 @@ def recover(settings, goal='resume', theme='JieGarden', *, vision=None, owns_loc
                 time.sleep(.5)
                 continue
             if state == 'reward' and result['actions'] and 'dismiss_battle_report' not in result['actions']:
-                check_cancel(paths)
+                check_active()
                 wait(vision.controller.post_click(640, 650))
                 result['actions'].append('dismiss_reward')
                 time.sleep(.5)
@@ -272,7 +279,7 @@ def recover(settings, goal='resume', theme='JieGarden', *, vision=None, owns_loc
                 result.update(executor='completed', recovered=True)
                 break
             if settled and observation.get('matches', {}).get('roguelike_back'):
-                check_cancel(paths)
+                check_active()
                 vision.click_match(observation['matches']['roguelike_back'])
                 result['actions'].append('leave_completed_theme')
                 time.sleep(.5)
@@ -294,8 +301,6 @@ def recover(settings, goal='resume', theme='JieGarden', *, vision=None, owns_loc
                 result.update(executor='completed', status='unclassified_current_page', next='startup_or_inspect')
                 break
             time.sleep(.5)
-        else:
-            raise TimeoutError('recovery_transition_timeout: inspect loading or announcement state')
     except InterruptedError:
         result.update(executor='cancelled', game_stopped=False)
     except Exception as error:

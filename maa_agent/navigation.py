@@ -31,6 +31,8 @@ def navigate(settings, code, route=None, startup=False, *, event=None, vision=No
             execution = execute_core(settings, [{'type': 'StartUp', 'params': {'start_game_enabled': True}}], folder / 'startup', 180,
                                      cancel_paths=cancellations)
             phases.append({'phase': 'startup', 'execution': execution, 'core_session': 'stopped_before_navigation'})
+            if execution['executor'] == 'cancelled':
+                raise InterruptedError('cancelled')
             if execution['executor'] != 'completed':
                 raise ValueError('startup_failed: inspect startup evidence before navigation')
         vision = vision or Vision(settings)
@@ -41,6 +43,8 @@ def navigate(settings, code, route=None, startup=False, *, event=None, vision=No
             vision.home(cancel_paths=cancellations)
             terminal = execute(settings, {'tasks': [{'type': 'Custom', 'params': {'task_names': ['Terminal-Entry']}}]},
                                folder / 'terminal', 90, capture=vision.capture, cancel_paths=cancellations)
+            if terminal['executor'] == 'cancelled':
+                raise InterruptedError('cancelled')
             if terminal['executor'] != 'completed':
                 raise ValueError('terminal_navigation_failed: inspect native terminal evidence')
             for label in ('曲谱', '乐章收录'):
@@ -100,7 +104,7 @@ def navigate(settings, code, route=None, startup=False, *, event=None, vision=No
                 write_json(folder / 'result.json', result)
                 time.sleep(.5)
         check_cancel(cancellations)
-        after = vision.open_stage(code)
+        after = vision.open_stage(code, cancel_paths=cancellations)
         result.update(executor='completed', after=after, stage_verified=True)
     except InterruptedError:
         result.update(executor='cancelled', game_stopped=False)

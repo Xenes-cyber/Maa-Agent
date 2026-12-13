@@ -124,7 +124,7 @@ def main():
             if args.observe:
                 from .vision import Vision
                 current = Vision(Settings.load(), readonly=True).observe()
-                current['outcome'] = verdict(current,result.get('context',{}).get('expected_kills',400))
+                current['outcome'] = verdict(current, result['handoff']['context'].get('expected_kills', 400))
                 result['current_observation'] = current
         elif args.command == 'cancel':
             folder = run_folder(args.run_id)
@@ -150,7 +150,7 @@ def main():
                         result['stage'] = vision.open_stage(args.expected_stage)
                     except Exception as error:
                         result['error'] = f'exit_succeeded_but_stage_not_verified: {error}'
-                write_json(folder / 'exit.json', result)
+                    write_json(folder / 'exit.json', result)
         elif args.command == 'run-copilot':
             if args.borrow_missing and args.save_auto_deploy:
                 raise ValueError('Support-assisted clearing and auto-deploy recording are separate goals')
