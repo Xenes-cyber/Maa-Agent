@@ -1,6 +1,8 @@
 import io
 import json
 import sys
+from contextlib import nullcontext
+from dataclasses import replace
 from unittest.mock import Mock, patch
 
 from maa_agent import cli, daemon, errors, roguelike
@@ -121,6 +123,27 @@ class DaemonContractTests(IsolatedTest):
             if executor == 'malformed':
                 self.assertEqual(result['executor'], 'error')
                 self.assertGreater((folder / 'worker.log').stat().st_size, 0)
+
+    def test_scheduler_start_failure_is_saved_even_if_cleanup_fails(self):
+        self.replace(daemon, 'RUNS', self.root / 'runs')
+        self.replace(daemon.sys, 'executable', str(self.root / 'python.exe'))
+        (self.root / 'pythonw.exe').touch()
+        settings = replace(self.settings, resources=self.root / 'resources')
+        plan = {'params': {'theme': 'JieGarden'}}
+        failure = RuntimeError('fixture scheduler startup failure')
+        for index, cleanup in enumerate(({}, RuntimeError('fixture scheduler cleanup failure'))):
+            with self.subTest(cleanup=cleanup), patch('maa_agent.runner.device_lock', return_value=nullcontext()), \
+                    patch.object(daemon, 'uuid4', return_value=Mock(hex=str(index) * 32)):
+                self.scheduler.side_effect = [failure, cleanup]
+                with self.assertRaises(RuntimeError) as raised:
+                    daemon.start(settings, plan)
+                self.assertIs(raised.exception, failure)
+                folder = daemon.RUNS / (str(index) * 32)
+                result = json.loads((folder / 'result.json').read_text())
+                self.assertEqual(result['executor'], 'error')
+                self.assertEqual(result['error'], str(failure))
+                self.assertEqual(result['scheduler_cleanup']['removed'], not isinstance(cleanup, Exception))
+                self.assertEqual(json.loads((folder / 'daemon-request.json').read_text())['plan'], plan)
 
     def test_stop_retains_backend_cancellation_and_removes_registration(self):
         self.save(self.folder / 'result.json', {'executor': 'cancelled'})

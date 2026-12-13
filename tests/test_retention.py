@@ -1,4 +1,5 @@
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -118,6 +119,20 @@ class RetentionTests(unittest.TestCase):
         self.file(self.runs / 'next/core.log', 700000, 1)
         storage.trim_cache(screenshot_mb=1, log_mb=1)
         self.assertFalse(old.exists())
+
+    def test_non_object_results_protect_native_logs_without_breaking_cleanup(self):
+        for index, value in enumerate((None, True, False, 7, 'invalid', [], ['invalid'])):
+            with self.subTest(value=value):
+                folder = self.runs / f'job-{index}'
+                log = self.file(folder / 'debug/asst.log', 2 * 1024**2, index)
+                record = folder / 'result.json'
+                record.write_text(json.dumps(value), encoding='utf-8-sig')
+                before = record.read_bytes()
+                self.assertTrue(storage._busy(log))
+                result = storage.trim_cache(screenshot_mb=1, log_mb=1)
+                self.assertIn(str(log), result['skipped'])
+                self.assertTrue(log.exists())
+                self.assertEqual(record.read_bytes(), before)
 
     def test_active_managed_log_is_protected_and_segments_are_bounded(self):
         path = self.runs / 'job/cli.log'

@@ -349,6 +349,8 @@ class _NativeSession:
     def _receive(self, message, details, custom):
         try:
             body = json.loads(details.decode('utf-8')) if details else {}
+            if not isinstance(body, dict) or not isinstance(body.get('details', {}), dict):
+                raise ValueError('Native callback details must be a JSON object')
             from .diagnostics import now
             event = {'message': message, 'body': body, 'observed_at': now()}
             with self.lock:

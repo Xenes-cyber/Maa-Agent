@@ -166,7 +166,7 @@ def main():
             actions = json.loads(args.actions.read_text(encoding='utf-8-sig'))
             if not isinstance(actions,list) or not actions:
                 raise ValueError('Actions must be a nonempty JSON array')
-            if any(a.get('type') not in {'Deploy','Retreat','Skill','SkillUsage','SkillDaemon'} for a in actions):
+            if any(not isinstance(a, dict) or a.get('type') not in {'Deploy','Retreat','Skill','SkillUsage','SkillDaemon'} for a in actions):
                 raise ValueError('Only battle actions are allowed in resume')
             stage = parent['context']['stage_id']
             task = {'tasks':[{'type':'SingleStep','params':{'type':'copilot','subtype':'stage','details':{'stage_name':stage}}},

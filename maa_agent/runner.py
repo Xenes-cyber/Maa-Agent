@@ -213,15 +213,24 @@ def start_job(task, context, timeout, sync=False):
         task['tasks'][0]['params']['filename'] = str(folder / 'copilot.json')
     write_json(folder / 'request.json', {'task':task, 'context':context, 'timeout':timeout})
     write_json(folder / 'result.json', {'run_id':run_id,'executor':'queued','game_result':'unknown'})
+    try:
+        if sync:
+            with worker_log(folder / 'worker.log'):
+                worker(run_id)
+        else:
+            with (folder / 'worker.log').open('wb') as output:
+                process = subprocess.Popen([sys.executable,'-m','maa_agent','_worker',run_id], stdout=output, stderr=output,
+                                           env=child_environment(),
+                                           creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0), start_new_session=os.name != 'nt',
+                                           cwd=str(Path(__file__).resolve().parents[1]))
+    except Exception as error:
+        result = json.loads((folder / 'result.json').read_text(encoding='utf-8-sig'))
+        if isinstance(result, dict) and result.get('executor') == 'queued':
+            result.update(executor='error', error=str(error), next='inspect_evidence')
+            write_json(folder / 'result.json', result)
+        raise
     if sync:
-        with worker_log(folder / 'worker.log'):
-            worker(run_id)
         return poll(run_id)
-    with (folder / 'worker.log').open('wb') as output:
-        process = subprocess.Popen([sys.executable,'-m','maa_agent','_worker',run_id], stdout=output, stderr=output,
-                                   env=child_environment(),
-                                   creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0), start_new_session=os.name != 'nt',
-                                   cwd=str(Path(__file__).resolve().parents[1]))
     return {'run_id':run_id, 'executor':'queued', 'worker_pid':process.pid, 'next':'poll'}
 
 

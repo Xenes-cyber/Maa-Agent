@@ -27,6 +27,26 @@ class NativePublicationTests(IsolatedTest):
         self.assertTrue(self.session.settlements_dirty.is_set())
         self.assertFalse(self.session.terminal.is_set())
 
+    def test_non_object_callbacks_report_errors_and_preserve_completion_facts(self):
+        self.receive_settlement()
+        completed = list(self.session.completion_events)
+        log = self.session.log.getvalue()
+        values = (None, True, False, 7, 1.5, 'invalid', [], ['invalid'],
+                  {'details': None}, {'details': []}, {'details': 'invalid'})
+        payloads = [json.dumps(value).encode() for value in values] + [b'{invalid', b'\xff']
+        for index, payload in enumerate(payloads, 1):
+            with self.subTest(payload=payload):
+                self.session.terminal.clear()
+                self.session._receive(20003, payload, None)
+                self.assertTrue(self.session.terminal.is_set())
+                self.assertEqual(len(self.session.errors), index)
+                self.assertIn('callback_error', self.session.errors[-1])
+                self.assertEqual(self.session.completion_events, completed)
+                self.assertEqual(self.session.event_count, 1)
+                self.assertEqual(self.session.log.getvalue(), log)
+        self.receive_settlement(2)
+        self.assertEqual(len(self.session.completion_events), 2)
+
     def test_main_loop_publication_retains_latest_fact(self):
         self.receive_settlement(1)
         self.receive_settlement(2)

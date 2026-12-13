@@ -1,5 +1,6 @@
 from contextlib import nullcontext
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -7,7 +8,7 @@ import subprocess
 import sys
 from unittest.mock import Mock, patch
 
-from maa_agent import __version__, account, copilot, daemon, diagnostics, intel, policy, roster, runner, runs, storage, workflow
+from maa_agent import __version__, account, cli, copilot, daemon, diagnostics, intel, policy, roster, runner, runs, storage, workflow
 from maa_agent.logio import BinaryLog
 from regression_helpers import IsolatedTest
 
@@ -153,6 +154,112 @@ class SavedRunTests(IsolatedTest):
         result = json.loads(process.stdout)
         self.assertEqual([row['run_id'] for row in result['runs']], ['a' * 32])
         self.assertTrue(result['runs'][0]['warnings'])
+
+
+class JobStartupTests(IsolatedTest):
+    def setUp(self):
+        super().setUp()
+        self.replace(runner, 'RUNS', self.root / 'runs')
+        self.replace(runner, 'RUNTIME', self.root / 'runtime')
+        self.replace(runs, 'RUNS', runner.RUNS)
+        self.replace(runs, 'RUNTIME', runner.RUNTIME)
+        self.replace(runner, 'uuid4', Mock(return_value=Mock(hex='a' * 32)))
+        self.folder = runner.RUNS / ('a' * 32)
+        self.task, self.context = {'tasks': []}, {'kind': 'resume'}
+
+    def result(self):
+        return json.loads((self.folder / 'result.json').read_text())
+
+    def test_background_launch_failure_records_error_and_closes_log(self):
+        failure = OSError('fixture worker launch failure')
+        with patch.object(runner.subprocess, 'Popen', side_effect=failure) as launch:
+            with self.assertRaises(OSError) as raised:
+                runner.start_job(self.task, self.context, 10)
+        self.assertIs(raised.exception, failure)
+        self.assertEqual(self.result()['executor'], 'error')
+        self.assertEqual(self.result()['error'], str(failure))
+        self.assertEqual(self.result()['game_result'], 'unknown')
+        self.assertTrue(launch.call_args.kwargs['stdout'].closed)
+        self.assertEqual(json.loads((self.folder / 'request.json').read_text())['task'], self.task)
+        self.assertEqual(runs.list_runs(active=True)['runs'], [])
+
+    def test_log_open_failure_records_error_without_starting_a_worker(self):
+        original_open = Path.open
+        failure = PermissionError('fixture worker log failure')
+        def open_log(path, mode='r', *args, **kwargs):
+            if path.name == 'worker.log':
+                raise failure
+            return original_open(path, mode, *args, **kwargs)
+        for sync in (False, True):
+            with self.subTest(sync=sync), patch.object(Path, 'open', open_log), \
+                    patch.object(runner.subprocess, 'Popen') as launch, patch.object(runner, 'worker') as worker:
+                with self.assertRaises(PermissionError) as raised:
+                    runner.start_job(self.task, self.context, 10, sync=sync)
+                self.assertIs(raised.exception, failure)
+                self.assertEqual(self.result()['executor'], 'error')
+                self.assertEqual(self.result()['error'], str(failure))
+                launch.assert_not_called()
+                worker.assert_not_called()
+
+    def test_finished_sync_result_survives_a_later_exception(self):
+        failure = RuntimeError('fixture late worker failure')
+        for executor in ('completed', 'failed', 'cancelled', 'timed_out', 'error', 'stalled'):
+            with self.subTest(executor=executor):
+                saved = {'run_id': self.folder.name, 'executor': executor, 'game_result': 'full_clear',
+                         'completion_events': [{'message': 20003, 'body': {'what': 'StageDrops'}}]}
+                def finish(run_id):
+                    self.save(self.folder / 'result.json', saved)
+                    raise failure
+                with patch.object(runner, 'worker', side_effect=finish):
+                    with self.assertRaises(RuntimeError) as raised:
+                        runner.start_job(self.task, self.context, 10, sync=True)
+                self.assertIs(raised.exception, failure)
+                self.assertEqual(self.result(), saved)
+
+    def test_successful_background_launch_keeps_the_queued_contract(self):
+        with patch.object(runner.subprocess, 'Popen', return_value=Mock(pid=123)):
+            result = runner.start_job(self.task, self.context, 10)
+        self.assertEqual(result, {'run_id': self.folder.name, 'executor': 'queued', 'worker_pid': 123, 'next': 'poll'})
+        self.assertEqual(self.result(), {'run_id': self.folder.name, 'executor': 'queued', 'game_result': 'unknown'})
+
+
+class ResumeActionTests(IsolatedTest):
+    def setUp(self):
+        super().setUp()
+        self.folder = self.root / 'parent'
+        self.context = {'kind': 'copilot', 'stage_id': 'fixture', 'expected_stage': '1-1'}
+        self.save(self.folder / 'request.json', {'context': self.context})
+        self.save(self.folder / 'result.json', {'executor': 'completed', 'game_result': 'full_clear'})
+        self.replace(cli, 'run_folder', lambda run_id: self.folder)
+
+    def test_non_object_resume_actions_are_parameter_errors_without_starting(self):
+        before = {p.name: p.read_bytes() for p in self.folder.iterdir()}
+        for action in (None, True, False, 7, 0, 'Skill', [], ['Skill'], {}, {'type': 'Home'}):
+            with self.subTest(action=action):
+                path = self.save(self.root / 'actions.json', [{'type': 'Deploy', 'name': 'A'}, action])
+                output = io.StringIO()
+                with patch.object(sys, 'argv', ['maa-agent', 'resume', '--parent', 'a' * 32, '--actions', str(path)]), \
+                        patch.object(sys, 'stdout', output), patch.object(cli, 'start_job') as start:
+                    with self.assertRaises(SystemExit) as raised:
+                        cli.main()
+                self.assertEqual(raised.exception.code, 2)
+                self.assertEqual(json.loads(output.getvalue())['error_code'], 'bad_arguments')
+                start.assert_not_called()
+                self.assertEqual(before, {p.name: p.read_bytes() for p in self.folder.iterdir()})
+
+    def test_valid_resume_keeps_actions_stage_context_and_timeout(self):
+        actions = [{'type': name} for name in ('Deploy', 'Retreat', 'Skill', 'SkillUsage', 'SkillDaemon')]
+        path = self.save(self.root / 'actions.json', actions)
+        output = io.StringIO()
+        with patch.object(sys, 'argv', ['maa-agent', 'resume', '--parent', 'a' * 32, '--actions', str(path)]), \
+                patch.object(sys, 'stdout', output), patch.object(cli, 'start_job', return_value={'executor': 'queued'}) as start:
+            cli.main()
+        task, context, timeout = start.call_args.args
+        self.assertEqual(task['tasks'][0]['params']['details'], {'stage_name': 'fixture'})
+        self.assertEqual(task['tasks'][1]['params']['details'], {'actions': actions})
+        self.assertEqual(context, {**self.context, 'kind': 'resume', 'parent': 'a' * 32})
+        self.assertEqual(timeout, 1200)
+        self.assertEqual(json.loads(output.getvalue()), {'executor': 'queued'})
 
 
 class AgentWorkflowRegressions(IsolatedTest):

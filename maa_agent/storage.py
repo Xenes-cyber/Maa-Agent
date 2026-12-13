@@ -65,7 +65,8 @@ def _busy(path):
             if record.is_file():
                 import json
                 try:
-                    finished = json.loads(record.read_text(encoding='utf-8-sig')).get('executor') in (
+                    result = json.loads(record.read_text(encoding='utf-8-sig'))
+                    finished = isinstance(result, dict) and result.get('executor') in (
                         'completed', 'failed', 'cancelled', 'timed_out', 'error', 'stalled')
                 except (OSError, ValueError):
                     finished = False
