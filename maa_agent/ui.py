@@ -96,6 +96,7 @@ def batch(settings, source, *, fast_clicks=False):
                 action = step['action']
                 before = vision.observe(save=action == 'shot', evidence_dir=folder, name=f'step-{index}')
                 latest = before
+                check_cancel((folder / 'cancel',))
                 if step.get('when') is not None:
                     from .ui_session import condition_met
                     if not condition_met(vision, before, step['when']):
@@ -114,6 +115,7 @@ def batch(settings, source, *, fast_clicks=False):
                     time.sleep(step['wait'])
                 after = before if action == 'shot' else vision.observe(save=False)
                 latest = after
+                check_cancel((folder / 'cancel',))
                 after_assertions = check_labels(after, step.get('after', []))
                 result['steps'].append({'index': index, 'action': action, 'observation': after,
                                         'assertions': {'before': before_assertions, 'after': after_assertions}})

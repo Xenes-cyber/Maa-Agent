@@ -319,7 +319,7 @@ def home_sanity(words, checked=False):
 def interpret(words, flags=None):
     flags = flags or {}
     raw_words = list(words)
-    words = [w for w in words if w.get('score', 0) >= .75 and w.get('text')]
+    words = [w for w in raw_words if w.get('score', 0) >= .75 and w.get('text')]
     text = '\n'.join(w['text'] for w in words)
     compact = re.sub(r'\s', '', text)
     # Home themes can obscure individual labels. Corroborate recruitment with
@@ -388,8 +388,8 @@ def interpret(words, flags=None):
         state = 'daily_supplies'
     elif not flags.get('battle') and exploration_notes_prompt(raw_words):
         state = 'exploration_notes'
-    elif not flags.get('battle') and roguelike_modal(raw_words):
-        state = roguelike_modal(raw_words)['kind']
+    elif not flags.get('battle') and (modal := roguelike_modal(raw_words)):
+        state = modal['kind']
     elif not flags.get('battle') and interview_subpage(raw_words):
         state = 'roguelike_interview_subpage'
     elif not flags.get('battle') and auto_deploy_save_prompt(raw_words):
@@ -404,13 +404,13 @@ def interpret(words, flags=None):
         state = 'roguelike_special_exp'
     elif not flags.get('battle') and theme_entry_blocked(raw_words):
         state = 'roguelike_theme_blocked'
-    elif not flags.get('battle') and roguelike_archive_page(raw_words, flags):
-        state = roguelike_archive_page(raw_words, flags)
+    elif not flags.get('battle') and (archive := roguelike_archive_page(raw_words, flags)):
+        state = archive
     elif state not in ('home', 'in_battle', 'stage_ready', 'formation') and (
             flags.get('roguelike_pass') or flags.get('roguelike_failed') or flags.get('roguelike_score')):
         state = 'roguelike_settlement'
-    elif state not in ('home', 'in_battle', 'stage_ready', 'formation') and roguelike_hall(raw_words, flags):
-        state = roguelike_hall(raw_words, flags)
+    elif state not in ('home', 'in_battle', 'stage_ready', 'formation') and (hall := roguelike_hall(raw_words, flags)):
+        state = hall
     elif state in ('unknown', 'navigable_page') and not flags.get('battle') and \
             sum(label in compact for label in ('收藏品', '编队', '干员', '密文板', '思绪')) >= 2 and \
             (flags.get('roguelike_back') or flags.get('menu')):

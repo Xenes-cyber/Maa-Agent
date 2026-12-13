@@ -154,6 +154,7 @@ def session(settings, *, vision=None, input_stream=None, output_stream=None, sto
                     before = vision.pixels(save=action == 'shot', evidence_dir=folder) if pixel_mode else vision.observe(
                         save=action == 'shot', evidence_dir=folder, detail='full' if detail == 'full' else 'state')
                     latest = before
+                    check_cancel((folder / 'cancel',))
                     if request.get('when') is not None and not condition_met(vision, before, request['when']):
                         emit({'request_id': request.get('request_id'), 'executor': 'completed', 'skipped': True, 'observation': compact(before)})
                         continue
@@ -193,6 +194,7 @@ def session(settings, *, vision=None, input_stream=None, output_stream=None, sto
                         time.sleep(delay)
                     after = before if action in ('observe', 'shot', 'targets') else vision.pixels() if pixel_mode else vision.observe(save=False, detail='state')
                     latest = after
+                    check_cancel((folder / 'cancel',))
                     assertions(after, request.get('after', []))
                     response = {'request_id': request.get('request_id'), 'executor': 'completed', 'assertions': checked,
                                 'observation': after if request.get('full') else compact(after)}
