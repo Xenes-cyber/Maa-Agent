@@ -130,7 +130,7 @@ class RetentionTests(unittest.TestCase):
                 before = record.read_bytes()
                 self.assertTrue(storage._busy(log))
                 result = storage.trim_cache(screenshot_mb=1, log_mb=1)
-                self.assertIn(str(log), result['skipped'])
+                self.assertIn(str(log.resolve()), result['skipped'])
                 self.assertTrue(log.exists())
                 self.assertEqual(record.read_bytes(), before)
 
