@@ -6,7 +6,7 @@ import math
 from uuid import uuid4
 from ..config import DATA, RUNS, write_json, file_lock, read_json
 from . import roster
-from ..execution.runner import device_lock
+from ..execution.ownership import device_lock
 from ..execution.events import completion_events
 from ..artifacts.evidence import copy_evidence
 from ..execution.core import execute_core

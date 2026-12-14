@@ -78,7 +78,7 @@ def diagnose(observe=False, activity=None):
 
         check('resources', resources, 'Repair MAA resources with maa install or correct MAA_AGENT_DATA_DIR.')
         check('adb_device', lambda: _device_state(settings), 'Start the emulator and check its ADB address and authorization.')
-        from ..execution.runner import adb_paths
+        from ..execution.ownership import adb_paths
         paths = adb_paths(settings.adb)
         checks.append({'name': 'adb_paths', 'ok': True,
                        'status': 'passed' if paths['status'] == 'aligned' else 'warning', 'detail': paths,

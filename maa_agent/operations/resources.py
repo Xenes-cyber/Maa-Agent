@@ -63,7 +63,7 @@ def summary(settings):
 
 
 def sync_resources(settings, source):
-    from ..execution.runner import device_lock
+    from ..execution.ownership import device_lock
     source = Path(source).expanduser().resolve()
     if (source / 'resource').is_dir():
         source = (source / 'resource').resolve()

@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 from maa_agent.accounts import account
 from maa_agent.artifacts import retention
 from maa_agent.battle import copilot, workflow
-from maa_agent.execution import runner
+from maa_agent.execution import ownership, runner
 from maa_agent.operations import doctor, resources
 from maa_agent.config import Settings
 from maa_agent.device.state import interpret
@@ -169,7 +169,7 @@ class FieldFlowTests(unittest.TestCase):
         self.index({'new': {'code': 'DS-1'}}, source)
         self.write(source / 'version.json', {'last_updated': 'now'})
         self.index({'old': {'code': 'DS-1'}})
-        with patch.object(runner, 'device_lock', return_value=nullcontext()):
+        with patch.object(ownership, 'device_lock', return_value=nullcontext()):
             resources.sync_resources(self.settings, source.parent)
         self.assertEqual([row['stageId'] for row in resources.metadata(self.settings)], ['new'])
 
@@ -260,8 +260,8 @@ class FieldFlowTests(unittest.TestCase):
 
     def test_process_conflict_lookup_includes_the_executable_path(self):
         response = subprocess.CompletedProcess([], 0, json.dumps({'ProcessId': 42, 'ExecutablePath': 'E:/Game/Auto/Maa/MAA.exe'}), '')
-        with patch.object(runner.subprocess, 'run', return_value=response):
-            result = runner.process_paths([{'image': 'MAA.exe', 'pid': '42'}])
+        with patch.object(ownership.subprocess, 'run', return_value=response):
+            result = ownership.process_paths([{'image': 'MAA.exe', 'pid': '42'}])
         self.assertEqual(result[0]['path'], 'E:/Game/Auto/Maa/MAA.exe')
 
     def test_home_sanity_accepts_merged_and_split_labels(self):

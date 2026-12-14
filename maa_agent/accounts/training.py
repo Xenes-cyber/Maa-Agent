@@ -9,7 +9,7 @@ from ..execution.core import execute_core, CoreSession
 from contextlib import ExitStack
 from ..device.actions import screen_action, validate_screen_action
 from ..device.labels import assertions, matching
-from ..execution.runner import device_lock
+from ..execution.ownership import device_lock
 from ..artifacts.retention import retain_observation, retention_scope
 from ..execution.cancellation import check_cancel as ensure_active
 

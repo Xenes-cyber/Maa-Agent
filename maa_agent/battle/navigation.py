@@ -6,7 +6,7 @@ from ..config import RUNS, write_json, read_json
 from ..execution.cancellation import check_cancel
 from ..device.actions import coordinate_action, screen_action, tap_text
 from ..device.labels import assertions
-from ..execution.runner import device_lock
+from ..execution.ownership import device_lock
 from ..artifacts.retention import retention_scope
 
 

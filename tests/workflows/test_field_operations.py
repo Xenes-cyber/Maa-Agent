@@ -10,7 +10,7 @@ from maa_agent.accounts import account, training
 from maa_agent.artifacts import retention
 from maa_agent.battle import copilot, farming
 from maa_agent.device import ui
-from maa_agent.execution import core, runner
+from maa_agent.execution import core, ownership
 from maa_agent.execution import native as native_core
 from maa_agent.operations import resources
 from maa_agent.config import Settings, write_json
@@ -210,8 +210,8 @@ class FieldOperationTests(unittest.TestCase):
 
     def test_adb_difference_is_reported_without_server_control(self):
         completed = Mock(returncode=0, stdout=json.dumps([{'ProcessId': 12, 'ExecutablePath': str(self.root / 'other/adb.exe')}]))
-        with patch.object(runner.os, 'name', 'nt'), patch.object(runner.subprocess, 'run', return_value=completed) as run:
-            result = runner.adb_paths(self.root / 'adb.exe')
+        with patch.object(ownership.os, 'name', 'nt'), patch.object(ownership.subprocess, 'run', return_value=completed) as run:
+            result = ownership.adb_paths(self.root / 'adb.exe')
         self.assertEqual(result['status'], 'mismatch')
         self.assertIn('Get-CimInstance', run.call_args.args[0][-1])
         self.assertEqual(run.call_count, 1)

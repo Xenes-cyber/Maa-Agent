@@ -5,7 +5,8 @@ from uuid import uuid4
 from ..config import RUNS, write_json
 from .manifest import entry_options, load_entries, manifest_path
 from .copilot import copilot_request, stage_ids, metadata
-from ..execution.runner import device_lock, execute, validate_frame_interval
+from ..execution.ownership import device_lock
+from ..execution.runner import execute, validate_frame_interval
 from ..device.actions import tap_text
 from ..device.state import stage_matches, verdict, button_matches
 from ..artifacts.retention import retain_observation, retention_scope

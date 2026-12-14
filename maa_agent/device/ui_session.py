@@ -6,7 +6,7 @@ import time
 from uuid import uuid4
 from ..config import RUNS, write_json
 from .actions import coordinate_action, screen_action, tap_text, validate_screen_action
-from ..execution.runner import device_lock
+from ..execution.ownership import device_lock
 from ..artifacts.observations import compact
 from ..artifacts.retention import retention_scope
 from ..execution.cancellation import check_cancel

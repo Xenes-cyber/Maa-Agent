@@ -7,7 +7,7 @@ from ..config import ROOT, RUNS, write_json, project_path, read_json
 from ..execution.events import completion_events
 from ..artifacts.evidence import copy_evidence
 from ..execution.core import execute_core
-from ..execution.runner import device_lock
+from ..execution.ownership import device_lock
 from ..artifacts.retention import retention_scope, retain_observation
 from ..execution.cancellation import check_cancel
 

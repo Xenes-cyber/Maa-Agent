@@ -74,7 +74,7 @@ switch ($env:MAA_AGENT_SCHEDULER_ACTION) {
 def start(settings, plan, stop_current=False, timeout=604800, *, stop_battle=False):
     if stop_current and stop_battle:
         raise ValueError('Choose one stop boundary: current exploration or battle')
-    from ..execution.runner import device_lock
+    from ..execution.ownership import device_lock
     run_id = uuid4().hex
     folder = RUNS / run_id
     fields = worker_fields(settings)

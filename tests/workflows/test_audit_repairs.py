@@ -12,7 +12,7 @@ from maa_agent import cli
 from maa_agent.accounts import account, training
 from maa_agent.artifacts import retention
 from maa_agent.battle import copilot, workflow
-from maa_agent.execution import core, runner
+from maa_agent.execution import core, ownership, runner
 from maa_agent.execution import native as native_core
 from maa_agent.config import Settings, write_json
 from maa_agent.device.vision import Vision
@@ -27,7 +27,8 @@ class AuditRepairTests(unittest.TestCase):
         self.addCleanup(stack.close)
         for module, key, path in ((account, 'DATA', 'data'), (training, 'RUNS', 'runs'),
                                    (runner, 'RUNS', 'runs'), (runner, 'RUNTIME', 'runtime'),
-                                   (runner, 'LOCK_DIRECTORY', 'shared-locks'), (workflow, 'RUNS', 'runs'),
+                                   (ownership, 'LOCK_DIRECTORY', 'shared-locks'), (ownership, 'RUNTIME', 'runtime'),
+                                   (workflow, 'RUNS', 'runs'),
                                    (retention, 'ROOT', 'project'), (retention, 'RUNTIME', 'runtime'),
                                    (retention, 'RUNS', 'runs'), (retention, 'DATA', 'data')):
             stack.enter_context(patch.object(module, key, self.root / path))
@@ -289,20 +290,20 @@ class AuditRepairTests(unittest.TestCase):
             self.assertEqual(code, expected)
 
     def test_shared_lock_blocks_another_runtime_directory(self):
-        with patch.object(runner.subprocess, 'check_output', return_value=''), runner.device_lock():
-            with patch.object(runner, 'RUNTIME', self.root / 'second-copy/runtime'):
+        with patch.object(ownership.subprocess, 'check_output', return_value=''), ownership.device_lock():
+            with patch.object(ownership, 'RUNTIME', self.root / 'second-copy/runtime'):
                 with self.assertRaisesRegex(ValueError, 'device_busy'):
-                    with runner.device_lock():
+                    with ownership.device_lock():
                         self.fail('The second runtime acquired the same-user controller lock')
 
     def test_shared_lock_is_also_enforced_across_processes(self):
-        code = ('from pathlib import Path; from unittest.mock import patch; from maa_agent.execution import runner; import sys\n'
-                'runner.LOCK_DIRECTORY=Path(sys.argv[1]); runner.RUNTIME=Path(sys.argv[2])\n'
+        code = ('from pathlib import Path; from unittest.mock import patch; from maa_agent.execution import ownership; import sys\n'
+                'ownership.LOCK_DIRECTORY=Path(sys.argv[1]); ownership.RUNTIME=Path(sys.argv[2])\n'
                 'try:\n'
-                ' with patch.object(runner.subprocess,"check_output",return_value=""), runner.device_lock(): pass\n'
+                ' with patch.object(ownership.subprocess,"check_output",return_value=""), ownership.device_lock(): pass\n'
                 'except ValueError: raise SystemExit(3)\n')
-        with patch.object(runner.subprocess, 'check_output', return_value=''), runner.device_lock():
-            process = subprocess.run([sys.executable, '-c', code, str(runner.LOCK_DIRECTORY), str(self.root / 'second-copy')],
+        with patch.object(ownership.subprocess, 'check_output', return_value=''), ownership.device_lock():
+            process = subprocess.run([sys.executable, '-c', code, str(ownership.LOCK_DIRECTORY), str(self.root / 'second-copy')],
                                      capture_output=True, timeout=10,
                                      creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         self.assertEqual(process.returncode, 3, process.stderr)

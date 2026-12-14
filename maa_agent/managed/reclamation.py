@@ -10,7 +10,7 @@ from ..execution.core import execute_core
 from ..device.labels import matching, normalized
 from .progress import phase_files
 from .recovery import recover
-from ..execution.runner import device_lock
+from ..execution.ownership import device_lock
 from ..artifacts.retention import retention_scope
 from ..device.vision import Vision, wait
 

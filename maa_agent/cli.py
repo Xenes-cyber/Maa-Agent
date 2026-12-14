@@ -3,7 +3,8 @@ import json
 import sys
 from uuid import uuid4
 from .config import RUNS, Settings, read_json
-from .execution.runner import device_lock, execute, poll, request_cancel, run_folder, start_job, worker
+from .execution.ownership import device_lock
+from .execution.runner import execute, poll, request_cancel, run_folder, start_job, worker
 from .device.state import verdict, stage_matches
 from .battle.copilot import copilot_request
 from .artifacts.observations import compact

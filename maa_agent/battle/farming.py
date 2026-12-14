@@ -6,7 +6,7 @@ from ..execution.events import completion_events
 from ..artifacts.evidence import copy_evidence
 from ..execution import record_task_exception
 from ..execution.core import execute_core
-from ..execution.runner import device_lock
+from ..execution.ownership import device_lock
 from ..device.state import STAGE_CODE, stage_matches
 from ..artifacts.retention import retention_scope, retain_observation
 

@@ -5,7 +5,8 @@ import time
 from uuid import uuid4
 from ..config import RUNS, write_json, option, read_json
 from ..execution.core import execute_core
-from ..execution.runner import device_lock, run_folder
+from ..execution.ownership import device_lock
+from ..execution.runner import run_folder
 from ..artifacts.retention import retention_scope
 from ..execution.cancellation import check_cancel
 from .roguelike_safety import prepare_entry, verify_battle_pause

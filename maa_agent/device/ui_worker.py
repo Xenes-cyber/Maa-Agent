@@ -8,7 +8,7 @@ from uuid import uuid4
 from ..config import restore_worker_paths, worker_fields
 from ..config import ROOT, RUNS, Settings, write_json, read_json
 from .actions import coordinate_action, screen_action, tap_text
-from ..execution.runner import device_lock
+from ..execution.ownership import device_lock
 from ..artifacts.retention import retention_scope
 from ..execution.logio import ProcessLog
 

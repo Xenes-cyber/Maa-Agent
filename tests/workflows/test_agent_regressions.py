@@ -12,7 +12,7 @@ from maa_agent import __version__, cli
 from maa_agent.accounts import account, roster
 from maa_agent.artifacts import diagnostics, retention
 from maa_agent.battle import copilot, intel, workflow
-from maa_agent.execution import runner, runs
+from maa_agent.execution import ownership, runner, runs
 from maa_agent.managed import daemon
 from maa_agent.operations import policy
 from maa_agent.execution.logio import BinaryLog
@@ -24,9 +24,9 @@ class DeviceOwnershipTests(IsolatedTest):
         from maa_agent.battle import farming
         from maa_agent.managed import recovery
 
-        for controller in (account, farming, workflow, recovery):
+        for controller in (account, farming, workflow, recovery, runner):
             with self.subTest(controller=controller.__name__):
-                self.assertIs(controller.device_lock, runner.device_lock)
+                self.assertIs(controller.device_lock, ownership.device_lock)
 
 
 class SavedRunTests(IsolatedTest):

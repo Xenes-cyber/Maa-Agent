@@ -6,7 +6,7 @@ from uuid import uuid4
 from ..config import RUNS, write_json, read_json
 from .account import account_folder, update_operator_facts
 from ..execution.core import execute_core
-from ..execution.runner import device_lock
+from ..execution.ownership import device_lock
 from ..artifacts.retention import retention_scope
 from .training import confirm_identity
 from ..device.labels import matching, joined_words

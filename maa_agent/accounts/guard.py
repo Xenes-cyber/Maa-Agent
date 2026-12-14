@@ -29,7 +29,7 @@ def serialized(operation):
 
 
 def stop_path():
-    from ..execution.runner import LOCK_DIRECTORY
+    from ..execution.ownership import LOCK_DIRECTORY
     return LOCK_DIRECTORY / 'currency-stop.json'
 
 

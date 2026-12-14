@@ -133,7 +133,7 @@ class DaemonContractTests(IsolatedTest):
         plan = {'params': {'theme': 'JieGarden'}}
         failure = RuntimeError('fixture scheduler startup failure')
         for index, cleanup in enumerate(({}, RuntimeError('fixture scheduler cleanup failure'))):
-            with self.subTest(cleanup=cleanup), patch('maa_agent.execution.runner.device_lock', return_value=nullcontext()), \
+            with self.subTest(cleanup=cleanup), patch('maa_agent.execution.ownership.device_lock', return_value=nullcontext()), \
                     patch.object(daemon, 'uuid4', return_value=Mock(hex=str(index) * 32)):
                 self.scheduler.side_effect = [failure, cleanup]
                 with self.assertRaises(RuntimeError) as raised:
