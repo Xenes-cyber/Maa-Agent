@@ -270,24 +270,28 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
                'borrow_missing': borrow_missing, 'save_auto_deploy': save_auto_deploy}
     parent_paths = progress.cancel_paths if progress else ()
     if progress:
-        progress.child(context, run_id, 'opening')
+        context['parent'] = progress.run_id
     write_json(folder / 'request.json', {'context': context, 'timeout': timeout, 'task': task})
     result = {'run_id': run_id, 'context': context, 'executor': 'running', 'game_result': 'unknown',
               'evidence_dir': str(folder), 'resource_limits': {'medicine': 0, 'stone': 0}}
     write_json(folder / 'result.json', result)
     cancellations = (folder / 'cancel', *parent_paths)
     try:
+        if progress:
+            progress.phase('opening', run_id=run_id)
         check_cancel(cancellations)
         if navigation or startup or event:
             from .navigation import navigate
-            if progress:
-                progress.phase('navigation')
             result['navigation'] = navigate(settings, code, navigation, startup, event=event, vision=vision, owns_lock=True,
-                                            cancel_paths=cancellations)
+                                            cancel_paths=cancellations, progress=progress)
             if result['navigation']['executor'] == 'cancelled':
                 raise InterruptedError('cancelled')
+            if result['navigation']['executor'] == 'timed_out':
+                raise TimeoutError('navigation_timeout: inspect startup/navigation phases')
             if result['navigation']['executor'] != 'completed':
                 raise ValueError('navigation_failed: inspect the separate startup/navigation phases')
+            if progress:
+                progress.phase('opening')
         if skip_story:
             for _ in range(6):
                 if not vision.story_step(cancel_paths=cancellations):
@@ -341,7 +345,8 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
     except InterruptedError:
         result.update(executor='cancelled', game_stopped=False)
     except Exception as error:
-        result.update(executor='error', error=str(error), next='inspect_or_adapt')
+        result.update(executor='timed_out' if isinstance(error, TimeoutError) else 'error',
+                      error=str(error), next='inspect_or_adapt')
         if isinstance(error, ProxySaveWaiting):
             result.update(after=error.observation, game_result=verdict(error.observation), next='save-auto-deploy')
         from ..artifacts.diagnostics import failure_evidence, now
@@ -357,13 +362,15 @@ def advance_story(settings, code, vision, skip_story=True, timeout=120, *, progr
               'executor': 'running', 'story_result': 'unknown', 'game_result': 'not_applicable', 'evidence_dir': str(folder)}
     parent_paths = progress.cancel_paths if progress else ()
     if progress:
-        progress.child(result['context'], folder.name, 'story')
+        result['context']['parent'] = progress.run_id
     cancellations = (folder / 'cancel', *parent_paths)
     write_json(folder / 'request.json', {'context': result['context']})
     write_json(folder / 'result.json', result)
     from ..artifacts.diagnostics import failure_evidence, now
     started = now()
     try:
+        if progress:
+            progress.phase('story', run_id=folder.name)
         check_cancel(cancellations)
         before = vision.open_stage(code, cancel_paths=cancellations)
         if before['state'] != 'story_ready' or not stage_matches(code, before.get('stage_text', [])):
@@ -376,7 +383,7 @@ def advance_story(settings, code, vision, skip_story=True, timeout=120, *, progr
     except InterruptedError:
         result.update(executor='cancelled', game_stopped=False)
     except Exception as error:
-        result.update(executor='error', error=str(error))
+        result.update(executor='timed_out' if isinstance(error, TimeoutError) else 'error', error=str(error))
         result['evidence'] = failure_evidence(settings, folder, started, vision.capture)
     write_json(folder / 'result.json', result)
     return result
@@ -389,9 +396,9 @@ def _run_chain_entry(settings, vision, stage, progress):
                              document=stage.document, progress=progress, **options)
     if options.get('navigation') or options.get('startup') or options.get('event'):
         from .navigation import navigate
-        progress.phase('navigation')
         navigation = navigate(settings, stage.code, options.pop('navigation', None), options.pop('startup', False),
-                              event=options.pop('event', None), vision=vision, owns_lock=True, cancel_paths=progress.cancel_paths)
+                              event=options.pop('event', None), vision=vision, owns_lock=True,
+                              cancel_paths=progress.cancel_paths, progress=progress)
         if navigation['executor'] != 'completed':
             return navigation
     return advance_story(settings, stage.code, vision, progress=progress, **options)

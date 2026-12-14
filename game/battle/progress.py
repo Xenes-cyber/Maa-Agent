@@ -42,9 +42,9 @@ class ChainProgress:
         node.update(facts)
         self.save()
 
-    def child(self, context, run_id, phase):
-        context['parent'] = self.folder.name
-        self.phase(phase, run_id=run_id)
+    @property
+    def run_id(self):
+        return self.folder.name
 
     def end_stage(self, child, cleared):
         node = self.progress['current']

@@ -131,3 +131,36 @@ class ChainProgressTests(CliTest):
         self.assertEqual(parent['progress']['stages'][0]['phase'], 'practice')
         self.assertEqual(parent['progress']['stages'][0]['status'], 'timed_out')
         self.assertFalse(runs.list_runs(kind='advance-chain', active=True)['runs'])
+
+    def test_navigation_has_a_queryable_id_before_the_story_and_observes_parent_cancel(self):
+        from maa_agent.battle import navigation
+        self.replace(navigation, 'RUNS', workflow.RUNS)
+        seen = []
+        def arriving(*args, **kwargs):
+            parent = runs.list_runs(kind='advance-chain', active=True)['runs'][0]
+            node = parent['progress']['current']
+            child = runner.poll(node['navigation_run_id'])
+            seen.append((node['phase'], child['executor'], child['context']['parent']))
+            runner.request_cancel(runner.run_folder(parent['run_id']))
+            return {'state': 'story_ready'}
+
+        self.vision.open_stage.side_effect = arriving
+        self.vision.observe.return_value = {'state': 'home', 'words': []}
+        self.save(self.root / 'route.json', [{'action': 'home'}])
+        self.save(self.manifest, [{'stage': 'ST-1', 'type': 'story', 'navigation': 'route.json'}])
+        result = workflow.advance_chain(self.settings, self.manifest)
+        self.assertEqual(seen, [('navigation', 'running', result['run_id'])], result)
+        self.assertEqual(result['executor'], 'cancelled')
+        self.assertEqual(result['progress']['stages'][0]['phase'], 'navigation')
+        self.assertFalse(self.vision.click_match.called)
+
+    def test_story_return_timeout_is_reported_as_such_and_stops_the_chain(self):
+        self.vision.open_stage.return_value = {
+            'state': 'story_ready', 'stage_text': ['ST-1'],
+            'words': [word('开始剧情', (1030, 600, 110, 37))]}
+        with patch.object(workflow, 'dismiss_settlement', side_effect=TimeoutError('return_timeout')), \
+                patch('maa_agent.artifacts.diagnostics.failure_evidence', return_value={}):
+            result = workflow.advance_chain(self.settings, self.manifest)
+        self.assertEqual(result['executor'], 'timed_out')
+        self.assertEqual([n['status'] for n in result['progress']['stages']], ['timed_out', 'skipped', 'skipped'])
+        self.assertEqual(self.vision.open_stage.call_count, 1)
