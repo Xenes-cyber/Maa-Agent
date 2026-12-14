@@ -89,6 +89,35 @@ def map_target(frame, attempted):
     return None
 
 
+def _entry_target(frame, attempts):
+    """Return the next verified navigation control and its transition delay."""
+    if frame['state'] == 'home':
+        target = label(frame, '终端', [780, 35, 465, 265])
+        if target and 'terminal' not in attempts:
+            return 'terminal', target, 2
+    card_roi = [900, 60, 380, 515]
+    card = label(frame, '重启锚点', card_roi)
+    if card and label(frame, '生息演算', card_roi) and 'theme' not in attempts:
+        return 'theme', card, 3.5
+    start = label(frame, '开始建设', BUTTON)
+    if start and label(frame, '重启锚点', [180, 195, 590, 335]) and 'map' not in attempts:
+        return 'map', start, 3
+    return None
+
+
+def _recover_sync(settings, current, folder, paths, deadline, record):
+    if 'sync' in record['actions']:
+        raise ValueError('ra1_sync_not_verified: inspect remaining popup')
+    sync = recover(settings, 'home', vision=current, owns_lock=True, folder=folder / 'sync',
+                   cancel_paths=paths, timeout=min(90, deadline - time.monotonic()))
+    record['sync'] = sync['actions']
+    if sync['executor'] == 'cancelled':
+        raise InterruptedError('cancelled')
+    if not sync['recovered']:
+        raise ValueError(sync.get('error') or 'ra1_sync_not_verified: inspect sync page')
+    record['actions'].append('sync')
+
+
 def prepare_entry(settings, folder, paths, deadline, record, *, settling=False):
     """Only run while the native controller is absent. Reobserve after each tap."""
     actions = record['actions']
@@ -115,16 +144,7 @@ def prepare_entry(settings, folder, paths, deadline, record, *, settling=False):
             if state in ('sanity_prompt', 'in_battle'):
                 raise ValueError('ra1_entry_not_verified: inspect current game before resuming')
             if state in ('data_sync_prompt', 'daily_supplies', 'monthly_sign_in', 'announcement'):
-                if 'sync' in actions:
-                    raise ValueError('ra1_sync_not_verified: inspect remaining popup')
-                sync = recover(settings, 'home', vision=current, owns_lock=True, folder=folder / 'sync',
-                               cancel_paths=paths, timeout=min(90, deadline - time.monotonic()))
-                record['sync'] = sync['actions']
-                if sync['executor'] == 'cancelled':
-                    raise InterruptedError('cancelled')
-                if not sync['recovered']:
-                    raise ValueError(sync.get('error') or 'ra1_sync_not_verified: inspect sync page')
-                actions.append('sync')
+                _recover_sync(settings, current, folder, paths, deadline, record)
                 attempts.clear()
                 continue
             if retry_prompt(frame):
@@ -137,18 +157,9 @@ def prepare_entry(settings, folder, paths, deadline, record, *, settling=False):
                     t in frame.get('recognized_text', '').upper() for t in ('RHODES', '加载中', '正在同步', '正在连接'))):
                 time.sleep(.5)
                 continue
-            if state == 'home':
-                target = label(frame, '终端', [780, 35, 465, 265])
-                if target and 'terminal' not in attempts:
-                    tap('terminal', target, 2)
-                    continue
-            card = label(frame, '重启锚点', [900, 60, 380, 515])
-            if card and label(frame, '生息演算', [900, 60, 380, 515]) and 'theme' not in attempts:
-                tap('theme', card, 3.5)
-                continue
-            start = label(frame, '开始建设', BUTTON)
-            if start and label(frame, '重启锚点', [180, 195, 590, 335]) and 'map' not in attempts:
-                tap('map', start, 3)
+            entry = _entry_target(frame, attempts)
+            if entry:
+                tap(*entry)
                 continue
             if label(frame, 'RA-1', PANEL):
                 settle = label(frame, '前往结算', BUTTON)
