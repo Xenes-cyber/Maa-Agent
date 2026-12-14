@@ -1,10 +1,10 @@
 """Enforce the per-user device lease and identify active emulator connections."""
-from contextlib import contextmanager
 import csv
 import json
 import os
-from pathlib import Path
 import subprocess
+from contextlib import contextmanager
+from pathlib import Path
 
 from ..config import RUNTIME
 

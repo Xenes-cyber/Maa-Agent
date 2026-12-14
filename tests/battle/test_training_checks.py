@@ -1,5 +1,6 @@
 from maa_agent.accounts import account
 from maa_agent.battle.copilot import assess_roster
+
 from tests.regression_helpers import CliTest
 
 

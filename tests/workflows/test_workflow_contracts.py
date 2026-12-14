@@ -6,6 +6,7 @@ from maa_agent.config import read_json
 from maa_agent.device.state import interpret
 from maa_agent.execution import runner
 from maa_agent.managed import recovery
+
 from tests.regression_helpers import IsolatedTest, word
 
 

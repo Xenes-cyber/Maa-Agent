@@ -1,17 +1,18 @@
 """Synchronous practice-to-real execution with agent-editable strategies."""
-from pathlib import Path
 import time
+from pathlib import Path
 from uuid import uuid4
+
+from ..artifacts.retention import retain_observation, retention_scope
 from ..config import RUNS, write_json
-from .preflight import prepare_chain
-from .progress import ChainProgress
-from .copilot import copilot_request, stage_ids, metadata
+from ..device.actions import tap_text
+from ..device.state import button_matches, stage_matches, verdict
+from ..execution.cancellation import check_cancel
 from ..execution.ownership import device_lock
 from ..execution.runner import execute, validate_frame_interval
-from ..device.actions import tap_text
-from ..device.state import stage_matches, verdict, button_matches
-from ..artifacts.retention import retain_observation, retention_scope
-from ..execution.cancellation import check_cancel
+from .copilot import copilot_request, metadata, stage_ids
+from .preflight import prepare_chain
+from .progress import ChainProgress
 
 
 class ProxySaveWaiting(ValueError):

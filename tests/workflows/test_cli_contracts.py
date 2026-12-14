@@ -1,8 +1,9 @@
 """User-visible contracts for saved task records and the CLI."""
 from unittest.mock import patch
 
-from maa_agent import cli
 from maa_agent.execution import runner
+
+from maa_agent import cli
 from tests.regression_helpers import CliTest
 
 

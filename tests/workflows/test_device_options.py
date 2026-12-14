@@ -4,6 +4,7 @@ from unittest.mock import Mock, patch
 
 from maa_agent.device.vision import Vision
 from maa_agent.managed import roguelike
+
 from tests.regression_helpers import CliTest
 
 

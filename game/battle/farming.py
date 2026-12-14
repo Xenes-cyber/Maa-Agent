@@ -1,14 +1,15 @@
 """Native Fight with the shared device owner and durable task results."""
 import re
 from uuid import uuid4
-from ..config import RUNS, write_json
-from ..execution.events import completion_events
+
 from ..artifacts.evidence import copy_evidence
+from ..artifacts.retention import retain_observation, retention_scope
+from ..config import RUNS, write_json
+from ..device.state import STAGE_CODE, stage_matches
 from ..execution import record_task_exception
 from ..execution.core import execute_core
+from ..execution.events import completion_events
 from ..execution.ownership import device_lock
-from ..device.state import STAGE_CODE, stage_matches
-from ..artifacts.retention import retention_scope, retain_observation
 
 
 def drop_targets(values):

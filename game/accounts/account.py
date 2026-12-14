@@ -1,18 +1,19 @@
 """Owned operators and depot observations share an account-local home."""
-from datetime import datetime, timezone
-from pathlib import Path
 import json
 import math
+from datetime import UTC, datetime
+from pathlib import Path
 from uuid import uuid4
-from ..config import DATA, RUNS, write_json, file_lock, read_json
-from . import roster
-from ..execution.ownership import device_lock
-from ..execution.events import completion_events
+
 from ..artifacts.evidence import copy_evidence
-from ..execution.core import execute_core
+from ..artifacts.retention import retain_observation, retention_scope
+from ..config import DATA, RUNS, file_lock, read_json, write_json
 from ..execution import record_task_exception
 from ..execution.cancellation import check_cancel
-from ..artifacts.retention import retention_scope, retain_observation
+from ..execution.core import execute_core
+from ..execution.events import completion_events
+from ..execution.ownership import device_lock
+from . import roster
 
 
 def account_folder(key='current'):
@@ -55,7 +56,7 @@ def inventory_counts(data):
 
 
 def merge_roster(event, catalog, previous, account):
-    current = roster.build_roster(event, catalog, datetime.now(timezone.utc).isoformat())
+    current = roster.build_roster(event, catalog, datetime.now(UTC).isoformat())
     current['account'] = {**current['account'], **(previous or {}).get('account', {}), 'key': account}
     roster.retain_confirmed_details(current, previous)
     return current
@@ -149,7 +150,7 @@ def _update_operator_facts(key, name, facts, evidence, operator_id=None, observe
             operator[field] = {**(operator.get(field) or {}), **value}
         else:
             operator[field] = value
-    stamp = observed_at or datetime.now(timezone.utc).isoformat()
+    stamp = observed_at or datetime.now(UTC).isoformat()
     operator.setdefault('detail_observations', []).append({'observed_at': stamp, 'evidence': str(evidence), 'facts': facts})
     if training:
         operator.update(training_verified_at=stamp, training_evidence=str(evidence))
@@ -163,7 +164,7 @@ def record_operator(name, source, evidence, key='current', operator_id=None):
     if not evidence.is_file():
         raise ValueError('Supply the existing screenshot or observation file used to read these values')
     facts = source if isinstance(source, dict) else read_json(source)
-    stamp = datetime.fromtimestamp(evidence.stat().st_mtime, timezone.utc).isoformat()
+    stamp = datetime.fromtimestamp(evidence.stat().st_mtime, UTC).isoformat()
     return update_operator_facts(key, name, facts, evidence, operator_id, stamp)
 
 

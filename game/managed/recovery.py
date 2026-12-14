@@ -1,14 +1,15 @@
 """Recognized daily-sync/announcement recovery after the native owner has stopped."""
-import time
 import re
+import time
 from pathlib import Path
 from uuid import uuid4
-from ..config import RUNS, write_json, read_json
-from ..execution.ownership import device_lock
+
 from ..artifacts.retention import retention_scope
-from ..execution.cancellation import check_cancel
+from ..config import RUNS, read_json, write_json
 from ..device.labels import matching
 from ..device.recognition.prompts import modal_target
+from ..execution.cancellation import check_cancel
+from ..execution.ownership import device_lock
 
 
 def game_running(settings, client):

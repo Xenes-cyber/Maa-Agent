@@ -1,14 +1,15 @@
-import tempfile
-from pathlib import Path
 import json
+import tempfile
 import unittest
-from unittest.mock import Mock, patch
 from contextlib import nullcontext
-from maa_agent.device.state import interpret, stage_matches, verdict
+from pathlib import Path
+from unittest.mock import Mock, patch
+
 from maa_agent.battle.copilot import copilot_request
-from maa_agent.execution.runner import run_folder
-from maa_agent.execution import runner
+from maa_agent.device.state import interpret, stage_matches, verdict
 from maa_agent.device.vision import Vision, stage_header_evidence
+from maa_agent.execution import runner
+from maa_agent.execution.runner import run_folder
 
 
 def word(text,x=900,y=100,w=100,score=.99):

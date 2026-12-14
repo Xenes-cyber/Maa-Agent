@@ -1,15 +1,16 @@
-from concurrent.futures import ThreadPoolExecutor
 import errno
 import json
-from pathlib import Path
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from maa_agent import config
 from maa_agent.accounts import roster, training
 from maa_agent.device import templates, vision
+
+from maa_agent import config
 from tests.regression_helpers import IsolatedTest, word
 
 

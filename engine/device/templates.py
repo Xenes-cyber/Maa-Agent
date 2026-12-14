@@ -1,6 +1,7 @@
 """Prepare the shared OCR bundle and resolve per-theme template variants."""
 import shutil
 from uuid import uuid4
+
 from ..config import read_json, write_json
 from ..operations.resources import OCR_MODELS, REQUIRED_TEMPLATES, task_definitions
 

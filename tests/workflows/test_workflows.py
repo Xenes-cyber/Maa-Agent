@@ -1,16 +1,18 @@
 import json
-from pathlib import Path
 import tempfile
 import unittest
 from contextlib import ExitStack, nullcontext
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
-from maa_agent import commands
+
 from maa_agent.accounts import account, training
 from maa_agent.artifacts import retention
 from maa_agent.battle import copilot, workflow
-from maa_agent.device.state import interpret, button_matches
+from maa_agent.device.state import button_matches, interpret
 from maa_agent.device.vision import Vision
+
+from maa_agent import commands
 from tests.regression_helpers import chain_settings
 
 

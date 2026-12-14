@@ -1,13 +1,14 @@
 """Read-only deployment checks; never sends game input."""
 import importlib.metadata
+import os
 import platform
+import shutil
 import subprocess
 import sys
-import os
 from pathlib import Path
-import shutil
-from ..config import ROOT, Settings, RUNTIME, RUNS
-from .resources import summary, metadata, missing_assets
+
+from ..config import ROOT, RUNS, RUNTIME, Settings
+from .resources import metadata, missing_assets, summary
 
 
 def _command(args, env=None):

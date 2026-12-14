@@ -1,10 +1,10 @@
 """Local installation discovery and creation of a fresh, explicit ADB profile."""
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
+from pathlib import Path
 
 from .. import config
 from ..execution.ownership import _process_rows

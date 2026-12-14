@@ -1,7 +1,7 @@
 """Semantic native progress, independent of process liveness and log writes."""
-from datetime import datetime, timezone
-import time
 import math
+import time
+from datetime import UTC, datetime
 
 
 def phase_files(directory):
@@ -51,7 +51,7 @@ class ReclamationProgress:
         now = time.monotonic()
         seconds = 35 if self.settling else 90
         stalled = now - self.last_progress >= seconds
-        return {'observed_at': datetime.now(timezone.utc).isoformat(), 'completed_runs': self.completed,
+        return {'observed_at': datetime.now(UTC).isoformat(), 'completed_runs': self.completed,
                 'status': 'no_progress' if stalled else 'progressing' if self.task else 'observing',
                 'last_signal': self.task, 'settling': self.settling, 'stalled': stalled,
                 'last_event_seconds_ago': round(now - self.last_event, 2),
@@ -116,7 +116,7 @@ class Progress:
         duration = now - self.started if self.key else 0
         stalled = bool(self.repeat_limit and self.seconds and self.key and self.count >= self.repeat_limit
                        and duration >= self.seconds and now - self.last_progress >= self.seconds)
-        return {'observed_at': datetime.now(timezone.utc).isoformat(),
+        return {'observed_at': datetime.now(UTC).isoformat(),
                 'status': 'no_progress' if stalled else 'progressing' if self.latest else 'observing',
                 'last_event_seconds_ago': round(now - self.last_event, 2),
                 'last_progress_seconds_ago': round(now - self.last_progress, 2),

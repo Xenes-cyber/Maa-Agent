@@ -1,5 +1,6 @@
 """CLI options and handlers for managed commands."""
 from pathlib import Path
+
 from ..config import Settings, read_json
 
 
@@ -80,7 +81,7 @@ def _start_roguelike(args, source, start):
 
 def dispatch(args):
     if args.command == 'roguelike':
-        from ..managed.roguelike import run, stop_after_current, stop_after_battle
+        from ..managed.roguelike import run, stop_after_battle, stop_after_current
         if args.run_id:
             if not args.stop_after_current and not getattr(args, 'stop_after_battle', False):
                 raise ValueError('--run-id requires --stop-after-current or --stop-after-battle')
@@ -110,7 +111,7 @@ def dispatch(args):
         stopping = {'after_battle': True} if getattr(args, 'after_battle', False) else {}
         return True, daemon.status(args.run_id) if args.operation == 'status' else daemon.stop(args.run_id, args.after_current, args.timeout, **stopping)
     if args.command == 'recover':
-        from ..managed.recovery import recover, finished_context
+        from ..managed.recovery import finished_context, recover
         if args.timeout <= 0:
             raise ValueError('Recovery timeout requires positive seconds')
         options = {'timeout': args.timeout}

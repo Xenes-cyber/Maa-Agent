@@ -2,12 +2,20 @@ import argparse
 import json
 import sys
 from uuid import uuid4
-from .config import RUNS, Settings, read_json
-from .execution.ownership import device_lock
-from .execution.runner import execute, poll, request_cancel, run_folder, start_job, worker
-from .device.state import verdict, stage_matches
-from .battle.copilot import copilot_request
+
 from .artifacts.observations import compact
+from .battle.copilot import copilot_request
+from .config import RUNS, Settings, read_json
+from .device.state import stage_matches, verdict
+from .execution.ownership import device_lock
+from .execution.runner import (
+    execute,
+    poll,
+    request_cancel,
+    run_folder,
+    start_job,
+    worker,
+)
 
 
 class JSONParser(argparse.ArgumentParser):
@@ -36,8 +44,8 @@ def _parser():
 def _run_worker(args):
     # Workers own their output channels. Never append the normal CLI JSON envelope.
     if args.command == '_worker':
-        from .execution.logio import worker_log
         from .artifacts.retention import retention_scope
+        from .execution.logio import worker_log
         with worker_log(run_folder(args.run_id) / 'worker.log'), retention_scope():
             worker(args.run_id)
     elif args.command == '_core-worker':
@@ -50,8 +58,8 @@ def _run_worker(args):
         from .execution.core import core_session_worker
         core_session_worker(args.folder)
     elif args.command == '_daemon-worker':
-        from .managed.daemon import worker as daemon_worker
         from .errors import result_exit
+        from .managed.daemon import worker as daemon_worker
         result = daemon_worker(args.folder)
         raise SystemExit(result_exit(result, result.get('context', {}).get('kind', 'roguelike')))
 

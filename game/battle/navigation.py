@@ -1,14 +1,15 @@
 """Separate login, stopped executor, inspected map navigation and Copilot phases."""
 import math
-from pathlib import Path
 import time
+from pathlib import Path
 from uuid import uuid4
-from ..config import RUNS, write_json, read_json, startup_client
-from ..execution.cancellation import check_cancel
+
+from ..artifacts.retention import retention_scope
+from ..config import RUNS, read_json, startup_client, write_json
 from ..device.actions import coordinate_action, screen_action, tap_text
 from ..device.labels import assertions
+from ..execution.cancellation import check_cancel
 from ..execution.ownership import device_lock
-from ..artifacts.retention import retention_scope
 
 
 def _label(vision, label, folder, timeout=20, cancel_paths=()):

@@ -1,15 +1,15 @@
 """Bounded native daily harvest with one device owner and home summaries."""
-from copy import deepcopy
 import math
+from copy import deepcopy
 from uuid import uuid4
 
-from ..config import ROOT, RUNS, write_json, project_path, read_json
-from ..execution.events import completion_events
 from ..artifacts.evidence import copy_evidence
-from ..execution.core import execute_core
-from ..execution.ownership import device_lock
-from ..artifacts.retention import retention_scope, retain_observation
+from ..artifacts.retention import retain_observation, retention_scope
+from ..config import ROOT, RUNS, project_path, read_json, write_json
 from ..execution.cancellation import check_cancel
+from ..execution.core import execute_core
+from ..execution.events import completion_events
+from ..execution.ownership import device_lock
 
 DEFAULT_TASKS = [
     {'type': 'Recruit', 'params': {'refresh': True, 'select': [4], 'confirm': [3, 4], 'times': 4,
@@ -93,8 +93,8 @@ def home_summary(observation):
 
 
 def daily(settings, source=None, timeout=1800, *, skip_infrast=False, infrast_file=None, plan_index=None):
-    from ..device.vision import Vision
     from ..artifacts.diagnostics import failure_evidence, now
+    from ..device.vision import Vision
     if type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0:
         raise ValueError('daily timeout requires finite positive seconds')
     tasks = task_plan(source, skip_infrast=skip_infrast, infrast_file=infrast_file, plan_index=plan_index)

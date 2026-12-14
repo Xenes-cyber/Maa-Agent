@@ -1,12 +1,12 @@
 """Exercise the checkout and both installation modes with the same assertions."""
-from importlib.util import find_spec
 import os
-from pathlib import Path
 import runpy
 import sysconfig
 import tempfile
 import tomllib
 import unittest
+from importlib.util import find_spec
+from pathlib import Path
 from unittest.mock import patch
 
 from maa_agent import cli, config

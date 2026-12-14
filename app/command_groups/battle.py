@@ -1,6 +1,7 @@
 """CLI options and handlers for battle commands."""
 import argparse
 from pathlib import Path
+
 from ..config import Settings, read_json
 
 
@@ -173,7 +174,7 @@ def dispatch(args):
         return True, result
     if args.command in ('advance-stage', 'advance-chain'):
         from ..battle.manifest import OPT_IN_OPTIONS, STAGE_OPTIONS
-        from ..battle.workflow import advance_stage, advance_chain
+        from ..battle.workflow import advance_chain, advance_stage
         options = {key: getattr(args, key) for key in STAGE_OPTIONS}
         options.update({key: True for key in OPT_IN_OPTIONS if getattr(args, key, False)})
         if args.command == 'advance-stage':

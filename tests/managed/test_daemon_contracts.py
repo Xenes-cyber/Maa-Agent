@@ -5,8 +5,9 @@ from contextlib import nullcontext
 from dataclasses import replace
 from unittest.mock import Mock, patch
 
-from maa_agent import cli, errors
 from maa_agent.managed import daemon, roguelike
+
+from maa_agent import cli, errors
 from tests.regression_helpers import IsolatedTest, settlement
 
 

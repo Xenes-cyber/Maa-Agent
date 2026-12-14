@@ -1,14 +1,21 @@
 """Launch and supervise one-shot or batch MaaCore workers under the caller's device lock."""
-from contextlib import ExitStack
 import json
-from pathlib import Path
 import subprocess
 import sys
 import time
+from contextlib import ExitStack
+from pathlib import Path
 
 from ..artifacts.evidence import restore_evidence
 from ..artifacts.retention import retention_scope
-from ..config import worker_directory, Settings, read_json, restore_worker_paths, worker_fields, write_json
+from ..config import (
+    Settings,
+    read_json,
+    restore_worker_paths,
+    worker_directory,
+    worker_fields,
+    write_json,
+)
 from .events import completion_event, restore_events, retain_completion
 from .logio import ProcessLog
 

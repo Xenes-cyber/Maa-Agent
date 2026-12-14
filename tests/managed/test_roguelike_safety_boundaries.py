@@ -1,12 +1,15 @@
 import io
 import json
 from unittest.mock import Mock, patch
-from maa_agent import errors
-from maa_agent.execution import native as native_core
-from maa_agent.execution.events import completion_event
-from maa_agent.managed import daemon, recovery, roguelike, roguelike_safety as safety
+
 from maa_agent.device.state import interpret
 from maa_agent.device.templates import recovery_assets
+from maa_agent.execution import native as native_core
+from maa_agent.execution.events import completion_event
+from maa_agent.managed import daemon, recovery, roguelike
+from maa_agent.managed import roguelike_safety as safety
+
+from maa_agent import errors
 from tests.regression_helpers import IsolatedTest, settlement, word
 
 

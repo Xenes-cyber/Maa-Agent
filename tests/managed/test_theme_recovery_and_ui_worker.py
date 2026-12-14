@@ -1,15 +1,17 @@
-from contextlib import contextmanager, nullcontext
 import json
 import subprocess
 import sys
+from contextlib import contextmanager, nullcontext
 from types import SimpleNamespace
-from unittest.mock import Mock, MagicMock, patch
-from maa_agent.device import ui_worker
-from maa_agent.managed import recovery
+from unittest.mock import MagicMock, Mock, patch
+
 from maa_agent.config import write_json
+from maa_agent.device import ui_worker
 from maa_agent.device.recognition.prompts import modal_target
 from maa_agent.device.state import interpret
 from maa_agent.device.vision import Vision
+from maa_agent.managed import recovery
+
 from tests.regression_helpers import IsolatedTest, word
 
 REAL_POPEN = subprocess.Popen

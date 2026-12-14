@@ -1,9 +1,10 @@
 from subprocess import TimeoutExpired
 from unittest.mock import patch
 
-from maa_agent import errors
 from maa_agent.battle import copilot
 from maa_agent.device.vision import wait
+
+from maa_agent import errors
 from tests.regression_helpers import CliTest
 
 

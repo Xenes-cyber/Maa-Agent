@@ -1,9 +1,8 @@
 """The repository layout is part of the maintenance contract."""
-from pathlib import Path, PurePosixPath
 import shutil
 import subprocess
 import unittest
-
+from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[2]
 

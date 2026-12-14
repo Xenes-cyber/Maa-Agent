@@ -3,6 +3,7 @@ import sys
 import unittest
 
 from maa_agent.accounts import roster as module
+
 from tests.regression_helpers import PROJECT_ROOT
 
 

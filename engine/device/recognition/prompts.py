@@ -1,5 +1,6 @@
 """Recognize shared prompts and locate their verified controls."""
 import re
+
 from ..labels import joined_words, matching, normalized
 from . import roguelike
 

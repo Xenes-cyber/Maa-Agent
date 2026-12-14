@@ -1,7 +1,7 @@
 import tempfile
+import unittest
 from pathlib import Path
 from types import SimpleNamespace
-import unittest
 from unittest.mock import Mock, patch
 
 from maa_agent.device.recognition.sanity import home_sanity_roi

@@ -3,6 +3,7 @@ from unittest.mock import Mock, patch
 
 from maa_agent.accounts import account
 from maa_agent.config import read_json
+
 from tests.regression_helpers import CliTest, word
 
 

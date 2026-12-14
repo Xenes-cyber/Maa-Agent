@@ -1,11 +1,13 @@
 """Explicitly fetched game data, stage facts and conservative static checks."""
-from datetime import datetime, timezone
 import json
-from pathlib import Path
 import re
+from datetime import UTC, datetime
+from pathlib import Path
 from urllib.request import Request, urlopen
+
 from .. import __version__
-from ..config import read_json as read, DATA, option, project_path, write_json
+from ..config import DATA, option, project_path, write_json
+from ..config import read_json as read
 from ..errors import InterventionRequired, NotFound
 
 BASE = 'https://raw.githubusercontent.com/Kengxxiao/ArknightsGameData/master/zh_CN/gamedata/'
@@ -69,7 +71,7 @@ def sync(source=None, directory=None):
             value = download(relative, path)
             origin = BASE + relative
         rows.append({'table': name, 'source': origin, 'path': str(path), 'entries': len(value)})
-    result = {'fetched_at': datetime.now(timezone.utc).isoformat(), 'tables': rows,
+    result = {'fetched_at': datetime.now(UTC).isoformat(), 'tables': rows,
               'rights': 'Game data and assets remain with their respective rights holders'}
     if skipped:
         result['skipped_tables'] = skipped

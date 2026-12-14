@@ -1,5 +1,6 @@
 """Validate and perform shared screen actions with the current device owner."""
 import time
+
 from .labels import matching
 from .state import button_matches
 

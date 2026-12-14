@@ -2,9 +2,10 @@ import json
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from maa_agent import config
 from maa_agent.execution import runner
 from maa_agent.operations import doctor
+
+from maa_agent import config
 from tests.regression_helpers import CliTest
 
 

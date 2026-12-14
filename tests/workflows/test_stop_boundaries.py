@@ -1,9 +1,10 @@
-from contextlib import nullcontext
 import json
+from contextlib import nullcontext
 from unittest.mock import Mock, patch
 
 from maa_agent.battle import workflow
 from maa_agent.managed import recovery, roguelike, roguelike_safety
+
 from tests.regression_helpers import IsolatedTest, chain_settings
 
 

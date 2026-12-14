@@ -1,5 +1,6 @@
 """Read sanity from stage and home frames, including ambiguous regional OCR."""
 import re
+
 from ..labels import joined_words
 from ..regions import connected_regions
 

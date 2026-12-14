@@ -1,18 +1,29 @@
 """Windows Task Scheduler hosts managed runs independently of terminal Job Objects."""
-from datetime import datetime, timezone
 import ctypes
-from ctypes import wintypes
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import time
+from ctypes import wintypes
+from datetime import UTC, datetime
+from pathlib import Path
 from uuid import uuid4
+
 from ..artifacts.log_reader import timestamp
+from ..config import (
+    RUNS,
+    Settings,
+    child_environment,
+    option,
+    project_path,
+    read_json,
+    restore_worker_paths,
+    worker_directory,
+    worker_fields,
+    write_json,
+)
 from ..execution import TERMINAL_EXECUTORS
-from ..config import restore_worker_paths, worker_fields
-from ..config import worker_directory, RUNS, Settings, write_json, child_environment, option, project_path, read_json
 from ..execution.runner import run_folder
 
 
@@ -140,7 +151,7 @@ def status(run_id):
     if result.get('stopped_after_battle') and result.get('phases'):
         progress = result['phases'][-1].get('execution', {}).get('progress', progress)
     if progress is not None:
-        age = max(0, (datetime.now(timezone.utc) - timestamp(progress['observed_at'])).total_seconds())
+        age = max(0, (datetime.now(UTC) - timestamp(progress['observed_at'])).total_seconds())
         progress['report_age_seconds'] = round(age, 2)
         progress['last_event_seconds_ago'] += age
         progress['last_progress_seconds_ago'] += age
@@ -211,12 +222,13 @@ def stop(run_id, after_current=False, timeout=30, *, after_battle=False):
 
 
 def worker(folder):
-    from .roguelike import run
-    from ..execution.logio import worker_log
     import traceback
+
+    from ..execution.logio import worker_log
+    from .roguelike import run
     folder = Path(folder)
     result = {'run_id': folder.name, 'executor': 'error', 'evidence_dir': str(folder)}
-    state = {'pid': os.getpid(), 'start_time': datetime.now(timezone.utc).isoformat()}
+    state = {'pid': os.getpid(), 'start_time': datetime.now(UTC).isoformat()}
     with worker_log(folder / 'worker.log'):
         try:
             state['process_creation_time'] = creation_time(os.getpid())
@@ -237,7 +249,7 @@ def worker(folder):
             traceback.print_exc()
             result.update(executor='error', error=str(error))
         finally:
-            state['ended_at'] = datetime.now(timezone.utc).isoformat()
+            state['ended_at'] = datetime.now(UTC).isoformat()
             try:
                 scheduler('remove', folder)
                 result['scheduler_cleanup'] = {'removed': True}

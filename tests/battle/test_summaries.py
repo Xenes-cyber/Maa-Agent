@@ -2,9 +2,10 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 
-from maa_agent import config
 from maa_agent.accounts import account
 from maa_agent.battle import copilot
+
+from maa_agent import config
 from tests.regression_helpers import CliTest
 
 

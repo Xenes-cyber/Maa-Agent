@@ -1,7 +1,8 @@
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
-from maa_agent.battle.formation import tab_evidence, empty_card
+
+from maa_agent.battle.formation import empty_card, tab_evidence
 from maa_agent.device.recognition.prompts import defer_video_download
 from maa_agent.device.state import interpret
 from maa_agent.device.vision import Vision

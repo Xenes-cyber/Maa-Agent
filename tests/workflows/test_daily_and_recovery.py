@@ -1,21 +1,22 @@
-from contextlib import nullcontext
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
+from contextlib import nullcontext
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from maa_agent.accounts import currency, daily
 from maa_agent.artifacts import evidence, retention
+from maa_agent.device.recognition.prompts import modal_target
+from maa_agent.device.recognition.sanity import home_sanity_extended_roi
+from maa_agent.device.state import interpret
+from maa_agent.device.vision import Vision
 from maa_agent.execution import core, runner, runs
 from maa_agent.execution import native as native_core
 from maa_agent.managed import overlays, recovery
-from maa_agent.device.recognition.sanity import home_sanity_extended_roi
-from maa_agent.device.recognition.prompts import modal_target
-from maa_agent.device.state import interpret
-from maa_agent.device.vision import Vision
+
 from tests.regression_helpers import IsolatedTest, word
 
 
@@ -121,6 +122,7 @@ class ResumeAndOcrTests(IsolatedTest):
 
     def test_recover_cli_timeout_for_all_goals_and_retained_theme(self):
         import argparse
+
         from maa_agent import commands
         parser = argparse.ArgumentParser()
         commands.add_commands(parser.add_subparsers(dest='command'))

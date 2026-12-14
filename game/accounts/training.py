@@ -1,17 +1,18 @@
 """Native promotion/skills and observation-driven level/module operations."""
-from uuid import uuid4
-from .account import account_folder, update_operator_facts
-from ..config import RUNS, write_json, read_json
-from ..execution import record_task_exception
-from ..execution.events import completion_events
-from ..artifacts.evidence import copy_evidence
-from ..execution.core import execute_core, CoreSession
 from contextlib import ExitStack
+from uuid import uuid4
+
+from ..artifacts.evidence import copy_evidence
+from ..artifacts.retention import retain_observation, retention_scope
+from ..config import RUNS, read_json, write_json
 from ..device.actions import screen_action, validate_screen_action
 from ..device.labels import assertions, matching
-from ..execution.ownership import device_lock
-from ..artifacts.retention import retain_observation, retention_scope
+from ..execution import record_task_exception
 from ..execution.cancellation import check_cancel as ensure_active
+from ..execution.core import CoreSession, execute_core
+from ..execution.events import completion_events
+from ..execution.ownership import device_lock
+from .account import account_folder, update_operator_facts
 
 
 def confirm_identity(vision, observation, name, roi, *, native_selected=None, metadata=None, image=None):

@@ -1,6 +1,7 @@
 """Entry and handoff checks under the managed roguelike device owner."""
-import time
 import math
+import time
+
 from ..execution.cancellation import check_cancel
 from ..execution.core import execute_core
 from .overlays import entry_overlay

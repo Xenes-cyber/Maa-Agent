@@ -1,21 +1,30 @@
 """Persistent jobs. Process completion and game completion are distinct."""
-from collections import deque
 import math
 import os
-from pathlib import Path
 import subprocess
 import sys
 import threading
 import time
+from collections import deque
+from pathlib import Path
 from uuid import uuid4
-from .cancellation import check_cancel
-from .ownership import device_lock
-from . import TERMINAL_EXECUTORS
-from ..config import worker_directory, RUNTIME, RUNS, Settings, child_environment, write_json, read_json
-from ..device.state import stage_matches, verdict
+
 from ..artifacts.evidence import attach_evidence, restore_evidence
 from ..artifacts.retention import retain_observation, retention_scope
+from ..config import (
+    RUNS,
+    RUNTIME,
+    Settings,
+    child_environment,
+    read_json,
+    worker_directory,
+    write_json,
+)
+from ..device.state import stage_matches, verdict
+from . import TERMINAL_EXECUTORS
+from .cancellation import check_cancel
 from .logio import ProcessLog, worker_log
+from .ownership import device_lock
 
 
 def run_folder(run_id):
@@ -35,7 +44,7 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
     """Caller owns device_lock. No shell interpolation and bounded cancellation."""
     folder.mkdir(parents=True, exist_ok=True)
     write_json(folder / 'task.json', task)
-    from ..artifacts.diagnostics import now, failure_evidence
+    from ..artifacts.diagnostics import failure_evidence, now
     validate_frame_interval(frame_interval, 'frame_interval requires at least two seconds')
     evidence, frames = None, []
     cancellations = (folder / 'cancel', *(Path(path) for path in cancel_paths))

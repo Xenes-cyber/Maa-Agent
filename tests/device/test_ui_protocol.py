@@ -1,11 +1,12 @@
-from contextlib import nullcontext
 import io
 import json
+from contextlib import nullcontext
 from unittest.mock import patch
 
 from maa_agent.accounts import roster
 from maa_agent.device import labels, ui_session
 from maa_agent.device.recognition.sanity import home_sanity, home_sanity_extended_roi
+
 from tests.regression_helpers import IsolatedTest, word
 
 

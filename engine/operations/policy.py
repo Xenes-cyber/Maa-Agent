@@ -1,6 +1,7 @@
 """Generate optional harness policy files from explicit CLI command categories."""
 import json
 from pathlib import Path
+
 from .. import config
 from ..config import write_json
 

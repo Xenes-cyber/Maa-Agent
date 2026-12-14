@@ -1,16 +1,16 @@
 """Build and query the current-account roster from a completed MAA OperBox scan."""
 import argparse
-from collections import Counter
-from datetime import datetime, timezone
-from html.parser import HTMLParser
 import json
-from pathlib import Path
 import re
+from collections import Counter
+from datetime import UTC, datetime
+from html.parser import HTMLParser
+from pathlib import Path
 from urllib.parse import quote
 from urllib.request import Request, urlopen
-from .. import __version__
 
-from ..config import DATA, write_json, file_lock, read_json
+from .. import __version__
+from ..config import DATA, file_lock, read_json, write_json
 
 ACCOUNT = DATA / 'accounts/current'
 CATALOG = DATA / 'catalog/prts-operators.json'
@@ -43,7 +43,7 @@ def refresh_catalog():
     parser.feed(raw.decode('utf-8'))
     if len(parser.operators) < 300:
         raise ValueError('PRTS page structure changed or incomplete; refusing catalog update')
-    write_json(CATALOG, {'source': SOURCE, 'retrieved_at': datetime.now(timezone.utc).isoformat(),
+    write_json(CATALOG, {'source': SOURCE, 'retrieved_at': datetime.now(UTC).isoformat(),
                          'operators': parser.operators})
 
 
@@ -51,12 +51,12 @@ def metadata_for_scan(catalog, operator_ids=()):
     """Refresh managed catalogs weekly and merge current game-table fields by ID."""
     if catalog.get('source') != SOURCE:
         return catalog, []
-    from ..battle.intel import table, download, root, TABLES, BASE
+    from ..battle.intel import BASE, TABLES, download, root, table
     from ..config import option
     warnings = []
     days = int(option('MAA_AGENT_METADATA_MAX_AGE_DAYS', 7))
     try:
-        age = datetime.now(timezone.utc) - datetime.fromisoformat(catalog['retrieved_at']).astimezone(timezone.utc)
+        age = datetime.now(UTC) - datetime.fromisoformat(catalog['retrieved_at']).astimezone(UTC)
         expired = age.total_seconds() > days * 86400
     except (KeyError, ValueError):
         expired = True
@@ -71,7 +71,7 @@ def metadata_for_scan(catalog, operator_ids=()):
     try:
         cached = table('character_table', required=False)
         missing = set(operator_ids) - set(cached)
-        if missing or not path.is_file() or datetime.now(timezone.utc).timestamp() - path.stat().st_mtime > days * 86400:
+        if missing or not path.is_file() or datetime.now(UTC).timestamp() - path.stat().st_mtime > days * 86400:
             characters = download(TABLES['character_table'], path)
         else:
             characters = cached
@@ -96,7 +96,7 @@ def metadata_for_scan(catalog, operator_ids=()):
             metadata['special_training'] = {'theme': 'JieGarden', 'route': 'roguelike_special_training',
                                             'reminder': 'Inspect the special-operator training page; retain its separately verified skill and promotion facts'}
     catalog['metadata_sources'] = [catalog['source'], BASE + TABLES['character_table']]
-    catalog['game_data_retrieved_at'] = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat() if path.is_file() else None
+    catalog['game_data_retrieved_at'] = datetime.fromtimestamp(path.stat().st_mtime, UTC).isoformat() if path.is_file() else None
     write_json(CATALOG, catalog)
     return catalog, warnings
 
@@ -215,7 +215,7 @@ def _import_scan(log_path, account):
     text = log_path.read_text(encoding='utf-8-sig')
     event = completed_scan(text)
     stamps = re.findall(r'\[([^\]]+) INFO \] OperBox:', text)
-    stamp = stamps[-1] if stamps else datetime.now(timezone.utc).isoformat()
+    stamp = stamps[-1] if stamps else datetime.now(UTC).isoformat()
     catalog = read_json(CATALOG)
     roster = build_roster(event, catalog, stamp + ' (host local time)')
     if (account / 'roster.json').exists():

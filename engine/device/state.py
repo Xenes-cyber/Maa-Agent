@@ -1,9 +1,14 @@
 """Interpret a single frame in page and prompt priority order."""
 import re
+
 from .recognition import roguelike
 from .recognition.prompts import (
-    auto_deploy_save_prompt, base_exit_prompt, daily_supplies_prompt, monthly_sign_in_prompt,
-    story_skip_matches, video_resource_prompt,
+    auto_deploy_save_prompt,
+    base_exit_prompt,
+    daily_supplies_prompt,
+    monthly_sign_in_prompt,
+    story_skip_matches,
+    video_resource_prompt,
 )
 from .recognition.sanity import read_sanity
 

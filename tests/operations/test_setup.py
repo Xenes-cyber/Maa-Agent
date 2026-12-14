@@ -3,8 +3,9 @@ import os
 import tomllib
 from unittest.mock import patch
 
-from maa_agent import config
 from maa_agent.config import local_options as real_options
+
+from maa_agent import config
 from tests.regression_helpers import CliTest
 
 

@@ -1,14 +1,15 @@
 """Local log facts and time-scoped MAA evidence, independent of device access."""
-from datetime import datetime, timezone
 import json
-from pathlib import Path
 import re
-from ..config import RUNS, write_json, read_json
+from datetime import UTC, datetime
+from pathlib import Path
+
+from ..config import RUNS, read_json, write_json
 from .log_reader import decode_callback, read_records, timestamp
 
 
 def now():
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def maa_shots(root, since, until, limit=12):
@@ -19,9 +20,9 @@ def maa_shots(root, since, until, limit=12):
         if path.is_symlink():
             continue
         try:
-            observed = datetime.strptime(path.name.removesuffix('_raw.png'), '%Y.%m.%d-%H.%M.%S.%f').astimezone(timezone.utc)
+            observed = datetime.strptime(path.name.removesuffix('_raw.png'), '%Y.%m.%d-%H.%M.%S.%f').astimezone(UTC)
         except ValueError:
-            observed = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
+            observed = datetime.fromtimestamp(path.stat().st_mtime, UTC)
         if start <= observed <= end:
             shots.append({'path': str(path.resolve()), 'observed_at': observed.isoformat(), 'source': 'maa_debug'})
     return sorted(shots, key=lambda row: row['observed_at'])[-limit:]

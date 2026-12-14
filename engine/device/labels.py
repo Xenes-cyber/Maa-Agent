@@ -1,5 +1,6 @@
 """Spatial OCR label matching with exact joined lines and explicit alternatives."""
 import re
+
 from ..config import read_json
 
 

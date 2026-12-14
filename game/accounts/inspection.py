@@ -2,14 +2,18 @@
 import time
 from uuid import uuid4
 
+from .. import config
+from ..artifacts import retention
+from ..device.recognition.operator import (
+    management_button,
+    module_inventory,
+    operator_details,
+)
+from ..execution import ownership
+from ..execution.cancellation import check_cancel
 from .account import account_folder, update_operator_facts
 from .leveling import NAME_ROI, locate_operator
 from .training import confirm_identity
-from .. import config
-from ..artifacts import retention
-from ..device.recognition.operator import management_button, module_inventory, operator_details
-from ..execution import ownership
-from ..execution.cancellation import check_cancel
 
 
 def _known_operator(key, name):

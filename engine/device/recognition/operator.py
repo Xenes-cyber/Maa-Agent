@@ -1,6 +1,7 @@
 """Read operator evidence in normalized 1280 x 720 frames. Never issue input here."""
 import re
 from statistics import median
+
 from ..labels import joined_words, normalized
 
 

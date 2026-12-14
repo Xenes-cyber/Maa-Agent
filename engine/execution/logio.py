@@ -1,9 +1,10 @@
 """Bounded log segments and subprocess output capture."""
-from contextlib import contextmanager, redirect_stdout, redirect_stderr
-from pathlib import Path
 import re
 import threading
 import time
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
+from pathlib import Path
+
 from ..artifacts.retention import limits, protect_log
 
 
