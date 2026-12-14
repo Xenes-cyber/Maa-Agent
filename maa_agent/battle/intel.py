@@ -162,6 +162,12 @@ def _rotate(x, y, direction):
     return {'RIGHT': (x, y), 'DOWN': (-y, x), 'LEFT': (-x, -y), 'UP': (y, -x)}[direction]
 
 
+def range_cells(definition, location, direction):
+    """Convert a resource grid into map coordinates (x right, y down)."""
+    offsets = (_rotate(point['col'], -point['row'], direction) for point in definition['grids'])
+    return {(location[0] + dx, location[1] + dy) for dx, dy in offsets}
+
+
 def lint_map(document, intel, directory=None):
     if isinstance(intel, (str, Path)):
         intel = read(intel)
@@ -221,10 +227,9 @@ def lint_map(document, intel, directory=None):
                 for range_id in sorted(range_ids):
                     if range_id not in ranges:
                         continue
-                    offsets = [_rotate(g['col'], -g['row'], direction) for g in ranges[range_id]['grids']]
-                    area = sorted({(location[0] + x, location[1] + y) for x, y in offsets})
-                    coverage.append({'range_id': range_id, 'cells': area,
-                                     'route_checkpoint_hits': len(set(area) & checkpoints)})
+                    area = range_cells(ranges[range_id], location, direction)
+                    coverage.append({'range_id': range_id, 'cells': sorted(area),
+                                     'route_checkpoint_hits': len(area & checkpoints)})
                 entry['possible_ranges'] = coverage
                 if coverage and checkpoints and all(c['route_checkpoint_hits'] == 0 for c in coverage):
                     warnings.append({'action': index, 'operator': name, 'kind': 'range_review',
