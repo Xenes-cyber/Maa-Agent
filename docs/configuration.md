@@ -19,11 +19,40 @@ maa-agent setup --write --cli "C:\Tools\maa.exe" --adb "D:\MuMu\adb.exe" --addre
 maa-agent doctor
 ```
 
-`--maa-dir` is optional. It points the adapter at an existing `MaaCore.dll`
-and `resource/`. The desktop application and maa-cli are separate programs.
-Check that maa-cli can resolve its own resources. A missing tool, an ambiguous
-choice, an existing target or an active profile override blocks creation.
-Use `doctor` to check an existing setup. See [Profiles and ADB](#profiles-and-adb)
+### Choose the installation
+
+- Keep the desktop app's `MaaCore.dll` and `resource/` together. With one
+  detected desktop installation, setup selects it automatically. Use
+  `--maa-dir DIR` to choose one, or `--no-maa-dir` to keep using maa-cli's
+  own installation. Both paths still require the separate maa-cli executable.
+- An explicit `--adb PATH` wins. Otherwise setup prefers an active ADB service.
+  Within one MuMu installation it prefers `shell`, then `nx_main`, a versioned
+  `nx_device` shell, and `EmulatorShell`. Separate installations and emulator
+  addresses remain separate choices. Use `--address SERIAL` for multiple devices.
+- A missing tool, ambiguous choice, existing target or conflicting environment
+  override blocks creation. Review `warnings`, `overrides` and `existing`.
+  `setup --detect` leaves the filesystem untouched.
+
+### Share desktop resources
+
+On Windows, `setup --write` creates two directory junctions inside the local
+`data/maa-desktop/` folder. `lib` points to the desktop installation and
+`resource` points to its resource folder. The generated `data_dir` supplies
+[maa-cli's library and resource directories](https://github.com/MaaAssistantArknights/maa-cli/blob/v0.7.8/crates/maa-dirs/src/lib.rs).
+The CLI launched by Maa-Agent also uses this folder for `MAA_STATE_DIR`, so
+its logs land in `data/maa-desktop/debug/`. Standalone shells keep their settings.
+
+These links share the live files. Updating the desktop resources affects both
+channels. Use local folders that support [junctions](https://learn.microsoft.com/en-us/windows/win32/fileio/hard-links-and-junctions)
+and keep the project outside the desktop installation. Setup rolls back new
+links and files on failure. It leaves existing settings and desktop files intact.
+
+For older generated configurations that set only `core_dir` and `resource_dir`,
+keep a backup of the settings and the connection profile. To adopt desktop
+sharing, move those two local files aside, rerun setup with the original
+connection options and `--maa-dir`, then restore any custom options. Leave
+`data_dir` pointing at the new bridge. Run `doctor` and inspect the
+`configuration`, `maa_core` and `resources` checks. See [Profiles and ADB](#profiles-and-adb)
 to edit a connection manually.
 
 For Bilibili, add `--client-type Bilibili` to `setup --write` or set

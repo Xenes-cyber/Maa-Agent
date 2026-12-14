@@ -1,6 +1,7 @@
 import json
 import os
 import tomllib
+from pathlib import Path
 from unittest.mock import patch
 
 from maa_agent.config import local_options as real_options
@@ -33,6 +34,7 @@ class SetupTests(CliTest):
         self.call = self.stack.enter_context(patch('maa_agent.operations.setup.query', side_effect=self.query))
         self.toml = self.root / 'config/agent.toml'
         self.profile = self.root / 'config/profiles/default.json'
+        self.bridge = self.root / 'data/maa-desktop'
 
     def query(self, tool, *args):
         if tool == self.adb and args == ('devices',):
@@ -52,6 +54,7 @@ class SetupTests(CliTest):
         self.assertFalse(self.toml.exists())
         self.assertFalse(self.profile.exists())
         self.assertEqual(result['written'], [])
+        self.assertFalse(self.bridge.exists())
 
     def test_fresh_configuration_round_trips_with_absolute_paths_and_address(self):
         status, result = self.invoke('setup', '--write', '--cli', self.cli, '--client-type', 'Bilibili')
@@ -61,6 +64,9 @@ class SetupTests(CliTest):
         self.assertEqual(settings['client_type'], 'Bilibili')
         self.assertEqual(settings['core_dir'], str(self.desktop))
         self.assertEqual(settings['resource_dir'], str(self.desktop / 'resource'))
+        self.assertEqual(Path(settings['data_dir']), self.bridge)
+        self.assertTrue((self.bridge / 'lib/MaaCore.dll').samefile(self.desktop / 'MaaCore.dll'))
+        self.assertTrue((self.bridge / 'resource').samefile(self.desktop / 'resource'))
         connection = config.read_json(self.profile)['connection']
         self.assertNotIn('device', connection)
         self.assertEqual(connection['address'], '127.0.0.1:16416')
@@ -74,6 +80,115 @@ class SetupTests(CliTest):
             self.assertEqual(loaded.adb, self.adb)
             self.assertEqual(loaded.resource_root(), self.desktop / 'resource')
             self.assertEqual(loaded.cli, self.cli)
+            self.assertEqual(loaded.data, self.bridge)
+            self.assertEqual(loaded.cli_environment()['MAA_DATA_DIR'], str(self.bridge))
+            self.assertEqual(loaded.cli_environment()['MAA_STATE_DIR'], str(self.bridge))
+            self.assertEqual((loaded.data / 'resource').resolve(), loaded.resource_root())
+
+    def test_adb_siblings_use_fixed_priority_without_hiding_other_installations(self):
+        self.paths.remove(self.adb)
+        for name in ('nx_main/adb.exe', 'nx_device/12.0/shell/adb.exe'):
+            adb = self.emulator.parent / name
+            adb.parent.mkdir(parents=True, exist_ok=True)
+            adb.touch()
+        status, result = self.invoke('setup', '--detect', '--cli', self.cli)
+        self.assertEqual(status, 0, result)
+        self.assertEqual(result['candidates']['adb'], [str(self.adb)])
+        self.assertTrue(result['can_write'])
+        self.adb.unlink()
+        _, result = self.invoke('setup', '--detect', '--cli', self.cli)
+        self.assertEqual(result['selected']['adb'], str(self.emulator.parent / 'nx_main/adb.exe'))
+        other = self.root / 'other/shell/adb.exe'
+        other.parent.mkdir(parents=True)
+        other.touch()
+        with patch('maa_agent.operations.setup.installed_roots', return_value=[other.parents[1]]):
+            _, result = self.invoke('setup', '--detect', '--cli', self.cli)
+            self.assertIn('adb', result['ambiguous'])
+            self.assertIn('--adb', ' '.join(result['warnings']))
+            self.assertFalse(result['can_write'])
+            _, result = self.invoke('setup', '--detect', '--cli', self.cli, '--adb', other)
+            self.assertEqual(result['selected']['adb'], str(other))
+
+    def test_other_desktops_can_be_bypassed_explicitly(self):
+        other = self.root / 'other-maa'
+        (other / 'resource').mkdir(parents=True)
+        (other / 'MaaCore.dll').touch()
+        self.paths.append(other / 'MAA.exe')
+        _, result = self.invoke('setup', '--detect', '--cli', self.cli)
+        self.assertIn('desktop', result['ambiguous'])
+        self.assertIn('--maa-dir', ' '.join(result['warnings']))
+        self.assertIn('--no-maa-dir', ' '.join(result['warnings']))
+        _, result = self.invoke('setup', '--detect', '--cli', self.cli, '--maa-dir', other)
+        self.assertEqual(result['selected']['desktop'], str(other))
+        self.assertFalse(self.bridge.exists())
+        self.assertEqual(self.invoke('setup', '--no-maa-dir', '--maa-dir', other)[0], 2)
+        status, result = self.invoke('setup', '--write', '--cli', self.cli, '--no-maa-dir')
+        self.assertEqual(status, 0, result)
+        self.assertIsNone(result['selected']['desktop'])
+        settings = tomllib.loads(self.toml.read_text('utf8'))
+        self.assertFalse({'core_dir', 'resource_dir', 'data_dir'} & settings.keys())
+        self.assertFalse(self.bridge.exists())
+
+    def test_external_data_override_blocks_a_split_installation(self):
+        for name in ('MAA_DATA_DIR', 'MAA_AGENT_DATA_DIR', 'MAA_STATE_DIR', 'MAA_AGENT_CORE_DIR',
+                     'MAA_AGENT_RESOURCE_DIR'):
+            with self.subTest(name=name), patch.dict(os.environ, {name: str(self.root / 'unrelated')}):
+                status, result = self.invoke('setup', '--write', '--cli', self.cli)
+                self.assertEqual(status, 2, result)
+                self.assertIn(name, result['overrides'])
+                self.assertFalse(self.bridge.exists())
+                self.assertFalse(self.toml.exists())
+
+    def test_existing_data_directory_is_never_replaced(self):
+        self.bridge.mkdir(parents=True)
+        (self.bridge / 'keep').write_bytes(b'original')
+        status, result = self.invoke('setup', '--write', '--cli', self.cli)
+        self.assertEqual(status, 2, result)
+        self.assertIn(str(self.bridge), result['existing'])
+        self.assertFalse(self.toml.exists())
+        self.assertEqual((self.bridge / 'keep').read_bytes(), b'original')
+
+    def test_settings_race_rolls_back_both_links_and_new_profile_only(self):
+        original = Path.open
+
+        def racing_open(path, mode='r', **kwargs):
+            if path == self.toml and mode == 'x':
+                with original(path, 'w', encoding='utf8') as stream:
+                    stream.write('# created elsewhere')
+            return original(path, mode, **kwargs)
+
+        with patch.object(Path, 'open', racing_open):
+            status, _ = self.invoke('setup', '--write', '--cli', self.cli)
+        self.assertNotEqual(status, 0)
+        self.assertEqual(self.toml.read_text('utf8'), '# created elsewhere')
+        self.assertFalse(self.bridge.exists())
+        self.assertFalse(self.profile.exists())
+        self.assertTrue((self.desktop / 'MaaCore.dll').is_file())
+
+    def test_nested_mumu_process_can_locate_sibling_manager_and_adb(self):
+        self.paths[:] = [self.emulator.parent / 'nx_device/12.0/shell/MuMuPlayer.exe']
+        status, result = self.invoke('setup', '--detect', '--cli', self.cli)
+        self.assertEqual(status, 0, result)
+        self.assertEqual(result['selected']['adb'], str(self.adb))
+        self.assertEqual(result['selected']['address'], '127.0.0.1:16416')
+
+    def test_bridge_failure_rolls_back_only_new_links_and_files(self):
+        from maa_agent.operations import setup
+        link = setup.link_directory
+
+        def fail_second(path, target):
+            if path.name == 'resource':
+                raise OSError('simulated junction failure')
+            link(path, target)
+
+        with patch.object(setup, 'link_directory', side_effect=fail_second):
+            status, result = self.invoke('setup', '--write', '--cli', self.cli)
+        self.assertEqual(status, 5, result)
+        self.assertFalse(self.bridge.exists())
+        self.assertFalse(self.profile.exists())
+        self.assertFalse(self.toml.exists())
+        self.assertTrue((self.desktop / 'MaaCore.dll').is_file())
+        self.assertTrue((self.desktop / 'resource/Arknights-Tile-Pos/overview.json').is_file())
 
     def test_multiple_running_instances_require_selection_before_any_write(self):
         self.instances['2'] = {'adb_host_ip': '127.0.0.1', 'adb_port': 16999}

@@ -3,7 +3,9 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
+from contextlib import ExitStack
 from pathlib import Path
 
 from .. import config
@@ -103,15 +105,34 @@ def _desktop(root):
     return (root / 'MaaCore.dll').is_file() and (root / 'resource').is_dir()
 
 
+_ADB_FOLDERS = ('shell', 'nx_main', 'nx_device/12.0/shell', 'nx_device/15.0/shell', 'EmulatorShell')
+
+
+def _adb_installation(path):
+    folder = path.parent
+    if folder.match('nx_device/*/shell'):
+        return folder.parents[2], 2
+    for priority, name in enumerate(('shell', 'nx_main', 'nx_device', 'EmulatorShell')):
+        if folder.match(name):
+            return folder.parent, priority
+    return folder, len(_ADB_FOLDERS)
+
+
+def _distinct_adb(paths):
+    choices = {}
+    for path in _paths(paths):
+        installation, priority = _adb_installation(path)
+        if installation not in choices or priority < choices[installation][0]:
+            choices[installation] = (priority, path)
+    return sorted(path for _, path in choices.values())
+
+
 def _discover(args, warnings):
     running = running_paths()
     roots = {p.parent for p in running} | set(installed_roots())
-    for path in running:
-        if path.parent.name.lower() in ('nx_main', 'shell'):
-            roots.add(path.parent.parent)
-    directories = {d / part for d in roots for part in ('', 'shell', 'nx_main', 'nx_device/12.0/shell',
-                                                          'nx_device/15.0/shell', 'EmulatorShell')}
-    desktop = [args.maa_dir] if args.maa_dir else directories
+    roots.update(_adb_installation(path)[0] for path in running)
+    directories = {d / part for d in roots for part in ('', *_ADB_FOLDERS)}
+    desktop = [args.maa_dir] if args.maa_dir else ([] if args.no_maa_dir else directories)
     desktop = sorted({p.expanduser().resolve() for p in desktop if _desktop(p.expanduser())})
     if args.maa_dir and not desktop:
         raise ValueError('--maa-dir must contain MaaCore.dll and resource/')
@@ -120,7 +141,7 @@ def _discover(args, warnings):
     cli_paths = [p for p in cli_paths if not _desktop(p.parent)]
     active = _paths(p for p in running if p.name.lower() == 'adb.exe')
     adb_paths = (_paths([args.adb]) if args.adb else
-                 active or _paths([shutil.which('adb'), *(d / 'adb.exe' for d in directories)]))
+                 _distinct_adb(active or [shutil.which('adb'), *(d / 'adb.exe' for d in directories)]))
     managers = _paths(d / name for d in directories for name in ('MuMuManager.exe', 'mumu-cli.exe'))
     # Ask only a running ADB service. Do not launch a server, connect or send input.
     addresses = _addresses(managers, active, warnings)
@@ -132,25 +153,61 @@ def _discover(args, warnings):
             'desktop': list(map(str, desktop))}
 
 
-def _write_files(settings, profile, selected, client):
+def link_directory(path, target):
+    """Use the same local directory junctions as the offline Windows runtime check."""
+    if os.name != 'nt':
+        path.symlink_to(target, target_is_directory=True)
+        return
+    # Pass paths as data, including non-ASCII characters and spaces.
+    script = ('New-Item -ItemType Junction -Path $env:MAA_LINK_PATH -Target $env:MAA_LINK_TARGET '
+              '-ErrorAction Stop | Out-Null')
+    try:
+        subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script], check=True,
+                       env={**os.environ, 'MAA_LINK_PATH': str(path), 'MAA_LINK_TARGET': str(target)},
+                       capture_output=True, timeout=15, creationflags=subprocess.CREATE_NO_WINDOW)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise OSError(f'Cannot create {path.name} junction. Use local NTFS folders or --no-maa-dir') from error
+
+
+def _remove_link(path):
+    # A Windows junction is a directory entry. Never traverse the target.
+    if path.is_symlink():
+        path.unlink()
+    elif (os.name == 'nt' and os.path.lexists(path)
+          and path.lstat().st_reparse_tag == stat.IO_REPARSE_TAG_MOUNT_POINT):
+        path.rmdir()
+
+
+def _bridge(desktop, rollback):
+    data = config.desktop_data_dir()
+    if data.resolve() != data or data.is_relative_to(desktop):
+        raise ValueError('Choose separate local project and desktop directories or use --no-maa-dir')
+    data.mkdir(parents=True, exist_ok=False)
+    rollback.callback(data.rmdir)
+    for name, target in (('lib', desktop), ('resource', desktop / 'resource')):
+        link = data / name
+        rollback.callback(_remove_link, link)
+        link_directory(link, target)
+        if not link.samefile(target):
+            raise OSError(f'Could not verify the {name} link to the desktop installation')
+    return data
+
+
+def _write_files(settings, profile, selected, client, rollback):
     values = {'cli': selected['cli'], 'profile': 'default', 'config_dir': 'config', 'client_type': client}
     if selected['desktop']:
-        values.update(core_dir=selected['desktop'], resource_dir=str(Path(selected['desktop']) / 'resource'))
+        desktop = Path(selected['desktop'])
+        data_dir = _bridge(desktop, rollback)
+        values.update(data_dir=str(data_dir), core_dir=str(desktop), resource_dir=str(desktop / 'resource'))
     toml = ''.join(f'{key} = {json.dumps(value, ensure_ascii=False)}\n' for key, value in values.items())
     data = {'connection': {'preset': 'ADB', 'adb_path': selected['adb'], 'address': selected['address'],
                            'config': 'General'}, 'instance_options': {'touch_mode': 'MaaTouch'}}
     profile.parent.mkdir(parents=True, exist_ok=True)
-    created = []
-    try:
-        for path, content in ((profile, json.dumps(data, ensure_ascii=False, indent=2) + '\n'), (settings, toml)):
-            with path.open('x', encoding='utf-8', newline='\n') as stream:
-                created.append(path)
-                stream.write(content)
-    except OSError:
-        for path in created:
-            path.unlink(missing_ok=True)
-        raise
-    return list(map(str, created))
+    for path, content in ((profile, json.dumps(data, ensure_ascii=False, indent=2) + '\n'), (settings, toml)):
+        with path.open('x', encoding='utf-8', newline='\n') as stream:
+            rollback.callback(path.unlink, missing_ok=True)
+            stream.write(content)
+    return [str(profile), str(settings)]
 
 
 def setup(args):
@@ -165,10 +222,28 @@ def setup(args):
                 if p.exists() or p.is_symlink()]
     if 'cli' in missing:
         warnings.append('Install maa-cli separately or pass --cli. The desktop MAA executable is not maa-cli.')
+    if 'cli' in ambiguous:
+        warnings.append('Select the intended maa-cli executable with --cli PATH.')
+    if 'adb' in missing or 'adb' in ambiguous:
+        warnings.append('Select the ADB executable for this emulator with --adb PATH.')
+    if 'desktop' in ambiguous:
+        warnings.append('Choose --maa-dir DIR or use --no-maa-dir for a separate maa-cli installation.')
     if 'address' in missing or 'address' in ambiguous:
         warnings.append('Select --address using the ADB serial in the intended emulator.')
     overrides = [k for k in ('MAA_CONFIG_DIR', 'MAA_AGENT_CONFIG_DIR', 'MAA_AGENT_SETTINGS', 'MAA_AGENT_PROFILE')
                  if os.environ.get(k)]
+    if selected['desktop']:
+        data = config.desktop_data_dir()
+        desktop = Path(selected['desktop'])
+        if os.path.lexists(data):
+            existing.append(str(data))
+            warnings.append('Desktop data already exists. Check the existing setup or use --no-maa-dir.')
+        expected = {'MAA_DATA_DIR': data, 'MAA_AGENT_DATA_DIR': data, 'MAA_STATE_DIR': data,
+                    'MAA_AGENT_CORE_DIR': desktop, 'MAA_AGENT_RESOURCE_DIR': desktop / 'resource'}
+        overrides.extend(key for key, path in expected.items()
+                         if os.environ.get(key) and Path(os.environ[key]).expanduser().resolve() != path)
+    if overrides:
+        warnings.append('Review conflicting environment variables before writing: ' + ', '.join(overrides))
     ready = not (missing or ambiguous or existing or overrides)
     result = {'candidates': candidates, 'selected': selected, 'missing': missing, 'ambiguous': ambiguous,
               'existing': existing, 'overrides': overrides, 'warnings': warnings, 'can_write': ready,
@@ -178,6 +253,8 @@ def setup(args):
             return {**result, 'valid': False, 'error_code': 'setup_incomplete', 'next': 'review_setup'}
         if not profile.resolve().is_relative_to(config.ROOT) or not settings.resolve().is_relative_to(config.ROOT):
             raise ValueError('Setup paths must remain inside the selected project home')
-        result['written'] = _write_files(settings, profile, selected, args.client_type)
+        with ExitStack() as rollback:
+            result['written'] = _write_files(settings, profile, selected, args.client_type, rollback)
+            rollback.pop_all()
         result['next'] = 'doctor'
     return result

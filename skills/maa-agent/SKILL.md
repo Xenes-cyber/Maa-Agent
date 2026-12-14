@@ -8,7 +8,7 @@ license: AGPL-3.0-only
 
 先定位项目目录：安装后的同目录 `project.json` 提供 `project_root`；直接从仓库加载时，项目根目录位于 `skills/` 的上一级。使用项目既有 `.venv/Scripts/python.exe -m maa_agent`，工作目录设为项目根目录。
 
-首次安装先用 `setup --detect`，核对选中的模拟器地址、ADB 路径和 maa-cli。桌面版可提供资源，仍需安装 maa-cli。已有配置继续使用。新配置仅在核对 `can_write` 后用 `setup --write` 创建，多实例显式传 `--address`。详见 `docs/configuration.md`。
+首次安装先用 `setup --detect`，核对选中的模拟器地址、ADB 路径和 maa-cli。桌面版可提供资源，仍需安装 maa-cli。已有配置继续使用。新配置仅在核对 `can_write` 后用 `setup --write` 创建，多实例显式传 `--address`。有多个工具路径时使用 `--adb PATH` 和 `--maa-dir DIR`，已有独立 maa-cli 资源可加 `--no-maa-dir`。探测和写入采用相同选项。详见 `docs/configuration.md`。
 
 调用 `doctor` 和 `observe --full`，核对当前账号、页面与用户目标。命令输入、JSON 判据和旧脚本迁移见 `docs/cli-contract.md`。截图和 OCR 是画面证据。长任务通过 `run_id` 查询，执行器结束与游戏通关分别判断。
 
