@@ -9,7 +9,7 @@
 ![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
 ![Platform](https://img.shields.io/badge/Platform-Windows-0078D4)
 [![Windows CI](https://github.com/Xenes-cyber/Maa-Agent/actions/workflows/tests.yml/badge.svg)](https://github.com/Xenes-cyber/Maa-Agent/actions/workflows/tests.yml)
-![Status](https://img.shields.io/badge/Status-Alpha-orange)
+![状态](https://img.shields.io/badge/Status-Alpha-orange)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-blue)](./LICENSE)
 
 **简体中文** | [English](./docs/README.en.md)
@@ -20,7 +20,7 @@
 
 ## 这是什么
 
-> 帮我用代理指挥刷 4 次 PR-D-1，不吃理智药，不用源石。打完告诉我实际刷了几次。
+> 帮我用代理指挥刷 4 次 PR-D-1。
 
 装好 Maa-Agent 后，你就可以把这句话发给 Codex 或 Claude Code。AI 负责理解你的要求、选择打法、查看进度。Maa-Agent 在后台操作模拟器，鼠标和键盘仍然归你用。
 
@@ -71,7 +71,7 @@
 **以后要更新时**，可以说「帮我更新本地的 Maa-Agent 和配套技能，保留我的账号数据、配置和作业」。已有本地修改时，先看[更新说明](./docs/local-update.md)。
 
 <details>
-<summary>展开查看推图、刷材料、后台托管和养成的具体用法与限制</summary>
+<摘要>展开查看推图、刷材料、后台托管和养成的具体用法与限制</摘要>
 
 - **找攻略和改打法**。玩家分享的自动作战方案通常叫“作业”。AI 可以在 PRTS 作业站按关卡、关键词和你的干员筛选，查看地图和敌人信息，把作业另存一份，再换人、调整技能时机。默认先演习三星再实战，可复用第 4 编队。支持从失败的关卡继续连推，也能导航到已收录的老活动。
 - **刷材料和收日常**。已解锁代理指挥的关卡可以按次数或掉落目标刷取芯片和材料，不使用理智药和源石。日常任务可一次处理公招、基建、信用商店和领奖，保留训练室安排。
