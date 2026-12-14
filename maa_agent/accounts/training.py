@@ -3,12 +3,13 @@ import time
 from uuid import uuid4
 from .account import account_folder, update_operator_facts
 from ..config import RUNS, write_json, read_json
+from ..execution.events import completion_events
+from ..artifacts.evidence import copy_evidence
 from ..execution.core import execute_core, CoreSession
 from contextlib import ExitStack
 from ..battle.copilot import validate_screen_action
 from ..execution.runner import device_lock
-from ..artifacts.retention import retain_observation
-from ..artifacts.retention import retention_scope
+from ..artifacts.retention import retain_observation, retention_scope
 from ..execution.cancellation import check_cancel as ensure_active
 
 
@@ -154,13 +155,9 @@ def validate_plan(plan):
 
 def collect_native_results(result, plan, execution):
     """Keep observed facts distinct from goals and newly started training."""
-    if execution.get('evidence'):
-        result['evidence'] = execution['evidence']
-    if execution.get('diagnostic_evidence'):
-        result['diagnostic_evidence'] = execution['diagnostic_evidence']
+    copy_evidence(result, execution)
     native = plan.get('native', {})
-    details = [e.get('body', {}).get('details', {}) for e in
-               execution.get('completion_events', execution.get('events', []))]
+    details = [e.get('body', {}).get('details', {}) for e in completion_events(execution)]
     details = [d for d in details if d.get('name') == plan['operator']]
     missing = []
     for field in ('elite', 'skill_level'):

@@ -2,6 +2,8 @@
 import re
 from uuid import uuid4
 from ..config import RUNS, write_json
+from ..execution.events import completion_events
+from ..artifacts.evidence import copy_evidence
 from ..execution.core import execute_core
 from ..execution.runner import device_lock
 from ..device.state import STAGE_CODE, stage_matches
@@ -75,11 +77,8 @@ def fight(settings, stage, times, series=0, drops=None, timeout=7200, *, from_cu
                                                               cancel_paths=(folder / 'cancel',)), folder, 'before')
             native = execute_core(settings, [{'type': 'Fight', 'params': params}], folder, timeout)
             result['executor'] = native['executor']
-            if native.get('evidence'):
-                result['evidence'] = native['evidence']
-            if native.get('diagnostic_evidence'):
-                result['diagnostic_evidence'] = native['diagnostic_evidence']
-            events = native.get('completion_events', native.get('events', []))
+            copy_evidence(result, native)
+            events = completion_events(native)
             result['progress'] = fight_summary(events, stage, times, targets)
             if from_current_stage and native['executor'] == 'completed':
                 codes = {e.get('body', {}).get('details', {}).get('stage', {}).get('stageCode', '').upper()

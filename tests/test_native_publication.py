@@ -127,6 +127,32 @@ class NativePublicationTests(IsolatedTest):
         self.assertLessEqual(len(self.session.events), 4096)
         self.assertEqual(len(self.session.completion_events), 1)
 
+    def test_rotated_log_and_live_callback_keep_the_same_diagnostic_tail(self):
+        self.receive_settlement()
+        for index in range(4096):
+            self.session._receive(20003, json.dumps({'details': {'index': index}}).encode(), None)
+        lines = self.session.log.getvalue().splitlines(keepends=True)
+        (self.root / 'events.1.jsonl').write_text(''.join(lines[:1000]), encoding='utf-8')
+        (self.root / 'events.jsonl').write_text(''.join(lines[1000:]), encoding='utf-8')
+        self.save(self.root / 'native-result.json', {'executor': 'completed', 'event_count': len(lines)})
+        replay = core._read_execution(self.root)
+        self.assertEqual(len(replay['events']), 3073)
+        self.assertTrue(replay['events_truncated'])
+        self.assertEqual(replay['events'], self.session.events)
+        self.assertEqual(replay['completion_events'], self.session.completion_events)
+        self.assertEqual(len(replay['completion_events']), 1)
+
+    def test_late_callback_from_previous_task_cannot_stop_new_batch(self):
+        self.session.task_ids = {2}
+        self.session._receive(10000, b'{"taskid":1}', None)
+        self.session._receive(3, b'{"finished_tasks":[1]}', None)
+        self.assertFalse(self.session.terminal.is_set())
+        self.assertFalse(self.session.failure_requested.is_set())
+        self.assertEqual(self.session.event_count, 1)
+        self.assertEqual(json.loads(self.session.connection_log.getvalue())['body']['taskid'], 1)
+        self.session._receive(3, b'{"finished_tasks":[2]}', None)
+        self.assertTrue(self.session.terminal.is_set())
+
     def test_core_worker_exception_uses_shared_completion_predicate(self):
         fields = {name: str(getattr(self.settings, name)) for name in ('cli', 'data', 'adb', 'device', 'profile')}
         fields['config'] = None

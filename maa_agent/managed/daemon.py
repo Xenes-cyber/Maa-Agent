@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 from uuid import uuid4
+from ..execution import TERMINAL_EXECUTORS
 from ..config import restore_worker_paths, worker_fields
 from ..config import ROOT, RUNS, Settings, write_json, child_environment, option, project_path, read_json
 from ..execution.runner import run_folder
@@ -201,7 +202,7 @@ def stop(run_id, after_current=False, timeout=30, *, after_battle=False):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         result = read_json(folder / 'result.json')
-        if result.get('executor') in ('completed', 'failed', 'error', 'cancelled', 'timed_out', 'stalled'):
+        if result.get('executor') in TERMINAL_EXECUTORS:
             scheduler('remove', folder)
             return {'run_id': run_id, 'executor': result['executor'], 'scheduler_removed': True, 'game_stopped': False}
         time.sleep(.2)

@@ -7,6 +7,7 @@ import shutil
 import threading
 import time
 from collections import Counter
+from ..execution import TERMINAL_EXECUTORS
 from ..config import ROOT, DATA, RUNTIME, RUNS, option, write_json, read_json
 
 _MIB = 1024 ** 2
@@ -71,8 +72,7 @@ def _busy(path):
             if record.is_file():
                 try:
                     result = read_json(record)
-                    finished = isinstance(result, dict) and result.get('executor') in (
-                        'completed', 'failed', 'cancelled', 'timed_out', 'error', 'stalled')
+                    finished = isinstance(result, dict) and result.get('executor') in TERMINAL_EXECUTORS
                 except (OSError, ValueError):
                     finished = False
                 break
@@ -166,7 +166,7 @@ def _trim_cache(keep=None, max_mb=None, apply=True, protected=(), *,
         groups.sort(key=lambda item: (item[0], str(item[1][0])))
         before = total = sum(row[2] for row in groups)
         count = len(groups)
-        for _, paths, size in groups:
+        for _, paths, _ in groups:
             excess_count = kind == 'screenshots' and keep is not None and count > keep
             if total <= budget and not excess_count:
                 break

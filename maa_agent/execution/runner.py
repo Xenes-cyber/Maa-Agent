@@ -12,6 +12,7 @@ import threading
 import time
 from uuid import uuid4
 from .cancellation import check_cancel
+from . import TERMINAL_EXECUTORS
 from ..config import ROOT, RUNTIME, RUNS, Settings, child_environment, write_json, read_json
 from ..device.state import stage_matches
 from ..artifacts.evidence import restore_evidence
@@ -35,16 +36,22 @@ def run_folder(run_id):
     return legacy if legacy.is_dir() and not current.exists() else current
 
 
+def _process_rows(image):
+    command = ("[Console]::OutputEncoding=[Text.UTF8Encoding]::new(); "
+               f"Get-CimInstance Win32_Process -Filter \"Name='{image}'\" | "
+               "Select-Object ProcessId,ExecutablePath | ConvertTo-Json -Compress")
+    result = subprocess.run(['powershell.exe', '-NoProfile', '-Command', command],
+                            capture_output=True, text=True, encoding='utf-8-sig', timeout=5,
+                            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    if result.returncode:
+        raise ValueError(result.stderr.strip())
+    rows = json.loads(result.stdout.strip() or '[]')
+    return rows if isinstance(rows, list) else [rows]
+
+
 def process_paths(owners):
-    command = "[Console]::OutputEncoding=[Text.UTF8Encoding]::new(); Get-CimInstance Win32_Process -Filter \"Name='maa.exe'\" | Select-Object ProcessId,ExecutablePath | ConvertTo-Json -Compress"
     try:
-        result = subprocess.run(['powershell.exe', '-NoProfile', '-Command', command],
-                                capture_output=True, text=True, encoding='utf-8-sig', timeout=5,
-                                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-        if result.returncode:
-            raise ValueError(result.stderr.strip())
-        rows = json.loads(result.stdout or '[]')
-        rows = rows if isinstance(rows, list) else [rows]
+        rows = _process_rows('maa.exe')
         paths = {str(row['ProcessId']): row.get('ExecutablePath') for row in rows}
         return [{**owner, 'path': paths.get(owner['pid'])} for owner in owners]
     except (OSError, ValueError, subprocess.SubprocessError) as error:
@@ -56,17 +63,10 @@ def adb_paths(configured):
     if os.name != 'nt':
         detail['reason'] = 'Windows process-path query applies on Windows deployments'
         return detail
-    command = "[Console]::OutputEncoding=[Text.UTF8Encoding]::new(); Get-CimInstance Win32_Process -Filter \"Name='adb.exe'\" | Select-Object ProcessId,ExecutablePath | ConvertTo-Json -Compress"
     try:
-        result = subprocess.run(['powershell.exe', '-NoProfile', '-Command', command],
-                                capture_output=True, text=True, encoding='utf-8-sig', timeout=5,
-                                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-        if result.returncode:
-            raise ValueError(result.stderr.strip())
-        rows = json.loads(result.stdout.strip() or '[]')
-        rows = rows if isinstance(rows, list) else [rows]
+        rows = _process_rows('adb.exe')
         detail['processes'] = [{'pid': row['ProcessId'], 'path': row.get('ExecutablePath')} for row in rows]
-        paths = [row.get('ExecutablePath') for row in rows if row.get('ExecutablePath')]
+        paths = [row['path'] for row in detail['processes'] if row['path']]
         detail['status'] = 'mismatch' if any(
             os.path.normcase(str(Path(path).resolve())) != os.path.normcase(str(Path(configured).resolve()))
             for path in paths) else 'aligned' if paths else 'unavailable'
@@ -407,7 +407,7 @@ def cancel_and_wait(run_id, timeout=30):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         result = poll(run_id)
-        if result['executor'] in ('completed', 'failed', 'cancelled', 'timed_out', 'error', 'stalled'):
+        if result['executor'] in TERMINAL_EXECUTORS:
             return result['executor']
         time.sleep(.25)
     raise TimeoutError('executor_stop_not_verified: no game inputs sent')

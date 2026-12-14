@@ -22,6 +22,13 @@
 - 观察结果由 `artifacts/observations.py` 保存；`artifacts/evidence.py` 在读取任务时处理延迟到达的截图，并按最终结果区分失败证据和诊断证据；`artifacts/retention.py` 统一管理日志保护与配额。
 - [config.py](../maa_agent/config.py) 负责项目根目录、用户配置与共同路径。增加子目录时沿用这里的根路径。新增需要安装的资源时，同时核对打包配置与离线验证入口。
 
+## 共享逻辑与验证
+
+- 本地 JSON 用 `config.read_json` 读取，兼容带 BOM 的 UTF-8。任务记录仍通过 `write_json` 原子替换。Core、UI 和托管进程通过 `worker_fields`、`restore_worker_paths` 传递配置。Core 允许延迟发现资源目录，UI 和托管进程在启动前确定资源路径。
+- [battle/requirements.py](../maa_agent/battle/requirements.py) 负责作业练度评估。一次带账号的搜索共用一份持有索引，分组选择和结果汇总使用相同的练度差距与未知项计数规则。
+- [device/regions.py](../maa_agent/device/regions.py) 计算二值图中四连通区域的位置、尺寸和面积。颜色定位与首页理智补读各自保留原有阈值。运行 `python scripts/check_sdk.py` 可用合成画面检查两条路径。
+- [execution/events.py](../maa_agent/execution/events.py) 统一原生回调与日志回放的保留规则。`completion_events` 即使为空也优先于诊断日志，只有旧记录缺少该字段时才回退。结算边界由 Core 回调更新，主循环负责写入文件。
+
 ## 旧调用与源码更新
 
 新代码从职责目录导入。旧路径如 `maa_agent.runner` 和 `maa_agent.storage` 分别指向 `maa_agent.execution.runner` 与 `maa_agent.artifacts.retention`，二者各自与旧名称共享同一模块对象。详见[兼容决策](adr/0001-domain-imports.md)。

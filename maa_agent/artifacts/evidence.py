@@ -13,6 +13,13 @@ def attach_evidence(result, evidence):
     return result
 
 
+def copy_evidence(result, execution):
+    """Carry native evidence into a parent task without changing its classification."""
+    for key in ('evidence', 'diagnostic_evidence'):
+        if execution.get(key):
+            result[key] = execution[key]
+
+
 def restore_evidence(result, folder):
     evidence = folder / 'failure-evidence.json'
     capture = result.get('evidence') or result.get('diagnostic_evidence')

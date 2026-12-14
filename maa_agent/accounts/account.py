@@ -7,6 +7,8 @@ from uuid import uuid4
 from ..config import DATA, RUNS, write_json, file_lock, read_json
 from . import roster
 from ..execution.runner import device_lock
+from ..execution.events import completion_events
+from ..artifacts.evidence import copy_evidence
 from ..execution.core import execute_core
 from ..execution.cancellation import check_cancel
 from ..artifacts.retention import retention_scope, retain_observation
@@ -142,17 +144,14 @@ def sync_account(settings, key='current', refresh=False, timeout=1800):
             check_cancel(cancellations)
             execution = execute_core(settings, tasks, folder, timeout)
             result['native_executor'] = execution['executor']
-            if execution.get('evidence'):
-                result['evidence'] = execution['evidence']
-            if execution.get('diagnostic_evidence'):
-                result['diagnostic_evidence'] = execution['diagnostic_evidence']
+            copy_evidence(result, execution)
             if execution['executor'] == 'cancelled':
                 raise InterruptedError('cancelled')
             if execution['executor'] != 'completed':
                 result.update(executor=execution['executor'], detail=execution.get('error'))
                 raise ValueError('Account scan executor failed; previous account files retained')
             check_cancel(cancellations)
-            events = execution.get('completion_events', execution.get('events', []))
+            events = completion_events(execution)
             operators = latest(events, 'OperBoxInfo')
             catalog, metadata_warnings = roster.metadata_for_scan(catalog, [operator['id'] for operator in operators['details']['own_opers']])
             if metadata_warnings:

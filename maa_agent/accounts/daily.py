@@ -4,6 +4,8 @@ import math
 from uuid import uuid4
 
 from ..config import ROOT, RUNS, write_json, project_path, read_json
+from ..execution.events import completion_events
+from ..artifacts.evidence import copy_evidence
 from ..execution.core import execute_core
 from ..execution.runner import device_lock
 from ..artifacts.retention import retention_scope, retain_observation
@@ -117,12 +119,11 @@ def daily(settings, source=None, timeout=1800, *, skip_infrast=False, infrast_fi
             result.update(executor=native['executor'],
                           native={key: native[key] for key in ('executor', 'core_version', 'event_count', 'evidence_dir', 'log_capture_complete')
                                   if key in native}, native_result_file=str(folder / 'native/native-result.json'))
-            result['completed_taskchains'] = [event.get('body', {}).get('taskchain') for event in
-                                             native.get('completion_events', native.get('events', []))
+            result['completed_taskchains'] = [event.get('body', {}).get('taskchain') for event in completion_events(native)
                                              if event.get('message') == 10002]
-            for key in ('evidence', 'diagnostic_evidence', 'error'):
-                if native.get(key):
-                    result[key] = native[key]
+            copy_evidence(result, native)
+            if native.get('error'):
+                result['error'] = native['error']
             if native['executor'] == 'completed':
                 check_cancel(paths)
                 result['after'] = retain_observation(vision.home(evidence_dir=folder, name='after', cancel_paths=paths), folder, 'after')
