@@ -1,5 +1,13 @@
 # Using Maa-Agent
 
+## Keep the repository layout stable
+
+Keep the existing tracked directories, including their subdirectories. Add files
+inside the existing owner of each feature. CLI adapters belong in app, game
+rules in game, and execution, device and evidence handling in engine. Use the
+matching tests and docs directories. Keep local accounts and run artifacts out
+of Git. Only change the directory layout when the user explicitly requests it.
+
 Read README.md and docs/workflows.md. Use the CLI JSON interface and the existing
 project virtual environment. The agent supplies its own model connection.
 
