@@ -26,6 +26,17 @@ def wait(job, seconds=30):
     return job
 
 
+def _capture_image(controller):
+    image = wait(controller.post_screencap()).get()
+    if image is None:
+        raise ValueError('Expected normalized 1280x720 capture, received no image')
+    if image.shape[:2] != (720, 1280):
+        height, width = image.shape[:2]
+        raise ValueError(f'Expected normalized 1280x720 capture, got {width}x{height}. '
+                         'Use landscape 16:9 and check the emulator resolution before retrying')
+    return image
+
+
 def stage_header_evidence(words, metadata):
     """Infer codes only from header evidence; keep original OCR untouched."""
     header = [w for w in words if w.get('score', 0) >= .75
@@ -75,10 +86,8 @@ class ReadOnlyCapture:
     def capture(self, path, *, inspect_frame=None):
         from PIL import Image
         path = Path(path)
-        image = wait(self.controller.post_screencap()).get()
+        image = _capture_image(self.controller)
         observed_at = datetime.now(timezone.utc).isoformat()
-        if image is None or image.shape[:2] != (720, 1280):
-            raise ValueError('Expected normalized 1280x720 capture')
         path.parent.mkdir(parents=True, exist_ok=True)
         Image.fromarray(image[:, :, ::-1]).save(path)
         from ..artifacts.retention import retention_checkpoint
@@ -132,9 +141,7 @@ class Vision(ReadOnlyCapture):
         return self.capture(path, inspect_frame=lambda image: battle_hud(self, image))
 
     def pixels(self, save=False, evidence_dir=None):
-        image = wait(self.controller.post_screencap()).get()
-        if image is None or image.shape[:2] != (720, 1280):
-            raise ValueError('Expected normalized 1280x720 capture')
+        image = _capture_image(self.controller)
         self.last_image = image
         result = {'state': 'unknown', 'observation_detail': 'pixels', 'words': [], 'matches': {},
                   'observed_at': datetime.now(timezone.utc).isoformat(), 'screenshot': None}
@@ -162,11 +169,9 @@ class Vision(ReadOnlyCapture):
             raise ValueError('Observation detail uses full, state or story')
         if name is not None and (not name or Path(name).name != name or name in ('.', '..') or '/' in name or '\\' in name):
             raise ValueError('Observation name requires one filename stem')
-        image = wait(self.controller.post_screencap()).get()
+        image = _capture_image(self.controller)
         observed_at = datetime.now(timezone.utc).isoformat()
         self.last_image = image
-        if image is None or image.shape[:2] != (720,1280):
-            raise ValueError('Expected normalized 1280x720 capture; refusing coordinate assumptions')
         ocr = self.recognize('OCR', JOCR(roi=(0,0,1280,720), threshold=.6), image)
         words = ocr.raw_detail.get('all', [])
         selected = {'battle', 'story_skip', 'story_confirm'} if detail == 'story' else set(self.templates) - {'formation_card', 'battle_hp'}

@@ -108,6 +108,13 @@ def option(name, default=None):
     return os.environ[name] if name in os.environ else local_options().get(name, default)
 
 
+def startup_client(explicit=None):
+    value = explicit if explicit is not None else option('MAA_AGENT_CLIENT_TYPE')
+    if value is not None and value not in ('Official', 'Bilibili', 'YoStarEN', 'YoStarJP', 'YoStarKR', 'txwy'):
+        raise ValueError('Unsupported client_type. For mainland China select Official or Bilibili')
+    return value
+
+
 def project_path(value):
     path = Path(os.path.expandvars(str(value))).expanduser()
     return (path if path.is_absolute() else ROOT / path).resolve()
