@@ -154,6 +154,7 @@ class SupportAndFactsTests(IsolatedTest):
                 workflow.advance_stage(self.settings, '1-7', self.file, save_auto_deploy='false')
 
     def test_chain_support_permission_is_forwarded_per_stage(self):
+        self.replace(workflow, 'RUNS', self.root / 'runs')
         source = self.save(self.root / 'chain.json', [{'stage': '1-7', 'file': str(self.file), 'borrow_missing': True}])
         result = {'executor': 'completed', 'game_result': 'full_clear', 'evidence_dir': str(self.root / 'stage')}
         with patch.object(workflow, 'device_lock', side_effect=lambda: nullcontext()), \

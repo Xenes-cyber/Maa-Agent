@@ -4,6 +4,7 @@ import time
 from uuid import uuid4
 from ..config import RUNS, write_json
 from .preflight import prepare_chain
+from .progress import ChainProgress
 from .copilot import copilot_request, stage_ids, metadata
 from ..execution.ownership import device_lock
 from ..execution.runner import execute, validate_frame_interval
@@ -62,8 +63,8 @@ def save_auto_deploy(settings):
     return result
 
 
-def prepared_page(vision, folder, skip_story, allow_battle=False, detail='full'):
-    cancellations = (folder / 'cancel', folder.parent / 'cancel')
+def prepared_page(vision, folder, skip_story, allow_battle=False, detail='full', *, cancel_paths=()):
+    cancellations = (folder / 'cancel', folder.parent / 'cancel', *cancel_paths)
     for _ in range(30):
         check_cancel(cancellations)
         observation = vision.observe(save=False, detail=detail)
@@ -78,7 +79,7 @@ def prepared_page(vision, folder, skip_story, allow_battle=False, detail='full')
     raise ValueError('formation_not_verified: inspect the game before starting a Copilot')
 
 
-def dismiss_settlement(vision, folder, skip_story, timeout=60, require_transition=False, *, save_auto_deploy=False):
+def dismiss_settlement(vision, folder, skip_story, timeout=60, require_transition=False, *, save_auto_deploy=False, cancel_paths=()):
     from ..device.vision import wait
     deadline = time.monotonic() + timeout
     last_click = float('-inf')
@@ -86,7 +87,7 @@ def dismiss_settlement(vision, folder, skip_story, timeout=60, require_transitio
     trace = []
     proxy_confirmed = False
     transitioned = not require_transition
-    cancellations = (folder / 'cancel', folder.parent / 'cancel')
+    cancellations = (folder / 'cancel', folder.parent / 'cancel', *cancel_paths)
     while time.monotonic() < deadline:
         check_cancel(cancellations)
         observation = vision.observe(save=False, detail='state')
@@ -137,8 +138,8 @@ def formation_reusable(document, observation):
             'reason': 'squad_and_members_verified' if verified else 'squad_count_or_names_unconfirmed_rebuilding_formation'}
 
 
-def settle(vision, folder, skip_story, seconds=90, *, save_auto_deploy=False):
-    cancellations = (folder / 'cancel', folder.parent / 'cancel')
+def settle(vision, folder, skip_story, seconds=90, *, save_auto_deploy=False, cancel_paths=()):
+    cancellations = (folder / 'cancel', folder.parent / 'cancel', *cancel_paths)
     check_cancel(cancellations)
     deadline = time.monotonic() + seconds
     after = vision.observe(save=False, detail='state')
@@ -156,23 +157,28 @@ def settle(vision, folder, skip_story, seconds=90, *, save_auto_deploy=False):
     return retain_observation(final, folder, 'after')
 
 
-def run_phase(settings, vision, document, folder, timeout, formation, skip_story, frame_interval=0, *, borrow_missing=False, save_auto_deploy=False):
+def run_phase(settings, vision, document, folder, timeout, formation, skip_story, frame_interval=0, *,
+              borrow_missing=False, save_auto_deploy=False, progress=None):
     if borrow_missing and save_auto_deploy:
         raise ValueError('Support-assisted clearing and proxy recording use separate phases')
     folder.mkdir(parents=True, exist_ok=True)
     write_json(folder / 'copilot.json', document)
     task, _ = copilot_request(folder / 'copilot.json', formation=formation, document=document, borrow_missing=borrow_missing)
+    parents = (folder.parent / 'cancel', *(progress.cancel_paths if progress else ()))
     def tick():
-        cancellations = (folder / 'cancel', folder.parent / 'cancel')
+        cancellations = (folder / 'cancel', *parents)
         check_cancel(cancellations)
         if skip_story:
             vision.story_step(cancel_paths=cancellations)
     result = execute(settings, task, folder, timeout, on_tick=tick, capture=vision.capture, frame_interval=frame_interval,
-                     cancel_paths=(folder.parent / 'cancel',))
+                     cancel_paths=parents)
     if result['executor'] != 'completed':
         return {**result, 'error': f'Copilot executor {result["executor"]}; inspect {folder / "cli.log"}'}
     try:
         options = {'save_auto_deploy': True} if save_auto_deploy else {}
+        if progress:
+            progress.phase('practice_settlement' if folder.name == 'practice' else 'settlement')
+            options['cancel_paths'] = progress.cancel_paths
         after = settle(vision, folder, skip_story, **options)
     except ProxySaveWaiting as pending:
         return {**result, 'executor': 'error', 'native_executor': result['executor'], 'after': pending.observation,
@@ -212,14 +218,14 @@ def _check_stage_cost(settings, before, result):
     return before, zero_ap
 
 
-def _reopen_after_practice(vision, folder, code, difficulty, skip_story, practice):
+def _reopen_after_practice(vision, folder, code, difficulty, skip_story, practice, *, cancel_paths=()):
     if practice.get('game_result') != 'full_clear':
         raise ValueError('practice_not_three_stars: inspect or adapt the strategy before spending sanity')
     after = practice['after']
     if after['state'] != 'settlement':
         raise ValueError('practice_settlement_not_verified')
-    dismiss_settlement(vision, folder / 'practice', skip_story)
-    before = vision.open_stage(code, cancel_paths=(folder / 'cancel',))
+    dismiss_settlement(vision, folder / 'practice', skip_story, cancel_paths=cancel_paths)
+    before = vision.open_stage(code, cancel_paths=(folder / 'cancel', *cancel_paths))
     verify_stage(before, code, difficulty)
     if before.get('sanity') is None or before.get('ap_cost') is None or before['sanity'] < before['ap_cost']:
         raise ValueError('low_or_unknown_sanity_before_real: inspect the current stage')
@@ -239,7 +245,7 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
                   difficulty='standard', formation=True, skip_story=True, timeout=2400,
                   vision=None, owns_lock=False, activity=None, stage_id=None, reuse_practice_formation=False,
                   frame_interval=0, navigation=None, startup=False, event=None, *, borrow_missing=False, save_auto_deploy=False,
-                  document=None):
+                  document=None, progress=None):
     from ..device.vision import Vision
     if type(borrow_missing) is not bool or type(save_auto_deploy) is not bool:
         raise ValueError('Support and proxy-save permissions require explicit booleans')
@@ -253,21 +259,28 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
             return advance_stage(settings, code, path, practice_first, zero_ap, difficulty,
                                  formation, skip_story, timeout, vision or Vision(settings), True,
                                  activity, stage_id, reuse_practice_formation, frame_interval, navigation, startup, event,
-                                 borrow_missing=borrow_missing, save_auto_deploy=save_auto_deploy, document=document)
+                                 borrow_missing=borrow_missing, save_auto_deploy=save_auto_deploy, document=document,
+                                 progress=progress)
     task, internal = copilot_request(path, formation=formation, borrow_missing=borrow_missing, document=document)
     run_id = uuid4().hex
     folder = RUNS / run_id
     context = {'kind': 'advance-stage', 'expected_stage': code, 'stage_id': internal,
                'difficulty': difficulty, 'practice_first': practice_first, 'zero_ap': zero_ap,
                'borrow_missing': borrow_missing, 'save_auto_deploy': save_auto_deploy}
+    parent_paths = progress.cancel_paths if progress else ()
+    if progress:
+        progress.child(context, run_id, 'opening')
     write_json(folder / 'request.json', {'context': context, 'timeout': timeout, 'task': task})
     result = {'run_id': run_id, 'context': context, 'executor': 'running', 'game_result': 'unknown',
               'evidence_dir': str(folder), 'resource_limits': {'medicine': 0, 'stone': 0}}
     write_json(folder / 'result.json', result)
-    cancellations = (folder / 'cancel',)
+    cancellations = (folder / 'cancel', *parent_paths)
     try:
+        check_cancel(cancellations)
         if navigation or startup or event:
             from .navigation import navigate
+            if progress:
+                progress.phase('navigation')
             result['navigation'] = navigate(settings, code, navigation, startup, event=event, vision=vision, owns_lock=True,
                                             cancel_paths=cancellations)
             if result['navigation']['executor'] == 'cancelled':
@@ -286,25 +299,33 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
         result['before'] = retain_observation(before, folder, 'before')
         before, zero_ap = _check_stage_cost(settings, before, result)
         phase_options = {'frame_interval': frame_interval} if frame_interval else {}
+        if progress:
+            phase_options['progress'] = progress
         if borrow_missing:
             phase_options['borrow_missing'] = True
         if practice_first and not zero_ap:
+            if progress:
+                progress.phase('practice')
             check_cancel(cancellations)
             tap_text(vision, before, '演习')
-            prepared_page(vision, folder, skip_story, detail='state')
+            prepared_page(vision, folder, skip_story, detail='state', cancel_paths=parent_paths)
             practice = run_phase(settings, vision, task.document, folder / 'practice', timeout, formation, skip_story, **phase_options)
             result['practice'] = practice
+            if progress:
+                progress.phase(practice_result=practice.get('game_result', 'unknown'))
             write_json(folder / 'result.json', result)
             if practice.get('error'):
                 result.update(executor=practice['executor'], error=practice['error'],
                               after=practice.get('after'), game_result=practice.get('game_result', 'unknown'),
                               next=practice.get('next', 'inspect_practice'))
                 return result
-            before = _reopen_after_practice(vision, folder, code, difficulty, skip_story, practice)
+            before = _reopen_after_practice(vision, folder, code, difficulty, skip_story, practice, cancel_paths=parent_paths)
+        if progress:
+            progress.phase('real')
         check_cancel(cancellations)
         tap_text(vision, before, '开始行动', min_x=900)
         prepared = prepared_page(vision, folder, skip_story, allow_battle=bool(zero_ap and not formation),
-                                 detail='full' if reuse_practice_formation and formation else 'state')
+                                 detail='full' if reuse_practice_formation and formation else 'state', cancel_paths=parent_paths)
         real_formation = formation
         if reuse_practice_formation and result.get('practice', {}).get('game_result') == 'full_clear' and formation and not borrow_missing:
             result['formation_reuse'] = formation_reusable(task.document, prepared)
@@ -314,7 +335,8 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
         real = run_phase(settings, vision, task.document, folder / 'real', timeout, real_formation, skip_story, **phase_options)
         _record_battle_result(result, real)
         if save_auto_deploy and not result.get('error'):
-            result['settlement_return'] = dismiss_settlement(vision, folder / 'real', skip_story, save_auto_deploy=True)
+            result['settlement_return'] = dismiss_settlement(vision, folder / 'real', skip_story,
+                                                              save_auto_deploy=True, cancel_paths=parent_paths)
     except InterruptedError:
         result.update(executor='cancelled', game_stopped=False)
     except Exception as error:
@@ -328,21 +350,27 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
     return result
 
 
-def advance_story(settings, code, vision, skip_story=True, timeout=120, **options):
+def advance_story(settings, code, vision, skip_story=True, timeout=120, *, progress=None, **options):
     folder = RUNS / uuid4().hex
     result = {'run_id': folder.name, 'context': {'kind': 'story', 'expected_stage': code},
               'executor': 'running', 'story_result': 'unknown', 'game_result': 'not_applicable', 'evidence_dir': str(folder)}
+    parent_paths = progress.cancel_paths if progress else ()
+    if progress:
+        progress.child(result['context'], folder.name, 'story')
+    cancellations = (folder / 'cancel', *parent_paths)
     write_json(folder / 'request.json', {'context': result['context']})
     write_json(folder / 'result.json', result)
     from ..artifacts.diagnostics import failure_evidence, now
     started = now()
     try:
-        before = vision.open_stage(code, cancel_paths=(folder / 'cancel',))
+        check_cancel(cancellations)
+        before = vision.open_stage(code, cancel_paths=cancellations)
         if before['state'] != 'story_ready' or not stage_matches(code, before.get('stage_text', [])):
             raise ValueError('story_stage_not_verified')
-        check_cancel((folder / 'cancel',))
+        check_cancel(cancellations)
         tap_text(vision, before, '开始剧情', min_x=900)
-        result['after'] = dismiss_settlement(vision, folder, skip_story, timeout, require_transition=True)
+        result['after'] = dismiss_settlement(vision, folder, skip_story, timeout, require_transition=True,
+                                             cancel_paths=parent_paths)
         result.update(executor='completed', story_result='completed')
     except InterruptedError:
         result.update(executor='cancelled', game_stopped=False)
@@ -353,28 +381,30 @@ def advance_story(settings, code, vision, skip_story=True, timeout=120, **option
     return result
 
 
-def _run_chain_entry(settings, vision, stage):
+def _run_chain_entry(settings, vision, stage, progress):
     options = stage.options.copy()
     if stage.path is not None:
         return advance_stage(settings, stage.code, stage.path, vision=vision, owns_lock=True,
-                             document=stage.document, **options)
+                             document=stage.document, progress=progress, **options)
     if options.get('navigation') or options.get('startup') or options.get('event'):
         from .navigation import navigate
+        progress.phase('navigation')
         navigation = navigate(settings, stage.code, options.pop('navigation', None), options.pop('startup', False),
-                              event=options.pop('event', None), vision=vision, owns_lock=True)
+                              event=options.pop('event', None), vision=vision, owns_lock=True, cancel_paths=progress.cancel_paths)
         if navigation['executor'] != 'completed':
             return navigation
-    return advance_story(settings, stage.code, vision, **options)
+    return advance_story(settings, stage.code, vision, progress=progress, **options)
 
 
 def _stage_cleared(result):
     return result.get('story_result') == 'completed' or result['game_result'] == 'full_clear'
 
 
-def _leave_chain_stage(vision, result, options):
+def _leave_chain_stage(vision, result, options, cancel_paths):
     try:
         proxy_options = {'save_auto_deploy': True} if options.get('save_auto_deploy') else {}
-        dismiss_settlement(vision, Path(result['evidence_dir']), options.get('skip_story', True), **proxy_options)
+        dismiss_settlement(vision, Path(result['evidence_dir']), options.get('skip_story', True),
+                           cancel_paths=cancel_paths, **proxy_options)
     except ProxySaveWaiting as pending:
         result.update(executor='error', error=str(pending), after=pending.observation,
                       game_result=verdict(pending.observation), next='save-auto-deploy')
@@ -398,20 +428,26 @@ def advance_chain(settings, manifest, from_stage=None, **options):
                 'valid': False, 'preflight': plan.report(), 'next': 'review_preflight'}
     results = []
     with device_lock(), retention_scope(settings.data / 'debug'):
-        vision = Vision(settings)
-        for stage in plan.stages:
-            result = _run_chain_entry(settings, vision, stage)
-            results.append(result)
-            if result['executor'] != 'completed' or not _stage_cleared(result):
-                break
-            if stage.path is not None and not _leave_chain_stage(vision, result, stage.options):
-                break
-    completed = len(results) == len(plan.stages) and all(
-        r['executor'] == 'completed' and not r.get('error') and _stage_cleared(r) for r in results)
-    result = {'stages': results, 'completed': completed, **plan.scope}
-    if not completed:
-        last = results[-1]
-        result['error'] = last.get('error') or 'Chain stopped at the last reported stage; inspect or adapt that strategy'
-        if last.get('next'):
-            result['next'] = last['next']
-    return result
+        progress = ChainProgress(RUNS, manifest, plan)
+        stopped = None
+        try:
+            vision = Vision(settings)
+            for index, stage in enumerate(plan.stages):
+                check_cancel(progress.cancel_paths)
+                progress.start(index)
+                result = _run_chain_entry(settings, vision, stage, progress)
+                results.append(result)
+                cleared = result['executor'] == 'completed' and not result.get('error') and _stage_cleared(result)
+                if cleared and stage.path is not None:
+                    progress.phase('return', game_result=result['game_result'])
+                    cleared = _leave_chain_stage(vision, result, stage.options, progress.cancel_paths)
+                progress.end_stage(result, cleared)
+                if not cleared:
+                    stopped = result
+                    break
+        except InterruptedError:
+            stopped = {'executor': 'cancelled', 'next': 'observe_or_verify'}
+        except Exception as error:
+            stopped = {'executor': 'timed_out' if isinstance(error, TimeoutError) else 'error',
+                       'error': str(error), 'next': 'inspect_evidence'}
+        return {**progress.finish(stopped), 'stages': results}
