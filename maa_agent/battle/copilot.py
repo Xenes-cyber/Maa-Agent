@@ -70,11 +70,17 @@ def copilot_request(path, formation=True, formation_index=4, document=None, *, b
     return CopilotTask(task, content), content['stage_name']
 
 
+def _operator_specs(content):
+    yield from content.get('opers') or []
+    for group in content.get('groups') or []:
+        yield from group.get('opers') or []
+
+
 def lint(content, intel=None, game_data=None):
     content = validate(content)
     warnings = []
     requirements = []
-    for operator in (content.get('opers') or []) + [o for g in (content.get('groups') or []) for o in (g.get('opers') or [])]:
+    for operator in _operator_specs(content):
         if operator.get('requirements'):
             requirements.append({'name': operator.get('name'), 'requirements': operator['requirements']})
     for index, action in enumerate(content['actions']):
@@ -85,8 +91,9 @@ def lint(content, intel=None, game_data=None):
     result = {'valid': True, 'stage_id': content['stage_name'], 'requirements': requirements,
               'difficulty': content.get('difficulty'), 'warnings': warnings}
     from .intel import root, lint_map
-    local = root(game_data) / 'intel' / f'{content["stage_name"]}.json'
-    if intel is not None or local.resolve().is_relative_to((root(game_data) / 'intel').resolve()) and local.is_file():
+    directory = root(game_data) / 'intel'
+    local = directory / f'{content["stage_name"]}.json'
+    if intel is not None or local.resolve().is_relative_to(directory.resolve()) and local.is_file():
         result['map_check'] = lint_map(content, intel if intel is not None else local, game_data)
         result['valid'] = result['map_check']['valid']
     return result
@@ -169,7 +176,9 @@ def search(settings, code, page=1, limit=20, activity=None, stage_id=None, accou
             raise ValueError('owned-only requires a complete roster scan for the selected account')
     candidates, seen, rejected = [], set(), []
     from .intel import character_index
-    characters = character_index()
+    from .requirements import assess, index_roster
+    characters = character_index() if roster is not None else None
+    owned = None
     for internal in sorted(ids):
         params = {'levelKeyword': internal, 'page': page, 'limit': limit}
         if keyword:
@@ -189,7 +198,9 @@ def search(settings, code, page=1, limit=20, activity=None, stage_id=None, accou
                                    'doc': content.get('doc'), 'opers': content.get('opers', []),
                                    'groups': content.get('groups', []), 'difficulty': content.get('difficulty')}
                 if roster is not None:
-                    candidate['account'] = assess_roster(content, roster, characters)
+                    if owned is None:
+                        owned = index_roster(roster)
+                    candidate['account'] = assess(content, owned, characters)
                     if owned_only and not candidate['account']['all_owned']:
                         continue
                 candidates.append(candidate)
@@ -212,7 +223,7 @@ def decode_content(row):
         groups = content.get('groups', [])
         if any(not isinstance(g, dict) or not isinstance(g.get('opers', []), list) for g in groups):
             raise ValueError('groups require operator arrays')
-        specs = content.get('opers', []) + [o for g in groups for o in g.get('opers', [])]
+        specs = list(_operator_specs(content))
         if any(not isinstance(o, dict) or not isinstance(o.get('name'), str) or
                not isinstance(o.get('requirements', {}), dict) for o in specs):
             raise ValueError('operator names and requirements need review')
@@ -227,89 +238,10 @@ def decode_content(row):
 
 
 def assess_roster(content, roster, characters=None):
-    from .intel import character_index, system_entity
+    from .intel import character_index
+    from .requirements import assess, index_roster
     characters = character_index() if characters is None else characters
-    owned = {o['name']: o for o in roster['operators']}
-    for operator in roster.get('owned_without_details', []):
-        if operator.get('own') is True:
-            owned.setdefault(operator['name'], {'name': operator['name']})
-
-    def inspect(spec):
-        if system_entity(characters.get(spec.get('name'))):
-            return {'name': spec['name'], 'owned': None, 'summon': True, 'differences': [], 'requirements_checked': True}
-        actual = owned.get(spec.get('name'))
-        differences = []
-        for field, required in spec.get('requirements', {}).items():
-            if field in ('elite', 'level', 'skill_level'):
-                value = actual.get(field) if actual else None
-                if field == 'level' and actual and spec.get('requirements', {}).get('elite') is not None:
-                    required_elite = spec['requirements']['elite']
-                    if actual.get('elite') is not None and actual['elite'] > required_elite:
-                        continue
-                if field == 'skill_level' and required > 7:
-                    mastery = actual.get('masteries') if actual else None
-                    index = spec.get('skill', 1) - 1
-                    value = 7 + mastery[index] if isinstance(mastery, list) and 0 <= index < len(mastery) and mastery[index] is not None else None
-                if value is None or value < required:
-                    differences.append({'field': field, 'required': required, 'actual': value,
-                                        'status': 'unknown' if value is None else 'below_requirement'})
-            elif field == 'module' and required > 0:
-                branch = {1: 'X', 2: 'Y', 3: 'A', 4: 'D'}.get(required)
-                modules = actual.get('modules') if actual else None
-                observed = [value for code, value in (modules or {}).items()
-                            if branch and (code == branch or code.endswith('-' + branch))]
-                if not observed or max(observed) < 1:
-                    differences.append({'field': field, 'required': required, 'branch': branch,
-                                        'actual': modules, 'status': 'below_requirement' if observed else 'review_branch'})
-            elif field == 'potentiality' and required > 1:
-                value = actual.get('potentiality') if actual else None
-                if value is None or value < required:
-                    differences.append({'field': field, 'required': required, 'actual': value,
-                                        'status': 'unknown' if value is None else 'below_requirement'})
-            elif field not in ('module', 'potentiality', 'elite', 'level', 'skill_level'):
-                differences.append({'field': field, 'required': required, 'actual': None, 'status': 'unknown'})
-        char = characters.get(spec.get('name'))
-        index = spec.get('skill', 1) - 1
-        if char and 0 <= index < len(char.get('skills') or []):
-            phase = char['skills'][index].get('unlockCond', {}).get('phase')
-            required_elite = int(phase[-1]) if isinstance(phase, str) and phase.startswith('PHASE_') else None
-            if required_elite is not None and actual and actual.get('elite') is not None and actual['elite'] < required_elite:
-                differences.append({'field': 'skill_unlock', 'required': required_elite, 'actual': actual['elite'], 'status': 'below_requirement'})
-        meaningful = any(type(value) is int and value > (1 if field == 'potentiality' else 0)
-                         for field, value in spec.get('requirements', {}).items())
-        return {'name': spec.get('name'), 'owned': actual is not None,
-                'elite': actual.get('elite') if actual else None, 'level': actual.get('level') if actual else None,
-                'differences': differences, 'summon': False,
-                'requirements_checked': meaningful and not any(d['status'] != 'below_requirement' for d in differences)}
-
-    operators = [inspect(spec) for spec in (content.get('opers') or [])]
-    groups = [{'name': group.get('name'), 'alternatives': [inspect(spec) for spec in (group.get('opers') or [])]}
-              for group in (content.get('groups') or [])]
-    def rank(o):
-        return (0 if o.get('summon') or o['owned'] else 1,
-                sum(d['status'] == 'below_requirement' for d in o['differences']),
-                sum(d['status'] != 'below_requirement' for d in o['differences'])
-                + (0 if o.get('requirements_checked') or o['differences'] else 1))
-    selected = list(operators)
-    for group in groups:
-        best = min(group['alternatives'], key=rank, default=None)
-        group['selected'] = best['name'] if best else None
-        if best:
-            selected.append(best)
-        else:
-            selected.append({'name': group['name'], 'owned': False, 'differences': [], 'requirements_checked': False})
-    real = [o for o in selected if not o.get('summon')]
-    missing = [o['name'] for o in real if not o['owned']]
-    gap_count = sum(d['status'] == 'below_requirement' for o in real if o['owned'] for d in o['differences'])
-    unknown_count = sum(sum(d['status'] != 'below_requirement' for d in o['differences']) +
-                        (0 if o.get('requirements_checked') or o['differences'] else 1) for o in real if o['owned'])
-    meets = False if missing or gap_count else None if unknown_count or not real else True
-    support = len(missing) == 1 and len(real) <= 13
-    band = 'borrow_candidate' if support else 'missing' if missing else 'train' if gap_count else 'ready' if meets else 'unchecked'
-    return {'all_owned': not missing, 'operators': operators, 'groups': groups,
-            'missing': missing, 'gap_count': gap_count, 'unknown_count': unknown_count,
-            'meets_requirements': meets, 'band': band, 'support_candidate': support,
-            'support_requires_authorization': support, 'system_entities': [o['name'] for o in selected if o.get('summon')]}
+    return assess(content, index_roster(roster), characters)
 
 
 def fetch(copilot_id, output=None):
@@ -325,15 +257,14 @@ def fetch(copilot_id, output=None):
 
 
 def adapt(path, output, replacements=(), actions=None, difficulty=None, relax=False, note=None):
-    original = read_json(path)
-    content = deepcopy(original)
+    content = read_json(path)
     changes = []
     for value in replacements:
         old, sep, new = value.partition('=')
         if not sep or not old or not new:
             raise ValueError('Operator replacements use OLD=NEW')
         hits = 0
-        for operator in (content.get('opers') or []) + [o for g in (content.get('groups') or []) for o in (g.get('opers') or [])]:
+        for operator in _operator_specs(content):
             if operator.get('name') == old:
                 operator['name'] = new
                 hits += 1
@@ -348,11 +279,11 @@ def adapt(path, output, replacements=(), actions=None, difficulty=None, relax=Fa
         content['actions'] = actions
         changes.append({'actions': 'replaced'})
     if difficulty is not None:
+        changes.append({'difficulty': [content.get('difficulty'), difficulty]})
         content['difficulty'] = difficulty
-        changes.append({'difficulty': [original.get('difficulty'), difficulty]})
     if relax:
         requirements = []
-        for operator in (content.get('opers') or []) + [o for g in (content.get('groups') or []) for o in (g.get('opers') or [])]:
+        for operator in _operator_specs(content):
             if 'requirements' in operator:
                 requirements.append({'name': operator.get('name'), 'requirements': operator.pop('requirements')})
         changes.append({'relaxed_requirements': requirements})

@@ -1,0 +1,104 @@
+"""Evaluate operator requirements against one account snapshot per search."""
+from .intel import system_entity
+
+
+def index_roster(roster):
+    """Keep detailed observations when the same name is also marked as owned."""
+    owned = {operator['name']: operator for operator in roster['operators']}
+    for operator in roster.get('owned_without_details', []):
+        if operator.get('own') is True:
+            owned.setdefault(operator['name'], {'name': operator['name']})
+    return owned
+
+
+def _inspect(spec, owned, characters):
+    name = spec.get('name')
+    char = characters.get(name)
+    if system_entity(char):
+        return {'name': spec['name'], 'owned': None, 'summon': True, 'differences': [], 'requirements_checked': True}
+    actual = owned.get(name)
+    requirements = spec.get('requirements', {})
+    index = spec.get('skill', 1) - 1
+    differences = []
+    for field, required in requirements.items():
+        if field in ('elite', 'level', 'skill_level') or (field == 'potentiality' and required > 1):
+            value = actual.get(field) if actual else None
+            if field == 'level' and actual and requirements.get('elite') is not None:
+                required_elite = requirements['elite']
+                if actual.get('elite') is not None and actual['elite'] > required_elite:
+                    continue
+            if field == 'skill_level' and required > 7:
+                mastery = actual.get('masteries') if actual else None
+                value = 7 + mastery[index] if isinstance(mastery, list) and 0 <= index < len(mastery) and mastery[index] is not None else None
+            if value is None or value < required:
+                differences.append({'field': field, 'required': required, 'actual': value,
+                                    'status': 'unknown' if value is None else 'below_requirement'})
+        elif field == 'module' and required > 0:
+            branch = {1: 'X', 2: 'Y', 3: 'A', 4: 'D'}.get(required)
+            modules = actual.get('modules') if actual else None
+            observed = [value for code, value in (modules or {}).items()
+                        if branch and (code == branch or code.endswith('-' + branch))]
+            if not observed or max(observed) < 1:
+                differences.append({'field': field, 'required': required, 'branch': branch,
+                                    'actual': modules, 'status': 'below_requirement' if observed else 'review_branch'})
+        elif field not in ('module', 'potentiality'):
+            differences.append({'field': field, 'required': required, 'actual': None, 'status': 'unknown'})
+    if char and 0 <= index < len(char.get('skills') or []):
+        phase = char['skills'][index].get('unlockCond', {}).get('phase')
+        required_elite = int(phase[-1]) if isinstance(phase, str) and phase.startswith('PHASE_') else None
+        if required_elite is not None and actual and actual.get('elite') is not None and actual['elite'] < required_elite:
+            differences.append({'field': 'skill_unlock', 'required': required_elite, 'actual': actual['elite'], 'status': 'below_requirement'})
+    meaningful = any(type(value) is int and value > (1 if field == 'potentiality' else 0)
+                     for field, value in requirements.items())
+    return {'name': name, 'owned': actual is not None,
+            'elite': actual.get('elite') if actual else None, 'level': actual.get('level') if actual else None,
+            'differences': differences, 'summon': False,
+            'requirements_checked': meaningful and all(d['status'] == 'below_requirement' for d in differences)}
+
+
+def _counts(operator):
+    differences = operator['differences']
+    gaps = sum(d['status'] == 'below_requirement' for d in differences)
+    unknown = len(differences) - gaps
+    if not differences and not operator['requirements_checked']:
+        unknown += 1
+    return gaps, unknown
+
+
+def _rank(operator):
+    unavailable = not (operator['summon'] or operator['owned'])
+    return unavailable, *_counts(operator)
+
+
+def assess(content, owned, characters):
+    operators = [_inspect(spec, owned, characters) for spec in content.get('opers') or []]
+    selected = list(operators)
+    groups = []
+    for group in content.get('groups') or []:
+        alternatives = [_inspect(spec, owned, characters) for spec in group.get('opers') or []]
+        best = min(alternatives, key=_rank, default=None)
+        groups.append({'name': group.get('name'), 'alternatives': alternatives,
+                       'selected': best['name'] if best else None})
+        selected.append(best or {'name': group.get('name'), 'owned': False})
+
+    real = [op for op in selected if not op.get('summon')]
+    missing = [op['name'] for op in real if not op['owned']]
+    gap_count = unknown_count = 0
+    for operator in real:
+        if operator['owned']:
+            gaps, unknown = _counts(operator)
+            gap_count += gaps
+            unknown_count += unknown
+    support = len(missing) == 1 and len(real) <= 13
+    if missing:
+        meets, band = False, 'borrow_candidate' if support else 'missing'
+    elif gap_count:
+        meets, band = False, 'train'
+    elif unknown_count or not real:
+        meets, band = None, 'unchecked'
+    else:
+        meets, band = True, 'ready'
+    return {'all_owned': not missing, 'operators': operators, 'groups': groups,
+            'missing': missing, 'gap_count': gap_count, 'unknown_count': unknown_count,
+            'meets_requirements': meets, 'band': band, 'support_candidate': support,
+            'support_requires_authorization': support, 'system_entities': [o['name'] for o in selected if o.get('summon')]}
