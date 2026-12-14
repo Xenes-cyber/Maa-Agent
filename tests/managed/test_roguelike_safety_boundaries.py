@@ -7,7 +7,7 @@ from maa_agent.execution.events import completion_event
 from maa_agent.managed import daemon, recovery, roguelike, roguelike_safety as safety
 from maa_agent.device.state import interpret
 from maa_agent.device.templates import recovery_assets
-from regression_helpers import IsolatedTest, settlement, word
+from tests.regression_helpers import IsolatedTest, settlement, word
 
 
 def frame(state, words=None, matches=None):

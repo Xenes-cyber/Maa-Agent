@@ -5,10 +5,10 @@ from unittest.mock import patch
 
 from maa_agent.device import state, ui, ui_session
 from maa_agent.device.recognition import roguelike
-from regression_helpers import IsolatedTest, word
+from tests.regression_helpers import IsolatedTest, word
 
 
-class StateReviewTests(IsolatedTest):
+class PageRecognitionTests(IsolatedTest):
     def test_ocr_iterator_preserves_the_same_state_and_facts_as_a_list(self):
         cases = [
             [word('开始行动', (1080, 630, 150, 50)), word('地图'), word('DS-8', (900, 100, 120, 25))],
@@ -49,7 +49,7 @@ class CancellingVision:
                 'observed_at': f'2026-12-13T00:00:{self.observations:02d}+00:00'}
 
 
-class UiCancellationReviewTests(IsolatedTest):
+class UiCancellationTests(IsolatedTest):
     def test_batch_cancellation_during_initial_capture_precedes_input_or_skip(self):
         cases = [
             {'action': 'shot'},

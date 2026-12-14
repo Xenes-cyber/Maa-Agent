@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 from maa_agent import cli, errors
 from maa_agent.managed import daemon, roguelike
-from regression_helpers import IsolatedTest, settlement
+from tests.regression_helpers import IsolatedTest, settlement
 
 
 class DaemonContractTests(IsolatedTest):

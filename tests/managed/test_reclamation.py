@@ -9,10 +9,10 @@ from maa_agent import commands
 from maa_agent.execution import native as native_core
 from maa_agent.managed import daemon, progress, reclamation as ra
 from maa_agent.device.state import interpret
-from regression_helpers import IsolatedTest, word
+from tests.regression_helpers import PROJECT_ROOT, IsolatedTest, word
 
 
-SOURCE = Path(__file__).resolve().parents[1] / 'tasks/reclamation-ra1.json'
+SOURCE = PROJECT_ROOT / 'tasks/reclamation-ra1.json'
 DOCUMENT = json.loads(SOURCE.read_text(encoding='utf-8'))
 
 

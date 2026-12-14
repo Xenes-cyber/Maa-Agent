@@ -7,7 +7,7 @@ from maa_agent.execution import runs
 from maa_agent.managed import recovery, roguelike
 from maa_agent.device.recognition.sanity import home_sanity, home_sanity_extended_roi
 from maa_agent.device.state import interpret
-from regression_helpers import IsolatedTest, settlement, word
+from tests.regression_helpers import IsolatedTest, settlement, word
 
 
 def battle_result_words():

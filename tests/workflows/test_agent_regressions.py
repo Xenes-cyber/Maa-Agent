@@ -16,7 +16,7 @@ from maa_agent.execution import runner, runs
 from maa_agent.managed import daemon
 from maa_agent.operations import policy
 from maa_agent.execution.logio import BinaryLog
-from regression_helpers import IsolatedTest
+from tests.regression_helpers import PROJECT_ROOT, IsolatedTest
 
 
 class DeviceOwnershipTests(IsolatedTest):
@@ -196,7 +196,7 @@ class JobStartupTests(IsolatedTest):
         self.assertEqual(self.result()['error'], str(failure))
         self.assertEqual(self.result()['game_result'], 'unknown')
         self.assertTrue(launch.call_args.kwargs['stdout'].closed)
-        self.assertEqual(Path(launch.call_args.kwargs['cwd']), Path(__file__).resolve().parents[1])
+        self.assertEqual(Path(launch.call_args.kwargs['cwd']), PROJECT_ROOT)
         self.assertEqual(json.loads((self.folder / 'request.json').read_text())['task'], self.task)
         self.assertEqual(runs.list_runs(active=True)['runs'], [])
 
@@ -407,7 +407,7 @@ class AgentWorkflowRegressions(IsolatedTest):
         self.assertEqual(result['status'], 'updated')
 
     def test_skill_refresh_keeps_extra_local_files(self):
-        spec = importlib.util.spec_from_file_location('installer_fixture', Path(__file__).resolve().parents[1] / 'scripts/install_skills.py')
+        spec = importlib.util.spec_from_file_location('installer_fixture', PROJECT_ROOT / 'scripts/install_skills.py')
         installer = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(installer)
         destination = self.root / 'skills'

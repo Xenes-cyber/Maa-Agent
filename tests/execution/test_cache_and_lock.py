@@ -10,7 +10,7 @@ from unittest.mock import patch
 from maa_agent import config
 from maa_agent.accounts import roster, training
 from maa_agent.device import templates, vision
-from regression_helpers import IsolatedTest, word
+from tests.regression_helpers import IsolatedTest, word
 
 
 class CacheAndLockTests(IsolatedTest):

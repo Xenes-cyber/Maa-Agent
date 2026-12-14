@@ -9,7 +9,7 @@ from maa_agent.managed import overlays, recovery, roguelike
 from maa_agent.managed.progress import Progress
 from maa_agent.device.recognition.prompts import modal_target
 from maa_agent.device.state import interpret
-from regression_helpers import IsolatedTest, settlement, word
+from tests.regression_helpers import IsolatedTest, settlement, word
 
 
 BASE_ORDER = ['Roguelike@ChooseDifficulty', 'Roguelike@StartExplore', 'Roguelike@Stages#next',

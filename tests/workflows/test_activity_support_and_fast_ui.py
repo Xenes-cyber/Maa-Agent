@@ -11,7 +11,7 @@ from maa_agent.battle import copilot, farming, workflow
 from maa_agent.device import ui
 from maa_agent.execution import runner
 from maa_agent.device.state import interpret, verdict
-from regression_helpers import IsolatedTest, word
+from tests.regression_helpers import IsolatedTest, word
 
 
 def proxy_prompt():

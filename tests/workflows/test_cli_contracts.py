@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from maa_agent import cli
 from maa_agent.execution import runner
-from regression_helpers import IsolatedTest
+from tests.regression_helpers import IsolatedTest
 
 
 class CompatibilityTests(IsolatedTest):

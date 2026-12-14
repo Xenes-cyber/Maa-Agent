@@ -16,7 +16,7 @@ from maa_agent.device.recognition.sanity import home_sanity_extended_roi
 from maa_agent.device.recognition.prompts import modal_target
 from maa_agent.device.state import interpret
 from maa_agent.device.vision import Vision
-from regression_helpers import IsolatedTest, word
+from tests.regression_helpers import IsolatedTest, word
 
 
 class ResumeAndOcrTests(IsolatedTest):

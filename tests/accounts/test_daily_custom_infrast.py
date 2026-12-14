@@ -4,7 +4,7 @@ import json
 from unittest.mock import Mock, patch
 from maa_agent import commands
 from maa_agent.accounts import daily
-from regression_helpers import IsolatedTest
+from tests.regression_helpers import IsolatedTest
 
 
 class DailyCustomInfrastructureTests(IsolatedTest):

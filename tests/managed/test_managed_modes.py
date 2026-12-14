@@ -6,7 +6,7 @@ from maa_agent import commands
 from maa_agent.execution import native as native_core
 from maa_agent.execution.events import completion_event
 from maa_agent.managed import daemon, recovery, roguelike
-from regression_helpers import IsolatedTest, settlement
+from tests.regression_helpers import IsolatedTest, settlement
 
 
 class ManagedModeTests(IsolatedTest):

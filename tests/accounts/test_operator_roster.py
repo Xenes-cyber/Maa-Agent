@@ -1,17 +1,16 @@
 import subprocess
 import sys
-from pathlib import Path
 import unittest
 
 from maa_agent.accounts import roster as module
+from tests.regression_helpers import PROJECT_ROOT
 
 
 class RosterTests(unittest.TestCase):
     def test_roster_entry_points_offer_the_same_commands(self):
-        root = Path(__file__).resolve().parents[1]
         for entry in (['scripts/operator_roster.py'], ['-m', 'maa_agent.roster'], ['-m', 'maa_agent.accounts.roster']):
             with self.subTest(entry=entry):
-                result = subprocess.run([sys.executable, *entry, '--help'], cwd=root, capture_output=True,
+                result = subprocess.run([sys.executable, *entry, '--help'], cwd=PROJECT_ROOT, capture_output=True,
                                         text=True, timeout=15, check=True)
                 self.assertIn('{refresh-catalog,import-scan,query}', result.stdout)
                 self.assertEqual(result.stderr, '')

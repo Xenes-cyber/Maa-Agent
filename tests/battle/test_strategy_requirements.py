@@ -2,7 +2,7 @@ from unittest.mock import patch
 
 from maa_agent.battle import copilot, intel, requirements
 from maa_agent.accounts import account
-from regression_helpers import IsolatedTest
+from tests.regression_helpers import IsolatedTest
 
 
 class StrategyRequirementsTests(IsolatedTest):

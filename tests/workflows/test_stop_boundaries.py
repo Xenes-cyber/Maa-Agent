@@ -4,10 +4,10 @@ from unittest.mock import Mock, patch
 
 from maa_agent.battle import workflow
 from maa_agent.managed import recovery, roguelike, roguelike_safety
-from regression_helpers import IsolatedTest
+from tests.regression_helpers import IsolatedTest
 
 
-class GroupCWorkflowTests(IsolatedTest):
+class BattleCancellationTests(IsolatedTest):
     def setUp(self):
         super().setUp()
         self.replace(workflow, 'RUNS', self.root / 'runs')
@@ -73,7 +73,7 @@ class GroupCWorkflowTests(IsolatedTest):
         vision.click_match.assert_not_called()
 
 
-class GroupCRoguelikeTests(IsolatedTest):
+class ExplorationDeadlineTests(IsolatedTest):
     def setUp(self):
         super().setUp()
         self.plan = roguelike.task_plan(resume=True)

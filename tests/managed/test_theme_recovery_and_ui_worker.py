@@ -10,7 +10,7 @@ from maa_agent.config import write_json
 from maa_agent.device.recognition.prompts import modal_target
 from maa_agent.device.state import interpret
 from maa_agent.device.vision import Vision
-from regression_helpers import IsolatedTest, word
+from tests.regression_helpers import IsolatedTest, word
 
 REAL_POPEN = subprocess.Popen
 
