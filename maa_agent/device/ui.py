@@ -3,6 +3,7 @@ from uuid import uuid4
 from ..config import RUNS, write_json, read_json
 from ..battle.copilot import validate_screen_action
 from ..execution.runner import device_lock
+from ..artifacts.observations import compact
 from ..artifacts.retention import retention_scope
 from ..accounts.training import screen_action, check_labels
 from ..battle.workflow import tap_text
@@ -130,7 +131,6 @@ def batch(settings, source, *, fast_clicks=False):
 
 
 def compact_batch(result):
-    from ..cli import compact
     value = compact(result)
     for step in value.get('steps', []):
         if 'observation' not in step:

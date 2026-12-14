@@ -6,6 +6,7 @@ import time
 from uuid import uuid4
 from ..config import RUNS, write_json
 from ..execution.runner import device_lock
+from ..artifacts.observations import compact
 from ..artifacts.retention import retention_scope
 from ..execution.cancellation import check_cancel
 from .labels import assertions, LabelMismatch, matching
@@ -84,7 +85,6 @@ def session(settings, *, vision=None, input_stream=None, output_stream=None, sto
     from .ui import coordinate_action
     from ..accounts.training import screen_action
     from ..battle.workflow import tap_text
-    from ..cli import compact
     from ..errors import error_code
     source, output = input_stream or sys.stdin, output_stream or sys.stdout
     if type(stop_on_error) is not bool:

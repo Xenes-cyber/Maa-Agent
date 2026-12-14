@@ -27,14 +27,59 @@ class CompatibilityTests(IsolatedTest):
             with self.subTest(old=old):
                 self.assertIs(import_module(f'maa_agent.{old}'), import_module(f'maa_agent.{current}'))
 
-    def invoke(self, *args):
+    def invoke_raw(self, *args):
         output = io.StringIO()
         with patch.object(sys, 'argv', ['maa-agent', *args]), patch.object(sys, 'stdout', output):
             try:
                 cli.main()
             except SystemExit as error:
-                return error.code, json.loads(output.getvalue())
-        return 0, json.loads(output.getvalue())
+                return error.code, output.getvalue()
+        return 0, output.getvalue()
+
+    def invoke(self, *args):
+        status, output = self.invoke_raw(*args)
+        return status, json.loads(output)
+
+    def test_workers_do_not_append_cli_output(self):
+        workers = {
+            '_core-worker': 'maa_agent.execution.core.core_worker',
+            '_core-session': 'maa_agent.execution.core.core_session_worker',
+            '_ui-worker': 'maa_agent.device.ui_worker.worker',
+            '_daemon-worker': 'maa_agent.managed.daemon.worker',
+        }
+        for command, target in workers.items():
+            with self.subTest(command=command), patch(target, return_value={'executor': 'failed'}) as worker:
+                status = 1 if command == '_daemon-worker' else 0
+                self.assertEqual(self.invoke_raw(command, str(self.root)), (status, ''))
+                worker.assert_called_once_with(str(self.root))
+
+    def test_ui_session_owns_stdout_and_preserves_its_exit_code(self):
+        def session(*args, **kwargs):
+            print('{"closed": true}')
+            return {'executor': 'error', 'exit_code': 3}
+
+        with patch.object(cli.Settings, 'load', return_value=self.settings), \
+                patch('maa_agent.device.ui_session.session', side_effect=session):
+            self.assertEqual(self.invoke_raw('ui', 'session'), (3, '{"closed": true}\n'))
+
+    def test_resume_uses_parent_stage_and_rejects_non_battle_input_before_submission(self):
+        self.replace(runner, 'RUNTIME', self.root / '.runtime')
+        self.replace(runner, 'RUNS', self.root / 'runs')
+        parent = {'kind': 'copilot', 'stage_id': 'main_01-07', 'expected_stage': '1-7'}
+        self.save(runner.RUNS / 'abc' / 'request.json', {'context': parent})
+        path = self.save(self.root / 'actions.json', [{'type': 'Click'}])
+        args = ('resume', '--parent', 'abc', '--actions', str(path))
+        with patch.object(cli, 'start_job', return_value={'executor': 'queued'}) as start:
+            self.assertEqual(self.invoke(*args)[0], 2)
+            start.assert_not_called()
+            actions = [{'type': 'Skill', 'name': '测试'}]
+            self.save(path, actions)
+            self.assertEqual(self.invoke(*args), (0, {'executor': 'queued'}))
+            task, context, timeout = start.call_args.args
+            self.assertEqual(context, {**parent, 'kind': 'resume', 'parent': 'abc'})
+            self.assertEqual(timeout, 1200)
+            self.assertEqual([step['params']['details'] for step in task['tasks']],
+                             [{'stage_name': parent['stage_id']}, {'actions': actions}])
 
     def test_legacy_failure_is_queryable_until_a_current_record_takes_precedence(self):
         self.replace(runner, 'RUNTIME', self.root / '.runtime')

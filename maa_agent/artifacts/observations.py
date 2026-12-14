@@ -1,8 +1,17 @@
-"""Persist an observed frame together with its recognized facts."""
+"""Store full observations and prepare their public, compact form."""
 from uuid import uuid4
 
 from ..config import write_json
 from . import retention
+
+
+def compact(value):
+    """Omit raw OCR and matches without changing retained task evidence."""
+    if isinstance(value, dict):
+        return {k: compact(v) for k, v in value.items() if k not in ('words', 'matches', 'recognized_text')}
+    if isinstance(value, list):
+        return [compact(v) for v in value]
+    return value
 
 
 def save_observation(image, result, folder, debug_dir, *, name=None):
