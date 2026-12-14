@@ -2,10 +2,10 @@
 
 ## 跨会话继续同一托管任务
 
-首次切换时，先由原控制会话在适当节点结束直接启动的 `maa.exe`。随后启动托管任务：
+首次切换时，先由原控制会话在适当节点结束直接启动的 `maa.exe`。下列命令从项目根目录运行，使用 [JieGarden 托管示例](./examples/roguelike-jiegarden.json) 继续已有对局。
 
 ```powershell
-python -m maa_agent daemon start examples/roguelike-jiegarden.json --resume
+python -m maa_agent daemon start docs/examples/roguelike-jiegarden.json --resume
 ```
 
 返回 `run_id` 后，可在任意新会话查询或停止：
@@ -28,7 +28,7 @@ python -m maa_agent daemon stop RUN_ID
 前台执行可以直接使用：
 
 ```powershell
-python -m maa_agent roguelike examples/roguelike-jiegarden.json --resume --stop-after-current
+python -m maa_agent roguelike docs/examples/roguelike-jiegarden.json --resume --stop-after-current
 python -m maa_agent roguelike --run-id RUN_ID --stop-after-current
 ```
 

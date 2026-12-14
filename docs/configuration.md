@@ -56,6 +56,10 @@ the project-only cleanup scope so the actual coverage is visible.
 
 ## Profiles and ADB
 
+For a new local profile, copy [the connection example](./examples/profile.json)
+to `config/profiles/default.json` and replace `PATH_TO_ADB` and `PORT` with the
+ADB executable path and emulator port. Keep an existing working profile in place.
+
 JSON, YAML, YML, TOML format precedence matches maa-cli; convert a selected YAML
 profile to JSON/TOML for this adapter. `connection.address` is preferred and legacy
 `connection.device` remains accepted. ADB profiles are supported.

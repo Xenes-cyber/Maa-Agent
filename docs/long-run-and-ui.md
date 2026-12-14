@@ -308,7 +308,7 @@ python -m maa_agent boss-override prepare data/plans/current-boss-roster.json --
 输出目录包含候选作业、配套分组和 `report.json`，默认 `enabled: false`。原有安装资源保留；普通守护任务继续使用官方策略。单独尝试时明确指定：
 
 ```powershell
-python -m maa_agent roguelike examples/roguelike-jiegarden.json --resume --times 1 --boss-override data/boss-candidates/current --experimental-boss
+python -m maa_agent roguelike docs/examples/roguelike-jiegarden.json --resume --times 1 --boss-override data/boss-candidates/current --experimental-boss
 ```
 
 仅对当前探索单次加载，结果另存结算缓存帧与结算事实供本次试验复盘。原生后备部署继续存在，候选调整的是脚本优先位。完成实机核对后再决定后续使用，代码合并本身保持默认策略。
