@@ -12,7 +12,8 @@ import sys
 import time
 import threading
 from contextlib import ExitStack
-from ..config import ROOT, Settings, option, project_path, write_json
+from ..config import restore_worker_paths, worker_fields
+from ..config import ROOT, Settings, option, project_path, write_json, read_json
 from .logio import ProcessLog, text_log
 from ..artifacts.evidence import restore_evidence
 from ..artifacts.retention import retention_scope
@@ -29,20 +30,6 @@ def completion_event(event):
             or event.get('message') in (0, 1, 10000, 10002))
 
 
-def _worker_fields(settings):
-    fields = {name: str(getattr(settings, name)) for name in ('cli', 'data', 'adb', 'device', 'profile')}
-    fields['config'] = str(settings.config) if settings.config is not None else None
-    resolved = settings.resources or settings.__dict__.get('_discovered_resources')
-    fields['resources'] = str(resolved) if resolved is not None else None
-    return fields
-
-
-def _restore_paths(fields):
-    for name in ('cli', 'data', 'adb', 'config', 'resources'):
-        if fields.get(name) is not None:
-            fields[name] = Path(fields[name])
-
-
 def _retain_completion(result):
     events = result.pop('events', [])
     result.setdefault('event_count', len(events))
@@ -53,7 +40,7 @@ def _retain_completion(result):
 def execute_core(settings, tasks, folder, timeout=1800, cancel_paths=(), *, control=None):
     """Keep native stdout and library lifetime inside a foreground child."""
     folder.mkdir(parents=True, exist_ok=True)
-    fields = _worker_fields(settings)
+    fields = worker_fields(settings, resolve_resources=False)
     cancel_paths = tuple(Path(path) for path in cancel_paths)
     write_json(folder / 'core-request.json', {'settings': fields, 'tasks': tasks, 'timeout': timeout,
                                             'cancel_paths': [str(path) for path in cancel_paths], 'control': control})
@@ -105,7 +92,7 @@ def execute_core(settings, tasks, folder, timeout=1800, cancel_paths=(), *, cont
 def _read_execution(folder, reason=None, returncode=None, log_capture_complete=True):
     result_path = folder / 'native-result.json'
     if result_path.is_file():
-        result = json.loads(result_path.read_text(encoding='utf-8-sig'))
+        result = read_json(result_path)
     else:
         result = {'executor': reason or 'error', 'evidence_dir': str(folder)}
         if reason is None:
@@ -149,9 +136,8 @@ def _read_execution(folder, reason=None, returncode=None, log_capture_complete=T
 
 def core_worker(folder):
     folder = Path(folder)
-    request = json.loads((folder / 'core-request.json').read_text(encoding='utf-8-sig'))
-    fields = request['settings']
-    _restore_paths(fields)
+    request = read_json(folder / 'core-request.json')
+    fields = restore_worker_paths(request['settings'])
     try:
         options = {'control': request['control']} if request.get('control') else {}
         result = _execute_native(Settings(**fields), request['tasks'], folder, request['timeout'],
@@ -172,7 +158,7 @@ class CoreSession:
         self.stack = ExitStack()
 
     def __enter__(self):
-        self.fields = _worker_fields(self.settings)
+        self.fields = worker_fields(self.settings, resolve_resources=False)
         write_json(self.folder / 'session-request.json', {'settings': self.fields})
         try:
             self.stack.enter_context(retention_scope(self.settings.data / 'debug'))
@@ -208,7 +194,7 @@ class CoreSession:
                 result['session_directory'] = str(self.folder)
                 error_file = self.folder / 'session-error.json'
                 if result['executor'] == 'error' and error_file.is_file():
-                    result['error'] = json.loads(error_file.read_text(encoding='utf-8-sig'))['error']
+                    result['error'] = read_json(error_file)['error']
                 return result
             cancelled = any(path.exists() for path in cancellations)
             if reason is None and (cancelled or time.monotonic() >= deadline):
@@ -246,12 +232,11 @@ class CoreSession:
 def core_session_worker(folder):
     folder = Path(folder)
     try:
-        fields = json.loads((folder / 'session-request.json').read_text(encoding='utf-8-sig'))['settings']
-        _restore_paths(fields)
+        fields = restore_worker_paths(read_json(folder / 'session-request.json')['settings'])
         with _NativeSession(Settings(**fields), folder) as session:
             for line in sys.stdin.buffer:
                 target = Path(json.loads(line)['folder'])
-                request = json.loads((target / 'core-request.json').read_text(encoding='utf-8-sig'))
+                request = read_json(target / 'core-request.json')
                 try:
                     result = session.execute(request['tasks'], target, request['timeout'], request['cancel_paths'])
                 except Exception as error:

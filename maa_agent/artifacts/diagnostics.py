@@ -3,7 +3,7 @@ from datetime import datetime, timezone, timedelta
 import json
 from pathlib import Path
 import re
-from ..config import RUNS, write_json
+from ..config import RUNS, write_json, read_json
 from .evidence import attach_evidence as attach_evidence
 
 STAMP = re.compile(r'^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)?)\]')
@@ -144,7 +144,7 @@ def explain(run_id=None, log_dir=None, since=None, until=None, limit=100):
         choices = sorted(RUNS.glob('*/result.json'), key=lambda p: p.stat().st_mtime, reverse=True)
         folder = None
         for candidate in choices:
-            row = json.loads(candidate.read_text(encoding='utf-8-sig'))
+            row = read_json(candidate)
             if row.get('error') or row.get('executor') in ('failed', 'error', 'timed_out') or row.get('game_result') in ('failed', 'partial_clear'):
                 folder = candidate.parent
                 break
@@ -158,7 +158,7 @@ def explain(run_id=None, log_dir=None, since=None, until=None, limit=100):
             raise ValueError('Unknown run')
         roots.append(folder)
         for path in folder.rglob('execution-window.json'):
-            row = json.loads(path.read_text(encoding='utf-8-sig'))
+            row = read_json(path)
             windows.append(row)
             if row.get('debug_dir'):
                 roots.append(Path(row['debug_dir']))
@@ -284,7 +284,7 @@ def explain(run_id=None, log_dir=None, since=None, until=None, limit=100):
     evidence = []
     if folder:
         for path in folder.rglob('failure-evidence.json'):
-            evidence.append(json.loads(path.read_text(encoding='utf-8-sig')))
+            evidence.append(read_json(path))
     return {'run_id': folder.name if folder else None, 'window': {'since': start.isoformat() if start else None,
             'until': end.isoformat() if end else None}, 'facts': facts, 'totals': totals,
             'logs': files, 'bytes_read': total_bytes, 'truncated': truncated or any(n > limit for n in totals.values()),
@@ -302,7 +302,7 @@ def review_frames(run_id, since=0, until=None, limit=12):
         raise ValueError('limit uses 1..100')
     selected = []
     for path in root.rglob('frames.json'):
-        document = json.loads(path.read_text(encoding='utf-8-sig'))
+        document = read_json(path)
         phase = str(path.parent.relative_to(root))
         for row in document.get('frames', []):
             if row['elapsed_seconds'] >= since and (until is None or row['elapsed_seconds'] <= until):

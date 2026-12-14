@@ -1,11 +1,9 @@
 """Bounded native daily harvest with one device owner and home summaries."""
 from copy import deepcopy
-import json
 import math
-from pathlib import Path
 from uuid import uuid4
 
-from ..config import ROOT, RUNS, write_json, project_path
+from ..config import ROOT, RUNS, write_json, project_path, read_json
 from ..execution.core import execute_core
 from ..execution.runner import device_lock
 from ..artifacts.retention import retention_scope, retain_observation
@@ -32,8 +30,8 @@ def task_plan(source=None, *, skip_infrast=False, infrast_file=None, plan_index=
     if source is None:
         tasks = deepcopy(DEFAULT_TASKS)
     else:
-        content = json.loads(Path(source).read_text(encoding='utf-8-sig'))
-        tasks = deepcopy(content.get('tasks')) if isinstance(content, dict) else None
+        content = read_json(source)
+        tasks = content.get('tasks') if isinstance(content, dict) else None
     if not isinstance(tasks, list) or not tasks:
         raise ValueError('daily requires a nonempty tasks array')
     selected = []
@@ -69,7 +67,7 @@ def task_plan(source=None, *, skip_infrast=False, infrast_file=None, plan_index=
                 if type(index) is not int or index < 0:
                     raise ValueError('Custom Infrast requires an explicit nonnegative plan_index')
                 path = project_path(params['filename'])
-                document = json.loads(path.read_text(encoding='utf-8-sig'))
+                document = read_json(path)
                 plans = document.get('plans') if isinstance(document, dict) else None
                 if not isinstance(plans, list) or index >= len(plans) or not isinstance(plans[index], dict) \
                         or not isinstance(plans[index].get('rooms'), dict):

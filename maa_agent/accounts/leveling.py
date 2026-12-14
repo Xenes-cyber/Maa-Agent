@@ -1,10 +1,9 @@
 """Select an operator natively, then verify every level-selection and spending step."""
-import json
 from pathlib import Path
 import re
 import time
 from uuid import uuid4
-from ..config import RUNS, write_json
+from ..config import RUNS, write_json, read_json
 from .account import account_folder, update_operator_facts
 from ..execution.core import execute_core
 from ..execution.runner import device_lock
@@ -155,7 +154,7 @@ def level_operator(settings, name, to, key='current', role=None, from_current=Fa
     try:
         check_cancel(cancellations)
         roster_file = account_folder(key) / 'roster.json'
-        roster = json.loads(roster_file.read_text(encoding='utf-8-sig')) if roster_file.is_file() else {}
+        roster = read_json(roster_file) if roster_file.is_file() else {}
         known = next((operator for operator in roster.get('operators', []) if operator['name'] == name), {})
         if known.get('special_training'):
             raise ValueError('special_training_required: inspect the JieGarden special-operator training page')

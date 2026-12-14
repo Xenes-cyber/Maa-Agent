@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from maa_agent.config import Settings
+from maa_agent.config import Settings, read_json, restore_worker_paths, worker_fields
 
 
 class ConfigurationTests(unittest.TestCase):
@@ -41,6 +41,32 @@ class ConfigurationTests(unittest.TestCase):
         content = {'connection': connection if connection is not None else {
             'adb_path': str(self.adb), 'address': '127.0.0.1:16416'}, **extra}
         (self.profiles / 'default.json').write_text(json.dumps(content), encoding='utf-8')
+
+    def test_json_accepts_bom_and_does_not_cache_mutable_records(self):
+        path = self.root / '记录.json'
+        path.write_text('{"state":"等待"}', encoding='utf-8-sig')
+        self.assertEqual(read_json(str(path)), {'state': '等待'})
+        path.write_text('[1, 2]', encoding='utf-8')
+        self.assertEqual(read_json(path), [1, 2])
+        path.write_text('{', encoding='utf-8')
+        with self.assertRaises(json.JSONDecodeError):
+            read_json(path)
+
+    def test_worker_paths_round_trip_without_forcing_core_discovery(self):
+        self.profile()
+        settings = Settings.load()
+        with patch('maa_agent.config.cli_directory', return_value=self.root / 'resource') as discover:
+            lazy = worker_fields(settings, resolve_resources=False)
+            self.assertIsNone(lazy['resources'])
+            discover.assert_not_called()
+            self.assertEqual(Settings(**restore_worker_paths(lazy)), settings)
+            fields = worker_fields(settings)
+            self.assertEqual(fields['resources'], str(self.root / 'resource'))
+            self.assertEqual(worker_fields(settings, resolve_resources=False), fields)
+            discover.assert_called_once()
+        restored = Settings(**restore_worker_paths(fields))
+        self.assertEqual(restored.resource_root(), self.root / 'resource')
+        self.assertEqual(fields['cli'], str(self.cli))
 
     def test_discovers_directories_with_spaces(self):
         self.profile()

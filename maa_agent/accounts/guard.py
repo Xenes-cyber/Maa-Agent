@@ -1,8 +1,7 @@
 """Evidence-based currency reconciliation at explicit account scan boundaries."""
-import json
 from functools import wraps
 from pathlib import Path
-from ..config import write_json
+from ..config import write_json, read_json
 
 ITEMS = {'originite': '4002', 'orundum': '4003'}
 
@@ -43,13 +42,13 @@ def inventory(key, source=None, home=None):
     from ..artifacts.diagnostics import timestamp
     from .account import account_folder
     path = Path(source) if source else account_folder(key) / 'depot.json'
-    value = json.loads(path.read_text(encoding='utf-8-sig'))
+    value = read_json(path)
     if value.get('account') != key or value.get('scan_complete') is not True or not value.get('observed_at'):
         raise ValueError('currency_evidence_required: use a complete depot observation for this account')
     items = value.get('items', {})
     observations = value.get('currency_observations', {})
     if home:
-        frame = json.loads(Path(home).read_text(encoding='utf-8-sig'))
+        frame = read_json(home)
         if frame.get('state') != 'home':
             raise ValueError('currency_evidence_required: select a saved home observation')
         observations = {**observations, 'after': frame.get('currency_observations', {})}
@@ -90,7 +89,7 @@ def check(key='current', source=None, originite=0, orundum=0, home=None):
     if any(type(n) is not int or n < 0 for n in (originite, orundum)):
         raise ValueError('Currency allowances require nonnegative integers')
     path = account_folder(key) / 'currency-record.json'
-    previous = json.loads(path.read_text(encoding='utf-8-sig'))
+    previous = read_json(path)
     current = inventory(key, source, home)
     from ..artifacts.diagnostics import timestamp
     if timestamp(current['observed_at']) <= timestamp(previous.get('last_checked_at', previous['observed_at'])):
@@ -129,7 +128,7 @@ def check(key='current', source=None, originite=0, orundum=0, home=None):
 def status():
     path = stop_path()
     return {'status': 'stopped' if path.is_file() else 'clear',
-            'detail': json.loads(path.read_text(encoding='utf-8-sig')) if path.is_file() else None}
+            'detail': read_json(path) if path.is_file() else None}
 
 
 @serialized
@@ -139,11 +138,11 @@ def acknowledge(reason):
     path = stop_path()
     if not path.is_file():
         return {'status': 'clear'}
-    value = json.loads(path.read_text(encoding='utf-8-sig'))
+    value = read_json(path)
     from .account import account_folder
     write_json(account_folder(value['account']) / 'currency-acknowledgement.json', {**value, 'reason': reason})
     record_file = Path(value.get('record_file', account_folder(value['account']) / 'currency-record.json'))
-    current = json.loads(record_file.read_text(encoding='utf-8-sig')) if record_file.is_file() else None
+    current = read_json(record_file) if record_file.is_file() else None
     from ..artifacts.diagnostics import timestamp
     if current is None or timestamp(current['observed_at']) <= timestamp(value['after']['observed_at']):
         write_json(record_file, value['after'])

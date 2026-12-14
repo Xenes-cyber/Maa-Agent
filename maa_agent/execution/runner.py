@@ -12,7 +12,7 @@ import threading
 import time
 from uuid import uuid4
 from .cancellation import check_cancel
-from ..config import ROOT, RUNTIME, RUNS, Settings, child_environment, write_json
+from ..config import ROOT, RUNTIME, RUNS, Settings, child_environment, write_json, read_json
 from ..device.state import stage_matches
 from ..artifacts.evidence import restore_evidence
 from ..artifacts.retention import retain_observation, retention_scope
@@ -225,7 +225,7 @@ def start_job(task, context, timeout, sync=False):
                                            creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0), start_new_session=os.name != 'nt',
                                            cwd=str(ROOT))
     except Exception as error:
-        result = json.loads((folder / 'result.json').read_text(encoding='utf-8-sig'))
+        result = read_json(folder / 'result.json')
         if isinstance(result, dict) and result.get('executor') == 'queued':
             result.update(executor='error', error=str(error), next='inspect_evidence')
             write_json(folder / 'result.json', result)
@@ -239,7 +239,7 @@ def worker(run_id):
     from ..device.vision import Vision
     from ..device.state import verdict
     folder = run_folder(run_id)
-    request = json.loads((folder / 'request.json').read_text(encoding='utf-8-sig'))
+    request = read_json(folder / 'request.json')
     result = {'run_id':run_id,'executor':'starting','game_result':'unknown',
               'context':request.get('context', {})}
     try:
@@ -270,7 +270,7 @@ def worker(run_id):
                     activity=context.get('activity'), stage_id=context.get('selected_stage_id'), difficulty=difficulty)
                 context['stage_id'] = internal
             elif context['kind'] == 'resume':
-                parent = json.loads((run_folder(context['parent']) / 'request.json').read_text(encoding='utf-8-sig'))
+                parent = read_json(run_folder(context['parent']) / 'request.json')
                 parent_result = poll(context['parent'])
                 if not parent_result.get('preflight_passed') or parent_result['executor'] not in ('completed','failed','cancelled','timed_out'):
                     raise ValueError('precondition_failed: parent must have passed preflight and stopped its executor')
@@ -330,7 +330,7 @@ def worker(run_id):
 
 def poll(run_id):
     folder = run_folder(run_id)
-    result = json.loads((folder / 'result.json').read_text(encoding='utf-8-sig'))
+    result = read_json(folder / 'result.json')
     restore_evidence(result, folder)
     candidates = [folder / 'cli.log'] + sorted(folder.glob('cli.[0-9]*.log'), reverse=True)
     recent = []
@@ -346,7 +346,7 @@ def poll(run_id):
         result['recent_events'] = recent
     result['evidence_dir'] = str(folder)
     if (folder / 'verification.json').exists():
-        result['verification'] = json.loads((folder / 'verification.json').read_text(encoding='utf-8-sig'))
+        result['verification'] = read_json(folder / 'verification.json')
     result['handoff'] = handoff_summary(folder, result)
     return result
 
@@ -357,7 +357,7 @@ def handoff_summary(folder, result):
     warnings = []
     if context is None:
         try:
-            context = json.loads((folder / 'request.json').read_text(encoding='utf-8-sig')).get('context', {})
+            context = read_json(folder / 'request.json').get('context', {})
         except (OSError, ValueError, AttributeError) as error:
             context = {}
             warnings.append(f'Request unavailable: {error}')

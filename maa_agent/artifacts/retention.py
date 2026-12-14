@@ -7,7 +7,7 @@ import shutil
 import threading
 import time
 from collections import Counter
-from ..config import ROOT, DATA, RUNTIME, RUNS, option, write_json
+from ..config import ROOT, DATA, RUNTIME, RUNS, option, write_json, read_json
 
 _MIB = 1024 ** 2
 _ACTIVE_LOGS = set()
@@ -69,9 +69,8 @@ def _busy(path):
                 break
             record = parent / 'result.json'
             if record.is_file():
-                import json
                 try:
-                    result = json.loads(record.read_text(encoding='utf-8-sig'))
+                    result = read_json(record)
                     finished = isinstance(result, dict) and result.get('executor') in (
                         'completed', 'failed', 'cancelled', 'timed_out', 'error', 'stalled')
                 except (OSError, ValueError):

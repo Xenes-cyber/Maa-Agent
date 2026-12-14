@@ -4,7 +4,7 @@ from pathlib import Path
 import json
 import math
 from uuid import uuid4
-from ..config import DATA, RUNS, write_json, file_lock
+from ..config import DATA, RUNS, write_json, file_lock, read_json
 from . import roster
 from ..execution.runner import device_lock
 from ..execution.core import execute_core
@@ -83,13 +83,13 @@ def _update_operator_facts(key, name, facts, evidence, operator_id=None, observe
     path = target / 'roster.json'
     if not path.is_file():
         return {'status': 'skipped', 'reason': 'Sync the complete account roster first'}
-    current = json.loads(path.read_text(encoding='utf-8-sig'))
+    current = read_json(path)
     matches = [o for o in current['operators'] if o.get('name') == name
                and (operator_id is None or o.get('id') == operator_id)]
     if len(matches) != 1:
         raise ValueError('A unique operator name/ID is required in the account roster')
     depot_path = target / 'depot.json'
-    inventory = json.loads(depot_path.read_text(encoding='utf-8-sig')) if depot_path.is_file() else None
+    inventory = read_json(depot_path) if depot_path.is_file() else None
     operator = matches[0]
     for field, value in facts.items():
         if field == 'masteries':
@@ -113,7 +113,7 @@ def record_operator(name, source, evidence, key='current', operator_id=None):
     evidence = Path(evidence).resolve()
     if not evidence.is_file():
         raise ValueError('Supply the existing screenshot or observation file used to read these values')
-    facts = source if isinstance(source, dict) else json.loads(Path(source).read_text(encoding='utf-8-sig'))
+    facts = source if isinstance(source, dict) else read_json(source)
     stamp = datetime.fromtimestamp(evidence.stat().st_mtime, timezone.utc).isoformat()
     return update_operator_facts(key, name, facts, evidence, operator_id, stamp)
 
@@ -133,7 +133,7 @@ def sync_account(settings, key='current', refresh=False, timeout=1800):
         check_cancel(cancellations)
         if refresh or not roster.CATALOG.is_file():
             roster.refresh_catalog()
-        catalog = json.loads(roster.CATALOG.read_text(encoding='utf-8-sig'))
+        catalog = read_json(roster.CATALOG)
         check_cancel(cancellations)
         with device_lock(), retention_scope(settings.data / 'debug'):
             vision = Vision(settings)
@@ -160,7 +160,7 @@ def sync_account(settings, key='current', refresh=False, timeout=1800):
             depot = depot_items(latest(events, 'DepotInfo'))
             with file_lock(target / '.account.lock'):
                 old_path = target / 'roster.json'
-                previous = json.loads(old_path.read_text(encoding='utf-8-sig')) if old_path.is_file() else None
+                previous = read_json(old_path) if old_path.is_file() else None
                 current = merge_roster(operators, catalog, previous, key)
                 current['evidence'] = {'events': str(folder / 'events.jsonl'),
                                        'completion_events': str(folder / 'native-result.json')}

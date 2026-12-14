@@ -1,5 +1,5 @@
 """Associate captures with the final task outcome."""
-import json
+from ..config import read_json
 
 
 def attach_evidence(result, evidence):
@@ -17,6 +17,6 @@ def restore_evidence(result, folder):
     evidence = folder / 'failure-evidence.json'
     capture = result.get('evidence') or result.get('diagnostic_evidence')
     if evidence.is_file() and (not capture or capture.get('status') == 'pending'):
-        capture = json.loads(evidence.read_text(encoding='utf-8-sig'))
+        capture = read_json(evidence)
     if capture:
         attach_evidence(result, capture)

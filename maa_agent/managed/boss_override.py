@@ -1,8 +1,7 @@
 """Build a disabled-by-default, single-exploration boss candidate from local facts."""
 from copy import deepcopy
-import json
 from pathlib import Path
-from ..config import write_json
+from ..config import write_json, read_json
 from ..battle.intel import table
 
 STAGE = '破岁阵祀'
@@ -11,7 +10,7 @@ TARGETS = {(5, 1), (5, 3), (5, 5), (7, 1), (7, 3), (7, 5)}
 
 def prepare(settings, source, output, game_data=None):
     source, output = Path(source).resolve(), Path(output).resolve()
-    facts = json.loads(source.read_text(encoding='utf-8-sig'))
+    facts = read_json(source)
     if facts.get('scope') != 'current_exploration' or facts.get('stage') != STAGE:
         raise ValueError('Boss overrides require current-exploration facts for the exact boss stage')
     evidence = Path(facts.get('evidence', ''))
@@ -21,8 +20,8 @@ def prepare(settings, source, output, game_data=None):
     if output.exists():
         raise ValueError('Choose a new output directory to retain local strategy edits')
     resource = settings.resource_root() / 'roguelike/JieGarden'
-    original = json.loads((resource / f'autopilot/{STAGE}.json').read_text(encoding='utf-8-sig'))
-    recruitment = json.loads((resource / 'recruitment.json').read_text(encoding='utf-8-sig'))
+    original = read_json(resource / f'autopilot/{STAGE}.json')
+    recruitment = read_json(resource / 'recruitment.json')
     ranges, skills = table('range_table', game_data), table('skill_table', game_data)
     by_id = table('character_table', game_data)
     accepted, excluded = [], []
@@ -117,7 +116,7 @@ def prepare(settings, source, output, game_data=None):
 
 def selected_overlay(path, plan, experimental=False):
     path = Path(path).resolve()
-    report = json.loads((path / 'report.json').read_text(encoding='utf-8-sig'))
+    report = read_json(path / 'report.json')
     if not experimental or not plan['resume'] or plan['requested_runs'] != 1:
         raise ValueError('Boss candidates require --experimental-boss, --resume and --times 1 for a separate trial')
     if report.get('stage') != STAGE or report.get('scope') != 'single_current_exploration' or plan['params']['theme'] != 'JieGarden':

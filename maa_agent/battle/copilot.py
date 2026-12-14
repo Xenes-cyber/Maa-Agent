@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from .. import __version__
-from ..config import DATA, write_json
+from ..config import DATA, write_json, read_json
 from ..operations.resources import metadata
 
 ALLOWED = {'Deploy', 'Retreat', 'Skill', 'SkillUsage', 'SpeedUp', 'SwitchSpeed',
@@ -63,7 +63,7 @@ def copilot_request(path, formation=True, formation_index=4, document=None, *, b
     if borrow_missing and not formation:
         raise ValueError('Borrowing missing operators uses native automatic formation')
     path = Path(path).resolve()
-    content = validate(document if document is not None else json.loads(path.read_text(encoding='utf-8-sig')))
+    content = validate(document if document is not None else read_json(path))
     task = {'tasks': [{'name': 'AgentCopilot', 'type': 'Copilot', 'params': {
         'filename': str(path), 'formation': formation, 'formation_index': formation_index,
         'support_unit_usage': 1 if borrow_missing else 0, 'ignore_requirements': False, 'use_sanity_potion': False}}]}
@@ -164,7 +164,7 @@ def search(settings, code, page=1, limit=20, activity=None, stage_id=None, accou
     if account is not None or owned_only:
         from ..accounts.account import account_folder
         key = account or 'current'
-        roster = json.loads((account_folder(key) / 'roster.json').read_text(encoding='utf-8-sig'))
+        roster = read_json(account_folder(key) / 'roster.json')
         if owned_only and roster.get('scan_complete') is not True:
             raise ValueError('owned-only requires a complete roster scan for the selected account')
     candidates, seen, rejected = [], set(), []
@@ -325,7 +325,7 @@ def fetch(copilot_id, output=None):
 
 
 def adapt(path, output, replacements=(), actions=None, difficulty=None, relax=False, note=None):
-    original = json.loads(Path(path).read_text(encoding='utf-8-sig'))
+    original = read_json(path)
     content = deepcopy(original)
     changes = []
     for value in replacements:

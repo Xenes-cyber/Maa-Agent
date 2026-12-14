@@ -1,7 +1,6 @@
 """CLI options and handlers for managed commands."""
-import json
 from pathlib import Path
-from ..config import Settings
+from ..config import Settings, read_json
 
 
 def _stop_options(parser):
@@ -85,7 +84,7 @@ def dispatch(args):
         return True, _start_roguelike(args, args.file, run)
     if args.command == 'reclamation':
         from ..managed import reclamation
-        plan = reclamation.task_plan(json.loads(args.file.read_text(encoding='utf-8-sig')), args.times)
+        plan = reclamation.task_plan(read_json(args.file), args.times)
         return True, reclamation.run(Settings.load(), plan, args.timeout)
     if args.command == 'daemon':
         from ..managed import daemon
@@ -93,7 +92,7 @@ def dispatch(args):
             from ..execution.runs import list_runs
             return True, list_runs(active=args.active, limit=args.limit, managed=True)
         if args.operation == 'start':
-            document = json.loads(args.file.read_text(encoding='utf-8-sig'))
+            document = read_json(args.file)
             if not isinstance(document, dict) or not isinstance(document.get('tasks'), list):
                 raise ValueError('Use a task file containing a tasks array')
             if any(isinstance(t, dict) and t.get('type') == 'Reclamation' for t in document['tasks']):

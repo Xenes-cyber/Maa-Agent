@@ -1,7 +1,6 @@
 """Discover saved task IDs through local records."""
 from datetime import datetime, timezone
-import json
-from ..config import RUNS, RUNTIME, write_json
+from ..config import RUNS, RUNTIME, write_json, read_json
 
 
 def archive_run(run_id, reason=None):
@@ -33,7 +32,7 @@ def list_runs(kind=None, active=False, limit=20, *, managed=False):
         for name, path in (('request', request_file), ('result', result_file)):
             try:
                 stamps.append(path.stat().st_mtime)
-                saved[name] = json.loads(path.read_text(encoding='utf-8-sig'))
+                saved[name] = read_json(path)
                 if not isinstance(saved[name], dict):
                     raise ValueError('Task records require JSON objects')
             except FileNotFoundError:
@@ -51,7 +50,7 @@ def list_runs(kind=None, active=False, limit=20, *, managed=False):
         executor = result.get('executor', 'unknown')
         archive = {}
         try:
-            archive = json.loads((folder / 'archive.json').read_text(encoding='utf-8-sig'))
+            archive = read_json(folder / 'archive.json')
             if not isinstance(archive, dict):
                 raise ValueError('Archive records require a JSON object')
         except FileNotFoundError:
@@ -80,13 +79,13 @@ def list_runs(kind=None, active=False, limit=20, *, managed=False):
             warnings = row['warnings']
             state_file = folder / 'daemon-state.json'
             try:
-                state = json.loads(state_file.read_text(encoding='utf-8-sig')) if state_file.is_file() else {}
+                state = read_json(state_file) if state_file.is_file() else {}
                 if not isinstance(state, dict):
                     raise ValueError('Daemon state requires a JSON object')
                 from ..managed.daemon import creation_time
                 row['process_alive'] = (creation_time(state['pid']) == state.get('process_creation_time')
                                         if state.get('pid') and state.get('process_creation_time') is not None else None)
-                host = json.loads(host_file.read_text(encoding='utf-8-sig'))
+                host = read_json(host_file)
                 if not isinstance(host, dict):
                     raise ValueError('Daemon host requires a JSON object')
                 row['task'] = host['task_name']

@@ -9,7 +9,8 @@ import subprocess
 import sys
 import time
 from uuid import uuid4
-from ..config import ROOT, RUNS, Settings, write_json, child_environment, option, project_path
+from ..config import restore_worker_paths, worker_fields
+from ..config import ROOT, RUNS, Settings, write_json, child_environment, option, project_path, read_json
 from ..execution.runner import run_folder
 
 
@@ -74,9 +75,7 @@ def start(settings, plan, stop_current=False, timeout=604800, *, stop_battle=Fal
     from ..execution.runner import device_lock
     run_id = uuid4().hex
     folder = RUNS / run_id
-    fields = {key: str(getattr(settings, key)) if getattr(settings, key) is not None else None
-              for key in ('cli', 'data', 'adb', 'device', 'profile', 'config')}
-    fields['resources'] = str(settings.resource_root())
+    fields = worker_fields(settings)
     python = Path(sys.executable).with_name('pythonw.exe')
     if not python.is_file():
         raise ValueError('daemon_host_environment: the project Windows Python environment requires pythonw.exe for hidden hosting')
@@ -129,13 +128,13 @@ def status(run_id):
     folder = run_folder(run_id)
     if not (folder / 'host.json').is_file():
         raise ValueError('Select a managed daemon run: its directory must contain host.json')
-    host = json.loads((folder / 'host.json').read_text(encoding='utf-8-sig'))
+    host = read_json(folder / 'host.json')
     state_file = folder / 'daemon-state.json'
-    state = json.loads(state_file.read_text(encoding='utf-8-sig')) if state_file.is_file() else {}
+    state = read_json(state_file) if state_file.is_file() else {}
     current = creation_time(state['pid']) if state.get('pid') else None
-    result = json.loads((folder / 'result.json').read_text(encoding='utf-8-sig'))
+    result = read_json(folder / 'result.json')
     progress_file = Path(result['progress_file']) if result.get('progress_file') else None
-    progress = json.loads(progress_file.read_text(encoding='utf-8-sig')) if progress_file and progress_file.is_file() else None
+    progress = read_json(progress_file) if progress_file and progress_file.is_file() else None
     if result.get('stopped_after_battle') and result.get('phases'):
         progress = result['phases'][-1].get('execution', {}).get('progress', progress)
     if progress is not None:
@@ -159,7 +158,7 @@ def status(run_id):
     if active_dir and Path(active_dir).resolve() not in finished_dirs:
         settlement_file = Path(active_dir) / 'settlements.json'
         if settlement_file.is_file():
-            active = json.loads(settlement_file.read_text(encoding='utf-8-sig'))
+            active = read_json(settlement_file)
             already_archived = active.get('last_settlement') in completed
             if not already_archived:
                 summary['completed_runs'] += active['completed_runs']
@@ -201,7 +200,7 @@ def stop(run_id, after_current=False, timeout=30, *, after_battle=False):
     (folder / 'cancel').touch()
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        result = json.loads((folder / 'result.json').read_text(encoding='utf-8-sig'))
+        result = read_json(folder / 'result.json')
         if result.get('executor') in ('completed', 'failed', 'error', 'cancelled', 'timed_out', 'stalled'):
             scheduler('remove', folder)
             return {'run_id': run_id, 'executor': result['executor'], 'scheduler_removed': True, 'game_stopped': False}
@@ -219,15 +218,13 @@ def worker(folder):
     with worker_log(folder / 'worker.log'):
         try:
             state['process_creation_time'] = creation_time(os.getpid())
-            request = json.loads((folder / 'daemon-request.json').read_text(encoding='utf-8-sig'))
+            request = read_json(folder / 'daemon-request.json')
             is_ra = request['plan'].get('kind') == 'reclamation'
             state['task'] = {'type': 'Reclamation' if is_ra else 'Roguelike', 'theme': request['plan']['params']['theme'],
                              'mode': request['plan']['params'].get('mode', 0),
                              'requested_runs': request['plan']['requested_runs']}
             write_json(folder / 'daemon-state.json', state)
-            fields = request['settings']
-            for key in ('cli', 'data', 'adb', 'config', 'resources'):
-                fields[key] = Path(fields[key]) if fields.get(key) is not None else None
+            fields = restore_worker_paths(request['settings'])
             if is_ra:
                 from . import reclamation
                 result = reclamation.run(Settings(**fields), request['plan'], request['timeout'], folder=folder)

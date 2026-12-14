@@ -1,6 +1,6 @@
 """Spatial OCR label matching with exact joined lines and explicit alternatives."""
 import re
-import json
+from ..config import read_json
 
 
 class LabelMismatch(ValueError):
@@ -94,7 +94,7 @@ def assertions(observation, labels):
         if not found and label.get('match', 'exact') == 'exact':
             from ..accounts.roster import CATALOG
             if CATALOG.is_file():
-                catalog = json.loads(CATALOG.read_text(encoding='utf-8-sig'))
+                catalog = read_json(CATALOG)
                 for choice in list(choices):
                     aliases = {operator['name'] for operator in catalog.get('operators', {}).values()
                                if operator.get('english_name') and normalized(operator['english_name']) == normalized(choice)}

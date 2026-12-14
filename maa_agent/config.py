@@ -124,6 +124,37 @@ def profile_name(value):
     return value
 
 
+def read_json(path):
+    """Read local JSON, including files saved by Windows editors with a UTF-8 BOM."""
+    return json.loads(Path(path).read_text(encoding='utf-8-sig'))
+
+
+def _read_profile(source):
+    if source.suffix == '.json':
+        return read_json(source)
+    return tomllib.loads(source.read_text(encoding='utf-8-sig'))
+
+
+def worker_fields(settings, *, resolve_resources=True):
+    """Keep Core resource discovery lazy, but pin resolved paths for detached workers."""
+    fields = {}
+    for key in ('cli', 'data', 'adb', 'device', 'profile', 'config'):
+        value = getattr(settings, key)
+        fields[key] = str(value) if value is not None else None
+    resources = (settings.resource_root() if resolve_resources
+                 else settings.resources or settings.__dict__.get('_discovered_resources'))
+    fields['resources'] = str(resources) if resources is not None else None
+    return fields
+
+
+def restore_worker_paths(fields):
+    values = fields.copy()
+    for key in ('cli', 'data', 'adb', 'config', 'resources'):
+        if values.get(key) is not None:
+            values[key] = Path(values[key])
+    return values
+
+
 @dataclass(frozen=True)
 class Settings:
     cli: Path
@@ -151,8 +182,7 @@ class Settings:
                        if (self.config / 'profiles' / f'{self.profile}.{ext}').is_file()), None)
         if source is None:
             raise ValueError('The resolved JSON/TOML profile is required')
-        text = source.read_text(encoding='utf-8-sig')
-        return json.loads(text) if source.suffix == '.json' else tomllib.loads(text)
+        return _read_profile(source)
 
     def cli_environment(self):
         env = child_environment()
@@ -174,20 +204,19 @@ class Settings:
             raise ValueError('MAA CLI not found; install maa-cli or set MAA_AGENT_CLI')
         cli = executable(cli_path, 'MAA CLI')
         env = os.environ.copy()
-        if os.environ.get('MAA_AGENT_CONFIG_DIR'):
-            env['MAA_CONFIG_DIR'] = str(Path(os.environ['MAA_AGENT_CONFIG_DIR']).expanduser().resolve())
-        if os.environ.get('MAA_AGENT_DATA_DIR'):
-            env['MAA_DATA_DIR'] = str(Path(os.environ['MAA_AGENT_DATA_DIR']).expanduser().resolve())
         for name in ('CONFIG', 'DATA'):
-            if not env.get(f'MAA_{name}_DIR') and local.get(f'MAA_AGENT_{name}_DIR'):
-                env[f'MAA_{name}_DIR'] = str(project_path(local[f'MAA_AGENT_{name}_DIR']))
+            agent_key, cli_key = f'MAA_AGENT_{name}_DIR', f'MAA_{name}_DIR'
+            if env.get(agent_key):
+                env[cli_key] = str(Path(env[agent_key]).expanduser().resolve())
+            elif not env.get(cli_key) and local.get(agent_key):
+                env[cli_key] = str(project_path(local[agent_key]))
         if not env.get('MAA_CONFIG_DIR') and (ROOT / 'config/profiles').is_dir():
             env['MAA_CONFIG_DIR'] = str(ROOT / 'config')
         config = (Path(env['MAA_CONFIG_DIR']).expanduser().resolve() if env.get('MAA_CONFIG_DIR')
                   else cli_directory(cli, 'config', env))
         data = (Path(env['MAA_DATA_DIR']).expanduser().resolve() if env.get('MAA_DATA_DIR')
                 else cli_directory(cli, 'data', env))
-        profile = profile_name(option('MAA_AGENT_PROFILE', 'default'))
+        profile = profile_name(env.get('MAA_AGENT_PROFILE', local.get('MAA_AGENT_PROFILE', 'default')))
         # Match maa-cli's format precedence; YAML needs an explicit conversion.
         candidates = [config / 'profiles' / f'{profile}.{ext}' for ext in ('json', 'yaml', 'yml', 'toml')]
         source = next((path for path in candidates if path.is_file()), None)
@@ -195,8 +224,7 @@ class Settings:
             raise ValueError(f'MAA profile not found: {config / "profiles" / profile}; create a JSON or TOML profile')
         if source.suffix in ('.yaml', '.yml'):
             raise ValueError(f'YAML profiles are not supported by Maa-Agent; convert {source} to JSON or TOML')
-        text = source.read_text(encoding='utf-8-sig')
-        content = json.loads(text) if source.suffix == '.json' else tomllib.loads(text)
+        content = _read_profile(source)
         if content.get('version', 1) != 1:
             raise ValueError('Unsupported profile version; use a maa-cli 0.7.x profile')
         connection = content.get('connection', {})

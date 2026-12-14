@@ -1,12 +1,12 @@
 """Bound single-shot SDK work inside a parent-owned device lease."""
 from contextlib import nullcontext
-import json
 from pathlib import Path
 import subprocess
 import sys
 import time
 from uuid import uuid4
-from ..config import ROOT, RUNS, Settings, write_json
+from ..config import restore_worker_paths, worker_fields
+from ..config import ROOT, RUNS, Settings, write_json, read_json
 from ..execution.runner import device_lock
 from ..artifacts.retention import retention_scope
 from ..execution.logio import ProcessLog
@@ -29,7 +29,7 @@ def _read_result(path, previous, *, final=False, terminated=False):
     deadline = time.monotonic() + 2 if final else None
     while True:
         try:
-            result = json.loads(path.read_text(encoding='utf-8-sig'))
+            result = read_json(path)
             if not isinstance(result, dict):
                 raise ValueError('UI worker result requires a JSON object')
             return result
@@ -56,9 +56,7 @@ def single(settings, action, values, delay=0, timeout=60, *, recovery=False, the
     elif action != 'shot' or values:
         raise ValueError('Single UI operations use shot, click, swipe or clickword')
     folder = Path(folder) if folder is not None else RUNS / uuid4().hex
-    fields = {name: str(getattr(settings, name)) if getattr(settings, name) is not None else None
-              for name in ('cli', 'data', 'adb', 'device', 'profile', 'config')}
-    fields['resources'] = str(settings.resource_root())
+    fields = worker_fields(settings)
     with device_lock() if action != 'shot' else nullcontext(), retention_scope(settings.data / 'debug'):
         write_json(folder / 'request.json', {'context': {'kind': 'ui', 'action': action, 'recovery': recovery, 'theme': theme},
                                             'settings': fields, 'values': values, 'delay': delay, 'detail': detail})
@@ -111,10 +109,8 @@ def worker(folder):
     from ..battle.workflow import tap_text
     from ..execution.cancellation import check_cancel
     folder = Path(folder)
-    request = json.loads((folder / 'request.json').read_text(encoding='utf-8-sig'))
-    fields = request['settings']
-    for key in ('cli', 'data', 'adb', 'config', 'resources'):
-        fields[key] = Path(fields[key]) if fields.get(key) is not None else None
+    request = read_json(folder / 'request.json')
+    fields = restore_worker_paths(request['settings'])
     result = {'executor': 'running', 'phase': 'initializing', 'input_status': 'not_sent'}
     current = None
     def publish():

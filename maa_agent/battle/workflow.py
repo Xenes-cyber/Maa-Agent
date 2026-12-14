@@ -1,9 +1,8 @@
 """Synchronous practice-to-real execution with agent-editable strategies."""
-import json
 from pathlib import Path
 import time
 from uuid import uuid4
-from ..config import RUNS, write_json
+from ..config import RUNS, write_json, read_json
 from .copilot import copilot_request, stage_ids, metadata
 from ..execution.runner import device_lock, execute
 from ..device.state import stage_matches, verdict, button_matches
@@ -353,7 +352,7 @@ def advance_story(settings, code, vision, skip_story=True, timeout=120, **option
 def advance_chain(settings, manifest, from_stage=None, **options):
     from ..device.vision import Vision
     source = Path(manifest).resolve()
-    entries = json.loads(source.read_text(encoding='utf-8-sig'))
+    entries = read_json(source)
     if not isinstance(entries, list) or not entries:
         raise ValueError('A chain is a nonempty array of {stage, file} entries')
     skipped = []

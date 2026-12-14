@@ -1,7 +1,7 @@
 """Use the effective CLI resources, with a single legacy index fallback."""
-import json
 from pathlib import Path
 import shutil
+from ..config import read_json
 
 
 def overview_path(settings):
@@ -16,7 +16,7 @@ def metadata(settings):
     path = overview_path(settings)
     if not path.is_file():
         return []
-    rows = json.loads(path.read_text(encoding='utf-8-sig'))
+    rows = read_json(path)
     return [{**value, 'stageId': value.get('stageId', key)} for key, value in rows.items()]
 
 
@@ -25,7 +25,7 @@ def summary(settings):
     path = root / 'version.json'
     error = None
     try:
-        version = json.loads(path.read_text(encoding='utf-8-sig')) if path.is_file() else {}
+        version = read_json(path) if path.is_file() else {}
     except OSError as problem:
         version = {}
         error = str(problem)

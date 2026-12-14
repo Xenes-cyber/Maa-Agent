@@ -1,8 +1,6 @@
 """Batch screen operations reuse one controller, OCR resource and device lock."""
-import json
-from pathlib import Path
 from uuid import uuid4
-from ..config import RUNS, write_json
+from ..config import RUNS, write_json, read_json
 from ..battle.copilot import validate_screen_action
 from ..execution.runner import device_lock
 from ..artifacts.retention import retention_scope
@@ -58,7 +56,7 @@ def batch(settings, source, *, fast_clicks=False):
     from .vision import Vision
     if type(fast_clicks) is not bool:
         raise ValueError('fast_clicks requires an explicit boolean')
-    steps = json.loads(Path(source).read_text(encoding='utf-8-sig'))
+    steps = read_json(source)
     if not isinstance(steps, list) or not steps:
         raise ValueError('ui batch requires a JSON array of screen operations')
     for step in steps:

@@ -10,15 +10,14 @@ from urllib.parse import quote
 from urllib.request import Request, urlopen
 from .. import __version__
 
-from ..config import DATA, write_json, file_lock
+from ..config import DATA, write_json, file_lock, read_json
 
 ACCOUNT = DATA / 'accounts/current'
 CATALOG = DATA / 'catalog/prts-operators.json'
 SOURCE = 'https://prts.wiki/w/' + quote('干员一览')
 
 
-def save(path, value):
-    write_json(path, value)
+save = write_json  # Compatibility for the original roster script.
 
 
 class OperatorParser(HTMLParser):
@@ -67,7 +66,7 @@ def metadata_for_scan(catalog, operator_ids=()):
     if expired:
         try:
             refresh_catalog()
-            catalog = json.loads(CATALOG.read_text(encoding='utf-8-sig'))
+            catalog = read_json(CATALOG)
         except (OSError, ValueError) as error:
             warnings.append(f'PRTS metadata refresh: {error}')
     path = root() / TABLES['character_table']
@@ -220,10 +219,10 @@ def _import_scan(log_path, account):
     event = completed_scan(text)
     stamps = re.findall(r'\[([^\]]+) INFO \] OperBox:', text)
     stamp = stamps[-1] if stamps else datetime.now(timezone.utc).isoformat()
-    catalog = json.loads(CATALOG.read_text(encoding='utf-8-sig'))
+    catalog = read_json(CATALOG)
     roster = build_roster(event, catalog, stamp + ' (host local time)')
     if (account / 'roster.json').exists():
-        previous = json.loads((account / 'roster.json').read_text(encoding='utf-8-sig'))
+        previous = read_json(account / 'roster.json')
         roster['account'] = previous.get('account', roster['account'])
         retain_confirmed_details(roster, previous)
     roster['evidence'] = {'cli_log': str(log_path.resolve()),
@@ -263,8 +262,8 @@ def main():
     elif args.command == 'import-scan':
         import_scan(args.log)
     else:
-        roster = json.loads((ACCOUNT / 'roster.json').read_text(encoding='utf-8-sig'))
-        event = json.loads((ACCOUNT / 'scan.json').read_text(encoding='utf-8-sig'))
+        roster = read_json(ACCOUNT / 'roster.json')
+        event = read_json(ACCOUNT / 'scan.json')
         print(json.dumps(lookup(roster, event['details']['all_opers'], args.name), ensure_ascii=True, indent=2))
 
 

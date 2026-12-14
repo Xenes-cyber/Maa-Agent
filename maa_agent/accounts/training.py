@@ -1,10 +1,8 @@
 """Native promotion/skills and observation-driven level/module operations."""
-import json
-from pathlib import Path
 import time
 from uuid import uuid4
 from .account import account_folder, update_operator_facts
-from ..config import RUNS, write_json
+from ..config import RUNS, write_json, read_json
 from ..execution.core import execute_core, CoreSession
 from contextlib import ExitStack
 from ..battle.copilot import validate_screen_action
@@ -45,7 +43,7 @@ def confirm_identity(vision, observation, name, roi, *, native_selected=None, me
     characters = table('character_table', required=False)
     candidates = {key: char for key, char in characters.items() if key.startswith('char_')
                   and isinstance(char, dict) and char.get('name') == name}
-    catalog = json.loads(CATALOG.read_text(encoding='utf-8-sig')) if CATALOG.is_file() else {}
+    catalog = read_json(CATALOG) if CATALOG.is_file() else {}
     entries = [entry for entry in catalog.get('operators', {}).values() if entry.get('name') == name]
     aliases = [name, *{char['appellation'] for char in candidates.values() if char.get('appellation')},
                *{entry['english_name'] for entry in entries if entry.get('english_name')}]
@@ -248,7 +246,7 @@ def _train_locked(settings, plan, key='current', timeout=1800, parent=None, core
         if set(native) - {'role'}:
             roster_file = target / 'roster.json'
             if roster_file.is_file():
-                roster = json.loads(roster_file.read_text(encoding='utf-8-sig'))
+                roster = read_json(roster_file)
                 if any(operator.get('special_training') for operator in roster.get('operators', []) if operator['name'] == plan['operator']):
                     raise ValueError('special_training_required: use the JieGarden special-operator training page and record observed facts')
             core = (core_executor or execute_core)(settings, [{'type': 'OperProgress', 'params': {
@@ -321,7 +319,7 @@ def _train_locked(settings, plan, key='current', timeout=1800, parent=None, core
 
 
 def train(settings, source, key='current', timeout=1800):
-    plan = json.loads(Path(source).read_text(encoding='utf-8-sig'))
+    plan = read_json(source)
     plans = plan if isinstance(plan, list) else [plan]
     if not plans:
         raise ValueError('A training batch requires at least one operator plan')

@@ -1,8 +1,7 @@
 """CLI options and handlers for battle commands."""
 import argparse
-import json
 from pathlib import Path
-from ..config import Settings
+from ..config import Settings, read_json
 
 
 def add_save_auto_deploy(sub):
@@ -140,12 +139,12 @@ def dispatch(args):
         elif args.operation == 'fetch':
             result = copilot.fetch(args.id, args.output)
         elif args.operation == 'lint':
-            document = json.loads(args.file.read_text(encoding='utf-8-sig'))
+            document = read_json(args.file)
             result = copilot.lint(document, intel=args.intel, game_data=args.game_data)
         elif args.operation == 'strip':
             result = copilot.strip(args.file, args.output, args.note)
         else:
-            actions = json.loads(args.actions.read_text(encoding='utf-8-sig')) if args.actions else None
+            actions = read_json(args.actions) if args.actions else None
             result = copilot.adapt(args.file, args.output, args.replace, actions, args.difficulty,
                                    args.relax_requirements, args.note)
         return True, result

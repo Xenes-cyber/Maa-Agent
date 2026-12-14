@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 from urllib.request import Request, urlopen
 from .. import __version__
-from ..config import DATA, option, project_path, write_json
+from ..config import read_json as read, DATA, option, project_path, write_json
 
 BASE = 'https://raw.githubusercontent.com/Kengxxiao/ArknightsGameData/master/zh_CN/gamedata/'
 TABLES = {name: f'excel/{name}.json' for name in
@@ -15,10 +15,6 @@ TABLES['enemy_database'] = 'levels/enemydata/enemy_database.json'
 
 def root(directory=None):
     return project_path(directory or option('MAA_AGENT_GAME_DATA_DIR', DATA / 'game-data'))
-
-
-def read(path):
-    return json.loads(Path(path).read_text(encoding='utf-8-sig'))
 
 
 def table(name, directory=None, required=True):

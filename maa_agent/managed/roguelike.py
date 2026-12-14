@@ -1,10 +1,9 @@
 """Native roguelike execution with a preserved current run and settlement stop."""
 from copy import deepcopy
-import json
 from pathlib import Path
 import time
 from uuid import uuid4
-from ..config import RUNS, write_json, option
+from ..config import RUNS, write_json, option, read_json
 from ..execution.core import execute_core
 from ..execution.runner import device_lock, run_folder
 from ..artifacts.retention import retention_scope
@@ -28,7 +27,7 @@ def theme_entry_limit(execution):
 
 def task_plan(source=None, theme='JieGarden', times=None, startup=False, resume=False, *, mode=None):
     if source is not None:
-        content = source if isinstance(source, dict) else json.loads(Path(source).read_text(encoding='utf-8-sig'))
+        content = source if isinstance(source, dict) else read_json(source)
         tasks = content.get('tasks') if isinstance(content, dict) else None
         if not isinstance(tasks, list) or any(not isinstance(t, dict) or t.get('type') not in ('StartUp', 'Roguelike') for t in tasks):
             raise ValueError('Use a task file containing StartUp and one Roguelike task')
@@ -70,7 +69,7 @@ def task_definitions(resource):
     definitions = {}
     for path in sources:
         if path.is_file():
-            definitions.update(json.loads(path.read_text(encoding='utf-8-sig')))
+            definitions.update(read_json(path))
     return definitions
 
 
@@ -160,12 +159,12 @@ def stop_after_battle(run_id):
 
 def request_stop(run_id, boundary):
     folder = run_folder(run_id)
-    request = json.loads((folder / 'request.json').read_text(encoding='utf-8-sig'))
+    request = read_json(folder / 'request.json')
     if request.get('context', {}).get('kind') != 'roguelike':
         raise ValueError('Select an active managed Roguelike run')
     if boundary == 'battle' and 'plan' not in request:
         raise ValueError('managed_run_required: use the roguelike or daemon entry point for battle-boundary pauses')
-    result = json.loads((folder / 'result.json').read_text(encoding='utf-8-sig'))
+    result = read_json(folder / 'result.json')
     if result.get('executor') not in ('queued', 'starting', 'running'):
         return {'run_id': run_id, 'executor': result.get('executor'), f'stop_after_{boundary}': 'already_stopped'}
     other = 'battle' if boundary == 'current' else 'current'

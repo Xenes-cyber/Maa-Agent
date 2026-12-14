@@ -2,7 +2,7 @@ import argparse
 import json
 import sys
 from uuid import uuid4
-from .config import RUNS, Settings
+from .config import RUNS, Settings, read_json
 from .execution.runner import device_lock, execute, poll, run_folder, start_job, worker
 from .device.state import verdict, stage_matches
 from .battle.copilot import copilot_request
@@ -115,8 +115,8 @@ def main():
                 'difficulty': args.difficulty, 'frame_interval': args.frame_interval,
                 'borrow_missing': args.borrow_missing, 'save_auto_deploy': args.save_auto_deploy}, args.timeout, sync=args.sync)
         elif args.command == 'resume':
-            parent = json.loads((run_folder(args.parent) / 'request.json').read_text(encoding='utf-8-sig'))
-            actions = json.loads(args.actions.read_text(encoding='utf-8-sig'))
+            parent = read_json(run_folder(args.parent) / 'request.json')
+            actions = read_json(args.actions)
             if not isinstance(actions,list) or not actions:
                 raise ValueError('Actions must be a nonempty JSON array')
             if any(not isinstance(a, dict) or a.get('type') not in {'Deploy','Retreat','Skill','SkillUsage','SkillDaemon'} for a in actions):

@@ -1,9 +1,8 @@
 """Separate login, stopped executor, inspected map navigation and Copilot phases."""
-import json
 from pathlib import Path
 import time
 from uuid import uuid4
-from ..config import RUNS, write_json
+from ..config import RUNS, write_json, read_json
 from ..execution.cancellation import check_cancel
 from ..execution.runner import device_lock
 from ..artifacts.retention import retention_scope
@@ -70,7 +69,7 @@ def navigate(settings, code, route=None, startup=False, *, event=None, vision=No
             _label(vision, '进入活动', folder, cancel_paths=cancellations)
             phases.append({'phase': 'event_navigation', 'event': event, 'route': 'terminal_score_collection'})
         if route:
-            steps = json.loads(Path(route).read_text(encoding='utf-8-sig'))
+            steps = read_json(route)
             if not isinstance(steps, list) or not steps:
                 raise ValueError('Navigation route requires a JSON array of observed screen steps')
             for index, step in enumerate(steps):

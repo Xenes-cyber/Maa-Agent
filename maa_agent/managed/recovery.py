@@ -1,10 +1,9 @@
 """Recognized daily-sync/announcement recovery after the native owner has stopped."""
 import time
-import json
 import re
 from pathlib import Path
 from uuid import uuid4
-from ..config import RUNS, write_json
+from ..config import RUNS, write_json, read_json
 from ..execution.runner import device_lock
 from ..artifacts.retention import retention_scope
 from ..execution.cancellation import check_cancel
@@ -31,11 +30,11 @@ def game_running(settings, client):
 def finished_context(run_id):
     from ..execution.runner import run_folder
     folder = run_folder(run_id)
-    request = json.loads((folder / 'request.json').read_text(encoding='utf-8-sig'))
+    request = read_json(folder / 'request.json')
     context = request.get('context', {})
     if context.get('kind') != 'roguelike':
         raise ValueError('Select a roguelike task for settlement context')
-    result = json.loads((folder / 'result.json').read_text(encoding='utf-8-sig'))
+    result = read_json(folder / 'result.json')
     phases = result.get('phases', [])
     final = phases[-1].get('execution', {}) if phases else result
     pause = result.get('battle_pause', {})

@@ -5,7 +5,7 @@ import re
 import time
 from uuid import uuid4
 from pathlib import Path
-from ..config import RUNTIME, option, write_json, file_lock
+from ..config import RUNTIME, option, write_json, file_lock, read_json
 from ..artifacts.observations import save_observation
 from .state import interpret, STAGE_CODE, stage_matches, story_skip_matches, defer_video_download, home_sanity_roi, home_sanity_extended_roi
 from ..operations.resources import metadata
@@ -38,14 +38,13 @@ def _copy_asset(source, target):
 
 
 def _native_index(root, bundle):
-    import json
     if not root.is_dir():
         return {}
     path = bundle / 'template-index.json'
     version = root.parent / 'version.json'
     stamp = [root.stat().st_mtime_ns, version.stat().st_mtime_ns if version.is_file() else None]
     try:
-        cached = json.loads(path.read_text(encoding='utf-8-sig')) if path.is_file() else {}
+        cached = read_json(path) if path.is_file() else {}
     except ValueError:
         cached = {}
     if not isinstance(cached, dict):
