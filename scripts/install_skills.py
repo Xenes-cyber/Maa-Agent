@@ -1,8 +1,8 @@
 """Install the repository's portable skill folders into an explicit client path."""
 import argparse
 import json
-from pathlib import Path
 import shutil
+from pathlib import Path
 
 
 def install(target, update=False):
@@ -34,4 +34,4 @@ if __name__ == '__main__':
         print(json.dumps(install(args.target, args.update), ensure_ascii=False, indent=2))
     except (OSError, ValueError) as error:
         print(json.dumps({'error': str(error)}, ensure_ascii=False))
-        raise SystemExit(2)
+        raise SystemExit(2) from error

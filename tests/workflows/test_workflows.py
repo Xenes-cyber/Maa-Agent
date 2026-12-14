@@ -1,16 +1,18 @@
 import json
-from pathlib import Path
 import tempfile
 import unittest
 from contextlib import ExitStack, nullcontext
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
-from maa_agent import commands
+
 from maa_agent.accounts import account, training
 from maa_agent.artifacts import retention
 from maa_agent.battle import copilot, workflow
-from maa_agent.device.state import interpret, button_matches
+from maa_agent.device.state import button_matches, interpret
 from maa_agent.device.vision import Vision
+
+from maa_agent import commands
 from tests.regression_helpers import chain_settings
 
 
@@ -155,7 +157,7 @@ class WorkflowTests(unittest.TestCase):
     def test_mixed_chain_runs_practice_only_for_paid_stages(self):
         source = self.root / 'chain.json'
         source.write_text(json.dumps([{'stage': stage, 'file': f'{name}.json'}
-                                      for name, stage in zip('abc', ('17-13', '17-14', '17-15'))]))
+                                      for name, stage in zip('abc', ('17-13', '17-14', '17-15'), strict=True)]))
         vision = Mock()
         vision.observe.return_value = {'state': 'formation'}
         def opened(stage, *, cancel_paths):

@@ -1,14 +1,15 @@
 """Independent oldest-first quotas for screenshots and diagnostic logs."""
-from contextlib import contextmanager
-from pathlib import Path
 import os
 import re
 import shutil
 import threading
 import time
 from collections import Counter
+from contextlib import contextmanager
+from pathlib import Path
+
+from ..config import DATA, ROOT, RUNS, RUNTIME, option, read_json, write_json
 from ..execution import TERMINAL_EXECUTORS
-from ..config import ROOT, DATA, RUNTIME, RUNS, option, write_json, read_json
 
 _MIB = 1024 ** 2
 _ACTIVE_LOGS = set()

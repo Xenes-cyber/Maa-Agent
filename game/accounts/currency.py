@@ -1,5 +1,6 @@
 """Home top-bar observations retain exact digits separately from rounded Depot data."""
 import re
+
 from ..artifacts.log_reader import timestamp
 
 # Public UI measurements from the existing 1280x720 field captures.

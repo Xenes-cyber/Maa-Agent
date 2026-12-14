@@ -1,16 +1,16 @@
-from contextlib import nullcontext
 import io
 import json
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from maa_agent.device import ui_session
-from maa_agent.managed import overlays, recovery, roguelike
-from maa_agent.managed.progress import Progress
 from maa_agent.device.recognition.prompts import modal_target
 from maa_agent.device.state import interpret
-from tests.regression_helpers import IsolatedTest, settlement, word
+from maa_agent.managed import overlays, recovery, roguelike
+from maa_agent.managed.progress import Progress
 
+from tests.regression_helpers import IsolatedTest, settlement, word
 
 BASE_ORDER = ['Roguelike@ChooseDifficulty', 'Roguelike@StartExplore', 'Roguelike@Stages#next',
               'Roguelike@GetDrops#next', 'Roguelike@NextLevel', 'Roguelike@NextLevel#next',

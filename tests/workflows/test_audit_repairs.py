@@ -1,21 +1,22 @@
 import io
 import json
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
 from contextlib import ExitStack, nullcontext, redirect_stdout
+from pathlib import Path
 from unittest.mock import Mock, patch
 
-from maa_agent import cli
 from maa_agent.accounts import account, training
 from maa_agent.artifacts import retention
 from maa_agent.battle import copilot, workflow
-from maa_agent.execution import core, ownership, runner
-from maa_agent.execution import native as native_core
 from maa_agent.config import Settings, write_json
 from maa_agent.device.vision import Vision
+from maa_agent.execution import core, ownership, runner
+from maa_agent.execution import native as native_core
+
+from maa_agent import cli
 
 
 class AuditRepairTests(unittest.TestCase):

@@ -1,5 +1,6 @@
 """CLI options and handlers for operations commands."""
 from pathlib import Path
+
 from ..config import Settings
 
 
@@ -84,7 +85,7 @@ def dispatch(args):
         from ..operations.setup import setup
         return True, setup(args)
     if args.command == 'runs':
-        from ..execution.runs import list_runs, archive_run
+        from ..execution.runs import archive_run, list_runs
         if args.operation == 'archive':
             if not args.run_id:
                 raise ValueError('Use runs archive RUN_ID')

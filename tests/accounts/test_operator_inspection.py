@@ -3,6 +3,7 @@ from unittest.mock import Mock, patch
 
 from maa_agent.accounts import account
 from maa_agent.config import read_json
+
 from tests.regression_helpers import CliTest, word
 
 
@@ -177,7 +178,7 @@ class Badges:
 
     def __init__(self, levels):
         self.dots = {}
-        for level, center in zip(levels, (894, 982, 1070)):
+        for level, center in zip(levels, (894, 982, 1070), strict=False):
             if level is None:
                 continue
             for i, pos in enumerate(((341, center), (348, center + 4), (348, center - 4))):

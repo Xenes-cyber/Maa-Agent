@@ -1,15 +1,16 @@
 """Community strategies remain editable data; execution uses one validator."""
-from copy import deepcopy
 import json
 import math
 import re
+from copy import deepcopy
 from pathlib import Path
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
+
 from .. import __version__
-from ..config import DATA, write_json, read_json
-from ..errors import InterventionRequired, NotFound
+from ..config import DATA, read_json, write_json
 from ..device.actions import validate_screen_action
+from ..errors import InterventionRequired, NotFound
 from ..operations.resources import metadata
 
 ALLOWED = {'Deploy', 'Retreat', 'Skill', 'SkillUsage', 'SpeedUp', 'SwitchSpeed',
@@ -79,7 +80,7 @@ def lint(content, intel=None, game_data=None):
             warnings.append({'action': index, 'message': 'Review the DP wait against the 99 DP cap'})
     result = {'valid': True, 'stage_id': content['stage_name'], 'requirements': requirements,
               'difficulty': content.get('difficulty'), 'warnings': warnings}
-    from .intel import root, lint_map
+    from .intel import lint_map, root
     directory = root(game_data) / 'intel'
     local = directory / f'{content["stage_name"]}.json'
     if intel is not None or local.resolve().is_relative_to(directory.resolve()) and local.is_file():

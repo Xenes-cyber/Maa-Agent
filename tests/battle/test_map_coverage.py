@@ -4,6 +4,7 @@ from unittest.mock import patch
 from maa_agent.battle.intel import range_cells
 from maa_agent.config import read_json
 from maa_agent.managed import boss_override
+
 from tests.regression_helpers import IsolatedTest
 
 

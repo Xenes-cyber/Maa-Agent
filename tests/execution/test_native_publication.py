@@ -3,10 +3,11 @@ import json
 import threading
 from unittest.mock import Mock, patch
 
+from maa_agent.config import write_json
 from maa_agent.execution import core
 from maa_agent.execution import native as native_core
-from maa_agent.config import write_json
 from maa_agent.managed.progress import Progress
+
 from tests.regression_helpers import IsolatedTest, settlement
 
 

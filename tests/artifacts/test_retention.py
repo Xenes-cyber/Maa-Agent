@@ -1,14 +1,15 @@
 import io
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
-import threading
 import tempfile
+import threading
 import unittest
 from contextlib import ExitStack
+from pathlib import Path
 from unittest.mock import patch
+
 from maa_agent.artifacts import retention
 from maa_agent.execution.logio import BinaryLog, ProcessLog
 

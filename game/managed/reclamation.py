@@ -1,19 +1,18 @@
 """Run native RelaunchAnchor RA-1 between verified map and settlement screens."""
-from pathlib import Path
 import re
 import time
+from pathlib import Path
 from uuid import uuid4
 
-from ..execution.cancellation import check_cancel
+from ..artifacts.retention import retention_scope
 from ..config import RUNS, option, write_json
-from ..execution.core import execute_core
 from ..device.labels import matching, normalized
+from ..device.vision import Vision, wait
+from ..execution.cancellation import check_cancel
+from ..execution.core import execute_core
+from ..execution.ownership import device_lock
 from .progress import phase_files
 from .recovery import recover
-from ..execution.ownership import device_lock
-from ..artifacts.retention import retention_scope
-from ..device.vision import Vision, wait
-
 
 PREFIX = 'RelaunchAnchor@RA@RA1-'
 PANEL = [790, 15, 470, 185]

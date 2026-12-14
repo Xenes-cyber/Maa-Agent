@@ -1,9 +1,11 @@
 import argparse
-from contextlib import nullcontext
 import json
+from contextlib import nullcontext
 from unittest.mock import Mock, patch
-from maa_agent import commands
+
 from maa_agent.accounts import daily
+
+from maa_agent import commands
 from tests.regression_helpers import IsolatedTest
 
 

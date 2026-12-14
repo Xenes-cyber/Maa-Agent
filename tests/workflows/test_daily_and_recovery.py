@@ -1,21 +1,22 @@
-from contextlib import nullcontext
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
+from contextlib import nullcontext
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from maa_agent.accounts import currency, daily
 from maa_agent.artifacts import evidence, retention
+from maa_agent.device.recognition.prompts import modal_target
+from maa_agent.device.recognition.sanity import home_sanity_extended_roi
+from maa_agent.device.state import interpret
+from maa_agent.device.vision import Vision
 from maa_agent.execution import core, runner, runs
 from maa_agent.execution import native as native_core
 from maa_agent.managed import overlays, recovery
-from maa_agent.device.recognition.sanity import home_sanity_extended_roi
-from maa_agent.device.recognition.prompts import modal_target
-from maa_agent.device.state import interpret
-from maa_agent.device.vision import Vision
+
 from tests.regression_helpers import IsolatedTest, word
 
 
@@ -103,10 +104,13 @@ class ResumeAndOcrTests(IsolatedTest):
                       calendar, calendar, {'state': 'home'},
                       {'state': 'announcement', 'matches': {'announcement_close': {'box': [1175, 40, 58, 58]}}}]
             vision = Vision.__new__(Vision)
-            vision.observe = Mock(side_effect=lambda **kwargs: frames.pop(0) if frames else {'state': 'home'})
+            vision.observe = Mock(side_effect=lambda frames=frames, **kwargs: frames.pop(0) if frames else {'state': 'home'})
             vision.click_match = Mock()
-            with patch.object(recovery.time, 'monotonic', side_effect=lambda: clock[0]), \
-                    patch.object(recovery.time, 'sleep', side_effect=lambda t: clock.__setitem__(0, clock[0] + t)):
+            def sleep(seconds, clock=clock):
+                clock[0] += seconds
+
+            with patch.object(recovery.time, 'monotonic', side_effect=lambda clock=clock: clock[0]), \
+                    patch.object(recovery.time, 'sleep', side_effect=sleep):
                 if direct:
                     self.assertEqual(vision.home()['state'], 'home')
                 else:
@@ -118,6 +122,7 @@ class ResumeAndOcrTests(IsolatedTest):
 
     def test_recover_cli_timeout_for_all_goals_and_retained_theme(self):
         import argparse
+
         from maa_agent import commands
         parser = argparse.ArgumentParser()
         commands.add_commands(parser.add_subparsers(dest='command'))

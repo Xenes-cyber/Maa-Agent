@@ -1,16 +1,17 @@
 import argparse
-from contextlib import nullcontext
 import io
 import json
+from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from maa_agent import commands
-from maa_agent.execution import native as native_core
-from maa_agent.managed import daemon, progress, reclamation as ra
 from maa_agent.device.state import interpret
-from tests.regression_helpers import PROJECT_ROOT, IsolatedTest, word
+from maa_agent.execution import native as native_core
+from maa_agent.managed import daemon, progress
+from maa_agent.managed import reclamation as ra
 
+from maa_agent import commands
+from tests.regression_helpers import PROJECT_ROOT, IsolatedTest, word
 
 SOURCE = PROJECT_ROOT / 'tasks/reclamation-ra1.json'
 DOCUMENT = json.loads(SOURCE.read_text(encoding='utf-8'))

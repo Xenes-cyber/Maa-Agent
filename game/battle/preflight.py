@@ -2,11 +2,11 @@
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .copilot import AmbiguousStage, decode_content, stage_ids, validate
-from .manifest import entry_options, load_entries, manifest_path, validate_entry
 from ..config import read_json
 from ..execution.runner import validate_frame_interval
 from ..operations.resources import metadata
+from .copilot import AmbiguousStage, decode_content, stage_ids, validate
+from .manifest import entry_options, load_entries, manifest_path, validate_entry
 
 
 @dataclass

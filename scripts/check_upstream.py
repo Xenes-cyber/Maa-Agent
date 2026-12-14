@@ -1,21 +1,21 @@
 """Validate published Windows Core/CLI runtimes without connecting a device."""
 import argparse
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
 import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
 def validate(args):
+    from maa_agent.battle.copilot import copilot_request
     from maa_agent.config import Settings, write_json
     from maa_agent.execution.native import NativeSession
-    from maa_agent.battle.copilot import copilot_request
 
     root = args.work_dir.resolve()
     root.mkdir(parents=True, exist_ok=True)
@@ -92,8 +92,9 @@ def validate(args):
             raise RuntimeError('Offline Core validation must remain idle')
         feature_tasks = []
         if getattr(args, 'field_features', False):
-            from maa_agent.managed.reclamation import task_plan as ra_plan, loop_overlay
-            from maa_agent.managed.overlays import resume_overlay, entry_overlay
+            from maa_agent.managed.overlays import entry_overlay, resume_overlay
+            from maa_agent.managed.reclamation import loop_overlay
+            from maa_agent.managed.reclamation import task_plan as ra_plan
             source = Path(__file__).resolve().parents[1] / 'tasks/reclamation-ra1.json'
             ra = ra_plan(json.loads(source.read_text(encoding='utf-8-sig')), 2)
             overlay = loop_overlay(root / 'ra1', ra['requested_runs'])

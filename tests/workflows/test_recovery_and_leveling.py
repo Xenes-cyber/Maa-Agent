@@ -1,12 +1,13 @@
 import json
 from unittest.mock import Mock, patch
 
-from maa_agent import errors
 from maa_agent.accounts import account, leveling
-from maa_agent.execution import runs
-from maa_agent.managed import recovery, roguelike
 from maa_agent.device.recognition.sanity import home_sanity, home_sanity_extended_roi
 from maa_agent.device.state import interpret
+from maa_agent.execution import runs
+from maa_agent.managed import recovery, roguelike
+
+from maa_agent import errors
 from tests.regression_helpers import IsolatedTest, settlement, word
 
 

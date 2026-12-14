@@ -1,7 +1,8 @@
 from unittest.mock import patch
 
-from maa_agent.battle import copilot, intel, requirements
 from maa_agent.accounts import account
+from maa_agent.battle import copilot, intel, requirements
+
 from tests.regression_helpers import IsolatedTest
 
 

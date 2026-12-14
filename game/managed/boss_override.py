@@ -1,7 +1,8 @@
 """Build a disabled-by-default, single-exploration boss candidate from local facts."""
 from pathlib import Path
-from ..config import write_json, read_json
+
 from ..battle.intel import range_cells, table
+from ..config import read_json, write_json
 
 STAGE = '破岁阵祀'
 TARGETS = {(5, 1), (5, 3), (5, 5), (7, 1), (7, 3), (7, 5)}

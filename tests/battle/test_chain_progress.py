@@ -2,6 +2,7 @@ from unittest.mock import Mock, patch
 
 from maa_agent.battle import workflow
 from maa_agent.execution import runner, runs
+
 from tests.regression_helpers import CliTest, chain_settings, word
 
 

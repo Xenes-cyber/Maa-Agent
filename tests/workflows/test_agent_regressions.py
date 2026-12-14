@@ -1,21 +1,22 @@
-from contextlib import nullcontext
 import importlib.util
 import io
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
+from contextlib import nullcontext
+from pathlib import Path
 from unittest.mock import Mock, patch
 
-from maa_agent import __version__, cli
 from maa_agent.accounts import account, roster
 from maa_agent.artifacts import diagnostics, retention
 from maa_agent.battle import copilot, intel, workflow
 from maa_agent.execution import ownership, runner, runs
+from maa_agent.execution.logio import BinaryLog
 from maa_agent.managed import daemon
 from maa_agent.operations import policy
-from maa_agent.execution.logio import BinaryLog
+
+from maa_agent import __version__, cli
 from tests.regression_helpers import PROJECT_ROOT, IsolatedTest
 
 
@@ -224,7 +225,7 @@ class JobStartupTests(IsolatedTest):
             with self.subTest(executor=executor):
                 saved = {'run_id': self.folder.name, 'executor': executor, 'game_result': 'full_clear',
                          'completion_events': [{'message': 20003, 'body': {'what': 'StageDrops'}}]}
-                def finish(run_id):
+                def finish(run_id, saved=saved):
                     self.save(self.folder / 'result.json', saved)
                     raise failure
                 with patch.object(runner, 'worker', side_effect=finish):

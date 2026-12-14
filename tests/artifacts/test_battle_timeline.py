@@ -1,10 +1,11 @@
 import io
 import json
 from contextlib import nullcontext
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock, patch
 
 from maa_agent.execution import runner
+
 from tests.regression_helpers import CliTest
 
 
@@ -15,7 +16,7 @@ class TimelineTests(CliTest):
         self.replace(runner, 'RUNTIME', self.root / 'runtime')
         self.run_id = 'a' * 32
         self.folder = runner.RUNS / self.run_id
-        self.start = datetime(2026, 12, 10, 4, tzinfo=timezone.utc)
+        self.start = datetime(2026, 12, 10, 4, tzinfo=UTC)
 
     def capture(self, phase, lives, *, start=0, actions=()):
         folder = self.folder / phase

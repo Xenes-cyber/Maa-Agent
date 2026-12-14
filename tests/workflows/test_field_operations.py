@@ -1,21 +1,23 @@
 import argparse
-from contextlib import ExitStack, nullcontext
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from contextlib import ExitStack, nullcontext
+from pathlib import Path
 from unittest.mock import Mock, patch
-from maa_agent import commands
+
 from maa_agent.accounts import account, training
 from maa_agent.artifacts import retention
 from maa_agent.battle import copilot, farming
+from maa_agent.config import Settings, write_json
 from maa_agent.device import ui
+from maa_agent.device.state import interpret
+from maa_agent.device.vision import Vision
 from maa_agent.execution import core, ownership
 from maa_agent.execution import native as native_core
 from maa_agent.operations import resources
-from maa_agent.config import Settings, write_json
-from maa_agent.device.state import interpret
-from maa_agent.device.vision import Vision
+
+from maa_agent import commands
 
 
 class FieldOperationTests(unittest.TestCase):

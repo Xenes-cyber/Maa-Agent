@@ -1,16 +1,18 @@
 """Batch screen operations reuse one controller, OCR resource and device lock."""
 from uuid import uuid4
-from ..config import RUNS, write_json, read_json
-from .actions import coordinate_action, screen_action, tap_text, validate_screen_action
-from ..execution.ownership import device_lock
+
 from ..artifacts.observations import compact
 from ..artifacts.retention import retention_scope
-from .labels import assertions
+from ..config import RUNS, read_json, write_json
 from ..execution.cancellation import check_cancel
+from ..execution.ownership import device_lock
+from .actions import coordinate_action, screen_action, tap_text, validate_screen_action
+from .labels import assertions
 
 
 def fast_click_group(vision, steps, folder, result):
     import time
+
     from .vision import wait
     paths = (folder / 'cancel',)
     check_cancel(paths)

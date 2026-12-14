@@ -1,19 +1,20 @@
 import json
-from pathlib import Path
 import subprocess
 import tempfile
 import unittest
 from contextlib import ExitStack, nullcontext
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+
 from maa_agent.accounts import account
 from maa_agent.artifacts import retention
 from maa_agent.battle import copilot, workflow
-from maa_agent.execution import ownership, runner
-from maa_agent.operations import doctor, resources
 from maa_agent.config import Settings
 from maa_agent.device.state import interpret
 from maa_agent.device.vision import Vision
+from maa_agent.execution import ownership, runner
+from maa_agent.operations import doctor, resources
 
 
 def word(text, x=1000, y=80, width=180, score=.9):

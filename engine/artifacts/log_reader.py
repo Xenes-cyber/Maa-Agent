@@ -1,7 +1,7 @@
 """Locate a log window, then read its records within a shared byte budget."""
-from datetime import datetime, timezone, timedelta
 import json
 import re
+from datetime import UTC, datetime, timedelta
 
 STAMP = re.compile(r'^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)?)\]')
 _BEFORE = timedelta(seconds=3)
@@ -29,7 +29,7 @@ def timestamp(value):
     if not isinstance(value, str):
         raise ValueError('Expected an ISO timestamp')
     value = datetime.fromisoformat(value.replace('Z', '+00:00'))
-    return value.astimezone(timezone.utc)
+    return value.astimezone(UTC)
 
 
 def _parse_log_line(line):
@@ -137,6 +137,6 @@ def read_records(roots, start, end):
                 source = {'path': source_path, 'line': number, 'tail_offset': offset}
                 records.append((at, line, parsed, source))
     # Stable sorting retains file and line order for tied or absent timestamps.
-    earliest = datetime.min.replace(tzinfo=timezone.utc)
+    earliest = datetime.min.replace(tzinfo=UTC)
     records.sort(key=lambda record: record[0] or earliest)
     return records, files, total_bytes, truncated

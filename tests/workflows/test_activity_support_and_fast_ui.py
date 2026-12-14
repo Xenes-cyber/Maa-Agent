@@ -1,16 +1,17 @@
-from contextlib import nullcontext
 import io
 import json
 import sys
+from contextlib import nullcontext
 from unittest.mock import Mock, patch
 
-from maa_agent import cli, errors
 from maa_agent.accounts import account
 from maa_agent.artifacts import retention
 from maa_agent.battle import copilot, farming, workflow
 from maa_agent.device import ui
-from maa_agent.execution import runner
 from maa_agent.device.state import interpret, verdict
+from maa_agent.execution import runner
+
+from maa_agent import cli, errors
 from tests.regression_helpers import IsolatedTest, chain_settings, word
 
 

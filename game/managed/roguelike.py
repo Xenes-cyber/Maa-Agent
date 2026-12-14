@@ -1,17 +1,18 @@
 """Native roguelike execution with a preserved current run and settlement stop."""
+import time
 from copy import deepcopy
 from pathlib import Path
-import time
 from uuid import uuid4
-from ..config import RUNS, write_json, option, read_json, startup_client
+
+from ..artifacts.retention import retention_scope
+from ..config import RUNS, option, read_json, startup_client, write_json
+from ..execution.cancellation import check_cancel
 from ..execution.core import execute_core
 from ..execution.ownership import device_lock
 from ..execution.runner import run_folder
-from ..artifacts.retention import retention_scope
-from ..execution.cancellation import check_cancel
-from .roguelike_safety import prepare_entry, verify_battle_pause
 from .overlays import resume_overlay
 from .progress import phase_files
+from .roguelike_safety import prepare_entry, verify_battle_pause
 
 THEMES = {'Phantom', 'Mizuki', 'Sami', 'Sarkaz', 'JieGarden', 'BlackFlow'}
 

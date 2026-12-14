@@ -1,10 +1,10 @@
-from contextlib import ExitStack
-from pathlib import Path
 import io
 import json
 import sys
 import tempfile
 import unittest
+from contextlib import ExitStack
+from pathlib import Path
 from unittest.mock import patch
 
 from maa_agent.config import Settings, write_json

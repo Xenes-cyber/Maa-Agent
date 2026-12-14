@@ -1,14 +1,14 @@
 import copy
-from contextlib import nullcontext
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from contextlib import nullcontext
+from pathlib import Path
 from unittest.mock import patch
 
 from maa_agent.accounts import account, roster, training
-from maa_agent.device.labels import assertions
 from maa_agent.config import Settings
+from maa_agent.device.labels import assertions
 
 
 class AccountBoundaryTests(unittest.TestCase):

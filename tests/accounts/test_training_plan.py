@@ -3,6 +3,7 @@ from unittest.mock import patch
 from maa_agent.accounts import account
 from maa_agent.battle import intel
 from maa_agent.config import Settings
+
 from tests.regression_helpers import CliTest
 
 

@@ -1,16 +1,17 @@
 import io
 import json
-from pathlib import Path
 import tempfile
 import unittest
 from contextlib import nullcontext, redirect_stdout
+from pathlib import Path
 from unittest.mock import Mock, patch
 
-from maa_agent import cli
 from maa_agent.artifacts import diagnostics
+from maa_agent.device import vision as device_vision
 from maa_agent.execution import runner
 from maa_agent.operations import doctor
-from maa_agent.device import vision as device_vision
+
+from maa_agent import cli
 
 
 class DiagnosticsTests(unittest.TestCase):

@@ -1,9 +1,10 @@
-from contextlib import nullcontext
 import json
+from contextlib import nullcontext
 from unittest.mock import Mock, patch
 
 from maa_agent.battle import workflow
 from maa_agent.managed import recovery, roguelike, roguelike_safety
+
 from tests.regression_helpers import IsolatedTest, chain_settings
 
 
@@ -95,7 +96,7 @@ class ExplorationDeadlineTests(IsolatedTest):
     def test_expired_entry_capture_never_starts_navigation_or_settlement(self):
         for state in ('home', 'roguelike_settlement_overview'):
             self.clock[0] = 0
-            def late_capture(*args):
+            def late_capture(*args, state=state):
                 self.clock[0] = 11
                 return {'state': state}
             with self.subTest(state=state), \

@@ -1,15 +1,16 @@
-from contextlib import nullcontext, redirect_stdout
 import io
-import unittest
 import json
 import tempfile
+import unittest
+from contextlib import nullcontext, redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 from maa_agent.battle.battle_exit import exit_action, exit_battle
-from maa_agent import cli, errors
-from maa_agent.execution import runner
 from maa_agent.device.vision import Vision
+from maa_agent.execution import runner
+
+from maa_agent import cli, errors
 
 
 def word(text, x=500, y=300, score=.99):

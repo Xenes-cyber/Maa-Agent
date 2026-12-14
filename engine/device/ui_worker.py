@@ -1,16 +1,24 @@
 """Bound single-shot SDK work inside a parent-owned device lease."""
-from contextlib import nullcontext
-from pathlib import Path
 import subprocess
 import sys
 import time
+from contextlib import nullcontext
+from pathlib import Path
 from uuid import uuid4
-from ..config import restore_worker_paths, worker_fields
-from ..config import worker_directory, RUNS, Settings, write_json, read_json
-from .actions import coordinate_action, screen_action, tap_text
-from ..execution.ownership import device_lock
+
 from ..artifacts.retention import retention_scope
+from ..config import (
+    RUNS,
+    Settings,
+    read_json,
+    restore_worker_paths,
+    worker_directory,
+    worker_fields,
+    write_json,
+)
 from ..execution.logio import ProcessLog
+from ..execution.ownership import device_lock
+from .actions import coordinate_action, screen_action, tap_text
 
 
 def _clear_result(path):
@@ -103,8 +111,8 @@ def single(settings, action, values, delay=0, timeout=60, *, recovery=False, the
 
 
 def worker(folder):
-    from .vision import Vision, wait
     from ..execution.cancellation import check_cancel
+    from .vision import Vision, wait
     folder = Path(folder)
     request = read_json(folder / 'request.json')
     fields = restore_worker_paths(request['settings'])

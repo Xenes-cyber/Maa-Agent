@@ -1,8 +1,8 @@
 """Offline review of independent battle phases. All clocks use real seconds."""
-from bisect import bisect_left
 import math
-from pathlib import Path
 import re
+from bisect import bisect_left
+from pathlib import Path
 
 from ..config import read_json
 from .log_reader import decode_callback, read_records, timestamp

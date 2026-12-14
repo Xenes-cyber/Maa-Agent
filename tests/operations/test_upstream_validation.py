@@ -1,15 +1,16 @@
 import io
 import json
-from pathlib import Path
 import tempfile
-from types import SimpleNamespace
-import unittest
-from unittest.mock import Mock, patch
-from contextlib import redirect_stdout
 import tomllib
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from maa_agent.config import write_json
 
 from scripts import check_upstream
-from maa_agent.config import write_json
 
 
 class UpstreamValidationTests(unittest.TestCase):

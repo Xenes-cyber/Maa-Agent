@@ -1,5 +1,6 @@
 """Build native task overlays for theme entry and resuming an exploration."""
 from pathlib import Path
+
 from ..config import write_json
 from ..operations.resources import task_definitions
 

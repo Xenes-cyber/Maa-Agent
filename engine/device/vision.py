@@ -1,18 +1,19 @@
 """MaaFramework screenshot/OCR/template matching. Never uses desktop automation."""
-from datetime import datetime, timezone
 import re
 import time
+from datetime import UTC, datetime
 from pathlib import Path
-from ..config import RUNTIME, option, file_lock
-from ..errors import PendingOperation
+
 from ..artifacts.observations import save_observation
+from ..battle.formation import cells, empty_card, tab_evidence
+from ..config import RUNTIME, file_lock, option
+from ..errors import PendingOperation
+from ..execution.cancellation import check_cancel
+from ..operations.resources import metadata
 from .recognition.prompts import defer_video_download, modal_target, story_skip_matches
 from .recognition.sanity import home_sanity_extended_roi, home_sanity_roi
-from .state import interpret, STAGE_CODE, stage_matches
+from .state import STAGE_CODE, interpret, stage_matches
 from .templates import prepare_bundle
-from ..operations.resources import metadata
-from ..battle.formation import tab_evidence, cells, empty_card
-from ..execution.cancellation import check_cancel
 
 
 def wait(job, seconds=30):
@@ -75,7 +76,11 @@ class ReadOnlyCapture:
     """Screenshot-only connection with the native input service disabled."""
     def __init__(self, settings):
         from maa.controller import AdbController
-        from maa.define import MaaAdbInputMethodEnum, MaaAdbScreencapMethodEnum, LoggingLevelEnum
+        from maa.define import (
+            LoggingLevelEnum,
+            MaaAdbInputMethodEnum,
+            MaaAdbScreencapMethodEnum,
+        )
         from maa.tasker import Tasker
         Tasker.set_stdout_level(LoggingLevelEnum.Off)
         self.settings = settings
@@ -87,7 +92,7 @@ class ReadOnlyCapture:
         from PIL import Image
         path = Path(path)
         image = _capture_image(self.controller)
-        observed_at = datetime.now(timezone.utc).isoformat()
+        observed_at = datetime.now(UTC).isoformat()
         path.parent.mkdir(parents=True, exist_ok=True)
         Image.fromarray(image[:, :, ::-1]).save(path)
         from ..artifacts.retention import retention_checkpoint
@@ -110,7 +115,11 @@ class Vision(ReadOnlyCapture):
         from maa.tasker import Tasker
         from maa.toolkit import Toolkit
         Toolkit.init_option(str(RUNTIME / 'framework'))
-        from maa.define import LoggingLevelEnum, MaaAdbInputMethodEnum, MaaAdbScreencapMethodEnum
+        from maa.define import (
+            LoggingLevelEnum,
+            MaaAdbInputMethodEnum,
+            MaaAdbScreencapMethodEnum,
+        )
         Tasker.set_stdout_level(LoggingLevelEnum.Off)
         self.settings = settings
         self.readonly = readonly
@@ -144,7 +153,7 @@ class Vision(ReadOnlyCapture):
         image = _capture_image(self.controller)
         self.last_image = image
         result = {'state': 'unknown', 'observation_detail': 'pixels', 'words': [], 'matches': {},
-                  'observed_at': datetime.now(timezone.utc).isoformat(), 'screenshot': None}
+                  'observed_at': datetime.now(UTC).isoformat(), 'screenshot': None}
         if save:
             return save_observation(image, result, evidence_dir or RUNTIME / 'observations', self.settings.data / 'debug')
         return result
@@ -170,7 +179,7 @@ class Vision(ReadOnlyCapture):
         if name is not None and (not name or Path(name).name != name or name in ('.', '..') or '/' in name or '\\' in name):
             raise ValueError('Observation name requires one filename stem')
         image = _capture_image(self.controller)
-        observed_at = datetime.now(timezone.utc).isoformat()
+        observed_at = datetime.now(UTC).isoformat()
         self.last_image = image
         ocr = self.recognize('OCR', JOCR(roi=(0,0,1280,720), threshold=.6), image)
         words = ocr.raw_detail.get('all', [])
@@ -256,7 +265,7 @@ class Vision(ReadOnlyCapture):
                                  self.read_words(extended, contrast=contrast, image=image))
                 result = interpret(words, flags)
                 result.update(sanity_roi=numeric_roi, sanity_extended_roi=extended)
-        from ..accounts.currency import observations, FIELDS
+        from ..accounts.currency import FIELDS, observations
         currency = observations(words, observed_at)
         for field, value in currency.items():
             if value['value'] is None and (value['has_numeric_hint'] or getattr(self, 'currency_retry_missing', False)):
@@ -280,7 +289,7 @@ class Vision(ReadOnlyCapture):
         wait(self.controller.post_click(x+w//2,y+h//2))
 
     def formation_evidence(self, image):
-        from maa.pipeline import JTemplateMatch, JOCR
+        from maa.pipeline import JOCR, JTemplateMatch
         evidence = tab_evidence(image)
         occupied, empty, unknown, names = [], [], [], []
         if 'formation_card' not in self.templates:
@@ -310,9 +319,9 @@ class Vision(ReadOnlyCapture):
         return evidence, names
 
     def cost_words(self, image):
+        import numpy as np
         from maa.pipeline import JOCR
         from PIL import Image
-        import numpy as np
         crop = image[645:720, 1020:1280]
         enlarged = np.asarray(Image.fromarray(crop).resize((780, 225)))
         grey = enlarged.mean(axis=2)
@@ -341,9 +350,9 @@ class Vision(ReadOnlyCapture):
 
     def identity_words(self, roi, image=None):
         """Enlarge low-contrast name strokes and inspect both polarities."""
-        from maa.pipeline import JOCR
-        from PIL import Image, ImageOps, ImageFilter
         import numpy as np
+        from maa.pipeline import JOCR
+        from PIL import Image, ImageFilter, ImageOps
         image = image if image is not None else wait(self.controller.post_screencap()).get()
         x, y, width, height = roi
         crop = Image.fromarray(image[y:y + height, x:x + width]).convert('L')

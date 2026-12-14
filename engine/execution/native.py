@@ -3,13 +3,13 @@
 Interface: MaaAssistantArknights src/Python/asst/asst.py and include/AsstCaller.h.
 The caller owns device_lock, and all task callbacks remain local.
 """
-from contextlib import ExitStack
 import ctypes
 import json
 import os
-from pathlib import Path
 import threading
 import time
+from contextlib import ExitStack
+from pathlib import Path
 
 from ..artifacts.evidence import attach_evidence
 from ..config import option, project_path, write_json

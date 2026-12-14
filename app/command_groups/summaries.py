@@ -1,6 +1,6 @@
 """Bound large terminal replies without mutating the full records."""
-from collections import Counter
 import json
+from collections import Counter
 
 from .. import config
 

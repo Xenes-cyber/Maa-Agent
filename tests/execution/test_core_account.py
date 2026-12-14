@@ -1,17 +1,18 @@
 import io
 import json
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
 from contextlib import ExitStack, nullcontext
+from pathlib import Path
 from unittest.mock import Mock, patch
+
 from maa_agent.accounts import account, roster
 from maa_agent.artifacts import retention
+from maa_agent.config import Settings
 from maa_agent.execution import core, runner
 from maa_agent.execution import native as native_core
-from maa_agent.config import Settings
 
 
 class CoreAccountTests(unittest.TestCase):

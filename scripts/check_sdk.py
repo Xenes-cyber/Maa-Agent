@@ -1,16 +1,17 @@
 """Exercise the installed SDK with a synthetic frame and an offline controller."""
 import json
-from pathlib import Path
+import subprocess
 import sys
 import tempfile
-import subprocess
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
 def check_regions():
-    import numpy as np
     from unittest.mock import Mock
+
+    import numpy as np
     from maa_agent.device.recognition.battle import battle_hud
     from maa_agent.device.recognition.sanity import home_sanity_extended_roi
     from maa_agent.device.ui_session import color_targets
@@ -39,10 +40,10 @@ def check_regions():
 
 
 def run(root):
-    import numpy as np
     from types import SimpleNamespace
     from unittest.mock import patch
-    from PIL import Image
+
+    import numpy as np
     from maa.controller import CustomController
     from maa.define import LoggingLevelEnum
     from maa.library import Library
@@ -52,6 +53,7 @@ def run(root):
     from maa.toolkit import Toolkit
     from maa_agent.config import write_json
     from maa_agent.device.vision import Vision, wait
+    from PIL import Image
 
     check_regions()
     template = np.random.default_rng(7).integers(0, 256, (24, 32, 3), dtype=np.uint8)

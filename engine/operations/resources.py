@@ -1,6 +1,7 @@
 """Use the effective CLI resources, with a single legacy index fallback."""
-from pathlib import Path
 import shutil
+from pathlib import Path
+
 from ..config import read_json
 
 OCR_MODELS = (
@@ -35,7 +36,13 @@ def task_definitions(resource):
 
 def _offline_overview():
     """Resolve map data without requiring an ADB executable or a device profile."""
-    from ..config import cli_directory, cli_environment_paths, cli_executable, local_options, project_path
+    from ..config import (
+        cli_directory,
+        cli_environment_paths,
+        cli_executable,
+        local_options,
+        project_path,
+    )
     local = local_options()
     env = cli_environment_paths(local)
     data = Path(env['MAA_DATA_DIR']).expanduser().resolve() if env.get('MAA_DATA_DIR') else None

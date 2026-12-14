@@ -1,5 +1,6 @@
 """Validate advance-chain manifests and apply per-stage option precedence."""
 from pathlib import Path
+
 from ..config import read_json
 
 STAGE_OPTIONS = ('practice_first', 'zero_ap', 'difficulty', 'formation', 'skip_story', 'timeout',

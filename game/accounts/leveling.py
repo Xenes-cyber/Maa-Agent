@@ -1,16 +1,17 @@
 """Select an operator natively, then verify every level-selection and spending step."""
-from pathlib import Path
 import re
 import time
+from pathlib import Path
 from uuid import uuid4
-from ..config import RUNS, write_json, read_json
-from .account import account_folder, update_operator_facts
+
+from ..artifacts.retention import retention_scope
+from ..config import RUNS, read_json, write_json
+from ..device.labels import joined_words, matching
+from ..execution.cancellation import check_cancel
 from ..execution.core import execute_core
 from ..execution.ownership import device_lock
-from ..artifacts.retention import retention_scope
+from .account import account_folder, update_operator_facts
 from .training import confirm_identity
-from ..device.labels import matching, joined_words
-from ..execution.cancellation import check_cancel
 
 TARGET_ROI = [620, 380, 150, 80]
 NAME_ROI = [0, 380, 550, 300]

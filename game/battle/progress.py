@@ -1,5 +1,5 @@
 """Durable chain progress. Child runs own their full evidence and game results."""
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
@@ -7,7 +7,7 @@ from ..config import write_json
 
 
 def _now():
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 class ChainProgress:

@@ -1,6 +1,7 @@
 """Discover saved task IDs through local records."""
-from datetime import datetime, timezone
-from ..config import RUNS, RUNTIME, write_json, read_json
+from datetime import UTC, datetime
+
+from ..config import RUNS, RUNTIME, read_json, write_json
 
 
 def archive_run(run_id, reason=None):
@@ -8,7 +9,7 @@ def archive_run(run_id, reason=None):
     folder = run_folder(run_id)
     if not any((folder / name).is_file() for name in ('request.json', 'result.json')):
         raise ValueError('Select an existing task record to archive')
-    record = {'archived': True, 'archived_at': datetime.now(timezone.utc).isoformat(),
+    record = {'archived': True, 'archived_at': datetime.now(UTC).isoformat(),
               'reason': reason or 'operator_archived_history'}
     write_json(folder / 'archive.json', record)
     return {'run_id': run_id, **record, 'record_only': True, 'process_stopped': False, 'evidence_dir': str(folder)}
@@ -66,7 +67,7 @@ def list_runs(kind=None, active=False, limit=20, *, managed=False):
             continue
         updated = max(stamps)
         row = {'run_id': run_id, 'context': context, 'executor': executor, 'active': is_active,
-               'updated_at': datetime.fromtimestamp(updated, timezone.utc).isoformat(),
+               'updated_at': datetime.fromtimestamp(updated, UTC).isoformat(),
                'game_result': result.get('game_result', 'unknown'), 'evidence_dir': str(folder),
                'managed': host_file.is_file(), 'archived': archived, 'archive': archive, 'warnings': warnings}
         if context.get('kind') == 'advance-chain' and isinstance(result.get('progress'), dict):
