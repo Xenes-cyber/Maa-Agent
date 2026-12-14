@@ -111,10 +111,14 @@ def _reread_badge(word, image, reread):
     return None
 
 
+class ModulePageNotVerified(ValueError):
+    """The captured frame cannot yet establish that the module page is open."""
+
+
 def module_inventory(observation, image=None, reread=None):
     words = observation.get('words', [])
     if '基础数值' not in _texts(words, (0, 50, 310, 125)):
-        raise ValueError('module_page_not_verified: missing module attributes header')
+        raise ModulePageNotVerified('module_page_not_verified: missing module attributes header')
     cards = {}
     for word in words:
         if word.get('score', 0) < .6 or not _inside(word['box'], 785, 80, 1020, 715):
@@ -131,5 +135,5 @@ def module_inventory(observation, image=None, reread=None):
         value = _unique(values) if values else _arrow_level(image, x, y)
         cards.setdefault(code, set()).add(value)
     if not cards:
-        raise ValueError('module_page_not_verified: no identifiable module cards')
+        raise ModulePageNotVerified('module_page_not_verified: no identifiable module cards')
     return {code: value for code, readings in cards.items() if (value := _unique(readings)) is not None}
