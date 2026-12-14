@@ -47,11 +47,11 @@ class RetentionTests(unittest.TestCase):
 
         with patch.object(Path, 'resolve', track):
             report = storage.trim_cache(apply=False, maa_debug_dir=self.runtime / 'shots')
-        self.assertNotIn(record, resolved)
+        self.assertNotIn(record.resolve(), resolved)
         self.assertEqual(report['screenshots']['before_bytes'], 138)
         self.assertEqual(report['retained_observations'], 1)
         preview = storage.trim_cache(keep=0, apply=False)
-        self.assertEqual(preview['files'], [str(image), str(sidecar)])
+        self.assertEqual(preview['files'], [str(image.resolve()), str(sidecar.resolve())])
         self.assertEqual(preview['retained_observations'], 0)
         self.assertTrue(image.exists() and sidecar.exists())
 
