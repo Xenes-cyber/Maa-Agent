@@ -1,7 +1,8 @@
+import argparse
 import io
 import json
 from unittest.mock import Mock, patch
-from maa_agent import core, recovery, roguelike
+from maa_agent import commands, core, daemon, recovery, roguelike
 from regression_helpers import IsolatedTest, settlement
 
 
@@ -15,6 +16,22 @@ class ManagedModeTests(IsolatedTest):
                   'monthly_squad_auto_iterate': True, 'monthly_squad_check_comms': True,
                   'deep_exploration_auto_iterate': True, 'use_support': False}
         return self.save(self.root / 'task.json', {'tasks': [{'type': 'Roguelike', 'params': params}]}), params
+
+    def test_direct_and_managed_launch_share_plan_and_keep_distinct_budgets(self):
+        source, _ = self.task_file(0)
+        parser = argparse.ArgumentParser()
+        commands.add_commands(parser.add_subparsers(dest='command'))
+        options = [str(source), '--mode', '6', '--resume', '--stop-after-battle']
+        with patch.object(commands.Settings, 'load', return_value=self.settings), \
+                patch.object(roguelike, 'run') as run, patch.object(daemon, 'start') as start:
+            commands.dispatch(parser.parse_args(['roguelike', *options]))
+            commands.dispatch(parser.parse_args(['daemon', 'start', *options]))
+        self.assertEqual(run.call_args.args[1], start.call_args.args[1])
+        self.assertEqual(run.call_args.args[1]['params']['mode'], 6)
+        self.assertEqual(run.call_args.args[3], 86400)
+        self.assertEqual(start.call_args.args[3], 604800)
+        for call in (run.call_args, start.call_args):
+            self.assertTrue(call.kwargs['stop_battle'])
 
     def test_modes_preserve_original_native_goal_parameters(self):
         for mode in (0, 6, 7):

@@ -7,6 +7,8 @@
 实战临时热修涉及 `maa_agent/workflow.py`、`maa_agent/vision.py` 及 `maa_agent/copilot.py` 中的 MoveCamera 白名单。
 正式版本已覆盖结算过渡、剧情入口和镜头移动兼容；更新前先对照这些文件，确认保留其他独立修改。
 
+以上路径对应旧版源码。目录重构后，相关实现分别位于 `maa_agent/battle/workflow.py`、`maa_agent/device/vision.py` 和 `maa_agent/battle/copilot.py`。从新版继续更新时，请按[维护指南](architecture.md)核对实际修改的文件。
+
 已有 Git 可用时，在实际源码目录查看修改：
 
 ```powershell
@@ -25,6 +27,7 @@ Git 远端需指向自己的 `Xenes-cyber/Maa-Agent` 仓库。其他本地源码
 ## 使用源码包更新
 
 沿用当前源码包同步方式，更新源码、说明和通用模板，保留 `.venv/`、本地 `config/`、`data/` 与运行目录中的用户内容。
+同步 `maa_agent/` 时请包含全部子目录；包根目录保留的旧模块名会加载子目录中的实现。
 本次活动的 `data/copilots/act56side/` 和 `data/plans/act56side-*.json` 继续保留原文件。
 
 ## 更新后先检查路径与资源

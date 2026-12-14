@@ -1,13 +1,5 @@
-"""Cancellation checks for explicit task and parent-task markers."""
-from pathlib import Path
+"""Compatibility import for maa_agent.execution.cancellation."""
+import sys
+from .execution import cancellation as _implementation
 
-
-def requested(paths):
-    return any(Path(path).exists() for path in paths)
-
-
-def check_cancel(paths):
-    from .guard import assert_clear
-    assert_clear()
-    if requested(paths):
-        raise InterruptedError('cancelled')
+sys.modules[__name__] = _implementation

@@ -13,6 +13,23 @@ from maa_agent.logio import BinaryLog
 from regression_helpers import IsolatedTest
 
 
+class ModuleCompatibilityTests(IsolatedTest):
+    def test_legacy_imports_share_their_domain_state(self):
+        from maa_agent.accounts import account as accounts
+        from maa_agent.artifacts import retention
+        from maa_agent.battle import workflow as battle
+        from maa_agent.device import vision
+        from maa_agent.execution import runner as execution
+        from maa_agent.managed import daemon as managed
+        from maa_agent.operations import policy as policies
+        from maa_agent import vision as legacy_vision
+
+        for old, current in ((runner, execution), (storage, retention), (account, accounts),
+                             (workflow, battle), (legacy_vision, vision), (daemon, managed), (policy, policies)):
+            self.assertIs(old, current)
+        self.assertIs(battle.device_lock, execution.device_lock)
+
+
 class SavedRunTests(IsolatedTest):
     def setUp(self):
         super().setUp()
@@ -180,6 +197,7 @@ class JobStartupTests(IsolatedTest):
         self.assertEqual(self.result()['error'], str(failure))
         self.assertEqual(self.result()['game_result'], 'unknown')
         self.assertTrue(launch.call_args.kwargs['stdout'].closed)
+        self.assertEqual(Path(launch.call_args.kwargs['cwd']), Path(__file__).resolve().parents[1])
         self.assertEqual(json.loads((self.folder / 'request.json').read_text())['task'], self.task)
         self.assertEqual(runs.list_runs(active=True)['runs'], [])
 

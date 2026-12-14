@@ -322,6 +322,19 @@ class DailyAndArchiveTests(IsolatedTest):
 
 
 class EvidenceRoleTests(IsolatedTest):
+    def test_native_and_poll_read_the_same_pending_capture(self):
+        folder = self.root / 'run'
+        capture = {'shot_now': {'path': 'late.png'}}
+        self.save(folder / 'failure-evidence.json', capture)
+        for status, key in [('completed', 'diagnostic_evidence'), ('failed', 'evidence')]:
+            pending = {'executor': status, 'evidence': {'status': 'pending'}}
+            self.save(folder / 'result.json', pending)
+            self.save(folder / 'native-result.json', pending)
+            with patch.object(runner, 'run_folder', return_value=folder):
+                for result in (core._read_execution(folder), runner.poll('abc')):
+                    self.assertEqual(result[key], capture)
+                    self.assertEqual(result['executor'], status)
+
     def test_native_subtask_retry_capture_is_diagnostic_after_success(self):
         instance = core._NativeSession(self.settings, self.root)
         instance.connection_log = Mock()

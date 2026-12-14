@@ -167,6 +167,16 @@ class RuntimeOptimizationTests(unittest.TestCase):
                    'PIL': SimpleNamespace(Image=SimpleNamespace(fromarray=lambda image: Picture()))}
         return vision, frame, modules
 
+    def test_joined_labels_keep_each_spans_bounds_score_and_order(self):
+        from maa_agent.labels import joined_words
+        words = [{'text': 'C', 'box': [42, 12, 9, 18], 'score': .94},
+                 {'text': 'B', 'box': [24, 8, 15, 20], 'score': .91},
+                 {'text': 'A', 'box': [10, 10, 12, 15], 'score': .98},
+                 {'text': 'D', 'box': [110, 10, 10, 15], 'score': .99}]
+        joined = joined_words(words, [0, 0, 1280, 720])[len(words):]
+        self.assertEqual([(w['text'], w['box'], w['score']) for w in joined], [
+            ('AB', [10, 8, 29, 20], .91), ('ABC', [10, 8, 41, 22], .91), ('BC', [24, 8, 27, 22], .91)])
+
     def test_home_retry_reuses_the_initial_frame(self):
         vision, frame, modules = self.observer()
         def recognize(kind, params, image):
@@ -234,6 +244,24 @@ class RuntimeOptimizationTests(unittest.TestCase):
         with self.assertRaises(InterruptedError):
             vision.story_step(cancel_paths=(cancel,))
         vision.click_match.assert_not_called()
+
+    def test_pixels_and_full_observations_keep_distinct_save_conditions(self):
+        vision, _, modules = self.observer()
+        vision.recognize.return_value = SimpleNamespace(raw_detail={'all': []})
+        folder = self.root / 'frames'
+        with patch.dict('sys.modules', modules), patch.object(storage, 'retention_checkpoint') as checkpoint:
+            self.assertIsNone(vision.pixels(evidence_dir=folder)['screenshot'])
+            checkpoint.assert_not_called()
+            pixels = vision.pixels(save=True, evidence_dir=folder)
+            full = vision.observe(evidence_dir=folder, name='after')
+            self.assertEqual(checkpoint.call_count, 2)
+            self.assertEqual(vision.recognize.call_count, 1)
+            for result, call in zip((pixels, full), checkpoint.call_args_list):
+                path = Path(result['screenshot'])
+                self.assertEqual(call.kwargs['protected'], (path,))
+                self.assertEqual(json.loads(path.with_suffix('.json').read_text(encoding='utf-8')), result)
+            self.assertEqual(Path(full['screenshot']), folder / 'after.png')
+            self.assertEqual(pixels['observation_detail'], 'pixels')
 
     def test_named_capture_retains_one_image_at_the_existing_milestone_path(self):
         vision, _frame, modules = self.observer()

@@ -1,12 +1,11 @@
 import argparse
 import json
-from pathlib import Path
 import sys
 from uuid import uuid4
 from .config import RUNS, Settings
-from .runner import device_lock, execute, poll, run_folder, start_job, worker
-from .state import verdict, stage_matches
-from .copilot import copilot_request
+from .execution.runner import device_lock, execute, poll, run_folder, start_job, worker
+from .device.state import verdict, stage_matches
+from .battle.copilot import copilot_request
 
 
 def compact(value):
@@ -30,57 +29,11 @@ def main():
         sys.stdout.reconfigure(encoding='utf-8')
     parser = JSONParser(description='Evidence-based MAA tools. Outputs JSON; never uses computer-use.')
     sub = parser.add_subparsers(dest='command',required=True)
-    doctor = sub.add_parser('doctor', help='Check deployment, resources and ADB without game inputs')
-    doctor.add_argument('--observe', action='store_true', help='Also capture the game and check OCR')
-    doctor.add_argument('--activity', help='Check whether map metadata contains this activity ID')
-    capture = sub.add_parser('observe')
-    capture.add_argument('--no-save', action='store_true')
-    capture.add_argument('--full', action='store_true')
-    sub.add_parser('home')
-    stage = sub.add_parser('stage',help='Open a stage from its current chapter map')
-    stage.add_argument('code')
-    nav = sub.add_parser('annihilation')
-    nav.add_argument('--expected-stage',required=True)
-    run = sub.add_parser('run-copilot')
-    run.add_argument('file')
-    run.add_argument('--expected-stage',required=True)
-    run.add_argument('--expected-kills',type=int,default=400)
-    run.add_argument('--timeout',type=int,default=2400)
-    run.add_argument('--sync', action='store_true', help='Keep execution in the foreground on short-lived terminals')
-    run.add_argument('--formation', action=argparse.BooleanOptionalAction, default=True)
-    run.add_argument('--from-formation', action='store_true', help='Caller has already confirmed the stage and entered its formation page')
-    run.add_argument('--skip-story', action='store_true')
-    run.add_argument('--borrow-missing', action='store_true', help='Explicitly allow support selection for one missing operator')
-    run.add_argument('--save-auto-deploy', action='store_true', help='Explicitly approve proxy-save confirmation after the clear')
-    run.add_argument('--activity')
-    run.add_argument('--stage-id', dest='selected_stage_id')
-    run.add_argument('--difficulty', choices=['standard', 'adverse'])
-    run.add_argument('--record-frames', dest='frame_interval', type=float, default=0, metavar='SECONDS')
-    resume = sub.add_parser('resume')
-    resume.add_argument('--parent',required=True)
-    resume.add_argument('--actions',required=True,type=Path)
-    resume.add_argument('--timeout',type=int,default=1200)
-    query = sub.add_parser('poll')
-    query.add_argument('run_id')
-    query.add_argument('--observe',action='store_true',help='Attach fresh read-only game observation')
-    cancel = sub.add_parser('cancel')
-    cancel.add_argument('run_id')
-    leave = sub.add_parser('exit-battle', help='Stop the executor, abandon combat, and close settlement')
-    leave.add_argument('--run-id', help='Worker to cancel before interacting with the game')
-    leave.add_argument('--expected-stage', help='Reopen and verify this stage after exiting')
-    verify = sub.add_parser('verify')
-    verify.add_argument('--expected-kills',type=int,default=400)
-    hidden = sub.add_parser('_worker',help=argparse.SUPPRESS)
-    hidden.add_argument('run_id')
-    native = sub.add_parser('_core-worker', help=argparse.SUPPRESS)
-    native.add_argument('folder')
-    session = sub.add_parser('_core-session', help=argparse.SUPPRESS)
-    session.add_argument('folder')
-    daemon_worker = sub.add_parser('_daemon-worker', help=argparse.SUPPRESS)
-    daemon_worker.add_argument('folder')
-    ui_worker = sub.add_parser('_ui-worker', help=argparse.SUPPRESS)
-    ui_worker.add_argument('folder')
-    from .commands import add_commands
+    from .commands import add_commands, add_entry_commands
+    add_entry_commands(sub)
+    sub.add_parser('_worker', help=argparse.SUPPRESS).add_argument('run_id')
+    for name in ('_core-worker', '_core-session', '_daemon-worker', '_ui-worker'):
+        sub.add_parser(name, help=argparse.SUPPRESS).add_argument('folder')
     add_commands(sub)
     args = parser.parse_args()
     try:
@@ -94,35 +47,35 @@ def main():
                     raise SystemExit(status)
                 return
         elif args.command == '_worker':
-            from .logio import worker_log
-            from .storage import retention_scope
+            from .execution.logio import worker_log
+            from .artifacts.retention import retention_scope
             with worker_log(run_folder(args.run_id) / 'worker.log'), retention_scope():
                 worker(args.run_id)
             return
         elif args.command == '_core-worker':
-            from .core import core_worker
+            from .execution.core import core_worker
             core_worker(args.folder)
             return
         elif args.command == '_ui-worker':
-            from .ui_worker import worker as ui_worker
+            from .device.ui_worker import worker as ui_worker
             ui_worker(args.folder)
             return
         elif args.command == '_core-session':
-            from .core import core_session_worker
+            from .execution.core import core_session_worker
             core_session_worker(args.folder)
             return
         elif args.command == '_daemon-worker':
-            from .daemon import worker as daemon_worker
+            from .managed.daemon import worker as daemon_worker
             from .errors import result_exit
             result = daemon_worker(args.folder)
             raise SystemExit(result_exit(result, result.get('context', {}).get('kind', 'roguelike')))
         elif args.command == 'doctor':
-            from .doctor import diagnose
+            from .operations.doctor import diagnose
             result = diagnose(observe=args.observe, activity=args.activity)
         elif args.command == 'poll':
             result = poll(args.run_id)
             if args.observe:
-                from .vision import Vision
+                from .device.vision import Vision
                 current = Vision(Settings.load(), readonly=True).observe()
                 current['outcome'] = verdict(current, result['handoff']['context'].get('expected_kills', 400))
                 result['current_observation'] = current
@@ -133,9 +86,9 @@ def main():
             (folder / 'cancel').touch()
             result = {'executor':'cancellation_requested','game_stopped':False,'next':'poll_then_observe'}
         elif args.command == 'exit-battle':
-            from .battle_exit import exit_battle
-            from .runner import cancel_and_wait
-            from .vision import Vision
+            from .battle.battle_exit import exit_battle
+            from .execution.runner import cancel_and_wait
+            from .device.vision import Vision
             executor = cancel_and_wait(args.run_id) if args.run_id else None
             folder = RUNS / 'navigation' / uuid4().hex
             from .config import write_json
@@ -174,7 +127,7 @@ def main():
             context = {**parent['context'],'kind':'resume','parent':args.parent}
             result = start_job(task,context,args.timeout)
         else:
-            from .vision import Vision
+            from .device.vision import Vision
             settings = Settings.load()
             if args.command in ('observe','verify'):
                 # Read-only capture can run while our CLI worker is active.
@@ -199,7 +152,7 @@ def main():
         from .errors import result_exit
         status = result_exit(result, args.command, getattr(args, 'operation', None))
         if args.command == 'ui' and getattr(args, 'compact', False):
-            from .ui import compact_batch
+            from .device.ui import compact_batch
             output = compact_batch(result)
         else:
             output = result if getattr(args, 'full', False) else compact(result)
