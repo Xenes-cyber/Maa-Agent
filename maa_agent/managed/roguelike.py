@@ -10,6 +10,7 @@ from ..artifacts.retention import retention_scope
 from ..execution.cancellation import check_cancel
 from .roguelike_safety import prepare_entry, verify_battle_pause
 from .overlays import resume_overlay
+from .progress import phase_files
 
 THEMES = {'Phantom', 'Mizuki', 'Sami', 'Sarkaz', 'JieGarden', 'BlackFlow'}
 
@@ -88,6 +89,166 @@ def request_stop(run_id, boundary):
     return {'run_id': run_id, f'stop_after_{boundary}': 'armed', 'next': 'poll'}
 
 
+class _Explorations:
+    """One managed run shares its deadline and cancellation paths across all phases."""
+
+    def __init__(self, settings, plan, folder, result, deadline):
+        self.settings = settings
+        self.plan = plan
+        self.folder = folder
+        self.result = result
+        self.deadline = deadline
+        self.theme = plan['params']['theme']
+        self.cancellations = (folder / 'cancel',)
+        self.marker = folder / 'stop-after-current'
+        self.battle_marker = folder / 'stop-after-battle'
+
+    def remaining_time(self):
+        seconds = self.deadline - time.monotonic()
+        if seconds <= 0:
+            raise TimeoutError('roguelike_timeout: current game retained')
+        return seconds
+
+    def startup(self):
+        from .recovery import game_running, recover
+        preflight = recover(self.settings, 'home', self.theme, owns_lock=True,
+                            folder=self.folder / 'startup-recovery', cancel_paths=self.cancellations,
+                            timeout=min(40, self.remaining_time()))
+        self.result['startup_recovery'] = preflight
+        if preflight['executor'] != 'completed':
+            self.result.update(executor=preflight['executor'], error=preflight.get('error'))
+            return False
+        tasks = self.plan['startup']
+        if preflight.get('status') == 'unclassified_current_page':
+            client = tasks[0].get('params', {}).get('client_type', 'Official')
+            if game_running(self.settings, client) is not False:
+                self.result.update(executor='error',
+                                   error='startup_page_not_verified: running game retained; inspect or use --resume')
+                return False
+        startup = execute_core(self.settings, tasks, self.folder / 'startup', min(180, self.remaining_time()),
+                               cancel_paths=self.cancellations)
+        self.result['phases'].append({'phase': 'startup', 'execution': startup})
+        if startup['executor'] != 'completed':
+            self.result.update(executor=startup['executor'], error='startup_failed: inspect the retained current game state')
+            return False
+        return True
+
+    def phase_location(self, preserving, index):
+        phase = 'resume' if preserving else 'roguelike'
+        return phase, self.folder / (phase if index == 0 else f'{phase}-{index}')
+
+    def execute_phase(self, phase, directory, control, remaining):
+        preserving = phase == 'resume'
+        if preserving:
+            control['resource_overlay'] = str(resume_overlay(self.settings, directory, self.theme))
+        if self.plan.get('boss_override'):
+            control['resource_overlays'] = [self.plan['boss_override']]
+            control['capture_settlement'] = True
+            self.result['experimental_boss_override'] = self.plan['boss_override']
+        self.result.update(executor='running', active_phase=phase, **phase_files(directory))
+        write_json(self.folder / 'result.json', self.result)
+        params = {**self.plan['params'], 'starts_count': 0 if preserving else remaining}
+        execution = execute_core(self.settings, [{'type': 'Roguelike', 'params': params}], directory, self.remaining_time(),
+                                 cancel_paths=self.cancellations, control=control)
+        self.result['phases'].append({'phase': phase, 'directory': str(directory), 'execution': execution})
+        self.result.update(executor=execution['executor'], stopped_after_current=execution.get('stopped_after_current', False))
+        if execution.get('mode_completion'):
+            self.result.update(mode_completion=execution['mode_completion'], goal_status='native_objectives_completed')
+        facts = execution.get('roguelike_settlements', [])
+        self.result.setdefault('settlements', []).extend(facts)
+        self.result.setdefault('settlement_images', []).extend(execution.get('settlement_images', []))
+        return execution, len(facts)
+
+    def should_stop(self, execution, directory, remaining):
+        if execution.get('stopped_after_battle'):
+            self.result['stopped_after_battle'] = True
+            pause = verify_battle_pause(self.settings, directory, self.theme, cancel_paths=self.cancellations)
+            self.result['battle_pause'] = pause
+            if not pause['verified']:
+                self.result.update(executor='error', error=pause['error'])
+            return True
+        return (execution.get('mode_completion') or execution.get('stopped_after_current')
+                or remaining == 0 or execution['executor'] == 'cancelled')
+
+    def try_recovery(self, attempt, at_boundary):
+        from .recovery import recover
+        recovery = recover(self.settings, 'resume', self.theme, owns_lock=True,
+                           folder=self.folder / f'recovery-{attempt}', cancel_paths=self.cancellations,
+                           finished_exploration=at_boundary, timeout=min(40, self.remaining_time()))
+        self.result.setdefault('recoveries', []).append(recovery)
+        if recovery.get('executor') == 'cancelled':
+            raise InterruptedError('cancelled')
+        return recovery
+
+    def report_incomplete(self, execution, preserving):
+        limit = theme_entry_limit(execution)
+        if limit:
+            self.result.update(executor='error', goal_status='theme_entry_blocked', theme_entry=limit,
+                               error=f'theme_entry_blocked: entry retry limit reached for {self.theme}; '
+                                     'inspect an existing exploration or another entry restriction',
+                               error_code='intervention_required', next='inspect_current_theme')
+        elif not preserving and execution['executor'] == 'completed' and not execution.get('error'):
+            self.result.update(goal_status='native_stopped_before_requested_count', next='inspect_native_stop')
+        else:
+            self.result['error'] = execution.get('error') or 'resume_boundary_unverified: inspect the preserved exploration before continuing'
+            self.result['next'] = 'inspect_then_resume'
+
+    def run(self):
+        check_cancel(self.cancellations)
+        if self.plan['startup'] and not self.startup():
+            return
+        remaining, preserving = self.plan['requested_runs'], self.plan['resume']
+        attempts = phase_index = 0
+        at_boundary = False
+        while remaining > 0:
+            check_cancel(self.cancellations)
+            phase, directory = self.phase_location(preserving, phase_index)
+            control = {
+                'stop_after_current': str(self.marker),
+                'watchdog': self.plan.get('watchdog', {'repeats': 30, 'seconds': 90}),
+                'stop_after_battle': str(self.battle_marker),
+            }
+            if self.plan['params'].get('mode', 0) in (6, 7):
+                control.update(max_runs=remaining, at_exploration_boundary=at_boundary)
+                if at_boundary and self.marker.is_file():
+                    self.result.update(executor='completed', stopped_after_current=True)
+                    return
+            entry = prepare_entry(self.settings, {**self.plan, 'resume': preserving}, directory / 'entry',
+                                  finished_exploration=at_boundary, cancel_paths=self.cancellations,
+                                  timeout=min(120, self.remaining_time()))
+            self.result.setdefault('entry_checks', []).append(entry)
+            if entry.get('previous_completion') and preserving:
+                self.result.setdefault('settlements', []).append(entry['previous_completion'])
+                remaining -= 1
+                preserving = False
+                if remaining <= 0:
+                    self.result.update(executor='completed', goal_status='existing_exploration_settled')
+                    return
+                phase, directory = self.phase_location(preserving, phase_index)
+                control['max_runs'] = remaining
+
+            execution, settled = self.execute_phase(phase, directory, control, remaining)
+            at_boundary = execution.get('at_exploration_boundary', False)
+            remaining = max(0, remaining - settled)
+            if self.should_stop(execution, directory, remaining):
+                return
+            if preserving and settled and execution['executor'] == 'completed':
+                preserving, phase_index = False, phase_index + 1
+                continue
+            if attempts < self.plan.get('recovery_attempts', 8):
+                recovery = self.try_recovery(attempts + 1, at_boundary)
+                if recovery.get('goal_status') == 'theme_entry_blocked':
+                    self.result.update(executor='error', goal_status='theme_entry_blocked',
+                                       error=recovery['error'], error_code='intervention_required',
+                                       next='resume_or_finish_existing_theme')
+                    return
+                if recovery.get('recovered') and recovery['executor'] == 'completed':
+                    attempts, phase_index, preserving = attempts + 1, phase_index + 1, not at_boundary
+                    continue
+            self.report_incomplete(execution, preserving)
+            return
+
+
 def run(settings, plan, stop_current=False, timeout=86400, *, folder=None, owns_lock=False, stop_battle=False):
     if stop_current and stop_battle:
         raise ValueError('Choose one stop boundary: current exploration or battle')
@@ -95,138 +256,19 @@ def run(settings, plan, stop_current=False, timeout=86400, *, folder=None, owns_
     if not owns_lock:
         with device_lock(), retention_scope(settings.data / 'debug'):
             return run(settings, plan, stop_current, timeout, folder=folder, owns_lock=True, stop_battle=stop_battle)
-    marker = folder / 'stop-after-current'
-    battle_marker = folder / 'stop-after-battle'
-    cancellations = (folder / 'cancel',)
     result = {'run_id': folder.name, 'executor': 'running', 'game_result': 'unknown',
               'context': {'kind': 'roguelike', 'theme': plan['params']['theme'],
                           'mode': plan['params'].get('mode', 0), 'resume': plan['resume']},
               'requested_runs': plan['requested_runs'], 'phases': [], 'evidence_dir': str(folder)}
     write_json(folder / 'request.json', {'context': result['context'], 'plan': plan, 'timeout': timeout})
     write_json(folder / 'result.json', result)
-    deadline = time.monotonic() + timeout
-    def remaining_time():
-        seconds = deadline - time.monotonic()
-        if seconds <= 0:
-            raise TimeoutError('roguelike_timeout: current game retained')
-        return seconds
+    task = _Explorations(settings, plan, folder, result, time.monotonic() + timeout)
     if stop_current:
-        marker.touch()
+        task.marker.touch()
     if stop_battle:
-        battle_marker.touch()
+        task.battle_marker.touch()
     try:
-        check_cancel(cancellations)
-        if plan['startup']:
-            from .recovery import recover
-            preflight = recover(settings, 'home', plan['params']['theme'], owns_lock=True,
-                                folder=folder / 'startup-recovery', cancel_paths=cancellations,
-                                timeout=min(40, remaining_time()))
-            result['startup_recovery'] = preflight
-            if preflight['executor'] != 'completed':
-                result.update(executor=preflight['executor'], error=preflight.get('error'))
-                return result
-            if preflight.get('status') == 'unclassified_current_page':
-                from .recovery import game_running
-                client = plan['startup'][0].get('params', {}).get('client_type', 'Official')
-                if game_running(settings, client) is not False:
-                    result.update(executor='error', error='startup_page_not_verified: running game retained; inspect or use --resume')
-                    return result
-            startup = execute_core(settings, plan['startup'], folder / 'startup', min(180, remaining_time()), cancel_paths=cancellations)
-            result['phases'].append({'phase': 'startup', 'execution': startup})
-            if startup['executor'] != 'completed':
-                result.update(executor=startup['executor'], error='startup_failed: inspect the retained current game state')
-                return result
-        remaining, preserving, attempts, phase_index = plan['requested_runs'], plan['resume'], 0, 0
-        at_boundary = False
-        while remaining > 0:
-            check_cancel(cancellations)
-            phase = 'resume' if preserving else 'roguelike'
-            phase_folder = folder / (phase if phase_index == 0 else f'{phase}-{phase_index}')
-            control = {'stop_after_current': str(marker), 'watchdog': plan.get('watchdog', {'repeats': 30, 'seconds': 90})}
-            control['stop_after_battle'] = str(battle_marker)
-            if plan['params'].get('mode', 0) in (6, 7):
-                control['max_runs'] = remaining
-                control['at_exploration_boundary'] = at_boundary
-                if at_boundary and marker.is_file():
-                    result.update(executor='completed', stopped_after_current=True)
-                    break
-            entry = prepare_entry(settings, {**plan, 'resume': preserving}, phase_folder / 'entry',
-                                  finished_exploration=at_boundary, cancel_paths=cancellations,
-                                  timeout=min(120, remaining_time()))
-            result.setdefault('entry_checks', []).append(entry)
-            if entry.get('previous_completion') and preserving:
-                result.setdefault('settlements', []).append(entry['previous_completion'])
-                remaining -= 1
-                preserving = False
-                if remaining <= 0:
-                    result.update(executor='completed', goal_status='existing_exploration_settled')
-                    break
-                phase = 'roguelike'
-                phase_folder = folder / (phase if phase_index == 0 else f'{phase}-{phase_index}')
-                control['max_runs'] = remaining
-            if preserving:
-                control['resource_overlay'] = str(resume_overlay(settings, phase_folder, plan['params']['theme']))
-            if plan.get('boss_override'):
-                control['resource_overlays'] = [plan['boss_override']]
-                control['capture_settlement'] = True
-                result['experimental_boss_override'] = plan['boss_override']
-            result.update(executor='running', active_phase=phase, active_phase_dir=str(phase_folder),
-                          progress_file=str(phase_folder / 'progress.json'),
-                          logs={'native': str(phase_folder / 'debug/asst.log'), 'events': str(phase_folder / 'events.jsonl'),
-                                'output': str(phase_folder / 'core.log')})
-            write_json(folder / 'result.json', result)
-            params = {**plan['params'], 'starts_count': 0 if preserving else remaining}
-            execution = execute_core(settings, [{'type': 'Roguelike', 'params': params}], phase_folder, remaining_time(),
-                                     cancel_paths=cancellations, control=control)
-            result['phases'].append({'phase': phase, 'directory': str(phase_folder), 'execution': execution})
-            at_boundary = execution.get('at_exploration_boundary', False)
-            result.update(executor=execution['executor'], stopped_after_current=execution.get('stopped_after_current', False))
-            if execution.get('mode_completion'):
-                result.update(mode_completion=execution['mode_completion'], goal_status='native_objectives_completed')
-            facts = execution.get('roguelike_settlements', [])
-            result.setdefault('settlements', []).extend(facts)
-            result.setdefault('settlement_images', []).extend(execution.get('settlement_images', []))
-            remaining = max(0, remaining - len(facts))
-            if execution.get('stopped_after_battle'):
-                result['stopped_after_battle'] = True
-                result['battle_pause'] = verify_battle_pause(settings, phase_folder, plan['params']['theme'],
-                                                            cancel_paths=cancellations)
-                if not result['battle_pause']['verified']:
-                    result.update(executor='error', error=result['battle_pause']['error'])
-                break
-            if execution.get('mode_completion') or execution.get('stopped_after_current') or remaining == 0 or execution['executor'] == 'cancelled':
-                break
-            if preserving and facts and execution['executor'] == 'completed':
-                preserving, phase_index = False, phase_index + 1
-                continue
-            if attempts < plan.get('recovery_attempts', 8):
-                from .recovery import recover
-                recovery = recover(settings, 'resume', plan['params']['theme'], owns_lock=True,
-                                   folder=folder / f'recovery-{attempts + 1}', cancel_paths=cancellations,
-                                   finished_exploration=at_boundary, timeout=min(40, remaining_time()))
-                result.setdefault('recoveries', []).append(recovery)
-                if recovery.get('executor') == 'cancelled':
-                    raise InterruptedError('cancelled')
-                if recovery.get('goal_status') == 'theme_entry_blocked':
-                    result.update(executor='error', goal_status='theme_entry_blocked',
-                                  error=recovery['error'], error_code='intervention_required',
-                                  next='resume_or_finish_existing_theme')
-                    break
-                if recovery.get('recovered') and recovery['executor'] == 'completed':
-                    attempts, phase_index, preserving = attempts + 1, phase_index + 1, not at_boundary
-                    continue
-            limit = theme_entry_limit(execution)
-            if limit:
-                result.update(executor='error', goal_status='theme_entry_blocked', theme_entry=limit,
-                              error=f'theme_entry_blocked: entry retry limit reached for {plan["params"]["theme"]}; inspect an existing exploration or another entry restriction',
-                              error_code='intervention_required', next='inspect_current_theme')
-                break
-            if not preserving and execution['executor'] == 'completed' and not execution.get('error'):
-                result.update(goal_status='native_stopped_before_requested_count', next='inspect_native_stop')
-                break
-            result['error'] = execution.get('error') or 'resume_boundary_unverified: inspect the preserved exploration before continuing'
-            result['next'] = 'inspect_then_resume'
-            break
+        task.run()
     except InterruptedError:
         result.update(executor='cancelled', game_stopped=False)
     except TimeoutError as error:

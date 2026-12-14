@@ -8,6 +8,7 @@ from ..execution.cancellation import check_cancel
 from ..config import RUNS, option, write_json
 from ..execution.core import execute_core
 from ..device.labels import matching, normalized
+from .progress import phase_files
 from .recovery import recover
 from ..execution.runner import device_lock
 from ..artifacts.retention import retention_scope
@@ -217,9 +218,7 @@ def run(settings, plan, timeout=86400, *, folder=None):
                 remaining = goal - result['completed_runs'] if goal is not None else None
                 native = folder / f'native-{index}'
                 overlay = loop_overlay(native, remaining)
-                result.update(active_phase='native', active_phase_dir=str(native), progress_file=str(native / 'progress.json'),
-                              logs={'native': str(native / 'debug/asst.log'), 'events': str(native / 'events.jsonl'),
-                                    'output': str(native / 'core.log')})
+                result.update(active_phase='native', **phase_files(native))
                 write_json(folder / 'result.json', result)
                 budget = deadline - time.monotonic()
                 if budget <= 0:
