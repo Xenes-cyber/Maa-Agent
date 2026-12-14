@@ -13,7 +13,22 @@ import time
 import threading
 from uuid import uuid4
 
-ROOT = Path(__file__).resolve().parents[1]
+
+def project_root(package):
+    """Resolve the data home without creating files during a read-only import."""
+    if configured := os.environ.get('MAA_AGENT_ROOT'):
+        return Path(configured).expanduser().resolve()
+    package = package.resolve()
+    if package.name == 'app' and (package.parent / 'pyproject.toml').is_file():
+        return package.parent
+    if os.name == 'nt':
+        location = os.environ.get('LOCALAPPDATA') or Path.home() / 'AppData/Local'
+    else:
+        location = os.environ.get('XDG_DATA_HOME') or Path.home() / '.local/share'
+    return (Path(location).expanduser() / 'Maa-Agent').resolve()
+
+
+ROOT = project_root(Path(__file__).parent)
 _FILE_LOCKS = {}
 _FILE_LOCKS_GUARD = threading.Lock()
 
@@ -104,9 +119,15 @@ DATA = project_path(option('MAA_AGENT_ACCOUNT_DATA_DIR', 'data'))
 RUNS = project_path(option('MAA_AGENT_RUNS_DIR', DATA / 'runs'))
 
 
+def worker_directory():
+    # RUNS and RUNTIME can both be redirected outside a fresh wheel's home.
+    ROOT.mkdir(parents=True, exist_ok=True)
+    return str(ROOT)
+
+
 def child_environment():
     env = os.environ.copy()
-    env.update(MAA_AGENT_RUNTIME_DIR=str(RUNTIME), MAA_AGENT_RUNS_DIR=str(RUNS),
+    env.update(MAA_AGENT_ROOT=str(ROOT), MAA_AGENT_RUNTIME_DIR=str(RUNTIME), MAA_AGENT_RUNS_DIR=str(RUNS),
                MAA_AGENT_ACCOUNT_DATA_DIR=str(DATA))
     if env.get('MAA_AGENT_SETTINGS'):
         env['MAA_AGENT_SETTINGS'] = str(Path(env['MAA_AGENT_SETTINGS']).resolve())

@@ -1,15 +1,46 @@
 """Exercise the checkout and both installation modes with the same assertions."""
 from importlib.util import find_spec
+import os
 from pathlib import Path
 import runpy
+import sysconfig
+import tempfile
 import tomllib
 import unittest
 from unittest.mock import patch
 
-from maa_agent import cli
+from maa_agent import cli, config
 
 
 class PackageTests(unittest.TestCase):
+    def test_checkout_and_wheel_use_separate_writable_roots(self):
+        source = Path(__file__).resolve().parents[2]
+        paths = (config.ROOT, config.DATA, config.RUNTIME, config.RUNS)
+        if 'MAA_AGENT_ROOT' in os.environ:
+            self.assertEqual(config.ROOT, Path(os.environ['MAA_AGENT_ROOT']).expanduser().resolve())
+        elif Path(config.__file__).resolve().parent == source / 'app':
+            self.assertEqual(config.ROOT, source)
+        else:
+            self.assertEqual(config.ROOT.name, 'Maa-Agent')
+            for path in paths:
+                self.assertFalse(path.is_relative_to(Path(sysconfig.get_path('purelib')).resolve()), path)
+
+    def test_install_root_resolution_creates_nothing_and_child_uses_absolute_root(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp).resolve()
+            wheel = folder / 'env/Lib/site-packages/maa_agent'
+            user = folder / 'user'
+            with patch.dict(os.environ, {'LOCALAPPDATA': str(user), 'XDG_DATA_HOME': str(user)}, clear=True):
+                self.assertEqual(config.project_root(wheel), user / 'Maa-Agent')
+                self.assertFalse(user.exists())
+                chosen = folder / 'user choice'
+                os.environ['MAA_AGENT_ROOT'] = str(chosen)
+                self.assertEqual(config.project_root(wheel), chosen)
+                with patch.object(config, 'ROOT', chosen):
+                    self.assertEqual(config.child_environment()['MAA_AGENT_ROOT'], str(chosen))
+                    self.assertEqual(Path(config.worker_directory()), chosen)
+                    self.assertTrue(chosen.is_dir())
+
     def test_all_runtime_modules_resolve_to_current_sources(self):
         root = Path(__file__).resolve().parents[2]
         project = tomllib.loads((root / 'pyproject.toml').read_text(encoding='utf-8'))

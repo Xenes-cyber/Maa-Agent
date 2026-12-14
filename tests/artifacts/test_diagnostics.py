@@ -96,11 +96,21 @@ class DiagnosticsTests(unittest.TestCase):
         vision.return_value.observe.assert_called_once_with()
         vision.return_value.home.assert_not_called()
 
+    def test_direct_numpy_dependency_is_checked_even_if_configuration_fails(self):
+        import tomllib
+        project = tomllib.loads((Path(__file__).resolve().parents[2] / 'pyproject.toml').read_text('utf8'))
+        self.assertIn('numpy>=1.26,<3', project['project']['dependencies'])
+        with patch.object(doctor.Settings, 'load', side_effect=ValueError('missing profile')), \
+                patch.object(doctor, '_framework_version', return_value='test'), \
+                patch('importlib.metadata.version', side_effect=lambda name: {'numpy': '2.0', 'Pillow': '12'}[name]):
+            checks = {c['name']: c for c in doctor.diagnose()['checks']}
+        self.assertEqual(checks['numpy']['detail'], '2.0')
+
     def test_doctor_cli_continues_checks_after_configuration_failure(self):
         output = io.StringIO()
         with patch.object(doctor.Settings, 'load', side_effect=ValueError('missing profile')), \
              patch.dict('sys.modules', {'maa.library': Mock(Library=Mock(version=Mock(return_value='5.14.3')))}), \
-             patch.object(doctor.importlib.metadata, 'version', side_effect=ValueError('missing Pillow')), \
+             patch.object(doctor.importlib.metadata, 'version', side_effect=ValueError('missing package')), \
              patch('sys.argv', ['maa-agent', 'doctor', '--observe']), \
              patch.object(device_vision, 'Vision') as vision, redirect_stdout(output):
             with self.assertRaises(SystemExit) as stopped:
@@ -108,7 +118,7 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertEqual(stopped.exception.code, 1)
         result = json.loads(output.getvalue())
         failed = {item['name'] for item in result['checks'] if item['status'] == 'failed'}
-        self.assertEqual(failed, {'configuration', 'pillow'})
+        self.assertEqual(failed, {'configuration', 'pillow', 'numpy'})
         self.assertTrue(all(item.get('fix') for item in result['checks'] if item['status'] == 'failed'))
         self.assertEqual(result['checks'][-1]['status'], 'skipped')
         vision.assert_not_called()

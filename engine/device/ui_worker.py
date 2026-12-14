@@ -6,7 +6,7 @@ import sys
 import time
 from uuid import uuid4
 from ..config import restore_worker_paths, worker_fields
-from ..config import ROOT, RUNS, Settings, write_json, read_json
+from ..config import worker_directory, RUNS, Settings, write_json, read_json
 from .actions import coordinate_action, screen_action, tap_text
 from ..execution.ownership import device_lock
 from ..artifacts.retention import retention_scope
@@ -63,7 +63,7 @@ def single(settings, action, values, delay=0, timeout=60, *, recovery=False, the
         path = folder / 'result.json'
         _clear_result(path)
         with ProcessLog(folder / 'worker.log') as log:
-            process = subprocess.Popen([sys.executable, '-m', 'maa_agent', '_ui-worker', str(folder)], cwd=str(ROOT),
+            process = subprocess.Popen([sys.executable, '-m', 'maa_agent', '_ui-worker', str(folder)], cwd=worker_directory(),
                                        env=settings.cli_environment(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             try:

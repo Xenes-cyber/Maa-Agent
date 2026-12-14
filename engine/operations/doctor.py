@@ -32,8 +32,9 @@ def _framework_version():
 
 def _git_check():
     git = shutil.which('git')
-    candidates = [Path('C:/Program Files/Git/cmd/git.exe'), Path('C:/Program Files/Git/bin/git.exe'),
-                  Path(os.environ.get('LOCALAPPDATA', str(Path.home() / 'AppData/Local'))) / 'Programs/Git/cmd/git.exe']
+    candidates = [Path('C:/Program Files/Git/cmd/git.exe'), Path('C:/Program Files/Git/bin/git.exe')]
+    if local := os.environ.get('LOCALAPPDATA'):
+        candidates.append(Path(local) / 'Programs/Git/cmd/git.exe')
     installed = git or next((str(path) for path in candidates if path.is_file()), None)
     return {'name': 'git', 'ok': True, 'status': 'passed' if git else 'warning',
             'detail': {'path': installed, 'on_path': bool(git), 'required_for_game_control': False},
@@ -85,7 +86,9 @@ def diagnose(observe=False, activity=None):
                        'fix': 'After game controllers stop, select one ADB executable for the CLI profile and desktop MAA; retain the active server during gameplay.'})
 
     check('maafw', _framework_version, 'Install the project dependencies in the active Python environment and check the native library architecture.')
-    check('pillow', lambda: importlib.metadata.version('Pillow'), 'Install the project dependencies in the active Python environment.')
+    for name in ('Pillow', 'numpy'):
+        check(name.lower(), lambda package=name: importlib.metadata.version(package),
+              'Install the project dependencies in the active Python environment.')
     checks.append(_git_check())
     ok = all(item['ok'] for item in checks)
     if observe and ok:

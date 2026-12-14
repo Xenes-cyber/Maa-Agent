@@ -16,7 +16,17 @@ screenshot_mb = 1024
 log_mb = 256
 ```
 
-Relative project settings resolve from the checkout root. Existing
+Source checkouts and editable installs keep settings, data and runtime files in
+the checkout. Regular wheel installs use `%LOCALAPPDATA%\Maa-Agent` on Windows
+and `$XDG_DATA_HOME/Maa-Agent` (default `~/.local/share/Maa-Agent`) elsewhere.
+Set `MAA_AGENT_ROOT` in the environment before launching to choose another
+private directory. Workers inherit its absolute path. `doctor` reports
+`project_root` even if setup is incomplete.
+
+If an older wheel stored local files in `site-packages`, stop active jobs and
+back up your own configuration and data before upgrading. Copy only those
+files to the chosen home. The tool leaves the old installation untouched.
+Relative project settings resolve from this home. Existing
 `MAA_AGENT_CONFIG_DIR` and `MAA_AGENT_DATA_DIR` environment paths keep their original
 interpretation. `MAA_AGENT_SETTINGS` selects another TOML settings file.
 The ignored project `.env` also accepts `MAA_AGENT_*` entries as literal data.
