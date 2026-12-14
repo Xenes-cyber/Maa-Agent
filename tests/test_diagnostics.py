@@ -7,6 +7,7 @@ from contextlib import nullcontext, redirect_stdout
 from unittest.mock import Mock, patch
 
 from maa_agent import cli, diagnostics, doctor, runner
+from maa_agent.device import vision as device_vision
 
 
 class DiagnosticsTests(unittest.TestCase):
@@ -20,7 +21,7 @@ class DiagnosticsTests(unittest.TestCase):
                 output = io.StringIO()
                 with patch('sys.argv', ['maa-agent', 'poll', 'abc', '--observe']), redirect_stdout(output), \
                         patch.object(runner, 'run_folder', return_value=folder), patch.object(cli.Settings, 'load'), \
-                        patch('maa_agent.vision.Vision') as vision:
+                        patch.object(device_vision, 'Vision') as vision:
                     vision.return_value.observe.return_value = {'state': 'battle_report', 'kills': 80, 'leaks': 0}
                     cli.main()
                 result = json.loads(output.getvalue())
@@ -40,6 +41,21 @@ class DiagnosticsTests(unittest.TestCase):
             self.assertEqual(result['facts']['last_match']['task'], 'RA1-FinishConstruction')
             self.assertEqual(result['totals']['steps'], 1)
             self.assertTrue(result['truncated'])
+
+    def test_equal_timestamps_preserve_step_order_and_limits_only_trim_reported_lists(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / 'events.jsonl'
+            tasks = ['LoadingMap', 'LoadingMap', 'Enter', 'LoadingMap']
+            rows = [{'observed_at': '2026-12-10T12:00:00Z', 'message': 20001, 'body': {
+                'subtask': 'ProcessTask', 'details': {'task': name, 'result': {'text': str(index)}},
+            }} for index, name in enumerate(tasks)]
+            path.write_text('\n'.join(json.dumps(row) for row in rows), encoding='utf-8-sig')
+            result = diagnostics.explain(log_dir=path.parent, limit=2)
+        self.assertEqual(result['totals']['steps'], 4)
+        self.assertEqual([step['task'] for step in result['facts']['steps']], tasks[-2:])
+        self.assertEqual([wait['count'] for wait in result['facts']['waits']], [2, 1])
+        self.assertEqual(result['facts']['last_match']['matched'], '3')
+        self.assertTrue(result['truncated'])
 
     def test_frame_review_checks_only_returned_images(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -67,7 +83,7 @@ class DiagnosticsTests(unittest.TestCase):
              patch.object(doctor.subprocess, 'run') as run, \
              patch.dict('sys.modules', {'maa.library': Mock(Library=Mock(version=Mock(return_value='5.14.3')))}), \
              patch.object(doctor.importlib.metadata, 'version', return_value='11.0'), \
-             patch('maa_agent.vision.Vision') as vision:
+             patch.object(device_vision, 'Vision') as vision:
             run.return_value.returncode = 0
             run.return_value.stdout = 'device'
             vision.return_value.observe.return_value = observation
@@ -83,7 +99,7 @@ class DiagnosticsTests(unittest.TestCase):
              patch.dict('sys.modules', {'maa.library': Mock(Library=Mock(version=Mock(return_value='5.14.3')))}), \
              patch.object(doctor.importlib.metadata, 'version', side_effect=ValueError('missing Pillow')), \
              patch('sys.argv', ['maa-agent', 'doctor', '--observe']), \
-             patch('maa_agent.vision.Vision') as vision, redirect_stdout(output):
+             patch.object(device_vision, 'Vision') as vision, redirect_stdout(output):
             with self.assertRaises(SystemExit) as stopped:
                 cli.main()
         self.assertEqual(stopped.exception.code, 1)
@@ -126,7 +142,7 @@ class DiagnosticsTests(unittest.TestCase):
                  patch.object(runner.Settings, 'load'), \
                  patch.object(runner, 'device_lock', return_value=nullcontext()), \
                  patch('maa_agent.copilot.metadata', return_value=[{'code': 'JT8-3', 'stageId': 'map'}]), \
-                 patch('maa_agent.vision.Vision') as vision, \
+                 patch.object(device_vision, 'Vision') as vision, \
                  patch.object(runner, 'execute', return_value={'executor': 'completed'}), \
                  patch.object(runner.time, 'sleep'):
                 vision.return_value.observe.side_effect = [before, transition, RuntimeError('disconnected')]
