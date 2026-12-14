@@ -28,7 +28,7 @@
 | `advance-chain FILE` | `progress.current`、`progress.stages`、`completed` | 从中途开始时仅指选中后缀。复盘要使用关卡子任务号 |
 | `fight CODE --times N` | `progress.goal_status`、`progress.completed_times`、`progress.drops` | `reached` 代表达到次数或任一掉落目标，逐项检查实际掉落 |
 | `daemon status RUN_ID` | `process_alive`、`progress`、`settlements.completed_runs` | 分开看进程、推进和结算次数。肉鸽通关还要查结算的 `game_pass` |
-| `plan-training PLAN --account KEY` | `status`、`shortages`、`crafts`、`experience`、`lmd` | 离线估算。`unresolved` 有待核对项，`precision_limited` 提示精度限制 |
+| `plan-training PLAN --account KEY` | `status`、`shortages`、`crafts`、`experience`、`lmd` | [离线估算](./training.md#先在本地算材料)可用顶层 `modules`。`unresolved` 有待核对项，`precision_limited` 提示精度限制 |
 | `raise-operator PLAN` | `training_status`、`pending`、`verified` | `waiting_for_training` 仍在训练，批量读取 `operators[]` |
 | `why RUN_ID`、`review-battle-frames RUN_ID` | `totals`、`facts`、`truncated` 或 `frames`、`timelines` | 对照日志时间和采样区间，旧图可能已清理 |
 | `support-bundle RUN_ID` | `file`、`members`、`uploaded` | 本地诊断摘要，解压检查后再自行分享 |

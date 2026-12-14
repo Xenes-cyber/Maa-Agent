@@ -90,7 +90,7 @@ def dispatch(args):
         return True, sync_account(Settings.load(), args.account, args.refresh_catalog, args.timeout)
     if args.command == 'raise-operator':
         from ..accounts.training import train
-        return True, train(Settings.load(), args.plan, args.account, args.timeout)
+        return True, train(None, args.plan, args.account, args.timeout)
     if args.command == 'plan-training':
         from ..accounts.planning import plan_training
         return True, plan_training(args.plan, args.account, args.game_data)

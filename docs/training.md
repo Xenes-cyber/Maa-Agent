@@ -14,7 +14,22 @@ python -m maa_agent plan-training docs/examples/raising-plan.json --account curr
 
 第二条命令完全离线。它只读取本地计划、`roster.json`、`depot.json` 和游戏表，不启动模拟器、不写档案、不消耗材料。用 `--game-data DIR` 可选另一份含 `excel/` 或直接存放表文件的目录。需要 `character_table`、`gamedata_const`、`item_table` 和 `building_data`，计划涉及模组时还需 `uniequip_table`。
 
-计划与 `raise-operator` 共用格式。单人用一个对象，批量用数组，重复出现的同一干员从前一次预计达到的状态继续计算。工具会计入晋升前升满级、晋升费用、晋升后从 1 级升级、技能、专精和指定模组各级消耗。屏幕步骤只读取目标，执行前仍需核对现场。
+`plan-training` 可以直接读取 `raise-operator` 的计划。单人用一个对象，批量用数组，同一干员从上次预计达到的进度继续算。工具会计入晋升前升满级、晋升费用、晋升后从 1 级升级、技能、专精和指定模组各级消耗。
+
+只想知道巫恋升到精二 60 级、二技能专三、模组三级需要多少材料，可以把下面的内容存成 `plan.json`，运行 `python -m maa_agent plan-training plan.json`。只算模组时保留 `operator` 和 `modules` 即可。
+
+```json
+{
+  "operator": "巫恋",
+  "native": {"elite": 2, "skill_level": 7, "skill_mastery": [0, 3, 0]},
+  "level": 60,
+  "modules": {"UMD-X": 3}
+}
+```
+
+- 顶层 `modules` 只供离线估算，等级填整数 1 到 3。优先写完整代号。多个分支共用 `X` 等简称时，简称无法指定模组。执行前要移除顶层 `modules`，为模组操作编写经过现场核对的 `steps`。`raise-operator` 发现任一条计划含顶层 `modules` 会在开始前拒绝整批。
+- 按**计划开始前**的记录判断。未精二或已知技能低于 7 级时，未记录的专精从 0 算。低于指定模组的解锁门槛时，该模组从 0 算。这些推断只用于预算，不写回账号。
+- 如果已到门槛却没有等级记录，或缺少普通技能等级等必要信息，先看 `unresolved`。未列入目标的前置升级不会自动加入预算。
 
 | 需要确认什么 | 读哪个字段 |
 | --- | --- |
