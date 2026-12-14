@@ -3,6 +3,7 @@ from functools import wraps
 from pathlib import Path
 from ..artifacts.log_reader import timestamp
 from ..config import write_json, read_json
+from .currency import inventory_reading
 
 ITEMS = {'originite': '4002', 'orundum': '4003'}
 
@@ -54,16 +55,9 @@ def inventory(key, source=None, home=None):
         observations = {**observations, 'after': frame.get('currency_observations', {})}
     counts, precision, details = {}, {}, {}
     for name, item in ITEMS.items():
-        count = items.get(item)
-        exact = [row[name] for row in observations.values() if isinstance(row, dict) and
-                 isinstance(row.get(name), dict) and row[name].get('precision') == 'exact_home_ocr'
-                 and type(row[name].get('value')) is int and row[name].get('observed_at')]
-        if exact:
-            selected = max(exact, key=lambda row: timestamp(row['observed_at']))
-            count, precision[name] = selected['value'], 'exact_home_ocr'
+        count, precision[name], selected = inventory_reading(name, items.get(item), observations)
+        if selected:
             details[name] = selected
-        else:
-            precision[name] = 'depot_rounded' if type(count) is int and count >= 10000 and count % 1000 == 0 else 'depot_integer'
         if type(count) is not int or count < 0:
             raise ValueError(f'currency_evidence_required: exact integer quantity for {name} ({item})')
         counts[name] = count

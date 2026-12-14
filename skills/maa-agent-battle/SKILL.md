@@ -10,7 +10,7 @@ license: AGPL-3.0-only
 
 1. 观察页面、核对账号；读取账号 roster/depot，保留待核对的练度项。
 2. 用 `copilot search "干员或模组关键词 4-3" --account current` 联合检索。重名活动使用 `--activity` 或 `--stage-id`。用 `copilot lint FILE --account KEY` 核对本地作业。查看 `band`、`differences`、`inspection_needed`，未知字段按账号技能补读。
-3. `copilot fetch ID` 获得完整动作。作者要求作为战术依据保留；按用户目标用 `copilot adapt` 换人、改动作或难度。需要放宽练度时，`copilot strip FILE --output NEW_FILE` 生成独立副本，再安排演习。
+3. `copilot fetch ID` 获得完整动作。按用户目标用 `copilot adapt` 换人、改动作或难度。`--replace '甲=乙:2'` 指定乙的二技能并清理甲的旧要求。只在明确沿用旧设置时加 `--keep-operator-settings`。`--patch-action '2.pre_delay=250'` 改第二步的前置延迟。序号从 1 开始，`lint` 的索引加 1 后再用。需要放宽练度时，`copilot strip FILE --output NEW_FILE` 生成独立副本，再安排演习。
 4. 改站位前按需 `intel sync`、`intel stage CODE --stage-id ID`，随后 `copilot lint FILE --intel INTEL_FILE`。确定的地块错误先修正；射程提示结合技能、天赋、敌方路径与演习画面判断。
 5. `advance-stage CODE FILE --record-frames 5` 默认先演习三星，再核对理智和关卡进入实战。连推先用 `advance-chain FILE --check-only` 离线核对所有待执行项，遇到 `blocked` 先修正，`needs_confirmation` 需区分同名关卡。旧活动先用 `navigate` 或提供 `--navigation ROUTE`，执行器停止后由导航接手。
 6. 演习失败时读取 `why RUN_ID` 与 `review-battle-frames RUN_ID`。先整理画面、动作和时间事实，再选择换人、改部署或调轴。每轮修改都通过演习验证，保持用户已定目标。

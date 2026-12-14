@@ -20,6 +20,9 @@ def add_diagnostics(sub):
     why.add_argument('--since')
     why.add_argument('--until')
     why.add_argument('--limit', type=int, default=100)
+    support = sub.add_parser('support-bundle', help='Save sanitized doctor and why summaries to a local ZIP')
+    support.add_argument('run_id')
+    support.add_argument('--output', type=Path, help='Fresh ZIP path. Defaults to the runtime directory')
     frames = sub.add_parser('review-battle-frames', help='Select saved battle frames for multimodal review')
     frames.add_argument('run_id')
     frames.add_argument('--since', type=float, default=0)
@@ -92,6 +95,9 @@ def dispatch(args):
     if args.command == 'why':
         from ..artifacts.diagnostics import explain
         return True, explain(args.run_id, args.log_dir, args.since, args.until, args.limit)
+    if args.command == 'support-bundle':
+        from ..operations.support import bundle
+        return True, bundle(args.run_id, args.output)
     if args.command == 'review-battle-frames':
         from ..artifacts.diagnostics import review_frames
         return True, review_frames(args.run_id, args.since, args.until, args.limit, phase=args.phase,

@@ -44,6 +44,10 @@ def depot_items(event):
         if any(not isinstance(item, dict) or not {'id', 'have'} <= item.keys() for item in legacy['items']):
             raise ValueError('Depot items require id and have fields')
         data = {str(item['id']): item['have'] for item in legacy['items']}
+    return inventory_counts(data)
+
+
+def inventory_counts(data):
     if any(type(value) not in (int, float) or value < 0
            or type(value) is float and not math.isfinite(value) for value in data.values()):
         raise ValueError('Depot quantities must be finite nonnegative numbers')

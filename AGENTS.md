@@ -10,7 +10,7 @@ Load only the instructions for the current task.
 | Account, farming, training, guard | [Account skill](skills/maa-agent-account/SKILL.md) · [Training](docs/training.md) |
 | Long runs, settlement, handoff | [Roguelike skill](skills/maa-agent-roguelike/SKILL.md) · [Recovery](docs/field-workflows.md) |
 | Failures, logs, battle frames | [Diagnostics skill](skills/maa-agent-diagnostics/SKILL.md) · [Evidence](docs/battle-analysis.md) |
-| Client permissions and exit codes | [Integration](docs/agent-integration.md) |
+| JSON results, exit codes and permissions | [CLI contract](docs/cli-contract.md) · [Integration](docs/agent-integration.md) |
 | Code changes and offline tests | [Architecture](docs/architecture.md) · [Field lessons](docs/lessons.md) |
 
 ## Before controlling a game

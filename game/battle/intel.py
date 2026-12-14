@@ -12,6 +12,8 @@ BASE = 'https://raw.githubusercontent.com/Kengxxiao/ArknightsGameData/master/zh_
 TABLES = {name: f'excel/{name}.json' for name in
           ('character_table', 'range_table', 'skill_table', 'stage_table', 'zone_table')}
 TABLES['enemy_database'] = 'levels/enemydata/enemy_database.json'
+TRAINING_TABLES = ('item_table', 'building_data', 'gamedata_const', 'uniequip_table')
+TABLES.update({name: f'excel/{name}.json' for name in TRAINING_TABLES})
 
 
 def root(directory=None):
@@ -45,7 +47,7 @@ def download(relative, target):
 
 def sync(source=None, directory=None):
     target = root(directory)
-    rows = []
+    rows, skipped = [], []
     if source:
         source = Path(source).expanduser().resolve()
         nested = source / 'zh_CN/gamedata'
@@ -55,6 +57,9 @@ def sync(source=None, directory=None):
         if source:
             candidate = source / relative
             candidate = candidate if candidate.is_file() else source / f'{name}.json'
+            if name in TRAINING_TABLES and not candidate.is_file():
+                skipped.append(name)
+                continue  # Older offline stage bundles do not contain training tables.
             value = read(candidate)
             if not isinstance(value, dict):
                 raise ValueError(f'upstream_format: {candidate} requires a JSON object')
@@ -66,6 +71,8 @@ def sync(source=None, directory=None):
         rows.append({'table': name, 'source': origin, 'path': str(path), 'entries': len(value)})
     result = {'fetched_at': datetime.now(timezone.utc).isoformat(), 'tables': rows,
               'rights': 'Game data and assets remain with their respective rights holders'}
+    if skipped:
+        result['skipped_tables'] = skipped
     write_json(target / 'sources.json', result)
     return result
 

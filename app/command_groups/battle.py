@@ -45,10 +45,17 @@ def add_strategies(sub):
     adapt = operations.add_parser('adapt')
     adapt.add_argument('file', type=Path)
     adapt.add_argument('--output', required=True, type=Path)
-    adapt.add_argument('--replace', action='append', default=[], metavar='OLD=NEW')
-    adapt.add_argument('--actions', type=Path)
+    adapt.add_argument('--replace', action='append', default=[], metavar='OLD=NEW[:SLOT]',
+                       help='Replace an operator and reset old skill and requirements. Optionally choose skill 1..3')
+    edits = adapt.add_mutually_exclusive_group()
+    edits.add_argument('--actions', type=Path)
+    edits.add_argument('--patch-action', action='append', default=[], metavar='N.FIELD=VALUE',
+                       help='Edit a one-based action. Repeat for pre_delay, post_delay, costs, kills, location or direction')
     adapt.add_argument('--difficulty', type=int)
-    adapt.add_argument('--relax-requirements', action='store_true')
+    requirements = adapt.add_mutually_exclusive_group()
+    requirements.add_argument('--relax-requirements', action='store_true')
+    requirements.add_argument('--keep-operator-settings', action='store_true',
+                              help='Retain the previous skill and requirements when replacing an operator')
     adapt.add_argument('--note')
     for name in ('advance-stage', 'advance-chain'):
         parser = sub.add_parser(name, help='Verified practice-to-real workflow; zero medicine and stones')
@@ -161,7 +168,8 @@ def dispatch(args):
         else:
             actions = read_json(args.actions) if args.actions else None
             result = copilot.adapt(args.file, args.output, args.replace, actions, args.difficulty,
-                                   args.relax_requirements, args.note)
+                                   args.relax_requirements, args.note, patches=args.patch_action,
+                                   keep_settings=args.keep_operator_settings)
         return True, result
     if args.command in ('advance-stage', 'advance-chain'):
         from ..battle.manifest import OPT_IN_OPTIONS, STAGE_OPTIONS

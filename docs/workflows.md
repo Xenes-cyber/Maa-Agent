@@ -27,14 +27,25 @@ python -m maa_agent copilot search DS-1 --stage-id act56side_01
 `owned_without_details` 中已确认持有的干员也参与筛选，其精英、等级等未知字段继续标为待确认。
 练度、技能、专精及模组差异会单独标注，继续留给 Agent 评估与适配。
 
-Agent 可以直接编辑本地 JSON，也可以使用适配命令：
+### 换人和微调动作
+
+要换人并选定技能，可以把调整后的作业保存为单独的练习副本。
 
 ```powershell
-python -m maa_agent copilot adapt data/copilots/17-3-original.json --output data/copilots/17-3-adapted.json --replace "克洛丝=能天使" --note "结合技能与射程调整，并以演习验证"
+python -m maa_agent copilot adapt data/copilots/17-3-original.json --output data/copilots/17-3-adapted.json --replace "克洛丝=能天使:3" --note "结合技能与射程调整，并以演习验证"
 ```
 
-`--actions FILE` 用新动作数组调整部署、时序和技能。`--difficulty N` 显式调整作业难度字段。
-作者要求默认保留；Agent 已评估替换与练度差异时，可使用 `--relax-requirements`。
+`--replace "甲=乙"` 修改干员及组内候选的定义和对应动作，清除被换下干员的技能槽与练度要求，保留其他干员的要求和原有自动释放策略。可用 `甲=乙:2` 指定乙的二技能。只调整技能时用 `甲=甲:2`，同一干员的原练度要求会保留。
+
+**迁移旧脚本**时，如果原先需要把旧技能和练度要求带给新干员，请加 `--keep-operator-settings`。需要主动移除全队练度要求才用 `--relax-requirements`，这两个选项互斥。
+
+只需改几处时，可以重复使用 `--patch-action`。下例将第一步部署移到地图格 `[4, 3]`，朝右，等到费用为 15，并把第二步的前置延迟改为 250 毫秒。
+
+```powershell
+python -m maa_agent copilot adapt data/copilots/17-3-adapted.json --output data/copilots/17-3-practice.json --patch-action '1.location=[4,3]' --patch-action '1.direction=Right' --patch-action '1.costs=15' --patch-action '2.pre_delay=250'
+```
+
+序号从 **1** 开始，按 `actions` 数组顺序计数。旧版 `lint` 警告的 `action` 索引从 0 开始，转成命令参数时加 1。支持非负整数 `pre_delay`、`post_delay`、`costs`、`kills`，部署方向 `direction` 和战场格坐标 `location`。同一步的同一字段只能改一次。`--actions FILE` 可替换整个动作数组，不能和单步修改一起用。`--difficulty N` 可调整作业难度。先检查 `changes`、`valid` 与地图核对结果，演习确认后再实战。
 适配结果记录改动及原要求，方便下一次分析失败原因。上述干员替换仅展示命令语法，具体战术由当前作业决定。
 
 ## 演习三星后再实战

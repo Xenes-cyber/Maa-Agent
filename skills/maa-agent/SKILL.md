@@ -10,7 +10,7 @@ license: AGPL-3.0-only
 
 首次安装先用 `setup --detect`，核对选中的模拟器地址、ADB 路径和 maa-cli。桌面版可提供资源，仍需安装 maa-cli。已有配置继续使用。新配置仅在核对 `can_write` 后用 `setup --write` 创建，多实例显式传 `--address`。详见 `docs/configuration.md`。
 
-调用 `doctor` 和 `observe --full`，核对当前账号、页面与用户目标。JSON 是工具结果；截图和 OCR 是画面证据。长任务通过 `run_id` 查询，执行器结束与游戏通关分别判断。
+调用 `doctor` 和 `observe --full`，核对当前账号、页面与用户目标。命令输入、JSON 判据和旧脚本迁移见 `docs/cli-contract.md`。截图和 OCR 是画面证据。长任务通过 `run_id` 查询，执行器结束与游戏通关分别判断。
 
 新会话用 `runs --active` 或 `runs --kind fight --limit 10` 发现任务号，再调用 `poll` 或按用户目标 `cancel`。`--active` 对应落盘执行状态；托管任务另有进程存活字段。查询采用本地记录，设备控制继续由原执行器持有。
 

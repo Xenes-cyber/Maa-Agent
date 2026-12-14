@@ -8,6 +8,21 @@ python -m maa_agent why RUN_ID
 python -m maa_agent review-battle-frames RUN_ID --since 30 --until 120 --limit 8
 ```
 
+## 导出可分享的诊断摘要
+
+用 `runs` 找到任务号，把下方 `RUN_ID` 换成该值。
+
+```powershell
+python -m maa_agent support-bundle RUN_ID
+```
+
+命令在本机临时目录创建一个 ZIP，返回 `file` 路径。也可用 `--output .runtime/report.zip` 指定新文件，已有文件会保留。压缩包只含两份摘要。
+
+- `doctor.json` 包含操作系统、架构、Python 和依赖版本以及配置、资源等检查的状态。跳过 ADB 设备、进程和画面检查。
+- `why.json` 包含执行状态、游戏结果、步骤与错误等类别的数量、是否截断和是否有证据。
+
+导出使用固定字段和枚举值，省略任务号、账号、设备地址、绝对路径、原始日志、报错正文、截图和 OCR 文本。`file` 是本机路径，请勿把整段终端输出发到公开问题里。命令不会上传文件。请先解压检查，再决定是否分享。
+
 ## 自动保留错误出现时的画面
 
 CLI 检测到错误日志时先留图，再进行后续识别。原生 Core 在错误回调后读取最近采集帧。结果的 `evidence` 包含：
@@ -70,9 +85,9 @@ python -m maa_agent intel stage 1-7 --stage-id main_01-07
 python -m maa_agent copilot lint data/copilots/1-7.json --intel data/game-data/intel/main_01-07.json
 ```
 
-数据源是 [Kengxxiao/ArknightsGameData](https://github.com/Kengxxiao/ArknightsGameData)，保存于本地 `data/game-data/`；可通过 `MAA_AGENT_GAME_DATA_DIR`、`config/agent.toml` 的 `game_data_dir` 或 `--game-data` 指定其他位置。`sources.json` 记录下载来源和时间。表数据覆盖干员、基础/技能射程、关卡、区域和敌人。
+数据源是 [Kengxxiao/ArknightsGameData](https://github.com/Kengxxiao/ArknightsGameData)，保存于本地 `data/game-data/`；可通过 `MAA_AGENT_GAME_DATA_DIR`、`config/agent.toml` 的 `game_data_dir` 或 `--game-data` 指定其他位置。`sources.json` 记录下载来源和时间。表数据覆盖干员、基础与技能射程、关卡、区域、敌人、物品、合成配方、升级费用与模组。养成表供[离线计算材料](./training.md#先在本地算材料)使用。
 
-`intel stage` 输出地块、路线检查点、原始波次、敌人数据库属性与关卡覆盖项、关卡规则和预设。敌人覆盖项单独保留，便于 Agent 核对当前关卡机制。重复代号通过 `--activity` / `--stage-id` 选择；读取已有单关缓存，更新时显式加 `--refresh`。
+`intel stage` 的完整文件包含地块、路线检查点、原始波次、敌人数据库属性与关卡覆盖项、关卡规则和预设。敌人覆盖项单独保留，便于 Agent 核对当前关卡机制。重复代号通过 `--activity` / `--stage-id` 选择；读取已有单关缓存，更新时显式加 `--refresh`。
 
 `intel stage` 默认输出尺寸、地面和高台格数、路线与波次数、敌人和特殊机制摘要。两用格计在 `tiles.deployable.both`，不会重复计入其他两类。`file` 指向完整地图 JSON，供后续 `lint --intel` 使用。要在终端查看完整地图，加 `--full`。
 

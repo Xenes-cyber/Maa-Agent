@@ -258,28 +258,21 @@ def fetch(copilot_id, output=None):
     return {'file': str(output.resolve()), 'source': f'https://prts.plus/copilot/{copilot_id}', **lint(content)}
 
 
-def adapt(path, output, replacements=(), actions=None, difficulty=None, relax=False, note=None):
-    content = read_json(path)
-    changes = []
-    for value in replacements:
-        old, sep, new = value.partition('=')
-        if not sep or not old or not new:
-            raise ValueError('Operator replacements use OLD=NEW')
-        hits = 0
-        for operator in _operator_specs(content):
-            if operator.get('name') == old:
-                operator['name'] = new
-                hits += 1
-        for action in content['actions']:
-            if action.get('name') == old:
-                action['name'] = new
-                hits += 1
-        if not hits:
-            raise ValueError(f'Replacement source {old} is absent from this copilot; output stays unwritten')
-        changes.append({'replace': [old, new], 'hits': hits})
+def adapt(path, output, replacements=(), actions=None, difficulty=None, relax=False, note=None, *,
+          patches=(), keep_settings=False):
+    from .edits import patch_actions, replace_operator
+
+    if Path(path).resolve() == Path(output).resolve():
+        raise ValueError('Choose a separate output path to preserve the source strategy')
+    if (keep_settings and relax) or (patches and actions is not None):
+        raise ValueError('Conflicting operator or action editing options')
+    content = validate(read_json(path))
+    changes = [replace_operator(_operator_specs(content), content['actions'], value,
+                                keep=keep_settings, relax=relax) for value in replacements]
     if actions is not None:
         content['actions'] = actions
         changes.append({'actions': 'replaced'})
+    changes.extend(patch_actions(content['actions'], patches))
     if difficulty is not None:
         changes.append({'difficulty': [content.get('difficulty'), difficulty]})
         content['difficulty'] = difficulty
@@ -292,8 +285,9 @@ def adapt(path, output, replacements=(), actions=None, difficulty=None, relax=Fa
     content = validate(content)
     content.setdefault('maa_agent_adaptations', []).append({'source_file': str(Path(path).resolve()),
                                                            'changes': changes, 'note': note})
+    checked = lint(content)
     write_json(Path(output), content)
-    return {'file': str(Path(output).resolve()), 'changes': changes, **lint(content)}
+    return {'file': str(Path(output).resolve()), 'changes': changes, **checked}
 
 
 def strip(path, output, note=None):

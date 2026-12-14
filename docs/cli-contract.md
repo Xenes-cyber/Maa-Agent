@@ -1,0 +1,54 @@
+# CLI JSON 速查
+
+使用 `maa-agent 命令` 或 `python -m maa_agent 命令`。普通命令在标准输出写一个 UTF-8 JSON 对象，`ui session` 按行读写 JSON。可用 `--help` 查看输入参数。下表列出判断结果常用的字段，字段可能随任务阶段和证据是否齐全而缺省。
+
+## 先判断调用，再判断任务
+
+1. 保存退出码，解析整个 JSON。失败时先看 `error_code`、`error` 和 `next`。
+2. 长任务保存 `run_id`。`executor` 为 `queued`、`starting` 或 `running` 时可继续 `poll`。看到 `completed` 仍要检查目标字段。
+3. 核对下表里的游戏结果。`null`、缺字段或 `unknown` 都代表证据不足。涉及继续消耗资源的动作要先核对现场。
+
+例如，`poll RUN_ID` 退出码为 `0`，返回值包含以下字段时，查询成功，但该场战斗失败。
+
+```json
+{"executor":"completed","game_result":"failed"}
+```
+
+| 命令与输入 | 重点字段 | 如何判断 |
+| --- | --- | --- |
+| `setup --detect` | `selected`、`missing`、`ambiguous`、`can_write` | 确认目标和路径后才用 `setup --write`，看 `written` |
+| `doctor [--observe]` | `ok`、`checks[].status`、`checks[].fix` | 检查失败项，观察检查可能跳过 |
+| `observe [--full]` | `state`、`screenshot`、`observed_at` | `--full` 取完整识别信息，观察不会移交设备控制权 |
+| `runs --active`、`poll RUN_ID` | `runs[].run_id`、`executor`、`handoff.next` | 活跃列表按已保存的执行状态过滤，历史截图先看 `handoff.last_observation.screenshot_available` |
+| `copilot search CODE`、`intel stage CODE` | `file`、`truncated`、`candidate_count` 或 `wave_count` | 读取摘要后再按需取完整数据，见下方迁移方法 |
+| `copilot lint FILE --account KEY` | `valid`、`account.band`、`account.inspection_needed` | 缺练度证据时按名单补查 |
+| `copilot adapt FILE --output NEW` | `file`、`changes`、`valid` | 逐项检查换人和调轴结果，先演习 |
+| `advance-chain FILE --check-only` | `valid`、`stages[].status`、`stages[].issues` | `blocked` 先修正，`needs_confirmation` 先消除关卡歧义 |
+| `advance-stage CODE FILE` | `practice.game_result`、`real.game_result`、`game_result` | 实战三星以实战结算 `full_clear` 为依据 |
+| `advance-chain FILE` | `progress.current`、`progress.stages`、`completed` | 从中途开始时仅指选中后缀。复盘要使用关卡子任务号 |
+| `fight CODE --times N` | `progress.goal_status`、`progress.completed_times`、`progress.drops` | `reached` 代表达到次数或任一掉落目标，逐项检查实际掉落 |
+| `daemon status RUN_ID` | `process_alive`、`progress`、`settlements.completed_runs` | 分开看进程、推进和结算次数。肉鸽通关还要查结算的 `game_pass` |
+| `plan-training PLAN --account KEY` | `status`、`shortages`、`crafts`、`experience`、`lmd` | 离线估算。`unresolved` 有待核对项，`precision_limited` 提示精度限制 |
+| `raise-operator PLAN` | `training_status`、`pending`、`verified` | `waiting_for_training` 仍在训练，批量读取 `operators[]` |
+| `why RUN_ID`、`review-battle-frames RUN_ID` | `totals`、`facts`、`truncated` 或 `frames`、`timelines` | 对照日志时间和采样区间，旧图可能已清理 |
+| `support-bundle RUN_ID` | `file`、`members`、`uploaded` | 本地诊断摘要，解压检查后再自行分享 |
+
+## 旧脚本迁移
+
+- `intel stage CODE --full` 恢复逐格数据、路线、预设和刷怪波次。默认摘要的 `file` 指向完整地图文件。
+- `copilot search CODE --full` 恢复完整备注、候选编队和练度评估。默认摘要的 `file` 会在下次摘要搜索时被替换。若缓存写入失败，`file` 为 `null`，请重试 `--full`。
+- 两个命令也可以设置 `MAA_AGENT_FULL_OUTPUT=1`。显式 `--compact` 切回摘要。摘要里的文本可能缩短，`truncated` 主要表示列表省略，完整数据以文件或 `--full` 为准。
+- `copilot adapt --replace "甲=乙"` 默认重置换下干员的技能和练度要求。需要旧行为的脚本加 `--keep-operator-settings`。指定二技能用 `甲=乙:2`，详见[换人和微调动作](./workflows.md#换人和微调动作)。
+
+## 退出码
+
+| 码 | 处理方式 |
+| --- | --- |
+| `0` | 命令或查询完成，结合上表字段判断目标 |
+| `1` | 执行、目标或诊断失败，包括一般超时。查看证据 |
+| `2` | 参数、作业格式或输入文件有误，检查 `bad_arguments`、`not_found` 等原因 |
+| `3` | `intervention_required`，包括重名关卡和无法确认完成的操作。重新观察或明确选择 |
+| `4` | `device_busy`，等待当前控制器交出设备 |
+| `5` | 环境或上游格式问题，检查依赖、配置、资源和 `upstream_format` |
+
+`poll`、`why`、`observe`、`verify` 和复盘类命令按查询是否成功返回。`cancel` 只请求停止执行器。放弃战斗需要明确授权并另用 `exit-battle`。
