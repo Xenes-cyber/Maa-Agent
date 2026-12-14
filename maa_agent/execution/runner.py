@@ -12,7 +12,7 @@ from .cancellation import check_cancel
 from .ownership import device_lock
 from . import TERMINAL_EXECUTORS
 from ..config import ROOT, RUNTIME, RUNS, Settings, child_environment, write_json, read_json
-from ..device.state import stage_matches
+from ..device.state import stage_matches, verdict
 from ..artifacts.evidence import attach_evidence, restore_evidence
 from ..artifacts.retention import retain_observation, retention_scope
 from .logio import ProcessLog, worker_log
@@ -156,13 +156,75 @@ def start_job(task, context, timeout, sync=False):
     return {'run_id':run_id, 'executor':'queued', 'worker_pid':process.pid, 'next':'poll'}
 
 
+def _preflight(settings, request, result):
+    before, context = result['before'], request['context']
+    if context['kind'] == 'copilot':
+        confirmed_formation = (context.get('from_formation') and before['state'] == 'formation'
+                               and bool(context.get('expected_stage', '').strip()))
+        if not confirmed_formation and (before['state'] != 'stage_ready' or not stage_matches(context['expected_stage'], before['stage_text'])):
+            raise ValueError('precondition_failed: expected stage must be visible on stage-ready page')
+        from ..battle.copilot import copilot_request, verify_stage_id
+        _, internal = copilot_request(request['task']['tasks'][0]['params']['filename'])
+        if context.get('stage_id') and context['stage_id'] != internal:
+            raise ValueError('precondition_failed: stored stage ID differs from the executable Copilot')
+        difficulty = context.get('difficulty')
+        if difficulty and before.get('difficulty') and before['difficulty'] != difficulty:
+            raise ValueError('precondition_failed: stage difficulty differs from the requested mode')
+        result['stage_binding'] = verify_stage_id(
+            settings, context['expected_stage'], internal, before,
+            activity=context.get('activity'), stage_id=context.get('selected_stage_id'), difficulty=difficulty)
+        context['stage_id'] = internal
+    elif context['kind'] == 'resume':
+        parent = read_json(run_folder(context['parent']) / 'request.json')
+        parent_result = poll(context['parent'])
+        if not parent_result.get('preflight_passed') or parent_result['executor'] not in ('completed', 'failed', 'cancelled', 'timed_out'):
+            raise ValueError('precondition_failed: parent must have passed preflight and stopped its executor')
+        if parent['context'].get('stage_id') != context['stage_id'] or before['state'] != 'in_battle':
+            raise ValueError('precondition_failed: resume requires active battle and matching parent stage')
+
+
+def _observe_after_execution(vision, folder, result, context):
+    # A successful CLI can exit during the black transition before settlement.
+    # Publish each frame so the last observation survives a later capture failure.
+    for attempt in range(4):
+        if attempt:
+            time.sleep(2)
+        if not attempt and context.get('skip_story') and result['executor'] == 'completed':
+            from ..battle.workflow import settle
+            proxy_options = {'save_auto_deploy': True} if context.get('save_auto_deploy') is True else {}
+            after = settle(vision, folder, True, **proxy_options)
+        else:
+            after = retain_observation(vision.observe(evidence_dir=folder, name='after'), folder, 'after')
+        result['after'] = after
+        write_json(folder / 'result.json', {**result, 'executor': 'running'})
+        if result['executor'] != 'completed' or after['state'] != 'unknown':
+            break
+    return after
+
+
+def _finish_battle(vision, folder, result, context):
+    from ..battle.workflow import confirm_proxy_save, dismiss_settlement
+    after = _observe_after_execution(vision, folder, result, context)
+    if after['state'] == 'auto_deploy_save_prompt':
+        after = confirm_proxy_save(vision, after, context.get('save_auto_deploy') is True, (folder / 'cancel',))
+        result['after'] = retain_observation(after, folder, 'after')
+    result['game_result'] = verdict(after, context.get('expected_kills', 400))
+    if context.get('save_auto_deploy') is True and result['executor'] == 'completed' and result['game_result'] == 'full_clear':
+        result['settlement_return'] = dismiss_settlement(vision, folder, context.get('skip_story', False), save_auto_deploy=True)
+    if after['state'] == 'in_battle':
+        result['next'] = 'monitor_or_resume'
+    elif result['game_result'] == 'unknown':
+        result['next'] = 'observe_or_verify'
+    else:
+        result['next'] = 'review_result'
+
+
 def worker(run_id):
     from ..device.vision import Vision
-    from ..device.state import verdict
     folder = run_folder(run_id)
     request = read_json(folder / 'request.json')
-    result = {'run_id':run_id,'executor':'starting','game_result':'unknown',
-              'context':request.get('context', {})}
+    result = {'run_id': run_id, 'executor': 'starting', 'game_result': 'unknown',
+              'context': request.get('context', {})}
     try:
         settings = Settings.load()
         with device_lock(), retention_scope(settings.data / 'debug'):
@@ -174,70 +236,18 @@ def worker(run_id):
             context = request['context']
             result.update(before=before, context=context, preflight_passed=False)
             write_json(folder / 'result.json', result)
-            if context['kind'] == 'copilot':
-                confirmed_formation = (context.get('from_formation') and before['state'] == 'formation'
-                                       and bool(context.get('expected_stage', '').strip()))
-                if not confirmed_formation and (before['state'] != 'stage_ready' or not stage_matches(context['expected_stage'], before['stage_text'])):
-                    raise ValueError('precondition_failed: expected stage must be visible on stage-ready page')
-                from ..battle.copilot import copilot_request, verify_stage_id
-                _, internal = copilot_request(request['task']['tasks'][0]['params']['filename'])
-                if context.get('stage_id') and context['stage_id'] != internal:
-                    raise ValueError('precondition_failed: stored stage ID differs from the executable Copilot')
-                difficulty = context.get('difficulty')
-                if difficulty and before.get('difficulty') and before['difficulty'] != difficulty:
-                    raise ValueError('precondition_failed: stage difficulty differs from the requested mode')
-                result['stage_binding'] = verify_stage_id(
-                    settings, context['expected_stage'], internal, before,
-                    activity=context.get('activity'), stage_id=context.get('selected_stage_id'), difficulty=difficulty)
-                context['stage_id'] = internal
-            elif context['kind'] == 'resume':
-                parent = read_json(run_folder(context['parent']) / 'request.json')
-                parent_result = poll(context['parent'])
-                if not parent_result.get('preflight_passed') or parent_result['executor'] not in ('completed','failed','cancelled','timed_out'):
-                    raise ValueError('precondition_failed: parent must have passed preflight and stopped its executor')
-                if parent['context'].get('stage_id') != context['stage_id'] or before['state'] != 'in_battle':
-                    raise ValueError('precondition_failed: resume requires active battle and matching parent stage')
+            _preflight(settings, request, result)
             result.update(executor='running', preflight_passed=True)
             write_json(folder / 'result.json', result)
             if (folder / 'cancel').exists():
                 result.update(executor='cancelled', game_stopped=False)
                 return
+            options = {}
             if context.get('skip_story'):
-                result.update(execute(settings, request['task'], folder, request['timeout'],
-                                      on_tick=lambda: vision.story_step(cancel_paths=(folder / 'cancel',)), capture=vision.capture,
-                                      frame_interval=context.get('frame_interval', 0)))
-            else:
-                result.update(execute(settings, request['task'], folder, request['timeout'], capture=vision.capture,
-                                      frame_interval=context.get('frame_interval', 0)))
-            if context.get('skip_story') and result['executor'] == 'completed':
-                from ..battle.workflow import settle
-                proxy_options = {'save_auto_deploy': True} if context.get('save_auto_deploy') is True else {}
-                after = settle(vision, folder, True, **proxy_options)
-            else:
-                after = retain_observation(vision.observe(evidence_dir=folder, name='after'), folder, 'after')
-            result['after'] = after
-            write_json(folder / 'result.json', {**result, 'executor': 'running'})
-            # A successful CLI can exit during the black transition before settlement.
-            for _ in range(3):
-                if result['executor'] != 'completed' or after['state'] != 'unknown':
-                    break
-                time.sleep(2)
-                after = retain_observation(vision.observe(evidence_dir=folder, name='after'), folder, 'after')
-                result['after'] = after
-                write_json(folder / 'result.json', {**result, 'executor': 'running'})
-            from ..battle.workflow import confirm_proxy_save, dismiss_settlement
-            if after['state'] == 'auto_deploy_save_prompt':
-                after = confirm_proxy_save(vision, after, context.get('save_auto_deploy') is True, (folder / 'cancel',))
-                result['after'] = retain_observation(after, folder, 'after')
-            result['game_result'] = verdict(after, context.get('expected_kills',400))
-            if context.get('save_auto_deploy') is True and result['executor'] == 'completed' and result['game_result'] == 'full_clear':
-                result['settlement_return'] = dismiss_settlement(vision, folder, context.get('skip_story', False), save_auto_deploy=True)
-            if after['state'] == 'in_battle':
-                result['next'] = 'monitor_or_resume'
-            elif result['game_result'] == 'unknown':
-                result['next'] = 'observe_or_verify'
-            else:
-                result['next'] = 'review_result'
+                options['on_tick'] = lambda: vision.story_step(cancel_paths=(folder / 'cancel',))
+            result.update(execute(settings, request['task'], folder, request['timeout'], **options,
+                                  capture=vision.capture, frame_interval=context.get('frame_interval', 0)))
+            _finish_battle(vision, folder, result, context)
     except InterruptedError:
         result.update(executor='cancelled', game_stopped=False, next='observe_or_verify')
     except Exception as error:
