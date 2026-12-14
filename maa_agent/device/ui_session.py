@@ -5,6 +5,7 @@ import sys
 import time
 from uuid import uuid4
 from ..config import RUNS, write_json
+from .actions import coordinate_action, screen_action, tap_text, validate_screen_action
 from ..execution.runner import device_lock
 from ..artifacts.observations import compact
 from ..artifacts.retention import retention_scope
@@ -15,7 +16,6 @@ from .regions import connected_regions
 
 def color_targets(image, condition):
     import numpy as np
-    from ..battle.copilot import validate_screen_action
     roi = condition.get('roi')
     validate_screen_action({'type': 'Click', 'rect': roi})
     if roi == [0, 0, 1280, 720]:
@@ -115,7 +115,6 @@ def _capture_request(vision, request, folder):
 
 
 def _text_targets(before, request, labels):
-    from ..battle.copilot import validate_screen_action
     validate_screen_action({'type': 'Click', 'rect': request.get('roi')})
     return matching(before, labels, request['roi'], request.get('min_score', .85), request.get('match', 'exact'))
 
@@ -139,7 +138,6 @@ def _apply_request(vision, request, before, folder):
             targets = _text_targets(before, request, request.get('any_of', [request.get('text', '')]))
     elif action == 'clickword':
         if request.get('roi') is None:
-            from ..battle.workflow import tap_text
             tap_text(vision, before, request['text'])
         else:
             found = sorted(_text_targets(before, request, [request['text']]), key=lambda w: (w['box'][1], w['box'][0]))
@@ -148,8 +146,6 @@ def _apply_request(vision, request, before, folder):
                 raise ValueError('word_target_not_verified: select an existing text target in the ROI')
             vision.click_match(found[index])
     elif action in ('click', 'swipe'):
-        from .ui import coordinate_action
-        from ..accounts.training import screen_action
         screen_action(vision, coordinate_action(action, request.get('values', [])))
     if delay:
         time.sleep(delay)

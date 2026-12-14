@@ -4,15 +4,14 @@ import time
 from uuid import uuid4
 from ..config import RUNS, write_json, read_json
 from ..execution.cancellation import check_cancel
+from ..device.actions import coordinate_action, screen_action, tap_text
+from ..device.labels import assertions
 from ..execution.runner import device_lock
 from ..artifacts.retention import retention_scope
 
 
 def navigate(settings, code, route=None, startup=False, *, event=None, vision=None, owns_lock=False, cancel_paths=()):
     from ..device.vision import Vision, wait
-    from .workflow import tap_text
-    from ..accounts.training import check_labels, screen_action
-    from ..device.ui import coordinate_action
     if not owns_lock:
         with device_lock(), retention_scope(settings.data / 'debug'):
             return navigate(settings, code, route, startup, event=event, vision=vision or Vision(settings), owns_lock=True, cancel_paths=cancel_paths)
@@ -84,7 +83,7 @@ def navigate(settings, code, route=None, startup=False, *, event=None, vision=No
                     observation = vision.observe(save=False, detail='state')
                     ready = not step.get('expect_state') or observation['state'] == step['expect_state']
                     try:
-                        check_labels(observation, step.get('before', []))
+                        assertions(observation, step.get('before', []))
                     except ValueError:
                         ready = False
                     if ready:
@@ -117,7 +116,6 @@ def navigate(settings, code, route=None, startup=False, *, event=None, vision=No
 
 
 def _label(vision, label, folder, timeout=20, cancel_paths=()):
-    from .workflow import tap_text
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         check_cancel((folder / 'cancel', *cancel_paths))

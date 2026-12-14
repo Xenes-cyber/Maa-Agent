@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from maa_agent.accounts import account, roster, training
+from maa_agent.device.labels import assertions
 from maa_agent.config import Settings
 
 
@@ -156,7 +157,7 @@ class TrainingTargetTests(unittest.TestCase):
             plan = self.plan()
             label = plan['steps'][0][phase][0]
             label['match'] = 'contains'
-            self.assertEqual(training.check_labels(observation, [label])[0]['status'], 'passed')
+            self.assertEqual(assertions(observation, [label])[0]['status'], 'passed')
             with tempfile.TemporaryDirectory() as directory:
                 path = Path(directory) / 'plan.json'
                 path.write_text(json.dumps(plan), encoding='utf-8')

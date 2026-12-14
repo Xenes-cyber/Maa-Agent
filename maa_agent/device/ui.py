@@ -1,27 +1,12 @@
 """Batch screen operations reuse one controller, OCR resource and device lock."""
 from uuid import uuid4
 from ..config import RUNS, write_json, read_json
-from ..battle.copilot import validate_screen_action
+from .actions import coordinate_action, screen_action, tap_text, validate_screen_action
 from ..execution.runner import device_lock
 from ..artifacts.observations import compact
 from ..artifacts.retention import retention_scope
-from ..accounts.training import screen_action, check_labels
-from ..battle.workflow import tap_text
+from .labels import assertions
 from ..execution.cancellation import check_cancel
-
-
-def coordinate_action(action, values):
-    if any(type(value) is not int for value in values):
-        raise ValueError('Screen coordinates and duration require integers')
-    if action == 'click' and len(values) == 2:
-        result = {'type': 'Click', 'rect': values + [1, 1]}
-    elif action == 'swipe' and len(values) in (4, 5):
-        result = {'type': 'Swipe', 'begin': values[:2] + [1, 1], 'end': values[2:4] + [1, 1],
-                  'duration': values[4] if len(values) == 5 else 500}
-    else:
-        raise ValueError('Use click X Y or swipe X1 Y1 X2 Y2 [MILLISECONDS]')
-    validate_screen_action(result)
-    return result
 
 
 def fast_click_group(vision, steps, folder, result):
@@ -37,7 +22,7 @@ def fast_click_group(vision, steps, folder, result):
         raise ValueError('fast_click_page_not_verified: resolve this modal through its explicit workflow')
     if steps[0].get('expect_state') and before['state'] != steps[0]['expect_state']:
         raise ValueError('fast_click_page_not_verified: inspect the group starting page')
-    result['before_assertions'] = check_labels(before, steps[0].get('before', []))
+    result['before_assertions'] = assertions(before, steps[0].get('before', []))
     for index, step in enumerate(steps):
         check_cancel(paths)
         action = coordinate_action('click', step['values'])
@@ -49,7 +34,7 @@ def fast_click_group(vision, steps, folder, result):
     after = vision.observe(evidence_dir=folder, name='after')
     result['last_observation'] = after
     check_cancel(paths)
-    result['after_assertions'] = check_labels(after, steps[-1].get('after', []))
+    result['after_assertions'] = assertions(after, steps[-1].get('after', []))
     result['executor'] = 'completed'
 
 
@@ -103,7 +88,7 @@ def batch(settings, source, *, fast_clicks=False):
                         continue
                 if step.get('expect_state') and before['state'] != step['expect_state']:
                     raise ValueError(f'Step {index}: expected {step["expect_state"]}, observed {before["state"]}')
-                before_assertions = check_labels(before, step.get('before', []))
+                before_assertions = assertions(before, step.get('before', []))
                 check_cancel((folder / 'cancel',))
                 if action == 'clickword':
                     tap_text(vision, before, step['text'])
@@ -115,7 +100,7 @@ def batch(settings, source, *, fast_clicks=False):
                 after = before if action == 'shot' else vision.observe(save=False)
                 latest = after
                 check_cancel((folder / 'cancel',))
-                after_assertions = check_labels(after, step.get('after', []))
+                after_assertions = assertions(after, step.get('after', []))
                 result['steps'].append({'index': index, 'action': action, 'observation': after,
                                         'assertions': {'before': before_assertions, 'after': after_assertions}})
                 write_json(folder / 'result.json', result)

@@ -1,5 +1,4 @@
 """Native promotion/skills and observation-driven level/module operations."""
-import time
 from uuid import uuid4
 from .account import account_folder, update_operator_facts
 from ..config import RUNS, write_json, read_json
@@ -8,40 +7,30 @@ from ..execution.events import completion_events
 from ..artifacts.evidence import copy_evidence
 from ..execution.core import execute_core, CoreSession
 from contextlib import ExitStack
-from ..battle.copilot import validate_screen_action
+from ..device.actions import screen_action, validate_screen_action
+from ..device.labels import assertions, matching
 from ..execution.runner import device_lock
 from ..artifacts.retention import retain_observation, retention_scope
 from ..execution.cancellation import check_cancel as ensure_active
 
 
-def matching_words(observation, text, roi, threshold=.9):
-    from ..device.labels import matching
-    return matching(observation, [text], roi, threshold)
-
-
-def check_labels(observation, labels):
-    from ..device.labels import assertions
-    return assertions(observation, labels)
-
-
 def confirm_identity(vision, observation, name, roi, *, native_selected=None, metadata=None):
-    if matching_words(observation, name, roi, threshold=.75):
+    if matching(observation, [name], roi, threshold=.75):
         return {'method': 'complete_name', 'name': name}
     regional = []
     for contrast in (False, True):
         words = vision.read_words(roi, contrast=contrast)
         regional.extend(words)
-        if matching_words({'words': words}, name, roi, threshold=.6):
+        if matching({'words': words}, [name], roi, threshold=.6):
             return {'method': 'regional_name', 'name': name}
     preprocess = getattr(type(vision), 'identity_words', None)
     if callable(preprocess):
         words = vision.identity_words(roi)
         regional.extend(words)
-        if matching_words({'words': words}, name, roi, threshold=.6):
+        if matching({'words': words}, [name], roi, threshold=.6):
             return {'method': 'preprocessed_name', 'name': name}
     from ..battle.intel import table
     from .roster import CATALOG
-    from ..device.labels import matching
     characters = table('character_table', required=False)
     candidates = {key: char for key, char in characters.items() if key.startswith('char_')
                   and isinstance(char, dict) and char.get('name') == name}
@@ -83,24 +72,6 @@ def confirm_identity(vision, observation, name, roi, *, native_selected=None, me
             return {'method': 'native_branch_talent', 'name': name, 'operator_id': operator_id,
                     'branch': branch_hit[0], 'talent': talent_hits[0]}
     raise ValueError(f'Operator identity remains unknown: expected the complete name {name} in {roi}')
-
-
-def screen_action(vision, action):
-    from .guard import assert_clear
-    assert_clear()
-    from ..device.vision import wait
-    if action.get('type') not in ('Click', 'Swipe'):
-        raise ValueError('Training screen actions support Click and Swipe')
-    validate_screen_action(action)
-    if action['type'] == 'Click':
-        x, y, w, h = action['rect']
-        wait(vision.controller.post_click(x + w // 2, y + h // 2))
-    else:
-        x, y, w, h = action['begin']
-        xx, yy, ww, hh = action['end']
-        wait(vision.controller.post_swipe(x + w // 2, y + h // 2, xx + ww // 2, yy + hh // 2,
-                                         action.get('duration', 500)))
-    time.sleep(1)
 
 
 def _exact_label(label, value):
@@ -273,15 +244,15 @@ def _train_locked(settings, plan, key='current', timeout=1800, parent=None, core
                 check_cancel()
                 observation = vision.observe(save=False)
                 confirm_identity(vision, observation, plan['operator'], identity_roi)
-                check_labels(observation, step['before'])
+                assertions(observation, step['before'])
                 check_cancel()
                 screen_action(vision, step['action'])
                 selected = vision.observe(save=False)
-                check_labels(selected, step['selected'])
+                assertions(selected, step['selected'])
                 check_cancel()
                 screen_action(vision, step['confirm'])
                 after = vision.observe(evidence_dir=folder, name=f'step-{index}')
-                check_labels(after, step['after'])
+                assertions(after, step['after'])
                 retain_observation(after, folder, f'step-{index}')
                 result['steps'].append({'kind': step.get('kind'), 'target': step.get('target'),
                                         'module': step.get('module'), 'verified': True})

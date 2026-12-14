@@ -7,6 +7,7 @@ import time
 from uuid import uuid4
 from ..config import restore_worker_paths, worker_fields
 from ..config import ROOT, RUNS, Settings, write_json, read_json
+from .actions import coordinate_action, screen_action, tap_text
 from ..execution.runner import device_lock
 from ..artifacts.retention import retention_scope
 from ..execution.logio import ProcessLog
@@ -42,7 +43,6 @@ def _read_result(path, previous, *, final=False, terminated=False):
 
 
 def single(settings, action, values, delay=0, timeout=60, *, recovery=False, theme='JieGarden', detail='full', folder=None):
-    from .ui import coordinate_action
     from .ui_session import wait_seconds
     wait_seconds(delay)
     if type(timeout) is not int or timeout <= 0:
@@ -104,9 +104,6 @@ def single(settings, action, values, delay=0, timeout=60, *, recovery=False, the
 
 def worker(folder):
     from .vision import Vision, wait
-    from .ui import coordinate_action
-    from ..accounts.training import screen_action
-    from ..battle.workflow import tap_text
     from ..execution.cancellation import check_cancel
     folder = Path(folder)
     request = read_json(folder / 'request.json')

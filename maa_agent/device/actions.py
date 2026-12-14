@@ -1,0 +1,61 @@
+"""Validate and perform shared screen actions with the current device owner."""
+import time
+from .labels import matching
+from .state import button_matches
+
+
+def validate_screen_action(action):
+    for field in (('rect',) if action.get('type') == 'Click' else ('begin', 'end')):
+        rect = action.get(field)
+        if not isinstance(rect, list) or len(rect) != 4 or any(type(n) is not int for n in rect):
+            raise ValueError(f'{field} must be four integers [x, y, width, height]')
+        x, y, width, height = rect
+        if not (x >= 0 and y >= 0 and width > 0 and height > 0 and x + width <= 1280 and y + height <= 720):
+            raise ValueError(f'{field} must stay within the normalized 1280x720 game capture')
+    if action.get('type') == 'Swipe' and 'duration' in action:
+        if type(action['duration']) is not int or action['duration'] <= 0:
+            raise ValueError('Swipe duration must be a positive integer in milliseconds')
+
+
+def coordinate_action(action, values):
+    if any(type(value) is not int for value in values):
+        raise ValueError('Screen coordinates and duration require integers')
+    if action == 'click' and len(values) == 2:
+        result = {'type': 'Click', 'rect': values + [1, 1]}
+    elif action == 'swipe' and len(values) in (4, 5):
+        result = {'type': 'Swipe', 'begin': values[:2] + [1, 1], 'end': values[2:4] + [1, 1],
+                  'duration': values[4] if len(values) == 5 else 500}
+    else:
+        raise ValueError('Use click X Y or swipe X1 Y1 X2 Y2 [MILLISECONDS]')
+    validate_screen_action(result)
+    return result
+
+
+def screen_action(vision, action):
+    from ..accounts.guard import assert_clear
+    assert_clear()
+    from .vision import wait
+    if action.get('type') not in ('Click', 'Swipe'):
+        raise ValueError('Training screen actions support Click and Swipe')
+    validate_screen_action(action)
+    if action['type'] == 'Click':
+        x, y, w, h = action['rect']
+        wait(vision.controller.post_click(x + w // 2, y + h // 2))
+    else:
+        x, y, w, h = action['begin']
+        xx, yy, ww, hh = action['end']
+        wait(vision.controller.post_swipe(x + w // 2, y + h // 2, xx + ww // 2, yy + hh // 2,
+                                         action.get('duration', 500)))
+    time.sleep(1)
+
+
+def tap_text(vision, observation, text, min_x=0):
+    if text in ('开始行动', '演习', '开始剧情'):
+        words = button_matches(observation.get('words', []), text)
+    else:
+        words = matching(observation, [text], [min_x, 0, 1280 - min_x, 720], .85)
+    words = [w for w in words if w['box'][0] + w['box'][2] / 2 >= min_x]
+    if len(words) != 1:
+        raise ValueError(f'Expected one visible {text} button; inspect the current game capture')
+    vision.click_match(words[0])
+    time.sleep(1)

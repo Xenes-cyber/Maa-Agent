@@ -310,7 +310,7 @@ class UiWorkerTests(IsolatedTest):
         self.save(folder / 'request.json', {'context': {'action': 'click'}, 'settings': fields, 'values': [100, 100], 'delay': 0})
         current = Mock()
         with patch('maa_agent.device.vision.Vision', return_value=current), \
-                patch('maa_agent.accounts.training.screen_action', side_effect=TimeoutError('input job timeout')), \
+                patch('maa_agent.device.ui_worker.screen_action', side_effect=TimeoutError('input job timeout')), \
                 patch('maa_agent.accounts.guard.assert_clear'):
             ui_worker.worker(folder)
         result = json.loads((folder / 'result.json').read_text())

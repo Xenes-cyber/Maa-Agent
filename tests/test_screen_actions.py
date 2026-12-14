@@ -2,8 +2,36 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from maa_agent.cli import copilot_request
-from maa_agent.battle.copilot import validate
+from unittest.mock import Mock, call, patch
+
+from maa_agent.battle.copilot import copilot_request, validate
+from maa_agent.device import actions
+
+
+class DeviceActionTests(unittest.TestCase):
+    def test_centers_duration_and_wait_order(self):
+        vision = Mock()
+        history = Mock()
+        history.attach_mock(vision.controller, 'controller')
+        with patch('maa_agent.accounts.guard.assert_clear', history.guard), \
+                patch('maa_agent.device.vision.wait', history.wait), patch.object(actions.time, 'sleep', history.sleep):
+            actions.screen_action(vision, {'type': 'Click', 'rect': [120, 80, 5, 10]})
+            actions.screen_action(vision, actions.coordinate_action('swipe', [100, 400, 900, 500]))
+        self.assertEqual(history.mock_calls, [
+            call.guard(), call.controller.post_click(122, 85), call.wait(vision.controller.post_click.return_value),
+            call.sleep(1), call.guard(), call.controller.post_swipe(100, 400, 900, 500, 500),
+            call.wait(vision.controller.post_swipe.return_value), call.sleep(1),
+        ])
+
+    def test_guard_failure_and_ambiguous_text_do_not_send_inputs(self):
+        vision = Mock()
+        with patch('maa_agent.accounts.guard.assert_clear', side_effect=ValueError('blocked')), \
+                self.assertRaisesRegex(ValueError, 'blocked'):
+            actions.screen_action(vision, actions.coordinate_action('click', [1, 2]))
+        words = [{'text': '确定', 'score': 1, 'box': [x, 500, 100, 40]} for x in (100, 900)]
+        with self.assertRaisesRegex(ValueError, 'Expected one visible'):
+            actions.tap_text(vision, {'words': words}, '确定')
+        self.assertEqual(vision.mock_calls, [])
 
 
 class ScreenActionTests(unittest.TestCase):

@@ -8,23 +8,11 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from .. import __version__
 from ..config import DATA, write_json, read_json
+from ..device.actions import validate_screen_action
 from ..operations.resources import metadata
 
 ALLOWED = {'Deploy', 'Retreat', 'Skill', 'SkillUsage', 'SpeedUp', 'SwitchSpeed',
            'BulletTime', 'Output', 'SkillDaemon', 'Click', 'Swipe', 'MoveCamera'}
-
-
-def validate_screen_action(action):
-    for field in (('rect',) if action.get('type') == 'Click' else ('begin', 'end')):
-        rect = action.get(field)
-        if not isinstance(rect, list) or len(rect) != 4 or any(type(n) is not int for n in rect):
-            raise ValueError(f'{field} must be four integers [x, y, width, height]')
-        x, y, width, height = rect
-        if not (x >= 0 and y >= 0 and width > 0 and height > 0 and x + width <= 1280 and y + height <= 720):
-            raise ValueError(f'{field} must stay within the normalized 1280x720 game capture')
-    if action.get('type') == 'Swipe' and 'duration' in action:
-        if type(action['duration']) is not int or action['duration'] <= 0:
-            raise ValueError('Swipe duration must be a positive integer in milliseconds')
 
 
 def validate(content):

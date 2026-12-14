@@ -6,6 +6,7 @@ from ..config import RUNS, write_json
 from .manifest import entry_options, load_entries, manifest_path
 from .copilot import copilot_request, stage_ids, metadata
 from ..execution.runner import device_lock, execute, validate_frame_interval
+from ..device.actions import tap_text
 from ..device.state import stage_matches, verdict, button_matches
 from ..artifacts.retention import retain_observation, retention_scope
 from ..execution.cancellation import check_cancel
@@ -58,19 +59,6 @@ def save_auto_deploy(settings):
         finally:
             write_json(folder / 'result.json', result)
     return result
-
-
-def tap_text(vision, observation, text, min_x=0):
-    if text in ('开始行动', '演习', '开始剧情'):
-        words = button_matches(observation.get('words', []), text)
-    else:
-        from ..device.labels import matching
-        words = matching(observation, [text], [min_x, 0, 1280 - min_x, 720], .85)
-    words = [w for w in words if w['box'][0] + w['box'][2] / 2 >= min_x]
-    if len(words) != 1:
-        raise ValueError(f'Expected one visible {text} button; inspect the current game capture')
-    vision.click_match(words[0])
-    time.sleep(1)
 
 
 def prepared_page(vision, folder, skip_story, allow_battle=False, detail='full'):

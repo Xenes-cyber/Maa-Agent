@@ -114,7 +114,7 @@ class UiCancellationReviewTests(IsolatedTest):
         with patch.object(ui_session, 'RUNS', self.root / 'runs'), \
                 patch.object(ui_session, 'device_lock', return_value=nullcontext()), \
                 patch.object(ui_session, 'retention_scope', return_value=nullcontext()), \
-                patch('maa_agent.accounts.guard.assert_clear'), patch('maa_agent.accounts.training.screen_action') as action:
+                patch('maa_agent.accounts.guard.assert_clear'), patch('maa_agent.device.ui_session.screen_action') as action:
             result = ui_session.session(self.settings, vision=current,
                                         input_stream=io.StringIO(json.dumps(request) + '\n'), output_stream=output)
         return result, [json.loads(line) for line in output.getvalue().splitlines()], current, action
