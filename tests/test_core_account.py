@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 from maa_agent.accounts import account, roster
 from maa_agent.artifacts import retention
 from maa_agent.execution import core, runner
+from maa_agent.execution import native as native_core
 from maa_agent.config import Settings
 
 
@@ -35,7 +36,7 @@ class CoreAccountTests(unittest.TestCase):
         (folder / 'core-request.json').write_text(json.dumps({'settings': fields, 'tasks': [], 'timeout': 1}))
         complete = {'message': 20003, 'body': {'what': 'OperBoxInfo', 'details': {'done': True}}}
         progress = {'message': 20003, 'body': {'what': 'OperBoxInfo', 'details': {'done': False}}}
-        with patch.object(core, '_execute_native', return_value={'executor': 'completed', 'events': [progress, complete]}):
+        with patch.object(native_core, 'execute_native', return_value={'executor': 'completed', 'events': [progress, complete]}):
             core.core_worker(folder)
         result = json.loads((folder / 'native-result.json').read_text())
         self.assertEqual(result['completion_events'], [complete])
@@ -151,8 +152,8 @@ class CoreAccountTests(unittest.TestCase):
         settings = Mock(data=self.root, adb=self.root / 'adb', device='device')
         settings.profile_content.return_value = {'connection': {'config': 'General'},
                                                  'instance_options': {'touch_mode': 'MaaTouch'}}
-        with patch.object(core, 'option', return_value=library), patch.object(core.ctypes, 'WinDLL', return_value=api):
-            result = core._execute_native(settings, [{'type': 'OperBox', 'params': {}}], folder, 1)
+        with patch.object(native_core, 'option', return_value=library), patch.object(native_core.ctypes, 'WinDLL', return_value=api):
+            result = native_core.execute_native(settings, [{'type': 'OperBox', 'params': {}}], folder, 1)
         self.assertEqual(result['executor'], 'completed')
         self.assertEqual(api.AsstSetInstanceOption.call_args.args[2], b'maatouch')
 

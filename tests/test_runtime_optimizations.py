@@ -17,6 +17,7 @@ from maa_agent.artifacts import retention
 from maa_agent.battle import copilot, workflow
 from maa_agent.device import ui
 from maa_agent.execution import core, runner
+from maa_agent.execution import native as native_core
 from maa_agent.config import Settings, write_json
 from maa_agent.device.vision import Vision
 
@@ -304,8 +305,8 @@ class RuntimeOptimizationTests(unittest.TestCase):
         api.AsstStart.side_effect = start
         settings = Mock(data=self.root, adb=self.root / 'adb', device='device')
         settings.profile_content.return_value = {'connection': {}, 'instance_options': {}}
-        with patch.object(core, 'option', return_value=library), patch.object(core.ctypes, 'WinDLL', return_value=api):
-            with core._NativeSession(settings, self.root / 'session') as session:
+        with patch.object(native_core, 'option', return_value=library), patch.object(native_core.ctypes, 'WinDLL', return_value=api):
+            with native_core.NativeSession(settings, self.root / 'session') as session:
                 first = session.execute([{'type': 'OperProgress'}], self.root / 'first')
                 second = session.execute([{'type': 'OperProgress'}], self.root / 'second')
         self.assertEqual(first['executor'], 'completed')
@@ -327,7 +328,7 @@ class RuntimeOptimizationTests(unittest.TestCase):
             write_json(target / 'core-request.json', {'tasks': [{'type': 'OperProgress'}], 'timeout': 1, 'cancel_paths': []})
             requests.append(json.dumps({'folder': str(target)}))
         event = {'message': 20003, 'body': {'what': 'OperProgressDetail', 'details': {'name': 'Operator'}}}
-        with patch.object(core, '_NativeSession') as engine, \
+        with patch.object(native_core, 'NativeSession') as engine, \
              patch.object(sys, 'stdin', SimpleNamespace(buffer=io.BytesIO(('\n'.join(requests) + '\n').encode()))):
             engine.return_value.__enter__.return_value.execute.side_effect = [
                 {'executor': 'completed', 'events': [event]}, {'executor': 'completed', 'events': [event]}]
@@ -438,8 +439,8 @@ class RuntimeOptimizationTests(unittest.TestCase):
         api.AsstGetVersion.return_value = b'fixture'
         settings = Mock(data=self.root, adb=self.root / 'adb', device='device')
         settings.profile_content.return_value = {}
-        with patch.object(core, 'option', return_value=library), patch.object(core.ctypes, 'WinDLL', return_value=api):
-            result = core._execute_native(settings, [], self.root / 'native', timeout=.1)
+        with patch.object(native_core, 'option', return_value=library), patch.object(native_core.ctypes, 'WinDLL', return_value=api):
+            result = native_core.execute_native(settings, [], self.root / 'native', timeout=.1)
         self.assertEqual(result['executor'], 'completed')
         api.AsstAppendTask.assert_not_called()
 

@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 def validate(args):
     from maa_agent.config import Settings, write_json
-    from maa_agent.execution.core import _NativeSession
+    from maa_agent.execution.native import NativeSession
     from maa_agent.battle.copilot import copilot_request
 
     root = args.work_dir.resolve()
@@ -61,7 +61,7 @@ def validate(args):
         {'type': 'OperProgress', 'params': {'plans': [{'name': '芬', 'elite': 1, 'skill_level': 7}]}}]
     settings = Settings(args.cli.resolve(), data, root / 'disabled-adb.exe', '127.0.0.1:1',
                         config=configuration, resources=resources)
-    with _NativeSession(settings, root / 'native', connect=False) as native:
+    with NativeSession(settings, root / 'native', connect=False) as native:
         from maa_agent.accounts.daily import task_plan
         daily_tasks = task_plan()
         schedule = root / 'offline-infrast.json'

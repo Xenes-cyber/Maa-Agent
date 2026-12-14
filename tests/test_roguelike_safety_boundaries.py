@@ -2,7 +2,8 @@ import io
 import json
 from unittest.mock import Mock, patch
 from maa_agent import errors
-from maa_agent.execution import core
+from maa_agent.execution import native as native_core
+from maa_agent.execution.events import completion_event
 from maa_agent.managed import daemon, recovery, roguelike, roguelike_safety as safety
 from maa_agent.device.state import interpret
 from maa_agent.device.templates import recovery_assets
@@ -272,7 +273,7 @@ class SettlementRecoveryTests(IsolatedTest):
 class BattleBoundaryTests(IsolatedTest):
     def setUp(self):
         super().setUp()
-        self.session = core._NativeSession(self.settings, self.root)
+        self.session = native_core.NativeSession(self.settings, self.root)
         self.session.log = io.StringIO()
         self.session.connection_log = io.StringIO()
         self.session.lib = Mock()
@@ -288,7 +289,7 @@ class BattleBoundaryTests(IsolatedTest):
         self.combat_end()
         self.assertTrue(self.session.battle_stop.is_set())
         self.assertEqual(self.session.roguelike_settlements, [])
-        self.assertTrue(core.completion_event(self.session.last_combat_end))
+        self.assertTrue(completion_event(self.session.last_combat_end))
         self.session.lib.AsstStop.assert_not_called()
 
     def test_exploration_stop_still_waits_beyond_an_individual_battle(self):

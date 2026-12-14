@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from maa_agent import commands
-from maa_agent.execution import core
+from maa_agent.execution import native as native_core
 from maa_agent.managed import daemon, progress, reclamation as ra
 from maa_agent.device.state import interpret
 from regression_helpers import IsolatedTest, word
@@ -223,7 +223,7 @@ class ProgressTests(IsolatedTest):
         self.assertTrue(self.monitor.state()['stalled'])
 
     def test_completed_callbacks_are_retained_after_the_native_worker(self):
-        session = core._NativeSession(self.settings, self.root)
+        session = native_core.NativeSession(self.settings, self.root)
         session.lib, session.handle, session.connection_log = Mock(), 1, io.StringIO()
         session.lib.AsstAppendTask.return_value = 1
         session.lib.AsstGetVersion.return_value = b'fixture'

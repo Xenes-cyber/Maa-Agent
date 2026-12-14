@@ -51,7 +51,7 @@ class UpstreamValidationTests(unittest.TestCase):
                     self.assertFalse(configuration['resource']['auto_update'])
                     output = ''
                 return SimpleNamespace(returncode=0, stdout=output, stderr='')
-            with patch('maa_agent.execution.core._NativeSession') as factory, \
+            with patch('maa_agent.execution.native.NativeSession') as factory, \
                  patch('maa_agent.managed.boss_override.prepare'), \
                  patch.object(check_upstream.subprocess, 'run', side_effect=command), \
                  patch.object(check_upstream, 'ThreadingHTTPServer') as server, \
@@ -92,7 +92,7 @@ class UpstreamValidationTests(unittest.TestCase):
             root = Path(temp)
             args = SimpleNamespace(work_dir=root, core_dir=root, resource_dir=root, cli=root / 'maa.exe',
                                    cli_version='0.7.8', core_version='6.23.3')
-            with patch('maa_agent.execution.core._NativeSession') as native, \
+            with patch('maa_agent.execution.native.NativeSession') as native, \
                  patch.object(check_upstream.subprocess, 'run', return_value=SimpleNamespace(
                      returncode=0, stdout='maa-cli v0.7.5\nMaaCore v6.20.1', stderr='')), \
                  patch.dict(check_upstream.os.environ, {}, clear=False), self.assertRaisesRegex(RuntimeError, 'Expected CLI'):

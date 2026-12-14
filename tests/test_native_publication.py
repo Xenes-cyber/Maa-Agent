@@ -4,6 +4,7 @@ import threading
 from unittest.mock import Mock, patch
 
 from maa_agent.execution import core
+from maa_agent.execution import native as native_core
 from maa_agent.config import write_json
 from maa_agent.managed.progress import Progress
 from regression_helpers import IsolatedTest, settlement
@@ -12,7 +13,7 @@ from regression_helpers import IsolatedTest, settlement
 class NativePublicationTests(IsolatedTest):
     def setUp(self):
         super().setUp()
-        self.session = core._NativeSession(self.settings, self.root)
+        self.session = native_core.NativeSession(self.settings, self.root)
         self.session.log = io.StringIO()
         self.session.connection_log = io.StringIO()
 
@@ -20,7 +21,7 @@ class NativePublicationTests(IsolatedTest):
         self.session._receive(20003, json.dumps(settlement(index)['body']).encode(), None)
 
     def test_callback_updates_facts_and_dirty_flag(self):
-        with patch.object(core, 'write_json', side_effect=OSError('publication fixture error')) as publish:
+        with patch.object(native_core, 'write_json', side_effect=OSError('publication fixture error')) as publish:
             self.receive_settlement()
         publish.assert_not_called()
         self.assertEqual(len(self.session.roguelike_settlements), 1)
@@ -58,7 +59,7 @@ class NativePublicationTests(IsolatedTest):
 
     def test_failed_publication_is_retried_as_diagnostics(self):
         self.receive_settlement()
-        with patch.object(core, 'write_json', side_effect=PermissionError('fixture access error')):
+        with patch.object(native_core, 'write_json', side_effect=PermissionError('fixture access error')):
             self.session._publish_settlements(self.root)
         self.assertTrue(self.session.settlements_dirty.is_set())
         self.assertFalse(self.session.terminal.is_set())
@@ -73,7 +74,7 @@ class NativePublicationTests(IsolatedTest):
             entered.set()
             release.wait(3)
             write_json(path, value)
-        with patch.object(core, 'write_json', side_effect=slow_publish):
+        with patch.object(native_core, 'write_json', side_effect=slow_publish):
             writer = threading.Thread(target=self.session._publish_settlements, args=(self.root,))
             writer.start()
             self.assertTrue(entered.wait(1))
@@ -104,7 +105,7 @@ class NativePublicationTests(IsolatedTest):
             if path.name == 'settlements.json':
                 raise PermissionError('settlement fixture permission')
             write_json(path, value)
-        with patch.object(core, 'write_json', side_effect=publish):
+        with patch.object(native_core, 'write_json', side_effect=publish):
             result = self.session.execute([{'type': 'Roguelike'}], self.root, timeout=1, control={'capture_settlement': False})
         self.assertEqual(result['executor'], 'completed')
         self.assertEqual(len(result['roguelike_settlements']), 1)
@@ -161,7 +162,7 @@ class NativePublicationTests(IsolatedTest):
         partial = {'message': 20003, 'body': {'what': 'OperBoxInfo', 'details': {'done': False}}}
         failure = RuntimeError('native fixture error')
         failure.native_events = [expected, partial]
-        with patch.object(core, '_execute_native', side_effect=failure):
+        with patch.object(native_core, 'execute_native', side_effect=failure):
             core.core_worker(self.root)
         result = json.loads((self.root / 'native-result.json').read_text())
         self.assertEqual(result['completion_events'], [expected])

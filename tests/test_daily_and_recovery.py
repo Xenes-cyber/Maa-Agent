@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 from maa_agent.accounts import currency, daily
 from maa_agent.artifacts import evidence, retention
 from maa_agent.execution import core, runner, runs
+from maa_agent.execution import native as native_core
 from maa_agent.managed import overlays, recovery
 from maa_agent.device.recognition.sanity import home_sanity_extended_roi
 from maa_agent.device.recognition.prompts import modal_target
@@ -341,7 +342,7 @@ class EvidenceRoleTests(IsolatedTest):
                     self.assertEqual(result['executor'], status)
 
     def test_native_subtask_retry_capture_is_diagnostic_after_success(self):
-        instance = core._NativeSession(self.settings, self.root)
+        instance = native_core.NativeSession(self.settings, self.root)
         instance.connection_log = Mock()
         instance.lib, instance.handle = Mock(), 1
         instance.lib.AsstAppendTask.return_value = 1

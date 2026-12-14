@@ -3,7 +3,8 @@ import io
 import json
 from unittest.mock import Mock, patch
 from maa_agent import commands
-from maa_agent.execution import core
+from maa_agent.execution import native as native_core
+from maa_agent.execution.events import completion_event
 from maa_agent.managed import daemon, recovery, roguelike
 from regression_helpers import IsolatedTest, settlement
 
@@ -87,7 +88,7 @@ class ManagedModeTests(IsolatedTest):
 class ModeBoundaryTests(IsolatedTest):
     def setUp(self):
         super().setUp()
-        self.session = core._NativeSession(self.settings, self.root)
+        self.session = native_core.NativeSession(self.settings, self.root)
         self.session.log = io.StringIO()
         self.session.connection_log = io.StringIO()
 
@@ -135,7 +136,7 @@ class ModeBoundaryTests(IsolatedTest):
         self.session.roguelike_mode = 6
         self.session._receive(20003, b'{"what":"MonthlySquadCompleted","details":{}}', None)
         self.assertIsNotNone(self.session.mode_completion)
-        self.assertTrue(core.completion_event(self.session.mode_completion))
+        self.assertTrue(completion_event(self.session.mode_completion))
         self.assertEqual(self.session.roguelike_settlements, [])
 
     def test_private_monthly_navigation_stop_is_separate_from_all_entries_completion(self):

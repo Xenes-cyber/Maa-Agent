@@ -13,6 +13,7 @@ from maa_agent.accounts import account, training
 from maa_agent.artifacts import retention
 from maa_agent.battle import copilot, workflow
 from maa_agent.execution import core, runner
+from maa_agent.execution import native as native_core
 from maa_agent.config import Settings, write_json
 from maa_agent.device.vision import Vision
 
@@ -190,8 +191,8 @@ class AuditRepairTests(unittest.TestCase):
         api.AsstStart.side_effect = lambda handle: (cancel.touch() or True)
         settings = Mock(data=self.root, adb=self.root / 'adb', device='device')
         settings.profile_content.return_value = {'connection': {}, 'instance_options': {}}
-        with patch.object(core, 'option', return_value=library), patch.object(core.ctypes, 'WinDLL', return_value=api):
-            result = core._execute_native(settings, [], folder, cancel_paths=(cancel,))
+        with patch.object(native_core, 'option', return_value=library), patch.object(native_core.ctypes, 'WinDLL', return_value=api):
+            result = native_core.execute_native(settings, [], folder, cancel_paths=(cancel,))
         self.assertEqual(result['executor'], 'cancelled')
         api.AsstStop.assert_called_with(1)
         api.AsstDestroy.assert_called_once_with(1)

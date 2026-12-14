@@ -11,6 +11,7 @@ from maa_agent.artifacts import retention
 from maa_agent.battle import copilot, farming
 from maa_agent.device import ui
 from maa_agent.execution import core, runner
+from maa_agent.execution import native as native_core
 from maa_agent.operations import resources
 from maa_agent.config import Settings, write_json
 from maa_agent.device.state import interpret
@@ -143,7 +144,7 @@ class FieldOperationTests(unittest.TestCase):
         fields = {name: str(getattr(self.settings, name)) for name in ('cli', 'data', 'adb', 'device', 'profile')}
         write_json(folder / 'core-request.json', {'settings': fields, 'tasks': [], 'timeout': 1})
         events = [{'body': {'what': name, 'details': {}}} for name in ('StageDrops', 'FightTimes', 'SanityBeforeStage')]
-        with patch.object(core, '_execute_native', return_value={'executor': 'completed', 'events': events}):
+        with patch.object(native_core, 'execute_native', return_value={'executor': 'completed', 'events': events}):
             core.core_worker(folder)
         saved = json.loads((folder / 'native-result.json').read_text())
         self.assertEqual(saved['completion_events'], events)
