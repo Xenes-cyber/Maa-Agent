@@ -4,10 +4,7 @@ import json
 from pathlib import Path
 import re
 from ..config import RUNS, write_json, read_json
-from .evidence import attach_evidence as attach_evidence
-from .log_reader import (
-    STAMP as STAMP, log_time as log_time, read_records, timestamp, window_slice as window_slice,
-)
+from .log_reader import read_records, timestamp
 
 CALLBACK = re.compile(r'append_callback\s*\|\s*(\w+)\s+(\{.*)')
 

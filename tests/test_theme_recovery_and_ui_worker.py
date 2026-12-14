@@ -4,10 +4,11 @@ import subprocess
 import sys
 from types import SimpleNamespace
 from unittest.mock import Mock, MagicMock, patch
-from maa_agent import recovery, ui_worker
+from maa_agent.device import ui_worker
+from maa_agent.managed import recovery
 from maa_agent.config import write_json
-from maa_agent.state import interpret
-from maa_agent.vision import Vision
+from maa_agent.device.state import interpret
+from maa_agent.device.vision import Vision
 from regression_helpers import IsolatedTest, word
 
 REAL_POPEN = subprocess.Popen
@@ -37,7 +38,7 @@ class ThemeRecoveryTests(IsolatedTest):
     def setUp(self):
         super().setUp()
         self.current = Mock()
-        self.stack.enter_context(patch('maa_agent.guard.assert_clear'))
+        self.stack.enter_context(patch('maa_agent.accounts.guard.assert_clear'))
         self.stack.enter_context(patch.object(recovery.time, 'sleep'))
 
     def test_recorded_tutorials_require_both_theme_body_and_close_control(self):
@@ -97,7 +98,7 @@ class ThemeRecoveryTests(IsolatedTest):
             clock[0] += seconds
         current = Vision.__new__(Vision)
         current.observe, current.click_match = Mock(side_effect=observe), Mock()
-        with patch('maa_agent.vision.time.monotonic', side_effect=lambda: clock[0]), patch('maa_agent.vision.time.sleep', side_effect=sleep):
+        with patch('maa_agent.device.vision.time.monotonic', side_effect=lambda: clock[0]), patch('maa_agent.device.vision.time.sleep', side_effect=sleep):
             result = current.home()
         self.assertEqual(result['state'], 'home')
         self.assertEqual(current.click_match.call_count, 2)
@@ -254,7 +255,7 @@ class UiWorkerTests(IsolatedTest):
         self.assertIn('JSON object', result['result_read_error'])
 
     def test_real_blocked_child_is_reaped_before_the_device_lease_returns(self):
-        from maa_agent.logio import ProcessLog
+        from maa_agent.execution.logio import ProcessLog
         children = []
         def start(*args, **kwargs):
             child = REAL_POPEN([sys.executable, '-c', 'import time; time.sleep(30)'],
@@ -294,7 +295,7 @@ class UiWorkerTests(IsolatedTest):
         fields = {'cli': str(self.root / 'maa'), 'data': str(self.root / 'data'), 'adb': str(self.root / 'adb'),
                   'device': 'fixture', 'profile': 'default', 'config': None, 'resources': None}
         self.save(folder / 'request.json', {'context': {'action': 'click'}, 'settings': fields, 'values': [100, 100], 'delay': 0})
-        with patch('maa_agent.vision.Vision', side_effect=TimeoutError('SDK connection timeout')):
+        with patch('maa_agent.device.vision.Vision', side_effect=TimeoutError('SDK connection timeout')):
             ui_worker.worker(folder)
         result = json.loads((folder / 'result.json').read_text())
         self.assertEqual(result['phase'], 'initializing')
@@ -307,9 +308,9 @@ class UiWorkerTests(IsolatedTest):
                   'device': 'fixture', 'profile': 'default', 'config': None, 'resources': None}
         self.save(folder / 'request.json', {'context': {'action': 'click'}, 'settings': fields, 'values': [100, 100], 'delay': 0})
         current = Mock()
-        with patch('maa_agent.vision.Vision', return_value=current), \
-                patch('maa_agent.training.screen_action', side_effect=TimeoutError('input job timeout')), \
-                patch('maa_agent.guard.assert_clear'):
+        with patch('maa_agent.device.vision.Vision', return_value=current), \
+                patch('maa_agent.accounts.training.screen_action', side_effect=TimeoutError('input job timeout')), \
+                patch('maa_agent.accounts.guard.assert_clear'):
             ui_worker.worker(folder)
         result = json.loads((folder / 'result.json').read_text())
         self.assertEqual(result['input_status'], 'uncertain')
@@ -319,7 +320,7 @@ class UiWorkerTests(IsolatedTest):
 
 class ActivityErrorHelpTests(IsolatedTest):
     def test_native_fight_rejection_explains_the_explicit_current_stage_route(self):
-        from maa_agent import farming
+        from maa_agent.battle import farming
         current = Mock()
         current.home.return_value = {'state': 'home'}
         current.observe.return_value = {'state': 'home'}
@@ -327,7 +328,7 @@ class ActivityErrorHelpTests(IsolatedTest):
                 patch.object(farming, 'device_lock', side_effect=lambda: nullcontext()), \
                 patch.object(farming, 'retention_scope', side_effect=lambda *args: nullcontext()), \
                 patch.object(farming, 'retain_observation', side_effect=lambda observation, *args: observation), \
-                patch('maa_agent.vision.Vision', return_value=current), \
+                patch('maa_agent.device.vision.Vision', return_value=current), \
                 patch.object(farming, 'execute_core', return_value={'executor': 'error',
                              'error': 'Installed MaaCore rejected task Fight; inspect events.jsonl'}) as execute:
             result = farming.fight(self.settings, 'DS-8', 9)

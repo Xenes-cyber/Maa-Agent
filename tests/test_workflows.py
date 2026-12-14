@@ -5,9 +5,12 @@ import unittest
 from contextlib import ExitStack, nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
-from maa_agent import account, commands, copilot, storage, training, workflow
-from maa_agent.state import interpret, button_matches
-from maa_agent.vision import Vision
+from maa_agent import commands
+from maa_agent.accounts import account, training
+from maa_agent.artifacts import retention
+from maa_agent.battle import copilot, workflow
+from maa_agent.device.state import interpret, button_matches
+from maa_agent.device.vision import Vision
 
 
 def word(text, x=1050, y=640, width=180, score=.8):
@@ -29,10 +32,10 @@ class WorkflowTests(unittest.TestCase):
         vision.controller.post_swipe.assert_not_called()
 
     def test_cancelled_navigation_phase_keeps_the_cancelled_status(self):
-        from maa_agent import navigation
+        from maa_agent.battle import navigation
         vision = Mock()
         with patch.object(navigation, 'RUNS', self.root / 'runs'), \
-                patch('maa_agent.runner.execute', return_value={'executor': 'cancelled'}):
+                patch('maa_agent.execution.runner.execute', return_value={'executor': 'cancelled'}):
             result = navigation.navigate(Mock(), '17-13', event='event', vision=vision, owns_lock=True)
         self.assertEqual(result['executor'], 'cancelled')
         vision.open_stage.assert_not_called()
@@ -62,7 +65,7 @@ class WorkflowTests(unittest.TestCase):
     def test_chain_suffix_reports_only_stages_from_skipped_items(self):
         source = self.root / 'chain.json'
         source.write_text(json.dumps([None, {'stage': 'A-ST-1'}, {'stage': 'A-ST-2', 'type': 'story'}]))
-        with patch.object(workflow, 'device_lock', return_value=nullcontext()), patch('maa_agent.vision.Vision'), \
+        with patch.object(workflow, 'device_lock', return_value=nullcontext()), patch('maa_agent.device.vision.Vision'), \
                 patch.object(workflow, 'advance_story', return_value={'executor': 'completed', 'story_result': 'completed'}):
             result = workflow.advance_chain(Mock(data=self.root), source, from_stage='A-ST-2')
         self.assertEqual(result['skipped_stages'], ['A-ST-1'])
@@ -74,10 +77,10 @@ class WorkflowTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
-        for module, name, value in ((storage, 'RUNTIME', self.root / 'runtime'),
-                                    (storage, 'RUNS', self.root / 'runs'),
-                                    (storage, 'ROOT', self.root),
-                                    (storage, 'DATA', self.root / 'data'),
+        for module, name, value in ((retention, 'RUNTIME', self.root / 'runtime'),
+                                    (retention, 'RUNS', self.root / 'runs'),
+                                    (retention, 'ROOT', self.root),
+                                    (retention, 'DATA', self.root / 'data'),
                                     (training, 'RUNS', self.root / 'runs'),
                                     (workflow, 'RUNS', self.root / 'runs'),
                                     (account, 'DATA', self.root / 'data')):
@@ -133,7 +136,7 @@ class WorkflowTests(unittest.TestCase):
                                       {'stage': '17-14', 'file': 'b.json', 'zero_ap': True},
                                       {'stage': '17-15', 'file': 'c.json', 'zero_ap': False}]))
         with patch.object(workflow, 'device_lock', return_value=nullcontext()), \
-             patch('maa_agent.vision.Vision'), patch('maa_agent.vision.wait'), \
+             patch('maa_agent.device.vision.Vision'), patch('maa_agent.device.vision.wait'), \
              patch.object(workflow.time, 'sleep'), \
              patch.object(workflow, 'dismiss_settlement'), \
              patch.object(workflow, 'advance_stage', return_value={'executor': 'completed', 'game_result': 'full_clear', 'evidence_dir': str(self.root)}) as advance:
@@ -155,7 +158,7 @@ class WorkflowTests(unittest.TestCase):
         vision.open_stage.side_effect = opened
         phase = {'executor': 'completed', 'game_result': 'full_clear', 'after': {'state': 'settlement', 'stars': 3}}
         with patch.object(workflow, 'device_lock', return_value=nullcontext()), \
-             patch('maa_agent.vision.Vision', return_value=vision), patch('maa_agent.vision.wait'), \
+             patch('maa_agent.device.vision.Vision', return_value=vision), patch('maa_agent.device.vision.wait'), \
              patch.object(workflow, 'stage_ids', return_value={'map'}), \
              patch.object(workflow, 'tap_text'), patch.object(workflow.time, 'sleep'), \
              patch.object(workflow, 'dismiss_settlement'), \

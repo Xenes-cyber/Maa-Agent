@@ -8,26 +8,25 @@ import subprocess
 import sys
 from unittest.mock import Mock, patch
 
-from maa_agent import __version__, account, cli, copilot, daemon, diagnostics, intel, policy, roster, runner, runs, storage, workflow
-from maa_agent.logio import BinaryLog
+from maa_agent import __version__, cli
+from maa_agent.accounts import account, roster
+from maa_agent.artifacts import diagnostics, retention
+from maa_agent.battle import copilot, intel, workflow
+from maa_agent.execution import runner, runs
+from maa_agent.managed import daemon
+from maa_agent.operations import policy
+from maa_agent.execution.logio import BinaryLog
 from regression_helpers import IsolatedTest
 
 
-class ModuleCompatibilityTests(IsolatedTest):
-    def test_legacy_imports_share_their_domain_state(self):
-        from maa_agent.accounts import account as accounts
-        from maa_agent.artifacts import retention
-        from maa_agent.battle import workflow as battle
-        from maa_agent.device import vision
-        from maa_agent.execution import runner as execution
-        from maa_agent.managed import daemon as managed
-        from maa_agent.operations import policy as policies
-        from maa_agent import vision as legacy_vision
+class DeviceOwnershipTests(IsolatedTest):
+    def test_controllers_share_the_same_lock(self):
+        from maa_agent.battle import farming
+        from maa_agent.managed import recovery
 
-        for old, current in ((runner, execution), (storage, retention), (account, accounts),
-                             (workflow, battle), (legacy_vision, vision), (daemon, managed), (policy, policies)):
-            self.assertIs(old, current)
-        self.assertIs(battle.device_lock, execution.device_lock)
+        for controller in (account, farming, workflow, recovery):
+            with self.subTest(controller=controller.__name__):
+                self.assertIs(controller.device_lock, runner.device_lock)
 
 
 class SavedRunTests(IsolatedTest):
@@ -286,8 +285,8 @@ class AgentWorkflowRegressions(IsolatedTest):
         self.replace(workflow, 'RUNS', self.root / 'runs')
         self.stack.enter_context(patch.object(workflow, 'device_lock', side_effect=lambda: nullcontext()))
         self.stack.enter_context(patch.object(workflow, 'retention_scope', side_effect=lambda *args: nullcontext()))
-        self.stack.enter_context(patch('maa_agent.vision.Vision'))
-        self.stack.enter_context(patch('maa_agent.intel.root', return_value=self.root / 'game-data'))
+        self.stack.enter_context(patch('maa_agent.device.vision.Vision'))
+        self.stack.enter_context(patch('maa_agent.battle.intel.root', return_value=self.root / 'game-data'))
 
     def document(self):
         return {'stage_name': 'fixture', 'opers': [{'name': 'A'}],
@@ -377,7 +376,7 @@ class AgentWorkflowRegressions(IsolatedTest):
         path = folder / 'debug/asst.log'
         path.parent.mkdir()
         path.write_text('finished')
-        self.assertFalse(storage._busy(path))
+        self.assertFalse(retention._busy(path))
 
     def test_numeric_rotated_log_participates_in_time_window(self):
         event = {'observed_at': '2026-12-06T01:00:00+00:00', 'message': 10000, 'body': {'what': 'FixtureError'}}
@@ -390,7 +389,7 @@ class AgentWorkflowRegressions(IsolatedTest):
         path = self.root / 'events.jsonl'
         with BinaryLog(path) as log:
             log.write(b'{"fixture":true}\n')
-            script = 'from pathlib import Path;import sys;from maa_agent.storage import _busy;p=Path(sys.argv[1]);print(p.read_text().strip());print(_busy(p))'
+            script = 'from pathlib import Path;import sys;from maa_agent.artifacts.retention import _busy;p=Path(sys.argv[1]);print(p.read_text().strip());print(_busy(p))'
             result = subprocess.run([sys.executable, '-c', script, str(path)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines(), ['{"fixture":true}', 'True'])

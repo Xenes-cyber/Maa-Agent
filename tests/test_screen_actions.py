@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from maa_agent.cli import copilot_request
-from maa_agent.copilot import validate
+from maa_agent.battle.copilot import validate
 
 
 class ScreenActionTests(unittest.TestCase):

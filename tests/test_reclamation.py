@@ -5,8 +5,10 @@ import json
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from maa_agent import commands, core, daemon, progress, reclamation as ra
-from maa_agent.state import interpret
+from maa_agent import commands
+from maa_agent.execution import core
+from maa_agent.managed import daemon, progress, reclamation as ra
+from maa_agent.device.state import interpret
 from regression_helpers import IsolatedTest, word
 
 
@@ -33,7 +35,7 @@ class ManagedTests(IsolatedTest):
         super().setUp()
         self.folder = self.root / 'run'
         self.clock = 0
-        self.stack.enter_context(patch('maa_agent.guard.assert_clear'))
+        self.stack.enter_context(patch('maa_agent.accounts.guard.assert_clear'))
         self.replace(ra.time, 'monotonic', lambda: self.clock)
         self.replace(ra.time, 'sleep', lambda seconds: setattr(self, 'clock', self.clock + seconds))
         self.lock = self.replace(ra, 'device_lock', Mock(side_effect=nullcontext))

@@ -4,8 +4,13 @@ import json
 import sys
 from unittest.mock import Mock, patch
 
-from maa_agent import account, cli, copilot, errors, farming, runner, storage, ui, workflow
-from maa_agent.state import interpret, verdict
+from maa_agent import cli, errors
+from maa_agent.accounts import account
+from maa_agent.artifacts import retention
+from maa_agent.battle import copilot, farming, workflow
+from maa_agent.device import ui
+from maa_agent.execution import runner
+from maa_agent.device.state import interpret, verdict
 from regression_helpers import IsolatedTest, word
 
 
@@ -21,13 +26,13 @@ class CurrentStageFarmTests(IsolatedTest):
         self.replace(farming, 'RUNS', self.root / 'runs')
         self.stack.enter_context(patch.object(farming, 'device_lock', side_effect=lambda: nullcontext()))
         self.stack.enter_context(patch.object(farming, 'retention_scope', side_effect=lambda *args: nullcontext()))
-        self.stack.enter_context(patch.object(storage, 'retention_checkpoint'))
-        self.stack.enter_context(patch('maa_agent.guard.assert_clear'))
+        self.stack.enter_context(patch.object(retention, 'retention_checkpoint'))
+        self.stack.enter_context(patch('maa_agent.accounts.guard.assert_clear'))
         self.vision = Mock()
         self.vision.home.return_value = {'state': 'home'}
         self.vision.observe.side_effect = [{'state': 'stage_ready', 'stage_text': ['OPERATIONDS-8'], 'auto_deploy_unlocked': None},
                                          {'state': 'stage_ready', 'stage_text': ['DS-8']}]
-        self.stack.enter_context(patch('maa_agent.vision.Vision', return_value=self.vision))
+        self.stack.enter_context(patch('maa_agent.device.vision.Vision', return_value=self.vision))
 
     def native(self, code='DS-8'):
         return {'executor': 'completed', 'completion_events': [
@@ -130,7 +135,7 @@ class SupportAndFactsTests(IsolatedTest):
         with patch.object(runner, 'run_folder', return_value=folder), patch.object(runner.Settings, 'load', return_value=self.settings), \
                 patch.object(runner, 'device_lock', side_effect=lambda: nullcontext()), \
                 patch.object(runner, 'retention_scope', side_effect=lambda *args: nullcontext()), \
-                patch.object(storage, 'retention_checkpoint'), patch('maa_agent.vision.Vision', return_value=current), \
+                patch.object(retention, 'retention_checkpoint'), patch('maa_agent.device.vision.Vision', return_value=current), \
                 patch.object(copilot, 'verify_stage_id', return_value={}), \
                 patch.object(runner, 'execute', return_value={'executor': 'completed'}), \
                 patch.object(workflow, 'settle', return_value={'state': 'settlement', 'stars': 3}) as settle, \
@@ -153,7 +158,7 @@ class SupportAndFactsTests(IsolatedTest):
         result = {'executor': 'completed', 'game_result': 'full_clear', 'evidence_dir': str(self.root / 'stage')}
         with patch.object(workflow, 'device_lock', side_effect=lambda: nullcontext()), \
                 patch.object(workflow, 'retention_scope', side_effect=lambda *args: nullcontext()), \
-                patch('maa_agent.vision.Vision'), patch.object(workflow, 'advance_stage', return_value=result) as advance, \
+                patch('maa_agent.device.vision.Vision'), patch.object(workflow, 'advance_stage', return_value=result) as advance, \
                 patch.object(workflow, 'dismiss_settlement'):
             workflow.advance_chain(self.settings, source)
         self.assertTrue(advance.call_args.kwargs['borrow_missing'])
@@ -220,14 +225,14 @@ class FastClickTests(IsolatedTest):
         self.replace(ui, 'RUNS', self.root / 'runs')
         self.stack.enter_context(patch.object(ui, 'device_lock', side_effect=lambda: nullcontext()))
         self.stack.enter_context(patch.object(ui, 'retention_scope', side_effect=lambda *args: nullcontext()))
-        self.stack.enter_context(patch('maa_agent.guard.assert_clear'))
+        self.stack.enter_context(patch('maa_agent.accounts.guard.assert_clear'))
         self.stack.enter_context(patch('time.sleep'))
         self.vision = Mock()
         self.vision.controller.post_click.return_value = Mock(done=True, succeeded=True)
         self.before = {'state': 'navigable_page', 'words': [word('Quick formation')]}
         self.after = {'state': 'formation', 'words': [word('Start')]}
         self.vision.observe.side_effect = [self.before, self.after]
-        self.stack.enter_context(patch('maa_agent.vision.Vision', return_value=self.vision))
+        self.stack.enter_context(patch('maa_agent.device.vision.Vision', return_value=self.vision))
 
     def plan(self):
         return [{'action': 'click', 'values': [100, 300], 'before': [{'text': 'Quick formation'}]},
@@ -297,7 +302,7 @@ class ProxySaveTests(IsolatedTest):
     def setUp(self):
         super().setUp()
         self.stack.enter_context(patch('time.sleep'))
-        self.stack.enter_context(patch('maa_agent.guard.assert_clear'))
+        self.stack.enter_context(patch('maa_agent.accounts.guard.assert_clear'))
         self.replace(workflow, 'RUNS', self.root / 'runs')
 
     def test_popup_preserves_verified_three_star_result(self):
@@ -311,7 +316,7 @@ class ProxySaveTests(IsolatedTest):
         current.observe.side_effect = [proxy_prompt(), after, after]
         with patch.object(workflow, 'device_lock', side_effect=lambda: nullcontext()), \
                 patch.object(workflow, 'retention_scope', side_effect=lambda *args: nullcontext()), \
-                patch.object(storage, 'retention_checkpoint'), patch('maa_agent.vision.Vision', return_value=current), \
+                patch.object(retention, 'retention_checkpoint'), patch('maa_agent.device.vision.Vision', return_value=current), \
                 patch.object(workflow, 'execute') as execute:
             result = workflow.save_auto_deploy(self.settings)
         self.assertEqual(result['executor'], 'completed', result.get('error'))
@@ -385,7 +390,7 @@ class ProxySaveTests(IsolatedTest):
         folder.mkdir()
         completed = {'executor': 'completed', 'game_result': 'full_clear', 'evidence_dir': str(folder)}
         with patch.object(workflow, 'device_lock', side_effect=lambda: nullcontext()), \
-                patch.object(workflow, 'retention_scope', side_effect=lambda *args: nullcontext()), patch('maa_agent.vision.Vision'), \
+                patch.object(workflow, 'retention_scope', side_effect=lambda *args: nullcontext()), patch('maa_agent.device.vision.Vision'), \
                 patch.object(workflow, 'advance_stage', return_value=completed), \
                 patch.object(workflow, 'dismiss_settlement', side_effect=workflow.ProxySaveWaiting(proxy_prompt())):
             result = workflow.advance_chain(self.settings, manifest)

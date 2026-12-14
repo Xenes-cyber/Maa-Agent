@@ -1,8 +1,7 @@
-"""User-visible contracts for legacy scripts, task records and the CLI."""
+"""User-visible contracts for saved task records and the CLI."""
 import io
 import json
 import sys
-from importlib import import_module
 from unittest.mock import patch
 
 from maa_agent import cli
@@ -11,22 +10,6 @@ from regression_helpers import IsolatedTest
 
 
 class CompatibilityTests(IsolatedTest):
-    def test_legacy_imports_share_module_state(self):
-        groups = {
-            'accounts': 'account currency daily guard leveling roster training',
-            'artifacts': 'diagnostics',
-            'battle': 'battle_exit copilot farming formation intel navigation workflow',
-            'device': 'labels state ui ui_session ui_worker vision',
-            'execution': 'cancellation core logio runner runs',
-            'managed': 'boss_override daemon progress reclamation recovery roguelike roguelike_safety',
-            'operations': 'doctor policy resources',
-        }
-        aliases = {name: f'{group}.{name}' for group, names in groups.items() for name in names.split()}
-        aliases['storage'] = 'artifacts.retention'
-        for old, current in aliases.items():
-            with self.subTest(old=old):
-                self.assertIs(import_module(f'maa_agent.{old}'), import_module(f'maa_agent.{current}'))
-
     def invoke_raw(self, *args):
         output = io.StringIO()
         with patch.object(sys, 'argv', ['maa-agent', *args]), patch.object(sys, 'stdout', output):

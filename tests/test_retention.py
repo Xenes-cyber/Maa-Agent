@@ -9,8 +9,8 @@ import tempfile
 import unittest
 from contextlib import ExitStack
 from unittest.mock import patch
-from maa_agent import storage
-from maa_agent.logio import BinaryLog, ProcessLog
+from maa_agent.artifacts import retention
+from maa_agent.execution.logio import BinaryLog, ProcessLog
 
 
 class RetentionTests(unittest.TestCase):
@@ -22,10 +22,10 @@ class RetentionTests(unittest.TestCase):
         self.runs = self.root / 'runs'
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
-        self.stack.enter_context(patch.object(storage, 'RUNTIME', self.runtime))
-        self.stack.enter_context(patch.object(storage, 'RUNS', self.runs))
-        self.stack.enter_context(patch.object(storage, 'ROOT', self.root))
-        self.stack.enter_context(patch.object(storage, 'DATA', self.root / 'data'))
+        self.stack.enter_context(patch.object(retention, 'RUNTIME', self.runtime))
+        self.stack.enter_context(patch.object(retention, 'RUNS', self.runs))
+        self.stack.enter_context(patch.object(retention, 'ROOT', self.root))
+        self.stack.enter_context(patch.object(retention, 'DATA', self.root / 'data'))
         self.stack.enter_context(patch('maa_agent.config.local_options', return_value={}))
 
     def file(self, path, size=100, age=0):
@@ -46,28 +46,28 @@ class RetentionTests(unittest.TestCase):
             return resolve(path, *args, **kwargs)
 
         with patch.object(Path, 'resolve', track):
-            report = storage.trim_cache(apply=False, maa_debug_dir=self.runtime / 'shots')
+            report = retention.trim_cache(apply=False, maa_debug_dir=self.runtime / 'shots')
         self.assertNotIn(record.resolve(), resolved)
         self.assertEqual(report['screenshots']['before_bytes'], 138)
         self.assertEqual(report['retained_observations'], 1)
-        preview = storage.trim_cache(keep=0, apply=False)
+        preview = retention.trim_cache(keep=0, apply=False)
         self.assertEqual(preview['files'], [str(image.resolve()), str(sidecar.resolve())])
         self.assertEqual(preview['retained_observations'], 0)
         self.assertTrue(image.exists() and sidecar.exists())
 
     def test_defaults_are_independent_and_keep_count_is_optional(self):
         with patch.dict(os.environ, {}, clear=True):
-            self.assertEqual(storage.limits(), (1024, 256))
+            self.assertEqual(retention.limits(), (1024, 256))
         for i in range(205):
             self.file(self.runtime / 'observations' / f'{i}.png', age=i)
-        result = storage.trim_cache()
+        result = retention.trim_cache()
         self.assertEqual(result['retained_observations'], 205)
 
     def test_screenshots_remove_oldest_across_temporary_and_task_images(self):
         old = self.file(self.runtime / 'shots/old.png', 600000, 0)
         new = self.file(self.runs / 'job/after.png', 600000, 1)
         facts = self.file(self.runs / 'job/after.json', 20, 0)
-        result = storage.trim_cache(screenshot_mb=1, log_mb=1)
+        result = retention.trim_cache(screenshot_mb=1, log_mb=1)
         self.assertFalse(old.exists())
         self.assertTrue(new.exists())
         self.assertTrue(facts.exists())
@@ -93,8 +93,8 @@ class RetentionTests(unittest.TestCase):
             self.assertTrue(link.parent.resolve().is_relative_to(self.root.resolve()))
             os.rmdir(link) if os.name == 'nt' else link.unlink()
         self.addCleanup(remove_alias)
-        with patch.object(storage, 'RUNTIME', link):
-            result = storage.trim_cache(screenshot_mb=1, log_mb=1)
+        with patch.object(retention, 'RUNTIME', link):
+            result = retention.trim_cache(screenshot_mb=1, log_mb=1)
         self.assertFalse(old.exists())
         self.assertTrue(new.exists())
         self.assertTrue(model.exists())
@@ -104,10 +104,10 @@ class RetentionTests(unittest.TestCase):
         photo = self.file(self.runtime / 'shots/new.png', 700000, 2)
         old = self.file(self.runs / 'job/cli.log', 700000, 0)
         new = self.file(self.runs / 'job/core.log', 700000, 1)
-        preview = storage.trim_cache(screenshot_mb=1, log_mb=1, apply=False)
+        preview = retention.trim_cache(screenshot_mb=1, log_mb=1, apply=False)
         self.assertIn(str(old.resolve()), preview['files'])
         self.assertTrue(old.exists())
-        storage.trim_cache(screenshot_mb=1, log_mb=1)
+        retention.trim_cache(screenshot_mb=1, log_mb=1)
         self.assertTrue(photo.exists())
         self.assertFalse(old.exists())
         self.assertTrue(new.exists())
@@ -118,7 +118,7 @@ class RetentionTests(unittest.TestCase):
         facts = self.file(self.runs / 'job/result.json')
         self.file(self.runtime / 'observations/old.png', 700000)
         self.file(self.runtime / 'observations/new.png', 700000, 1)
-        storage.trim_cache(screenshot_mb=1, log_mb=1)
+        retention.trim_cache(screenshot_mb=1, log_mb=1)
         self.assertTrue(model.exists())
         self.assertTrue(script.exists())
         self.assertTrue(facts.exists())
@@ -128,7 +128,7 @@ class RetentionTests(unittest.TestCase):
         old = self.file(external / 'asst.bak.log', 600000)
         newer = self.file(self.runtime / 'main_runs/cli-stage.log', 600000, 1)
         current = self.file(external / 'asst.log', 20, 2)
-        storage.trim_cache(screenshot_mb=1, log_mb=1, maa_debug_dir=external)
+        retention.trim_cache(screenshot_mb=1, log_mb=1, maa_debug_dir=external)
         self.assertFalse(old.exists())
         self.assertTrue(newer.exists())
         self.assertTrue(current.exists())
@@ -138,7 +138,7 @@ class RetentionTests(unittest.TestCase):
         old = self.file(native / 'debug/asst.log', 700000)
         (native / 'native-result.json').write_text('{"executor":"completed"}')
         self.file(self.runs / 'next/core.log', 700000, 1)
-        storage.trim_cache(screenshot_mb=1, log_mb=1)
+        retention.trim_cache(screenshot_mb=1, log_mb=1)
         self.assertFalse(old.exists())
 
     def test_non_object_results_protect_native_logs_without_breaking_cleanup(self):
@@ -149,8 +149,8 @@ class RetentionTests(unittest.TestCase):
                 record = folder / 'result.json'
                 record.write_text(json.dumps(value), encoding='utf-8-sig')
                 before = record.read_bytes()
-                self.assertTrue(storage._busy(log))
-                result = storage.trim_cache(screenshot_mb=1, log_mb=1)
+                self.assertTrue(retention._busy(log))
+                result = retention.trim_cache(screenshot_mb=1, log_mb=1)
                 self.assertIn(str(log.resolve()), result['skipped'])
                 self.assertTrue(log.exists())
                 self.assertEqual(record.read_bytes(), before)
@@ -160,15 +160,15 @@ class RetentionTests(unittest.TestCase):
         with BinaryLog(path, max_bytes=64) as output:
             output.write(b'a' * 50)
             output.write(b'b' * 50)
-            self.assertTrue(storage._busy(path))
+            self.assertTrue(retention._busy(path))
             self.assertLessEqual(path.stat().st_size, 64)
-        self.assertFalse(storage._busy(path))
+        self.assertFalse(retention._busy(path))
         self.assertEqual(len(list(path.parent.glob('cli*.log'))), 2)
 
     def test_real_subprocess_output_is_drained_and_trimmed(self):
         path = self.runs / 'job/cli.log'
         with patch.dict(os.environ, {'MAA_AGENT_LOG_MB': '1'}):
-            with storage.retention_scope(interval=.01), ProcessLog(path) as output:
+            with retention.retention_scope(interval=.01), ProcessLog(path) as output:
                 process = subprocess.Popen([sys.executable, '-c',
                     'import sys;sys.stdout.write("x"*1500000+"DONE");sys.stdout.flush()'],
                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -208,7 +208,7 @@ class RetentionTests(unittest.TestCase):
                     output.attach(io.BytesIO())
         self.assertIs(raised.exception, failure)
         self.assertIsNone(output.writer.file)
-        self.assertNotIn(path.resolve(), storage._ACTIVE_LOGS)
+        self.assertNotIn(path.resolve(), retention._ACTIVE_LOGS)
 
     def test_capture_thread_start_failure_closes_writer_and_preserves_error(self):
         path = self.runs / 'job/cli.log'
@@ -221,4 +221,4 @@ class RetentionTests(unittest.TestCase):
                     output.mark_failure()
         self.assertIs(raised.exception, failure)
         self.assertIsNone(output.writer.file)
-        self.assertNotIn(path.resolve(), storage._ACTIVE_LOGS)
+        self.assertNotIn(path.resolve(), retention._ACTIVE_LOGS)

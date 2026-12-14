@@ -5,10 +5,16 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
-from maa_agent import account, commands, copilot, core, farming, resources, runner, storage, training, ui
+from maa_agent import commands
+from maa_agent.accounts import account, training
+from maa_agent.artifacts import retention
+from maa_agent.battle import copilot, farming
+from maa_agent.device import ui
+from maa_agent.execution import core, runner
+from maa_agent.operations import resources
 from maa_agent.config import Settings, write_json
-from maa_agent.state import interpret
-from maa_agent.vision import Vision
+from maa_agent.device.state import interpret
+from maa_agent.device.vision import Vision
 
 
 class FieldOperationTests(unittest.TestCase):
@@ -20,8 +26,8 @@ class FieldOperationTests(unittest.TestCase):
         self.addCleanup(stack.close)
         for module, name, path in ((account, 'DATA', 'data'), (training, 'RUNS', 'runs'),
                                    (farming, 'RUNS', 'runs'), (ui, 'RUNS', 'runs'),
-                                   (storage, 'ROOT', 'project'), (storage, 'DATA', 'data'),
-                                   (storage, 'RUNS', 'runs'), (storage, 'RUNTIME', 'runtime')):
+                                   (retention, 'ROOT', 'project'), (retention, 'DATA', 'data'),
+                                   (retention, 'RUNS', 'runs'), (retention, 'RUNTIME', 'runtime')):
             stack.enter_context(patch.object(module, name, self.root / path))
         self.settings = Settings(self.root / 'maa', self.root / 'maa-data', self.root / 'adb', 'test-device')
         self.target = account.account_folder()
@@ -107,7 +113,7 @@ class FieldOperationTests(unittest.TestCase):
         event = {'body': {'what': 'StageDrops', 'details': {'stars': 3, 'cur_times': 2,
                  'stage': {'stageCode': 'PR-D-1'}, 'stats': [{'itemId': 'chip', 'quantity': 3}]}}}
         with patch.object(farming, 'device_lock', return_value=nullcontext()) as lock, \
-             patch('maa_agent.vision.Vision') as vision, \
+             patch('maa_agent.device.vision.Vision') as vision, \
              patch.object(farming, 'execute_core', return_value={'executor': 'completed', 'completion_events': [event]}) as execute:
             vision.return_value.home.return_value = {'state': 'home'}
             vision.return_value.observe.return_value = {'state': 'stage_ready'}
@@ -147,7 +153,7 @@ class FieldOperationTests(unittest.TestCase):
         source.write_text(json.dumps([{'action': 'click', 'values': [430, 50]}, {'action': 'shot'},
                                       {'action': 'click', 'values': [100, 200], 'expect_state': 'home'}]), encoding='utf-8-sig')
         with patch.object(ui, 'device_lock', return_value=nullcontext()), \
-             patch('maa_agent.vision.Vision') as factory, patch.object(ui, 'screen_action') as click:
+             patch('maa_agent.device.vision.Vision') as factory, patch.object(ui, 'screen_action') as click:
             factory.return_value.observe.return_value = {'state': 'navigable_page'}
             result = ui.batch(self.settings, source)
         factory.assert_called_once_with(self.settings)
@@ -159,7 +165,7 @@ class FieldOperationTests(unittest.TestCase):
     def test_batch_validates_all_coordinates_before_controller_start(self):
         source = self.root / 'batch.json'
         source.write_text('[{"action":"click","values":[430,50]},{"action":"click","values":[2000,50]}]')
-        with patch('maa_agent.vision.Vision') as factory, self.assertRaises(ValueError):
+        with patch('maa_agent.device.vision.Vision') as factory, self.assertRaises(ValueError):
             ui.batch(self.settings, source)
         factory.assert_not_called()
 
@@ -167,7 +173,7 @@ class FieldOperationTests(unittest.TestCase):
         source = self.root / 'batch.json'
         source.write_text('[{"action":"shot"},{"action":"click","values":[430,50]},{"action":"shot"}]')
         with patch.object(ui, 'device_lock', return_value=nullcontext()), \
-             patch('maa_agent.vision.Vision') as factory, patch.object(ui, 'screen_action'):
+             patch('maa_agent.device.vision.Vision') as factory, patch.object(ui, 'screen_action'):
             factory.return_value.observe.return_value = {'state': 'navigable_page'}
             result = ui.batch(self.settings, source)
         factory.assert_called_once_with(self.settings)
@@ -184,7 +190,7 @@ class FieldOperationTests(unittest.TestCase):
         vision.observe = Mock(side_effect=[{'state': 'base_exit_confirm', 'words': words},
                                           {'state': 'unknown'}, {'state': 'unknown'}, {'state': 'home'}])
         vision.click_match = Mock()
-        with patch('maa_agent.vision.time.sleep'):
+        with patch('maa_agent.device.vision.time.sleep'):
             self.assertEqual(vision.home()['state'], 'home')
         vision.click_match.assert_called_once_with(words[1])
         vision.controller.post_click.assert_not_called()
@@ -193,8 +199,8 @@ class FieldOperationTests(unittest.TestCase):
         vision = Vision.__new__(Vision)
         vision.controller = Mock()
         vision.observe = Mock(return_value={'state': 'unknown'})
-        with patch('maa_agent.vision.time.monotonic', side_effect=[0, 1, 31]), \
-             patch('maa_agent.vision.time.sleep'), self.assertRaisesRegex(ValueError, 'home_transition_timeout'):
+        with patch('maa_agent.device.vision.time.monotonic', side_effect=[0, 1, 31]), \
+             patch('maa_agent.device.vision.time.sleep'), self.assertRaisesRegex(ValueError, 'home_transition_timeout'):
             vision.home()
         vision.observe.return_value = {'state': 'in_battle'}
         with self.assertRaisesRegex(ValueError, 'battle_active'):

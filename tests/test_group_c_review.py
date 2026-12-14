@@ -2,7 +2,8 @@ from contextlib import nullcontext
 import json
 from unittest.mock import Mock, patch
 
-from maa_agent import recovery, roguelike, roguelike_safety, workflow
+from maa_agent.battle import workflow
+from maa_agent.managed import recovery, roguelike, roguelike_safety
 from regression_helpers import IsolatedTest
 
 
@@ -45,7 +46,7 @@ class GroupCWorkflowTests(IsolatedTest):
             with self.subTest(executor=executor), \
                     patch.object(workflow, 'device_lock', return_value=nullcontext()), \
                     patch.object(workflow, 'retention_scope', return_value=nullcontext()), \
-                    patch('maa_agent.vision.Vision'), \
+                    patch('maa_agent.device.vision.Vision'), \
                     patch.object(workflow, 'advance_stage', return_value=stage) as advance, \
                     patch.object(workflow, 'dismiss_settlement', side_effect=error):
                 result = workflow.advance_chain(self.settings, manifest)

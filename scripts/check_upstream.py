@@ -14,8 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 def validate(args):
     from maa_agent.config import Settings, write_json
-    from maa_agent.core import _NativeSession
-    from maa_agent.copilot import copilot_request
+    from maa_agent.execution.core import _NativeSession
+    from maa_agent.battle.copilot import copilot_request
 
     root = args.work_dir.resolve()
     root.mkdir(parents=True, exist_ok=True)
@@ -62,7 +62,7 @@ def validate(args):
     settings = Settings(args.cli.resolve(), data, root / 'disabled-adb.exe', '127.0.0.1:1',
                         config=configuration, resources=resources)
     with _NativeSession(settings, root / 'native', connect=False) as native:
-        from maa_agent.daily import task_plan
+        from maa_agent.accounts.daily import task_plan
         daily_tasks = task_plan()
         schedule = root / 'offline-infrast.json'
         write_json(schedule, {'plans': [{'name': 'Offline shift', 'rooms': {}}]})
@@ -92,8 +92,8 @@ def validate(args):
             raise RuntimeError('Offline Core validation must remain idle')
         feature_tasks = []
         if getattr(args, 'field_features', False):
-            from maa_agent.reclamation import task_plan as ra_plan, loop_overlay
-            from maa_agent.roguelike import resume_overlay, entry_overlay
+            from maa_agent.managed.reclamation import task_plan as ra_plan, loop_overlay
+            from maa_agent.managed.roguelike import resume_overlay, entry_overlay
             source = Path(__file__).resolve().parents[1] / 'tasks/reclamation-ra1.json'
             ra = ra_plan(json.loads(source.read_text(encoding='utf-8-sig')), 2)
             overlay = loop_overlay(root / 'ra1', ra['requested_runs'])
@@ -125,7 +125,7 @@ def validate(args):
                                              json.dumps(task['params'], ensure_ascii=False).encode()) <= 0:
                     raise RuntimeError(f'Core rejected field workflow parameters: {task["type"]}')
                 feature_tasks.append(task['type'])
-            from maa_agent.boss_override import prepare
+            from maa_agent.managed.boss_override import prepare
             tables = root / 'boss-game-data/excel'
             write_json(tables / 'character_table.json', {'char_fixture': {'name': '能天使', 'position': 'RANGED', 'profession': 'SNIPER',
                        'phases': [{'rangeId': 'fixture'}] * 3, 'skills': [{'skillId': 'fixture'}] * 3}})

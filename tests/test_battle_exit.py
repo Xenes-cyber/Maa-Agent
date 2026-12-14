@@ -6,9 +6,10 @@ import tempfile
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from maa_agent.battle_exit import exit_action, exit_battle
-from maa_agent import cli, errors, runner
-from maa_agent.vision import Vision
+from maa_agent.battle.battle_exit import exit_action, exit_battle
+from maa_agent import cli, errors
+from maa_agent.execution import runner
+from maa_agent.device.vision import Vision
 
 
 def word(text, x=500, y=300, score=.99):
@@ -33,8 +34,8 @@ class ExitTests(unittest.TestCase):
                 patch('sys.argv', argv), redirect_stdout(output), patch.object(cli.Settings, 'load'), \
                 patch.object(cli, 'device_lock', return_value=nullcontext()), \
                 patch.object(runner, 'cancel_and_wait', return_value='cancelled') as stop, \
-                patch('maa_agent.vision.Vision', return_value=vision), patch('maa_agent.guard.assert_clear'), \
-                patch('maa_agent.vision.wait'), patch('maa_agent.vision.time.sleep'):
+                patch('maa_agent.device.vision.Vision', return_value=vision), patch('maa_agent.accounts.guard.assert_clear'), \
+                patch('maa_agent.device.vision.wait'), patch('maa_agent.device.vision.time.sleep'):
             status = 0
             try:
                 cli.main()
@@ -99,7 +100,7 @@ class ExitTests(unittest.TestCase):
         vision.controller.post_click.return_value = Mock(done=True, succeeded=True)
         vision.observe.side_effect = [battle, battle, confirm, observation(), observation('failure'),
                                      observation('settlement'), observation('navigable_page', [word('H8-4')])]
-        with patch('maa_agent.battle_exit.time.sleep'):
+        with patch('maa_agent.battle.battle_exit.time.sleep'):
             result = exit_battle(vision)
         self.assertTrue(result['exit_verified'])
         self.assertEqual(vision.controller.post_click.call_count, 4)
@@ -122,7 +123,7 @@ class ExitTests(unittest.TestCase):
         vision = Mock()
         vision.observe.return_value = observation('in_battle')
         vision.controller.post_click.return_value = Mock(done=True, succeeded=True)
-        with patch('maa_agent.battle_exit.wait'), patch('maa_agent.battle_exit.time.sleep'), patch('maa_agent.battle_exit.time.monotonic', side_effect=[0, 0, 0, 20, 20]):
+        with patch('maa_agent.battle.battle_exit.wait'), patch('maa_agent.battle.battle_exit.time.sleep'), patch('maa_agent.battle.battle_exit.time.monotonic', side_effect=[0, 0, 0, 20, 20]):
             result = exit_battle(vision)
         self.assertFalse(result['exit_verified'])
         self.assertEqual(vision.controller.post_click.call_count, 1)
@@ -131,7 +132,7 @@ class ExitTests(unittest.TestCase):
         vision = Mock()
         vision.observe.return_value = observation('settlement')
         tick = iter(range(0, 200, 4))
-        with patch('maa_agent.battle_exit.wait'), patch('maa_agent.battle_exit.time.sleep'), patch('maa_agent.battle_exit.time.monotonic', side_effect=lambda: next(tick)):
+        with patch('maa_agent.battle.battle_exit.wait'), patch('maa_agent.battle.battle_exit.time.sleep'), patch('maa_agent.battle.battle_exit.time.monotonic', side_effect=lambda: next(tick)):
             result = exit_battle(vision)
         self.assertFalse(result['exit_verified'])
         self.assertEqual(vision.controller.post_click.call_count, 3)
@@ -149,7 +150,7 @@ class ExitTests(unittest.TestCase):
             folder = Path(directory)
             (folder / 'request.json').write_text('{}')
             (folder / 'cancel').touch()
-            with patch.object(runner, 'run_folder', return_value=folder), patch.object(runner.Settings, 'load'), patch.object(runner, 'device_lock', return_value=nullcontext()), patch('maa_agent.vision.Vision') as vision:
+            with patch.object(runner, 'run_folder', return_value=folder), patch.object(runner.Settings, 'load'), patch.object(runner, 'device_lock', return_value=nullcontext()), patch('maa_agent.device.vision.Vision') as vision:
                 runner.worker('a')
             vision.assert_not_called()
             self.assertEqual(json.loads((folder / 'result.json').read_text())['executor'], 'cancelled')

@@ -7,7 +7,9 @@ import threading
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from maa_agent import config, roster, training, vision
+from maa_agent import config
+from maa_agent.accounts import roster, training
+from maa_agent.device import vision
 from regression_helpers import IsolatedTest, word
 
 
@@ -195,7 +197,7 @@ class IdentityRegressionTests(IsolatedTest):
                             'talents': [{'candidates': [{'name': 'UniqueTalent'}]}]},
             'char_null': {'name': 'Other', 'subProfessionId': 'trapper', 'talents': None},
             'token_null': {'subProfessionId': 'trapper', 'talents': [{'candidates': None}]}}
-        self.stack.enter_context(patch('maa_agent.intel.table', return_value=self.characters))
+        self.stack.enter_context(patch('maa_agent.battle.intel.table', return_value=self.characters))
         self.replace(roster, 'CATALOG', self.root / 'catalog.json')
         outer = self
         class Details:

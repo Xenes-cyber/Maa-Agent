@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 from uuid import uuid4
+from ..artifacts.log_reader import timestamp
 from ..execution import TERMINAL_EXECUTORS
 from ..config import restore_worker_paths, worker_fields
 from ..config import ROOT, RUNS, Settings, write_json, child_environment, option, project_path, read_json
@@ -139,7 +140,6 @@ def status(run_id):
     if result.get('stopped_after_battle') and result.get('phases'):
         progress = result['phases'][-1].get('execution', {}).get('progress', progress)
     if progress is not None:
-        from ..artifacts.diagnostics import timestamp
         age = max(0, (datetime.now(timezone.utc) - timestamp(progress['observed_at'])).total_seconds())
         progress['report_age_seconds'] = round(age, 2)
         progress['last_event_seconds_ago'] += age

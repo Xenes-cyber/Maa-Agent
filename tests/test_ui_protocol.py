@@ -3,8 +3,9 @@ import io
 import json
 from unittest.mock import patch
 
-from maa_agent import labels, roster, ui_session
-from maa_agent.state import home_sanity, home_sanity_extended_roi
+from maa_agent.accounts import roster
+from maa_agent.device import labels, ui_session
+from maa_agent.device.state import home_sanity, home_sanity_extended_roi
 from regression_helpers import IsolatedTest, word
 
 
@@ -29,7 +30,7 @@ class UiProtocolRegressions(IsolatedTest):
         self.replace(roster, 'CATALOG', self.root / 'catalog.json')
         self.stack.enter_context(patch.object(ui_session, 'device_lock', side_effect=lambda: nullcontext()))
         self.stack.enter_context(patch.object(ui_session, 'retention_scope', side_effect=lambda *args: nullcontext()))
-        self.stack.enter_context(patch('maa_agent.guard.assert_clear'))
+        self.stack.enter_context(patch('maa_agent.accounts.guard.assert_clear'))
         self.vision = FrameVision()
 
     def run_session(self, source, stop=False):

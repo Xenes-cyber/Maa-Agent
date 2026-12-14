@@ -2,7 +2,8 @@ import argparse
 from contextlib import nullcontext
 import json
 from unittest.mock import Mock, patch
-from maa_agent import commands, daily
+from maa_agent import commands
+from maa_agent.accounts import daily
 from regression_helpers import IsolatedTest
 
 
@@ -75,7 +76,7 @@ class DailyCustomInfrastructureTests(IsolatedTest):
         with patch.object(daily, 'device_lock', side_effect=lambda: nullcontext()), \
                 patch.object(daily, 'retention_scope', side_effect=lambda *args: nullcontext()), \
                 patch.object(daily, 'retain_observation', side_effect=lambda observation, *args: observation), \
-                patch('maa_agent.vision.Vision', return_value=current), patch('maa_agent.guard.assert_clear'), \
+                patch('maa_agent.device.vision.Vision', return_value=current), patch('maa_agent.accounts.guard.assert_clear'), \
                 patch.object(daily, 'execute_core', return_value={'executor': 'completed'}) as execute:
             result = daily.daily(self.settings, infrast_file=self.schedule, plan_index=1)
         self.assertEqual(result['executor'], 'completed')

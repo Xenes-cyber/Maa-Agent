@@ -11,9 +11,14 @@ from contextlib import ExitStack, nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from maa_agent import account, config, copilot, core, runner, storage, training, ui, workflow
+from maa_agent import config
+from maa_agent.accounts import account, training
+from maa_agent.artifacts import retention
+from maa_agent.battle import copilot, workflow
+from maa_agent.device import ui
+from maa_agent.execution import core, runner
 from maa_agent.config import Settings, write_json
-from maa_agent.vision import Vision
+from maa_agent.device.vision import Vision
 
 
 class RuntimeOptimizationTests(unittest.TestCase):
@@ -23,13 +28,13 @@ class RuntimeOptimizationTests(unittest.TestCase):
         self.root = Path(temp.name)
         stack = ExitStack()
         self.addCleanup(stack.close)
-        for module, key, path in ((storage, 'ROOT', 'project'), (storage, 'DATA', 'data'),
-                                  (storage, 'RUNS', 'runs'), (storage, 'RUNTIME', 'runtime'),
+        for module, key, path in ((retention, 'ROOT', 'project'), (retention, 'DATA', 'data'),
+                                  (retention, 'RUNS', 'runs'), (retention, 'RUNTIME', 'runtime'),
                                   (account, 'DATA', 'data'), (account, 'RUNS', 'runs'),
                                   (runner, 'RUNS', 'runs'), (runner, 'RUNTIME', 'runtime'),
                                   (training, 'RUNS', 'runs')):
             stack.enter_context(patch.object(module, key, self.root / path))
-        stack.enter_context(patch.object(storage, '_LAST_CHECKPOINT', float('-inf')))
+        stack.enter_context(patch.object(retention, '_LAST_CHECKPOINT', float('-inf')))
         self.settings = Settings(self.root / 'maa', self.root / 'maa-data', self.root / 'adb', 'device')
 
     @unittest.skipUnless(os.name == 'nt', 'Windows file sharing')
@@ -100,7 +105,7 @@ class RuntimeOptimizationTests(unittest.TestCase):
             return {'state': 'navigable_page'}
         vision.observe.side_effect = observe
         with patch.object(ui, 'RUNS', self.root / 'runs'), patch.object(ui, 'device_lock', return_value=nullcontext()), \
-             patch('maa_agent.vision.Vision', return_value=vision), patch.object(ui, 'screen_action') as action:
+             patch('maa_agent.device.vision.Vision', return_value=vision), patch.object(ui, 'screen_action') as action:
             result = ui.batch(self.settings, source)
         self.assertEqual(result['executor'], 'cancelled')
         action.assert_not_called()
@@ -122,7 +127,7 @@ class RuntimeOptimizationTests(unittest.TestCase):
             (folder / 'cancel').touch()
             return {'executor': 'cancelled', 'events': []}
         with patch.object(account.roster, 'CATALOG', catalog), patch.object(account, 'device_lock', return_value=nullcontext()), \
-             patch.object(account, 'execute_core', side_effect=execute), patch('maa_agent.vision.Vision') as vision:
+             patch.object(account, 'execute_core', side_effect=execute), patch('maa_agent.device.vision.Vision') as vision:
             vision.return_value.home.return_value = {'state': 'home'}
             result = account.sync_account(self.settings)
         self.assertEqual(runner.poll(result['run_id'])['executor'], 'cancelled')
@@ -131,21 +136,21 @@ class RuntimeOptimizationTests(unittest.TestCase):
     def test_nested_retention_scopes_use_one_maintenance_thread(self):
         factory = threading.Thread
         debug = self.root / 'debug'
-        with patch.object(storage.threading, 'Thread', wraps=factory) as threads, \
-             patch.object(storage, 'trim_cache') as trim:
-            with storage.retention_scope(debug, interval=60):
-                with storage.retention_scope(debug, interval=60):
+        with patch.object(retention.threading, 'Thread', wraps=factory) as threads, \
+             patch.object(retention, 'trim_cache') as trim:
+            with retention.retention_scope(debug, interval=60):
+                with retention.retention_scope(debug, interval=60):
                     for _ in range(20):
-                        storage.retention_checkpoint(debug)
+                        retention.retention_checkpoint(debug)
                     self.assertEqual(trim.call_count, 1)
             self.assertEqual(threads.call_count, 1)
             self.assertEqual(trim.call_count, 2)
 
     def test_standalone_retention_checkpoints_are_throttled(self):
-        with patch.object(storage, 'trim_cache') as trim, \
-             patch.object(storage.time, 'monotonic', side_effect=[10, 10, 10.1]):
-            storage.retention_checkpoint()
-            storage.retention_checkpoint()
+        with patch.object(retention, 'trim_cache') as trim, \
+             patch.object(retention.time, 'monotonic', side_effect=[10, 10, 10.1]):
+            retention.retention_checkpoint()
+            retention.retention_checkpoint()
         trim.assert_called_once()
 
     def observer(self):
@@ -168,7 +173,7 @@ class RuntimeOptimizationTests(unittest.TestCase):
         return vision, frame, modules
 
     def test_joined_labels_keep_each_spans_bounds_score_and_order(self):
-        from maa_agent.labels import joined_words
+        from maa_agent.device.labels import joined_words
         words = [{'text': 'C', 'box': [42, 12, 9, 18], 'score': .94},
                  {'text': 'B', 'box': [24, 8, 15, 20], 'score': .91},
                  {'text': 'A', 'box': [10, 10, 12, 15], 'score': .98},
@@ -187,7 +192,7 @@ class RuntimeOptimizationTests(unittest.TestCase):
                 words = [{'text': '理智60/210', 'score': .99, 'box': [900, 100, 180, 40]}]
             return SimpleNamespace(raw_detail={'all': words})
         vision.recognize.side_effect = recognize
-        with patch.dict('sys.modules', modules), patch.object(storage, 'retention_checkpoint'):
+        with patch.dict('sys.modules', modules), patch.object(retention, 'retention_checkpoint'):
             result = vision.observe(evidence_dir=self.root / 'frames', name='before')
         self.assertEqual(result['sanity'], 60)
         vision.controller.post_screencap.assert_called_once()
@@ -204,7 +209,7 @@ class RuntimeOptimizationTests(unittest.TestCase):
                 {'text': '助战干员', 'score': .99, 'box': [900, 500, 200, 40]}]})
         vision.recognize.side_effect = recognize
         vision.formation_evidence = Mock()
-        with patch.dict('sys.modules', modules), patch.object(storage, 'retention_checkpoint'):
+        with patch.dict('sys.modules', modules), patch.object(retention, 'retention_checkpoint'):
             result = vision.observe(save=False, detail='story')
         self.assertEqual(result['state'], 'formation')
         self.assertEqual(counts.count('OCR'), 1)
@@ -225,8 +230,8 @@ class RuntimeOptimizationTests(unittest.TestCase):
                 extra = [{'text': '60/210', 'score': .99, 'box': [1000, 20, 160, 30]}]
             return SimpleNamespace(raw_detail={'all': words.copy() if roi == (0, 0, 1280, 720) else extra})
         vision.recognize.side_effect = recognize
-        with patch.dict('sys.modules', modules), patch.object(storage, 'retention_checkpoint'), \
-             patch('maa_agent.vision.metadata', return_value=[]):
+        with patch.dict('sys.modules', modules), patch.object(retention, 'retention_checkpoint'), \
+             patch('maa_agent.device.vision.metadata', return_value=[]):
             result = vision.observe(evidence_dir=self.root / 'stage', name='before')
         self.assertEqual(result['observation_detail'], 'full')
         self.assertEqual(result['ap_cost'], 6)
@@ -249,7 +254,7 @@ class RuntimeOptimizationTests(unittest.TestCase):
         vision, _, modules = self.observer()
         vision.recognize.return_value = SimpleNamespace(raw_detail={'all': []})
         folder = self.root / 'frames'
-        with patch.dict('sys.modules', modules), patch.object(storage, 'retention_checkpoint') as checkpoint:
+        with patch.dict('sys.modules', modules), patch.object(retention, 'retention_checkpoint') as checkpoint:
             self.assertIsNone(vision.pixels(evidence_dir=folder)['screenshot'])
             checkpoint.assert_not_called()
             pixels = vision.pixels(save=True, evidence_dir=folder)
@@ -267,10 +272,10 @@ class RuntimeOptimizationTests(unittest.TestCase):
         vision, _frame, modules = self.observer()
         vision.recognize.return_value = SimpleNamespace(raw_detail={'all': []})
         folder = self.root / 'frames'
-        with patch.dict('sys.modules', modules), patch.object(storage, 'retention_checkpoint'), \
-             patch.object(storage.shutil, 'copy2') as copy:
+        with patch.dict('sys.modules', modules), patch.object(retention, 'retention_checkpoint'), \
+             patch.object(retention.shutil, 'copy2') as copy:
             result = vision.observe(evidence_dir=folder, name='before')
-            storage.retain_observation(result, folder, 'before')
+            retention.retain_observation(result, folder, 'before')
         self.assertEqual([p.name for p in folder.glob('*.png')], ['before.png'])
         copy.assert_not_called()
 
@@ -397,7 +402,7 @@ class RuntimeOptimizationTests(unittest.TestCase):
             observers.append(vision)
         with patch.object(training, 'device_lock', return_value=nullcontext()), \
              patch.object(training, 'CoreSession') as factory, patch.object(training, 'screen_action') as action, \
-             patch('maa_agent.vision.Vision', side_effect=observers):
+             patch('maa_agent.device.vision.Vision', side_effect=observers):
             result = training.train(self.settings, source)
         self.assertTrue(result['completed'])
         self.assertIsNone(result['native_session'])

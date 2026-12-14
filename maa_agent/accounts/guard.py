@@ -1,6 +1,7 @@
 """Evidence-based currency reconciliation at explicit account scan boundaries."""
 from functools import wraps
 from pathlib import Path
+from ..artifacts.log_reader import timestamp
 from ..config import write_json, read_json
 
 ITEMS = {'originite': '4002', 'orundum': '4003'}
@@ -39,7 +40,6 @@ def assert_clear():
 
 
 def inventory(key, source=None, home=None):
-    from ..artifacts.diagnostics import timestamp
     from .account import account_folder
     path = Path(source) if source else account_folder(key) / 'depot.json'
     value = read_json(path)
@@ -91,7 +91,6 @@ def check(key='current', source=None, originite=0, orundum=0, home=None):
     path = account_folder(key) / 'currency-record.json'
     previous = read_json(path)
     current = inventory(key, source, home)
-    from ..artifacts.diagnostics import timestamp
     if timestamp(current['observed_at']) <= timestamp(previous.get('last_checked_at', previous['observed_at'])):
         raise ValueError('currency_evidence_required: obtain a newer depot observation before checking')
     allowances = {'originite': originite, 'orundum': orundum}
@@ -143,7 +142,6 @@ def acknowledge(reason):
     write_json(account_folder(value['account']) / 'currency-acknowledgement.json', {**value, 'reason': reason})
     record_file = Path(value.get('record_file', account_folder(value['account']) / 'currency-record.json'))
     current = read_json(record_file) if record_file.is_file() else None
-    from ..artifacts.diagnostics import timestamp
     if current is None or timestamp(current['observed_at']) <= timestamp(value['after']['observed_at']):
         write_json(record_file, value['after'])
     path.unlink()

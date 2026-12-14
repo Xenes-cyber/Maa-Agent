@@ -7,9 +7,12 @@ import sys
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from maa_agent import core, currency, daily, diagnostics, recovery, roguelike, runner, runs, storage
-from maa_agent.state import home_sanity_extended_roi, interpret
-from maa_agent.vision import Vision
+from maa_agent.accounts import currency, daily
+from maa_agent.artifacts import evidence, retention
+from maa_agent.execution import core, runner, runs
+from maa_agent.managed import recovery, roguelike
+from maa_agent.device.state import home_sanity_extended_roi, interpret
+from maa_agent.device.vision import Vision
 from regression_helpers import IsolatedTest, word
 
 
@@ -60,7 +63,7 @@ class ResumeAndOcrTests(IsolatedTest):
         vision = Mock()
         words = [word('今日配给', (560, 70, 160, 40))]
         vision.observe.side_effect = [{'state': 'daily_supplies', 'words': words}, {'state': 'home', 'words': []}]
-        with patch.object(recovery.time, 'sleep'), patch.object(storage, 'retention_checkpoint'):
+        with patch.object(recovery.time, 'sleep'), patch.object(retention, 'retention_checkpoint'):
             result = recovery.recover(self.settings, vision=vision, owns_lock=True, folder=self.root / 'recovery')
         self.assertEqual(result['executor'], 'completed')
         self.assertEqual(result['actions'], ['daily_supplies'])
@@ -73,7 +76,7 @@ class ResumeAndOcrTests(IsolatedTest):
         vision.observe = Mock(side_effect=[{'state': 'daily_supplies', 'words': [word('今日配给', (560, 70, 160, 40))]},
                                           {'state': 'home'}])
         vision.click_match = Mock()
-        with patch('maa_agent.vision.time.sleep'):
+        with patch('maa_agent.device.vision.time.sleep'):
             self.assertEqual(vision.home()['state'], 'home')
         self.assertEqual(vision.click_match.call_args.args[0]['box'], [1000, 1, 270, 340])
 
@@ -196,7 +199,7 @@ class ResumeAndOcrTests(IsolatedTest):
             return [word('90', (790, 140, 90, 70), score=.96)]
         vision.read_words = Mock(side_effect=read)
         with patch.dict('sys.modules', {'maa.pipeline': SimpleNamespace(JOCR=lambda **kw: kw), 'PIL': SimpleNamespace(Image=Mock())}), \
-                patch.object(storage, 'retention_checkpoint'):
+                patch.object(retention, 'retention_checkpoint'):
             result = vision.observe(save=False)
         self.assertEqual(result['sanity'], 90)
         self.assertEqual(result['currencies']['orundum'], 95658)
@@ -216,7 +219,7 @@ class DailyAndArchiveTests(IsolatedTest):
         self.replace(runner, 'RUNTIME', self.root / 'runtime')
         self.stack.enter_context(patch.object(daily, 'device_lock', side_effect=lambda: nullcontext()))
         self.stack.enter_context(patch.object(daily, 'retention_scope', side_effect=lambda *args: nullcontext()))
-        self.stack.enter_context(patch.object(storage, 'retention_checkpoint'))
+        self.stack.enter_context(patch.object(retention, 'retention_checkpoint'))
 
     def test_daily_defaults_match_the_existing_harvest_sequence(self):
         tasks = daily.task_plan()
@@ -259,7 +262,7 @@ class DailyAndArchiveTests(IsolatedTest):
                                     {'state': 'home', 'sanity': 51, 'currencies': {'orundum': 96258}}]
         native = {'executor': 'completed', 'diagnostic_evidence': {'shot_now': {'path': 'diagnostic.png'}},
                   'events': [{'message': 10002, 'body': {'taskchain': 'Recruit'}}]}
-        with patch('maa_agent.vision.Vision', return_value=current), patch.object(daily, 'execute_core', return_value=native) as execute:
+        with patch('maa_agent.device.vision.Vision', return_value=current), patch.object(daily, 'execute_core', return_value=native) as execute:
             result = daily.daily(self.settings)
         self.assertEqual(result['executor'], 'completed')
         self.assertEqual(result['summary']['before']['sanity'], 50)
@@ -278,7 +281,7 @@ class DailyAndArchiveTests(IsolatedTest):
         def execute(settings, tasks, folder, timeout, cancel_paths):
             cancel_paths[0].touch()
             return {'executor': 'completed'}
-        with patch('maa_agent.vision.Vision', return_value=current), patch.object(daily, 'execute_core', side_effect=execute):
+        with patch('maa_agent.device.vision.Vision', return_value=current), patch.object(daily, 'execute_core', side_effect=execute):
             result = daily.daily(self.settings)
         self.assertEqual(result['executor'], 'cancelled')
         self.assertEqual(current.home.call_count, 1)
@@ -355,7 +358,7 @@ class EvidenceRoleTests(IsolatedTest):
 
     def test_successful_executor_retains_capture_as_diagnostics(self):
         capture = {'shot_now': {'path': 'failure.png'}}
-        result = diagnostics.attach_evidence({'executor': 'completed'}, capture)
+        result = evidence.attach_evidence({'executor': 'completed'}, capture)
         self.assertNotIn('evidence', result)
         self.assertIs(result['diagnostic_evidence'], capture)
 
@@ -363,7 +366,7 @@ class EvidenceRoleTests(IsolatedTest):
         capture = {'shot_now': {'path': 'failure.png'}}
         for result in ({'executor': 'failed'}, {'executor': 'completed', 'game_result': 'failed'},
                        {'executor': 'completed', 'error': 'goal fixture error'}):
-            self.assertIs(diagnostics.attach_evidence(result, capture)['evidence'], capture)
+            self.assertIs(evidence.attach_evidence(result, capture)['evidence'], capture)
 
     def test_successful_poll_keeps_legacy_capture_out_of_primary_failure_field(self):
         folder = self.root / 'run'

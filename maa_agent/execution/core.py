@@ -16,7 +16,7 @@ from ..config import restore_worker_paths, worker_fields
 from ..config import ROOT, Settings, option, project_path, write_json, read_json
 from .logio import ProcessLog, text_log
 from .events import append_diagnostic, completion_event, restore_events, retain_completion
-from ..artifacts.evidence import restore_evidence
+from ..artifacts.evidence import attach_evidence, restore_evidence
 from ..artifacts.retention import retention_scope
 
 
@@ -512,7 +512,6 @@ class _NativeSession:
             result.update(error=f'no_progress: repeated {repeated.get("task", "native")} target; current exploration retained',
                           error_code='no_progress', next='inspect_then_resume')
         if self.failure_capture is not None:
-            from ..artifacts.diagnostics import attach_evidence
             attach_evidence(result, self.failure_capture)
         if self.settlement_progress_error:
             result['settlement_progress_error'] = self.settlement_progress_error

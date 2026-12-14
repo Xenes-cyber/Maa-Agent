@@ -1,9 +1,9 @@
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
-from maa_agent.formation import tab_evidence, empty_card
-from maa_agent.state import interpret, defer_video_download
-from maa_agent.vision import Vision
+from maa_agent.battle.formation import tab_evidence, empty_card
+from maa_agent.device.state import interpret, defer_video_download
+from maa_agent.device.vision import Vision
 
 
 class Pixels:
@@ -54,7 +54,7 @@ class FormationEvidenceTests(unittest.TestCase):
             return SimpleNamespace(hit=present)
         vision.recognize = Mock(side_effect=recognize)
         with patch.dict('sys.modules', {'maa.pipeline': SimpleNamespace(JTemplateMatch=lambda **kw: kw, JOCR=lambda **kw: kw)}), \
-             patch('maa_agent.vision.empty_card', return_value=True):
+             patch('maa_agent.device.vision.empty_card', return_value=True):
             evidence, names = vision.formation_evidence(Pixels())
         self.assertEqual(evidence['formation_count'], 3)
         self.assertEqual(evidence['formation_occupied_slots'], [0, 1, 6])
@@ -66,7 +66,7 @@ class FormationEvidenceTests(unittest.TestCase):
         vision.templates = {'formation_card': 'formation_card.png'}
         vision.recognize = Mock(return_value=SimpleNamespace(hit=False))
         with patch.dict('sys.modules', {'maa.pipeline': SimpleNamespace(JTemplateMatch=lambda **kw: kw, JOCR=lambda **kw: kw)}), \
-             patch('maa_agent.vision.empty_card', return_value=False):
+             patch('maa_agent.device.vision.empty_card', return_value=False):
             evidence, _ = vision.formation_evidence(Pixels())
         self.assertIsNone(evidence['formation_count'])
         self.assertEqual(len(evidence['formation_unknown_slots']), 12)

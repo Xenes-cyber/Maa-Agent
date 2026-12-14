@@ -4,9 +4,10 @@ import json
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from maa_agent import recovery, roguelike, ui_session
-from maa_agent.progress import Progress
-from maa_agent.state import interpret
+from maa_agent.device import ui_session
+from maa_agent.managed import recovery, roguelike
+from maa_agent.managed.progress import Progress
+from maa_agent.device.state import interpret
 from regression_helpers import IsolatedTest, settlement, word
 
 
@@ -97,7 +98,7 @@ class NotesRecoveryTests(IsolatedTest):
         super().setUp()
         self.stack.enter_context(patch.object(roguelike, 'prepare_entry', return_value={'verified': True}))
         self.replace(recovery.time, 'sleep', Mock())
-        self.stack.enter_context(patch('maa_agent.guard.assert_clear'))
+        self.stack.enter_context(patch('maa_agent.accounts.guard.assert_clear'))
         self.frame = {**interpret(notes_words()), 'words': notes_words()}
         self.vision = Mock()
 
@@ -172,14 +173,14 @@ class FloorLoopTests(IsolatedTest):
                 'result': {'rect': [582, 7, 115, 24], 'score': .999853, 'text': text}}}
 
     def progress(self):
-        with patch('maa_agent.progress.time.monotonic', return_value=0):
+        with patch('maa_agent.managed.progress.time.monotonic', return_value=0):
             progress = Progress()
             progress.feed(20001, self.event(1, previous='BlackFlow@Roguelike@Begin'))
         return progress
 
     def test_recorded_blackflow_floor_loop_reaches_existing_watchdog_budget(self):
         progress = self.progress()
-        with patch('maa_agent.progress.time.monotonic', return_value=91):
+        with patch('maa_agent.managed.progress.time.monotonic', return_value=91):
             progress.feed(20001, self.event(73))
             facts = progress.state()
         self.assertTrue(facts['stalled'])
@@ -188,22 +189,22 @@ class FloorLoopTests(IsolatedTest):
         self.assertEqual(facts['repeated_step']['attempts'], 73)
 
     def test_qualified_task_names_are_also_supported(self):
-        with patch('maa_agent.progress.time.monotonic', return_value=0):
+        with patch('maa_agent.managed.progress.time.monotonic', return_value=0):
             progress = Progress()
             progress.feed(20001, self.event(1, task='BlackFlow@Roguelike@NextLevel', previous=''))
-        with patch('maa_agent.progress.time.monotonic', return_value=91):
+        with patch('maa_agent.managed.progress.time.monotonic', return_value=91):
             progress.feed(20001, self.event(73, task='BlackFlow@Roguelike@NextLevel', previous=''))
             self.assertTrue(progress.state()['stalled'])
 
     def test_brief_floor_recognition_stays_progressing(self):
         progress = self.progress()
-        with patch('maa_agent.progress.time.monotonic', return_value=35):
+        with patch('maa_agent.managed.progress.time.monotonic', return_value=35):
             progress.feed(20001, self.event(30))
             self.assertFalse(progress.state()['stalled'])
 
     def test_loot_collection_resets_the_contiguous_floor_interval(self):
         progress = self.progress()
-        with patch('maa_agent.progress.time.monotonic', return_value=91):
+        with patch('maa_agent.managed.progress.time.monotonic', return_value=91):
             progress.feed(20001, {'details': {'task': 'GetDrop', 'exec_times': 2}})
             self.assertEqual(progress.state()['repeated_seconds'], 0)
             progress.feed(20001, self.event(73))
@@ -212,16 +213,16 @@ class FloorLoopTests(IsolatedTest):
 
     def test_new_floor_name_resets_interval_even_without_a_floor_callback(self):
         progress = self.progress()
-        with patch('maa_agent.progress.time.monotonic', return_value=91):
+        with patch('maa_agent.managed.progress.time.monotonic', return_value=91):
             progress.feed(20001, self.event(73, text='卡德霍之颅'))
             self.assertFalse(progress.state()['stalled'])
             self.assertEqual(progress.state()['repeated_seconds'], 0)
 
     def test_other_themes_keep_their_native_floor_handling(self):
-        with patch('maa_agent.progress.time.monotonic', return_value=0):
+        with patch('maa_agent.managed.progress.time.monotonic', return_value=0):
             progress = Progress()
             progress.feed(20001, self.event(1, previous='JieGarden@Roguelike@Begin'))
-        with patch('maa_agent.progress.time.monotonic', return_value=300):
+        with patch('maa_agent.managed.progress.time.monotonic', return_value=300):
             progress.feed(20001, self.event(270, previous='JieGarden@Roguelike@NextLevel'))
             self.assertIsNone(progress.state()['repeated_step'])
             self.assertFalse(progress.state()['stalled'])

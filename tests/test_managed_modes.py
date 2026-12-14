@@ -2,7 +2,9 @@ import argparse
 import io
 import json
 from unittest.mock import Mock, patch
-from maa_agent import commands, core, daemon, recovery, roguelike
+from maa_agent import commands
+from maa_agent.execution import core
+from maa_agent.managed import daemon, recovery, roguelike
 from regression_helpers import IsolatedTest, settlement
 
 

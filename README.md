@@ -96,7 +96,7 @@ python -m venv .venv
 | 文档 | 内容 |
 | --- | --- |
 | [AGENTS.md](./AGENTS.md) | 给 AI 看的操作规范 |
-| [维护指南](./docs/architecture.md) · [术语表](./GLOSSARY.md) | 代码目录、入口、依赖方向与任务结果含义 |
+| [维护指南](./docs/architecture.md) · [术语表](./GLOSSARY.md) | 代码目录、入口、[Python 导入迁移](./docs/architecture.md#python-导入迁移)与任务结果含义 |
 | [docs/agent-integration.md](./docs/agent-integration.md) | Skills 安装升级、退出码和权限模板 |
 | [docs/field-workflows.md](./docs/field-workflows.md) | 后台肉鸽托管、保局停机、精确升级与货币对账 |
 | [docs/long-run-and-ui.md](./docs/long-run-and-ui.md) | 任务发现归档、日常收菜、假活看门狗、跨日恢复、动态 UI 与 Boss 候选 |

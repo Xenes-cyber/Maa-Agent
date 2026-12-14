@@ -3,7 +3,7 @@ import io
 import json
 from unittest.mock import patch
 
-from maa_agent import state, ui, ui_session
+from maa_agent.device import state, ui, ui_session
 from regression_helpers import IsolatedTest, word
 
 
@@ -77,8 +77,8 @@ class UiCancellationReviewTests(IsolatedTest):
         with patch.object(ui, 'RUNS', self.root / 'runs'), \
                 patch.object(ui, 'device_lock', return_value=nullcontext()), \
                 patch.object(ui, 'retention_scope', return_value=nullcontext()), \
-                patch('maa_agent.vision.Vision', return_value=current), \
-                patch('maa_agent.guard.assert_clear'), patch.object(ui, 'screen_action') as action:
+                patch('maa_agent.device.vision.Vision', return_value=current), \
+                patch('maa_agent.accounts.guard.assert_clear'), patch.object(ui, 'screen_action') as action:
             result = ui.batch(self.settings, source)
         return result, current, action
 
@@ -113,7 +113,7 @@ class UiCancellationReviewTests(IsolatedTest):
         with patch.object(ui_session, 'RUNS', self.root / 'runs'), \
                 patch.object(ui_session, 'device_lock', return_value=nullcontext()), \
                 patch.object(ui_session, 'retention_scope', return_value=nullcontext()), \
-                patch('maa_agent.guard.assert_clear'), patch('maa_agent.training.screen_action') as action:
+                patch('maa_agent.accounts.guard.assert_clear'), patch('maa_agent.accounts.training.screen_action') as action:
             result = ui_session.session(self.settings, vision=current,
                                         input_stream=io.StringIO(json.dumps(request) + '\n'), output_stream=output)
         return result, [json.loads(line) for line in output.getvalue().splitlines()], current, action

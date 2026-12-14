@@ -1,8 +1,10 @@
 import io
 import json
 from unittest.mock import Mock, patch
-from maa_agent import core, daemon, errors, recovery, roguelike, roguelike_safety as safety
-from maa_agent.state import interpret
+from maa_agent import errors
+from maa_agent.execution import core
+from maa_agent.managed import daemon, recovery, roguelike, roguelike_safety as safety
+from maa_agent.device.state import interpret
 from regression_helpers import IsolatedTest, settlement, word
 
 
@@ -24,7 +26,7 @@ class EntrySafetyTests(IsolatedTest):
         self.factory = self.stack.enter_context(patch.object(safety, 'capture', side_effect=lambda *args, **kwargs: self.observer.observe()))
         self.native = self.stack.enter_context(patch.object(safety, 'execute_core', return_value={'executor': 'completed'}))
         self.finalize = self.stack.enter_context(patch.object(safety, 'recover'))
-        self.stack.enter_context(patch('maa_agent.guard.assert_clear'))
+        self.stack.enter_context(patch('maa_agent.accounts.guard.assert_clear'))
         self.plan = {'params': {'theme': 'Phantom', 'mode': 6, 'monthly_squad_check_comms': True}, 'resume': False}
 
     def prepare(self, *frames, **options):
@@ -121,7 +123,7 @@ class EntrySafetyTests(IsolatedTest):
 
 class CaptureWorkerContractTests(IsolatedTest):
     def test_capture_reuses_the_bounded_readonly_worker_with_theme_assets(self):
-        with patch('maa_agent.ui_worker.single', return_value={'state': 'roguelike_hall_fresh'}) as single:
+        with patch('maa_agent.device.ui_worker.single', return_value={'state': 'roguelike_hall_fresh'}) as single:
             safety.capture(self.settings, self.root, 'Sami', 14.2)
         self.assertEqual(single.call_args.args[1], 'shot')
         self.assertEqual(single.call_args.kwargs['timeout'], 15)
@@ -134,7 +136,7 @@ class SettlementRecoveryTests(IsolatedTest):
         super().setUp()
         self.current = Mock()
         self.current.controller.post_click.return_value = Mock(done=True, succeeded=True)
-        self.stack.enter_context(patch('maa_agent.guard.assert_clear'))
+        self.stack.enter_context(patch('maa_agent.accounts.guard.assert_clear'))
         self.stack.enter_context(patch.object(recovery.time, 'sleep'))
 
     def recover(self, *frames, **options):
@@ -251,10 +253,10 @@ class SettlementRecoveryTests(IsolatedTest):
         self.save(folder / 'request.json', {'context': {'kind': 'roguelike', 'theme': 'Sami'}})
         self.save(folder / 'result.json', {'phases': [{'execution': {'at_exploration_boundary': True}},
                                                     {'execution': {'at_exploration_boundary': False}}]})
-        with patch('maa_agent.runner.run_folder', return_value=folder), self.assertRaisesRegex(ValueError, 'settlement_context_required'):
+        with patch('maa_agent.execution.runner.run_folder', return_value=folder), self.assertRaisesRegex(ValueError, 'settlement_context_required'):
             recovery.finished_context(folder.name)
         self.save(folder / 'result.json', {'phases': [{'execution': {'at_exploration_boundary': True}}]})
-        with patch('maa_agent.runner.run_folder', return_value=folder):
+        with patch('maa_agent.execution.runner.run_folder', return_value=folder):
             self.assertEqual(recovery.finished_context(folder.name), 'Sami')
 
     def test_visual_final_page_after_battle_is_also_a_retained_terminal_context(self):
@@ -262,7 +264,7 @@ class SettlementRecoveryTests(IsolatedTest):
         self.save(folder / 'request.json', {'context': {'kind': 'roguelike', 'theme': 'Sami'}})
         self.save(folder / 'result.json', {'battle_pause': {'verified': True,
                                                            'observation': frame('roguelike_settlement_overview')}})
-        with patch('maa_agent.runner.run_folder', return_value=folder):
+        with patch('maa_agent.execution.runner.run_folder', return_value=folder):
             self.assertEqual(recovery.finished_context(folder.name), 'Sami')
 
 
@@ -304,7 +306,7 @@ class BattleBoundaryTests(IsolatedTest):
         current = Mock()
         current.observe.side_effect = [frame('in_battle'), frame('roguelike_battle_report')]
         with patch.object(safety, 'capture', side_effect=lambda *args, **kwargs: current.observe()) as factory, \
-                patch.object(safety.time, 'sleep'), patch('maa_agent.guard.assert_clear'):
+                patch.object(safety.time, 'sleep'), patch('maa_agent.accounts.guard.assert_clear'):
             result = safety.verify_battle_pause(self.settings, self.root, 'Phantom')
         self.assertTrue(result['verified'])
         self.assertEqual(factory.call_args.args[2], 'Phantom')
@@ -319,7 +321,7 @@ class BattleBoundaryTests(IsolatedTest):
             if isinstance(result, Exception):
                 raise result
             return result
-        with patch('maa_agent.ui_worker.single', side_effect=shot) as single, patch('maa_agent.guard.assert_clear'), \
+        with patch('maa_agent.device.ui_worker.single', side_effect=shot) as single, patch('maa_agent.accounts.guard.assert_clear'), \
                 patch.object(safety.time, 'monotonic', side_effect=lambda: clock[0]), patch.object(safety.time, 'sleep'):
             result = safety.verify_battle_pause(self.settings, self.root, 'Sami')
         self.assertTrue(result['verified'])
@@ -331,7 +333,7 @@ class BattleBoundaryTests(IsolatedTest):
         with patch.object(safety, 'capture', side_effect=PermissionError(13, 'result locked')), \
                 patch.object(safety.time, 'monotonic', side_effect=lambda: clock[0]), \
                 patch.object(safety.time, 'sleep', side_effect=lambda t: clock.__setitem__(0, clock[0] + t)), \
-                patch('maa_agent.guard.assert_clear'):
+                patch('maa_agent.accounts.guard.assert_clear'):
             result = safety.verify_battle_pause(self.settings, self.root, 'Sami', timeout=1)
             self.assertFalse(result['verified'])
             self.assertIn('result locked', result['error'])
@@ -410,14 +412,14 @@ class BattleBoundaryTests(IsolatedTest):
         recover.assert_not_called()
 
     def test_postbattle_home_handoff_uses_only_verified_back_controls(self):
-        from maa_agent.vision import Vision
+        from maa_agent.device.vision import Vision
         current = Vision.__new__(Vision)
         current.settings = self.settings
         back = {'box': [21, 9, 48, 49]}
         current.observe = Mock(side_effect=[frame('roguelike_rewards', matches={'roguelike_back': back}),
                                             frame('roguelike_hall_active', matches={'roguelike_back': back}), frame('home')])
         current.click_match = Mock()
-        with patch('maa_agent.guard.assert_clear'), patch('maa_agent.vision.time.sleep'):
+        with patch('maa_agent.accounts.guard.assert_clear'), patch('maa_agent.device.vision.time.sleep'):
             result = current.home()
         self.assertEqual(result['state'], 'home')
         self.assertEqual(current.click_match.call_count, 2)

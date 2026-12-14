@@ -27,7 +27,7 @@ Git 远端需指向自己的 `Xenes-cyber/Maa-Agent` 仓库。其他本地源码
 ## 使用源码包更新
 
 沿用当前源码包同步方式，更新源码、说明和通用模板，保留 `.venv/`、本地 `config/`、`data/` 与运行目录中的用户内容。
-同步 `maa_agent/` 时请包含全部子目录；包根目录保留的旧模块名会加载子目录中的实现。
+先备份本地源码修改，再完整替换源码包 `maa_agent/`，包含全部子目录，避免只覆盖同名文件而留下已删除的模块。自行编写的 Python 脚本若直接引用旧模块，请按[导入迁移表](architecture.md#python-导入迁移)更新。
 本次活动的 `data/copilots/act56side/` 和 `data/plans/act56side-*.json` 继续保留原文件。
 
 ## 更新后先检查路径与资源

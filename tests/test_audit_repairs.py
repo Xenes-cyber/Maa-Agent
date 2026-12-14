@@ -8,9 +8,13 @@ import unittest
 from contextlib import ExitStack, nullcontext, redirect_stdout
 from unittest.mock import Mock, patch
 
-from maa_agent import account, cli, copilot, core, runner, storage, training, workflow
+from maa_agent import cli
+from maa_agent.accounts import account, training
+from maa_agent.artifacts import retention
+from maa_agent.battle import copilot, workflow
+from maa_agent.execution import core, runner
 from maa_agent.config import Settings, write_json
-from maa_agent.vision import Vision
+from maa_agent.device.vision import Vision
 
 
 class AuditRepairTests(unittest.TestCase):
@@ -23,8 +27,8 @@ class AuditRepairTests(unittest.TestCase):
         for module, key, path in ((account, 'DATA', 'data'), (training, 'RUNS', 'runs'),
                                    (runner, 'RUNS', 'runs'), (runner, 'RUNTIME', 'runtime'),
                                    (runner, 'LOCK_DIRECTORY', 'shared-locks'), (workflow, 'RUNS', 'runs'),
-                                   (storage, 'ROOT', 'project'), (storage, 'RUNTIME', 'runtime'),
-                                   (storage, 'RUNS', 'runs'), (storage, 'DATA', 'data')):
+                                   (retention, 'ROOT', 'project'), (retention, 'RUNTIME', 'runtime'),
+                                   (retention, 'RUNS', 'runs'), (retention, 'DATA', 'data')):
             stack.enter_context(patch.object(module, key, self.root / path))
         self.settings = Settings(self.root / 'maa', self.root / 'maa-data', self.root / 'adb', 'device')
         self.target = account.account_folder()
@@ -230,7 +234,7 @@ class AuditRepairTests(unittest.TestCase):
             write_json(folder / 'request.json', {'context': context, 'task': copilot.copilot_request(source)[0], 'timeout': 1})
             before = {'state': 'formation' if formation else 'stage_ready', 'stage_text': ['17-18']}
             with patch.object(runner.Settings, 'load', return_value=self.settings), \
-                 patch.object(runner, 'device_lock', return_value=nullcontext()), patch('maa_agent.vision.Vision') as vision, \
+                 patch.object(runner, 'device_lock', return_value=nullcontext()), patch('maa_agent.device.vision.Vision') as vision, \
                  patch.object(copilot, 'metadata', return_value=[{'code': '17-18', 'stageId': 'main_17-17'}]), \
                  patch.object(runner, 'execute') as execute:
                 vision.return_value.observe.return_value = before
@@ -250,7 +254,7 @@ class AuditRepairTests(unittest.TestCase):
             {'text': '17', 'score': .99, 'box': [30, 30, 70, 50]},
             {'text': '17-2', 'score': .99, 'box': [400, 350, 90, 30]}]},
             {'state': 'navigable_page', 'words': [target]}, {'state': 'stage_ready', 'stage_text': ['17-18']}])
-        with patch('maa_agent.vision.time.sleep'):
+        with patch('maa_agent.device.vision.time.sleep'):
             self.assertTrue(vision.open_stage('17-18')['stage_verified'])
         vision.controller.post_swipe.assert_called_once()
         vision.click_match.assert_called_once_with(target)
@@ -291,7 +295,7 @@ class AuditRepairTests(unittest.TestCase):
                         self.fail('The second runtime acquired the same-user controller lock')
 
     def test_shared_lock_is_also_enforced_across_processes(self):
-        code = ('from pathlib import Path; from unittest.mock import patch; from maa_agent import runner; import sys\n'
+        code = ('from pathlib import Path; from unittest.mock import patch; from maa_agent.execution import runner; import sys\n'
                 'runner.LOCK_DIRECTORY=Path(sys.argv[1]); runner.RUNTIME=Path(sys.argv[2])\n'
                 'try:\n'
                 ' with patch.object(runner.subprocess,"check_output",return_value=""), runner.device_lock(): pass\n'

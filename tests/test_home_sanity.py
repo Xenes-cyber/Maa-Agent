@@ -4,8 +4,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from maa_agent.state import home_sanity_roi, interpret
-from maa_agent.vision import Vision
+from maa_agent.device.state import home_sanity_roi, interpret
+from maa_agent.device.vision import Vision
 
 
 def word(text, box, score=.99, **extra):
@@ -93,7 +93,7 @@ class HomeSanityTests(unittest.TestCase):
         modules = {'maa.pipeline': SimpleNamespace(JOCR=lambda **kw: kw),
                    'PIL': SimpleNamespace(Image=SimpleNamespace(fromarray=lambda image: Picture()))}
         with tempfile.TemporaryDirectory() as temp, patch.dict('sys.modules', modules), \
-             patch('maa_agent.storage.retention_checkpoint'):
+             patch('maa_agent.artifacts.retention.retention_checkpoint'):
             vision.settings = SimpleNamespace(data=Path(temp))
             result = vision.observe(evidence_dir=Path(temp), name='home')
         self.assertEqual(result['sanity'], 31)

@@ -29,8 +29,21 @@
 - [device/regions.py](../maa_agent/device/regions.py) 计算二值图中四连通区域的位置、尺寸和面积。颜色定位与首页理智补读各自保留原有阈值。运行 `python scripts/check_sdk.py` 可用合成画面检查两条路径。
 - [execution/events.py](../maa_agent/execution/events.py) 统一原生回调与日志回放的保留规则。`completion_events` 即使为空也优先于诊断日志，只有旧记录缺少该字段时才回退。结算边界由 Core 回调更新，主循环负责写入文件。
 
-## 旧调用与源码更新
+## Python 导入迁移
 
-新代码从职责目录导入。旧路径如 `maa_agent.runner` 和 `maa_agent.storage` 分别指向 `maa_agent.execution.runner` 与 `maa_agent.artifacts.retention`，二者各自与旧名称共享同一模块对象。详见[兼容决策](adr/0001-domain-imports.md)。
+从 `9056839` 更新时，只有直接导入旧模块的 Python 调用方需要改路径。命令行、已有脚本命令和任务数据的用法保持不变。移除旧名称映射的原因见 [ADR 0002](adr/0002-direct-imports.md)。
+
+| 原先直接放在 `maa_agent` 下的模块 | 现在的导入位置 |
+| --- | --- |
+| `account`、`currency`、`daily`、`guard`、`leveling`、`roster`、`training` | `maa_agent.accounts` 下的同名模块 |
+| `diagnostics` | `maa_agent.artifacts.diagnostics` |
+| `storage` | `maa_agent.artifacts.retention` |
+| `battle_exit`、`copilot`、`farming`、`formation`、`intel`、`navigation`、`workflow` | `maa_agent.battle` 下的同名模块 |
+| `labels`、`state`、`ui`、`ui_session`、`ui_worker`、`vision` | `maa_agent.device` 下的同名模块 |
+| `cancellation`、`core`、`logio`、`runner`、`runs` | `maa_agent.execution` 下的同名模块 |
+| `boss_override`、`daemon`、`progress`、`reclamation`、`recovery`、`roguelike`、`roguelike_safety` | `maa_agent.managed` 下的同名模块 |
+| `doctor`、`policy`、`resources` | `maa_agent.operations` 下的同名模块 |
+
+例如，任务脚本改用 `from maa_agent.execution import runner`。名单查询改用 `from maa_agent.accounts.roster import lookup`。`python -m maa_agent.roster` 和 `python scripts/operator_roster.py` 仍可执行，两者都调用同一份名单逻辑。
 
 源码包更新需覆盖完整的 `maa_agent/` 目录树，包括各子包。原有命令、任务记录和本地作业沿用现有路径，操作步骤见[本地更新](local-update.md)。

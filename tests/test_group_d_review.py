@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from maa_agent import account, roster, training
+from maa_agent.accounts import account, roster, training
 from maa_agent.config import Settings
 
 
@@ -118,7 +118,7 @@ class AccountBoundaryTests(unittest.TestCase):
                     patch.object(roster, 'CATALOG', catalog), patch.object(account, 'file_lock', return_value=nullcontext()), \
                     patch.object(account, 'device_lock', return_value=nullcontext()), \
                     patch.object(account, 'retention_scope', return_value=nullcontext()), \
-                    patch.object(account, 'execute_core', return_value=execution), patch('maa_agent.vision.Vision') as vision:
+                    patch.object(account, 'execute_core', return_value=execution), patch('maa_agent.device.vision.Vision') as vision:
                 vision.return_value.home.return_value = {'state': 'home'}
                 result = account.sync_account(settings)
             self.assertEqual(result['executor'], 'error')

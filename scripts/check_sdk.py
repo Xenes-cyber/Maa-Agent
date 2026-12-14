@@ -38,7 +38,7 @@ def run(root):
     from maa.tasker import Tasker
     from maa.toolkit import Toolkit
     from maa_agent.config import write_json
-    from maa_agent.vision import Vision, wait
+    from maa_agent.device.vision import Vision, wait
 
     check_regions()
     template = np.random.default_rng(7).integers(0, 256, (24, 32, 3), dtype=np.uint8)

@@ -1,8 +1,11 @@
 import json
 from unittest.mock import Mock, patch
 
-from maa_agent import account, errors, leveling, recovery, roguelike, runs
-from maa_agent.state import home_sanity, home_sanity_extended_roi, interpret
+from maa_agent import errors
+from maa_agent.accounts import account, leveling
+from maa_agent.execution import runs
+from maa_agent.managed import recovery, roguelike
+from maa_agent.device.state import home_sanity, home_sanity_extended_roi, interpret
 from regression_helpers import IsolatedTest, settlement, word
 
 
@@ -25,7 +28,7 @@ class PhaseAndRecoveryTests(IsolatedTest):
         self.stack.enter_context(patch.object(roguelike, 'resume_overlay', return_value=self.root / 'overlay'))
         self.stack.enter_context(patch.object(roguelike, 'prepare_entry', return_value={'verified': True}))
         self.stack.enter_context(patch.object(recovery.time, 'sleep'))
-        self.stack.enter_context(patch('maa_agent.guard.assert_clear'))
+        self.stack.enter_context(patch('maa_agent.accounts.guard.assert_clear'))
 
     def plan(self, resume=False, times=1, attempts=0):
         return {'params': {'theme': 'JieGarden'}, 'resume': resume, 'requested_runs': times,
@@ -246,7 +249,7 @@ class LevelWheelTests(IsolatedTest):
         self.replace(leveling, 'RUNS', self.root / 'runs')
         self.replace(account, 'DATA', self.root / 'data')
         self.stack.enter_context(patch.object(leveling.time, 'sleep'))
-        self.stack.enter_context(patch('maa_agent.guard.assert_clear'))
+        self.stack.enter_context(patch('maa_agent.accounts.guard.assert_clear'))
 
     def train(self, current):
         return leveling.level_operator(self.settings, 'Target', 60, vision=current,

@@ -6,7 +6,10 @@ import unittest
 from contextlib import nullcontext, redirect_stdout
 from unittest.mock import Mock, patch
 
-from maa_agent import cli, diagnostics, doctor, runner
+from maa_agent import cli
+from maa_agent.artifacts import diagnostics
+from maa_agent.execution import runner
+from maa_agent.operations import doctor
 from maa_agent.device import vision as device_vision
 
 
@@ -141,7 +144,7 @@ class DiagnosticsTests(unittest.TestCase):
             with patch.object(runner, 'run_folder', return_value=folder), \
                  patch.object(runner.Settings, 'load'), \
                  patch.object(runner, 'device_lock', return_value=nullcontext()), \
-                 patch('maa_agent.copilot.metadata', return_value=[{'code': 'JT8-3', 'stageId': 'map'}]), \
+                 patch('maa_agent.battle.copilot.metadata', return_value=[{'code': 'JT8-3', 'stageId': 'map'}]), \
                  patch.object(device_vision, 'Vision') as vision, \
                  patch.object(runner, 'execute', return_value={'executor': 'completed'}), \
                  patch.object(runner.time, 'sleep'):

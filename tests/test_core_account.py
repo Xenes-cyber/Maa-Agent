@@ -7,7 +7,9 @@ import tempfile
 import unittest
 from contextlib import ExitStack, nullcontext
 from unittest.mock import Mock, patch
-from maa_agent import account, core, roster, runner, storage
+from maa_agent.accounts import account, roster
+from maa_agent.artifacts import retention
+from maa_agent.execution import core, runner
 from maa_agent.config import Settings
 
 
@@ -18,8 +20,8 @@ class CoreAccountTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
-        for module, name, path in ((storage, 'RUNTIME', 'runtime'), (storage, 'RUNS', 'runs'),
-                                   (storage, 'ROOT', 'project'), (storage, 'DATA', 'data'),
+        for module, name, path in ((retention, 'RUNTIME', 'runtime'), (retention, 'RUNS', 'runs'),
+                                   (retention, 'ROOT', 'project'), (retention, 'DATA', 'data'),
                                    (account, 'DATA', 'data'), (account, 'RUNS', 'runs'),
                                    (roster, 'CATALOG', 'catalog.json')):
             self.stack.enter_context(patch.object(module, name, self.root / path))
@@ -167,7 +169,7 @@ class CoreAccountTests(unittest.TestCase):
         depot_event = {'body': {'what': 'DepotInfo', 'details': {'done': True, 'data': '{"4001":42}'}}}
         execution = {'executor': 'completed', 'events': [], 'completion_events': [operator_event, depot_event]}
         with patch.object(account, 'device_lock', return_value=nullcontext()), \
-             patch('maa_agent.vision.Vision') as vision, patch.object(account, 'execute_core', return_value=execution):
+             patch('maa_agent.device.vision.Vision') as vision, patch.object(account, 'execute_core', return_value=execution):
             vision.return_value.home.return_value = {'state': 'home'}
             result = account.sync_account(self.settings)
         self.assertEqual(result['owned'], 1)
@@ -183,7 +185,7 @@ class CoreAccountTests(unittest.TestCase):
     def test_cancelled_parent_prevents_cli_launch(self):
         marker = self.root / 'cancel'
         marker.touch()
-        with patch.object(runner.subprocess, 'Popen') as launch, patch('maa_agent.vision.ReadOnlyCapture'), \
+        with patch.object(runner.subprocess, 'Popen') as launch, patch('maa_agent.device.vision.ReadOnlyCapture'), \
                 self.assertRaises(InterruptedError):
             runner.execute(self.settings, {'tasks': []}, self.root / 'real', cancel_paths=(marker,))
         launch.assert_not_called()
@@ -206,7 +208,7 @@ class CoreAccountTests(unittest.TestCase):
         def launch(*args, **kwargs):
             (folder / 'cancel').touch()
             return process
-        with patch.object(runner.subprocess, 'Popen', side_effect=launch), patch('maa_agent.vision.ReadOnlyCapture'):
+        with patch.object(runner.subprocess, 'Popen', side_effect=launch), patch('maa_agent.device.vision.ReadOnlyCapture'):
             result = runner.execute(self.settings, {'tasks': []}, folder)
         self.assertEqual(result['executor'], 'cancelled')
         process.terminate.assert_called_once()

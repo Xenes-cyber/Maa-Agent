@@ -3,9 +3,9 @@ import json
 import threading
 from unittest.mock import Mock, patch
 
-from maa_agent import core
+from maa_agent.execution import core
 from maa_agent.config import write_json
-from maa_agent.progress import Progress
+from maa_agent.managed.progress import Progress
 from regression_helpers import IsolatedTest, settlement
 
 
@@ -167,11 +167,11 @@ class NativePublicationTests(IsolatedTest):
         self.assertEqual(result['completion_events'], [expected])
 
     def test_watchdog_uses_contiguous_counter_delta(self):
-        with patch('maa_agent.progress.time.monotonic', return_value=0):
+        with patch('maa_agent.managed.progress.time.monotonic', return_value=0):
             progress = Progress(repeats=30, seconds=90)
             progress.feed(20001, {'details': {'task': 'JieGarden@StageGuidance', 'exec_times': 900,
                                            'result': {'rect': [1, 2, 3, 4]}}})
-        with patch('maa_agent.progress.time.monotonic', return_value=95):
+        with patch('maa_agent.managed.progress.time.monotonic', return_value=95):
             progress.feed(20001, {'details': {'task': 'JieGarden@StageGuidance', 'exec_times': 929,
                                            'result': {'rect': [2, 3, 4, 5]}}})
             self.assertTrue(progress.state()['stalled'])

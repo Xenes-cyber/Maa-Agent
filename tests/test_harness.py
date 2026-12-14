@@ -4,11 +4,11 @@ import json
 import unittest
 from unittest.mock import Mock, patch
 from contextlib import nullcontext
-from maa_agent.state import interpret, stage_matches, verdict
+from maa_agent.device.state import interpret, stage_matches, verdict
 from maa_agent.cli import copilot_request
-from maa_agent.runner import run_folder
-from maa_agent import runner
-from maa_agent.vision import Vision, stage_header_evidence
+from maa_agent.execution.runner import run_folder
+from maa_agent.execution import runner
+from maa_agent.device.vision import Vision, stage_header_evidence
 
 
 def word(text,x=900,y=100,w=100,score=.99):
@@ -22,7 +22,7 @@ class StateTests(unittest.TestCase):
                                            {'state':'home'}])
         vision.controller = Mock()
         vision.controller.post_click.return_value = Mock(done=True,succeeded=True)
-        with patch('maa_agent.vision.time.sleep'):
+        with patch('maa_agent.device.vision.time.sleep'):
             self.assertEqual(vision.home()['state'], 'home')
         vision.controller.post_click.assert_called_once_with(843,495)
 
@@ -127,7 +127,7 @@ class StateTests(unittest.TestCase):
         vision.controller = Mock()
         vision.controller.post_swipe.return_value = Mock(done=True,succeeded=True)
         vision.controller.post_click.return_value = Mock(done=True,succeeded=True)
-        with patch('maa_agent.vision.time.sleep'):
+        with patch('maa_agent.device.vision.time.sleep'):
             self.assertTrue(vision.open_stage('H8-1')['stage_verified'])
         self.assertEqual(vision.controller.post_swipe.call_args_list[-1].args,(300,360,1050,360,500))
 
@@ -138,7 +138,7 @@ class StateTests(unittest.TestCase):
                                               {'state':'stage_ready','stage_text':[title]}])
             vision.controller = Mock()
             vision.controller.post_click.return_value = Mock(done=True,succeeded=True)
-            with patch('maa_agent.vision.time.sleep'):
+            with patch('maa_agent.device.vision.time.sleep'):
                 if succeeds:
                     self.assertTrue(vision.open_stage('H8-1')['stage_verified'])
                 else:
@@ -202,8 +202,8 @@ class StateTests(unittest.TestCase):
             with patch.object(runner,'run_folder',return_value=folder), \
                  patch.object(runner.Settings,'load'), \
                  patch.object(runner,'device_lock',return_value=nullcontext()), \
-                 patch('maa_agent.copilot.metadata', return_value=[{'code': 'JT8-3', 'name': '灰石剧场', 'stageId': 'map'}]), \
-                 patch('maa_agent.vision.Vision') as vision, \
+                 patch('maa_agent.battle.copilot.metadata', return_value=[{'code': 'JT8-3', 'name': '灰石剧场', 'stageId': 'map'}]), \
+                 patch('maa_agent.device.vision.Vision') as vision, \
                  patch.object(runner,'execute',return_value={'executor':'completed'}) as execute, \
                  patch.object(runner.time,'sleep'):
                 vision.return_value.observe.side_effect = [before,{'state':'unknown'},after] if transition else [before,after]

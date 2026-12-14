@@ -15,7 +15,7 @@ from .cancellation import check_cancel
 from . import TERMINAL_EXECUTORS
 from ..config import ROOT, RUNTIME, RUNS, Settings, child_environment, write_json, read_json
 from ..device.state import stage_matches
-from ..artifacts.evidence import restore_evidence
+from ..artifacts.evidence import attach_evidence, restore_evidence
 from ..artifacts.retention import retain_observation, retention_scope
 from .logio import ProcessLog, worker_log
 
@@ -197,7 +197,6 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
             'log_capture_complete': not log.drain_incomplete,
             'game_result': 'unknown', 'game_stopped': False}
     if evidence is not None:
-        from ..artifacts.diagnostics import attach_evidence
         attach_evidence(result, evidence)
     return result
 

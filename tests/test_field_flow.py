@@ -6,10 +6,14 @@ import unittest
 from contextlib import ExitStack, nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
-from maa_agent import account, copilot, doctor, resources, runner, storage, workflow
+from maa_agent.accounts import account
+from maa_agent.artifacts import retention
+from maa_agent.battle import copilot, workflow
+from maa_agent.execution import runner
+from maa_agent.operations import doctor, resources
 from maa_agent.config import Settings
-from maa_agent.state import interpret
-from maa_agent.vision import Vision
+from maa_agent.device.state import interpret
+from maa_agent.device.vision import Vision
 
 
 def word(text, x=1000, y=80, width=180, score=.9):
@@ -26,8 +30,8 @@ class FieldFlowTests(unittest.TestCase):
         self.settings = Settings(self.root / 'maa', self.data, self.root / 'adb', 'device', resources=self.active)
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
-        for module, name, value in ((storage, 'ROOT', self.root), (storage, 'DATA', self.data),
-                                    (storage, 'RUNTIME', self.root / 'runtime'), (storage, 'RUNS', self.root / 'runs'),
+        for module, name, value in ((retention, 'ROOT', self.root), (retention, 'DATA', self.data),
+                                    (retention, 'RUNTIME', self.root / 'runtime'), (retention, 'RUNS', self.root / 'runs'),
                                     (workflow, 'RUNS', self.root / 'runs')):
             self.stack.enter_context(patch.object(module, name, value))
 
@@ -82,7 +86,7 @@ class FieldFlowTests(unittest.TestCase):
         clock = [0.0]
         def sleep(seconds): clock[0] += seconds
         with patch.object(workflow.time, 'monotonic', side_effect=lambda: clock[0]), \
-             patch.object(workflow.time, 'sleep', side_effect=sleep), patch('maa_agent.vision.wait'):
+             patch.object(workflow.time, 'sleep', side_effect=sleep), patch('maa_agent.device.vision.wait'):
             result = workflow.dismiss_settlement(vision, self.root / 'return', True, 20)
         self.assertEqual(result['state'], 'navigable_page')
         self.assertEqual([call.args for call in vision.controller.post_click.call_args_list], [(1200, 620), (640, 650)])
@@ -122,7 +126,7 @@ class FieldFlowTests(unittest.TestCase):
         vision = Mock()
         vision.open_stage.return_value = observation
         with patch.object(workflow, 'device_lock', return_value=nullcontext()), \
-             patch('maa_agent.vision.Vision', return_value=vision), patch.object(workflow.time, 'sleep'), \
+             patch('maa_agent.device.vision.Vision', return_value=vision), patch.object(workflow.time, 'sleep'), \
              patch.object(workflow, 'dismiss_settlement', return_value={'state': 'navigable_page'}) as dismiss:
             result = workflow.advance_chain(self.settings, source)
         self.assertTrue(result['completed'])
@@ -233,7 +237,7 @@ class FieldFlowTests(unittest.TestCase):
         self.write(folder / 'request.json', request)
         with patch.object(runner, 'run_folder', return_value=folder), \
              patch.object(runner.Settings, 'load', return_value=self.settings), \
-             patch.object(runner, 'device_lock', return_value=nullcontext()), patch('maa_agent.vision.Vision') as vision, \
+             patch.object(runner, 'device_lock', return_value=nullcontext()), patch('maa_agent.device.vision.Vision') as vision, \
              patch.object(runner, 'execute', return_value={'executor': 'completed'}) as execute, \
              patch.object(workflow, 'settle', return_value={'state': 'settlement', 'stars': 3}):
             vision.return_value.observe.return_value = {'state': 'formation', 'stage_text': []}
@@ -248,7 +252,7 @@ class FieldFlowTests(unittest.TestCase):
         with patch.object(runner, 'run_folder', return_value=folder), \
              patch.object(runner.Settings, 'load', return_value=self.settings), \
              patch.object(runner, 'device_lock', return_value=nullcontext()), \
-             patch('maa_agent.vision.Vision') as vision, patch.object(runner, 'execute') as execute:
+             patch('maa_agent.device.vision.Vision') as vision, patch.object(runner, 'execute') as execute:
             vision.return_value.observe.return_value = {'state': 'formation', 'stage_text': []}
             runner.worker('abc')
         execute.assert_not_called()

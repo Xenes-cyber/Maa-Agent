@@ -5,7 +5,8 @@ from contextlib import nullcontext
 from dataclasses import replace
 from unittest.mock import Mock, patch
 
-from maa_agent import cli, daemon, errors, roguelike
+from maa_agent import cli, errors
+from maa_agent.managed import daemon, roguelike
 from regression_helpers import IsolatedTest, settlement
 
 
@@ -132,7 +133,7 @@ class DaemonContractTests(IsolatedTest):
         plan = {'params': {'theme': 'JieGarden'}}
         failure = RuntimeError('fixture scheduler startup failure')
         for index, cleanup in enumerate(({}, RuntimeError('fixture scheduler cleanup failure'))):
-            with self.subTest(cleanup=cleanup), patch('maa_agent.runner.device_lock', return_value=nullcontext()), \
+            with self.subTest(cleanup=cleanup), patch('maa_agent.execution.runner.device_lock', return_value=nullcontext()), \
                     patch.object(daemon, 'uuid4', return_value=Mock(hex=str(index) * 32)):
                 self.scheduler.side_effect = [failure, cleanup]
                 with self.assertRaises(RuntimeError) as raised:
@@ -157,7 +158,7 @@ class DaemonContractTests(IsolatedTest):
         executions = [{'executor': 'failed'}, {'executor': 'completed', 'roguelike_settlements': [settlement()]}]
         with patch.object(roguelike, 'resume_overlay', return_value=self.root / 'overlay'), \
                 patch.object(roguelike, 'execute_core', side_effect=executions), \
-                patch('maa_agent.recovery.recover', return_value={'recovered': True, 'executor': 'completed'}):
+                patch('maa_agent.managed.recovery.recover', return_value={'recovered': True, 'executor': 'completed'}):
             result = roguelike.run(self.settings, plan, folder=self.folder, owns_lock=True)
         self.assertEqual([p['phase'] for p in result['phases']], ['resume', 'resume'])
         self.assertEqual(len({p['directory'] for p in result['phases']}), 2)
