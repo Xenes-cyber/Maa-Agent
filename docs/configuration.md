@@ -111,7 +111,7 @@ Agent config/data overrides reach child processes as native `MAA_CONFIG_DIR` and
 | --- | --- |
 | MAA_AGENT_CLI | Installed maa / maa.exe |
 | MAA_AGENT_CLIENT_TYPE | Default client for startup tasks, such as Official or Bilibili |
-| MAA_AGENT_FULL_OUTPUT | Set to 1 to restore detailed output including `intel stage` and `copilot search` |
+| MAA_AGENT_FULL_OUTPUT | Use `1` or `true` in the environment or `.env`, or `full_output = true` in TOML, for complete `intel stage` and `copilot search` results. Explicit `--compact` and `--full` take precedence |
 | MAA_AGENT_CONFIG_DIR | Directory containing profiles/PROFILE.json or .toml |
 | MAA_AGENT_PROFILE | Profile name; default default |
 | MAA_AGENT_DATA_DIR | MAA data directory containing resource/ |

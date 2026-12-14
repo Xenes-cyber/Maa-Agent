@@ -1,5 +1,6 @@
 """Generate optional harness policy files from explicit CLI command categories."""
 import json
+import sys
 from pathlib import Path
 
 from .. import config
@@ -29,8 +30,12 @@ def export(directory):
                 ('scripts/maa-agent.cmd',), ('scripts\\maa-agent.cmd',),
                 ('./scripts/maa-agent.cmd',), ('.\\scripts\\maa-agent.cmd',),
                 ('.venv/Scripts/python.exe', '-m', 'maa_agent'), ('.venv\\Scripts\\python.exe', '-m', 'maa_agent')]
-    python = config.ROOT / '.venv/Scripts/python.exe'
-    for spelling in dict.fromkeys((str(python), python.as_posix())):
+    interpreters = [config.ROOT / '.venv/Scripts/python.exe']
+    if sys.executable:
+        current = Path(sys.executable)
+        interpreters.extend((current.absolute(), current.resolve()))
+    spellings = (name for path in interpreters for name in (str(path), path.as_posix()))
+    for spelling in dict.fromkeys(spellings):
         programs.append((spelling, '-m', 'maa_agent'))
     for decision, prefixes in COMMANDS.items():
         for program in programs:

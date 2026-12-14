@@ -37,7 +37,7 @@
 
 - `intel stage CODE --full` 恢复逐格数据、路线、预设和刷怪波次。默认摘要的 `file` 指向完整地图文件。
 - `copilot search CODE --full` 恢复完整备注、候选编队和练度评估。默认摘要的 `file` 会在下次摘要搜索时被替换。若缓存写入失败，`file` 为 `null`，请重试 `--full`。
-- 两个命令也可以设置 `MAA_AGENT_FULL_OUTPUT=1`。显式 `--compact` 切回摘要。摘要里的文本可能缩短，`truncated` 主要表示列表省略，完整数据以文件或 `--full` 为准。
+- 两个命令都按命令行选项、进程环境、`agent.toml`、`.env` 的顺序读取偏好。环境变量和 `.env` 使用 `MAA_AGENT_FULL_OUTPUT=1`，TOML 使用 `full_output = true`。显式 `--compact` 切回摘要。摘要里的文本可能缩短，`truncated` 主要表示列表省略，完整数据以文件或 `--full` 为准。
 - `copilot adapt --replace "甲=乙"` 默认重置换下干员的技能和练度要求。需要旧行为的脚本加 `--keep-operator-settings`。指定二技能用 `甲=乙:2`，详见[换人和微调动作](./workflows.md#换人和微调动作)。
 
 ## 退出码

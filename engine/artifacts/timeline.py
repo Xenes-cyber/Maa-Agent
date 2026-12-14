@@ -145,7 +145,7 @@ def _validate(time_base, since, until, limit, battle_start, leak_at):
 
 def select_frames(root, phase, time_base, since, until, limit, battle_start, leak_at):
     _validate(time_base, since, until, limit, battle_start, leak_at)
-    paths = {('root' if p.parent == root else str(p.parent.relative_to(root))): p
+    paths = {('root' if p.parent == root else p.parent.relative_to(root).as_posix()): p
              for p in root.rglob('frames.json')}
     if phase is not None:
         if phase not in paths:
@@ -165,7 +165,7 @@ def select_frames(root, phase, time_base, since, until, limit, battle_start, lea
             elapsed = row['elapsed_seconds']
             relative = _relative(elapsed, origin)
             if relative >= since and (until is None or relative <= until):
-                selected.append({**row, 'phase': str(path.parent.relative_to(root)), 'relative_seconds': relative,
+                selected.append({**row, 'phase': name, 'relative_seconds': relative,
                                  'battle_seconds': _relative(elapsed, info['battle_start']),
                                  'leak_seconds': _relative(elapsed, info['leak_time']),
                                  'nearest_action': _nearest(actions, elapsed)})

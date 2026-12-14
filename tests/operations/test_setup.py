@@ -232,6 +232,21 @@ class SetupTests(CliTest):
         self.assertFalse(self.profile.exists())
         self.assertEqual(self.toml.read_text(encoding='utf8'), '# keep me')
 
+    def test_policy_includes_the_running_interpreter_and_deduplicates_project_python(self):
+        for i, exe in enumerate((self.root / 'other venv/python.exe', self.root / '.venv/Scripts/python.exe')):
+            out = self.root / f'policy-{i}'
+            with patch('sys.executable', str(exe)):
+                status, result = self.invoke('policy', 'export', '--output', out)
+            self.assertEqual(status, 0, result)
+            rules = (out / '.codex/rules/maa-agent.rules').read_text(encoding='utf8').splitlines()
+            permissions = config.read_json(out / '.claude/settings.json')['permissions']
+            for path in {str(exe.resolve()), exe.resolve().as_posix()}:
+                pattern = json.dumps([path, '-m', 'maa_agent', 'observe'])
+                self.assertEqual(rules.count(f'prefix_rule(pattern={pattern}, decision="allow")'), 1)
+                quoted = f'"{path}"' if ' ' in path else path
+                self.assertEqual(permissions['ask'].count(f'PowerShell({quoted} -m maa_agent setup *)'), 1)
+                self.assertNotIn(f'PowerShell({quoted} -m maa_agent setup *)', permissions['allow'])
+
     def test_policy_uses_the_project_venv_in_both_harnesses_without_blurring_prompts(self):
         root = self.root / '空 格'
         self.replace(config, 'ROOT', root)

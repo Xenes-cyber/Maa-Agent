@@ -1,9 +1,11 @@
 import json
+import os
 from pathlib import Path
 from unittest.mock import patch
 
 from maa_agent.accounts import account
 from maa_agent.battle import copilot
+from maa_agent.config import local_options as real_options
 
 from maa_agent import config
 from tests.regression_helpers import CliTest
@@ -39,6 +41,9 @@ class SummaryTests(CliTest):
         saved = config.read_json(result['file'])
         self.assertEqual(saved['waves'], level['waves'])
         self.assertEqual(full, {'file': result['file'], **saved})
+        with patch.object(config, 'local_options', return_value={'MAA_AGENT_FULL_OUTPUT': 'True'}):
+            self.assertEqual(self.invoke(*command)[1], full)
+            self.assertEqual(self.invoke(*command, '--compact')[1], result)
 
     def search(self, count=20):
         self.replace(account, 'DATA', self.root)
@@ -81,6 +86,43 @@ class SummaryTests(CliTest):
         self.assertEqual(result['candidate_count'], 100)
         self.assertTrue(result['truncated'])
         self.assertEqual(len(config.read_json(result['file'])['candidates']), 100)
+
+    def test_output_mode_uses_local_configuration_and_explicit_flags_win(self):
+        self.replace(config, 'ROOT', self.root)
+        self.replace(config, 'local_options', real_options)
+        self.stack.enter_context(patch.dict(os.environ))
+        os.environ.pop('MAA_AGENT_SETTINGS', None)
+        os.environ.pop('MAA_AGENT_FULL_OUTPUT', None)
+        command = self.search(1)
+        (self.root / '.env').write_text('MAA_AGENT_FULL_OUTPUT=1', encoding='utf8')
+        self.assertNotIn('file', self.invoke(*command)[1])
+        toml = self.root / 'config/agent.toml'
+        toml.parent.mkdir(exist_ok=True)
+        toml.write_text('full_output = false', encoding='utf8')
+        self.assertIn('file', self.invoke(*command)[1])
+        toml.write_text('full_output = true', encoding='utf8')
+        self.assertNotIn('file', self.invoke(*command)[1])
+        self.assertIn('file', self.invoke(*command, '--compact')[1])
+        os.environ['MAA_AGENT_FULL_OUTPUT'] = '0'
+        self.assertIn('file', self.invoke(*command)[1])
+        self.assertNotIn('file', self.invoke(*command, '--full')[1])
+        os.environ['MAA_AGENT_FULL_OUTPUT'] = 'True'
+        self.assertNotIn('file', self.invoke(*command)[1])
+
+    def test_search_needs_only_a_local_index_before_querying_prts(self):
+        root = self.root / 'data'
+        for variable, relative in (('MAA_AGENT_RESOURCE_DIR', ''), ('MAA_DATA_DIR', 'resource'),
+                                   ('MAA_AGENT_DATA_DIR', 'MaaResource/resource')):
+            folder = root / variable
+            self.save(folder / relative / 'Arknights-Tile-Pos/overview.json', {'main_01-07': {'code': '1-7'}})
+            with self.subTest(variable=variable), patch.dict(os.environ, {variable: str(folder)}, clear=True), \
+                    patch.object(config.Settings, 'load', side_effect=AssertionError('no profile or ADB')), \
+                    patch.object(config, 'cli_executable', side_effect=ValueError('no CLI')), \
+                    patch.object(copilot, 'request', return_value={'data': []}) as request:
+                status, result = self.invoke('copilot', 'search', '1-7')
+                self.assertEqual(status, 0, result)
+                self.assertEqual(request.call_args.args[1]['levelKeyword'], 'main_01-07')
+                self.assertEqual(result['candidate_count'], 0)
 
     def test_script_compatibility_toggle_and_read_only_cache(self):
         command = self.search(1)

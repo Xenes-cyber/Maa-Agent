@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from .artifacts.observations import compact
 from .battle.copilot import copilot_request
-from .config import RUNS, Settings, read_json
+from .config import RUNS, Settings, option, read_json
 from .device.state import stage_matches, verdict
 from .execution.ownership import device_lock
 from .execution.runner import (
@@ -186,10 +186,14 @@ def _report_result(args, result):
     status = result_exit(result, args.command, getattr(args, 'operation', None))
     indent = 2
     operation = (args.command, getattr(args, 'operation', None))
-    if operation in (('copilot', 'search'), ('intel', 'stage')) and not args.full:
+    if operation in (('copilot', 'search'), ('intel', 'stage')):
         from .command_groups.summaries import search_summary, stage_summary
-        output = search_summary(result) if args.command == 'copilot' else stage_summary(result)
-        indent = None
+        full = args.full if args.full is not None else option('MAA_AGENT_FULL_OUTPUT', '').strip().lower() in ('1', 'true')
+        if full:
+            output = result
+        else:
+            output = search_summary(result) if args.command == 'copilot' else stage_summary(result)
+            indent = None
     elif args.command == 'ui' and getattr(args, 'compact', False):
         from .device.ui import compact_batch
         output = compact_batch(result)

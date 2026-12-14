@@ -38,7 +38,7 @@ python -m maa_agent policy export --output .runtime/harness-policy
 
 输出目录包含 `.claude/settings.json` 和 `.codex/rules/maa-agent.rules`。规则由 [engine/operations/policy.py](../engine/operations/policy.py) 的单一命令分类生成：观察、查询、作业编辑和受资源参数约束的常规任务归入放行类；原始 UI、含路线或原始动作的执行任务、货币额度检查、养成、托管启停、取消/撤退与环境变更归入询问类。
 
-导出的规则同时包含相对路径和本机项目 `.venv/Scripts/python.exe` 的绝对路径。通过技能的 `project_root` 在其他工作目录调用时也能匹配这些前缀。`setup` 需要确认。客户端和 PowerShell 对引号、路径的处理可能不同，请核对审批窗口中的实际命令。
+导出的规则包含相对路径、项目 `.venv/Scripts/python.exe` 和当前 Python 解释器的绝对路径。使用普通安装、Conda 或自定义虚拟环境时，请用实际调用项目的解释器导出。`setup` 仍需确认。客户端和 PowerShell 对引号、路径的处理可能不同，请核对审批窗口中的实际命令。
 
 导出只创建模板。请先查看内容，再按需合并到客户端设置。项目迁移后应重新导出，避免提交带本机路径的规则。
 

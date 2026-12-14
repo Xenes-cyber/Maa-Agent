@@ -68,6 +68,8 @@ python -m maa_agent review-battle-frames RUN_ID --phase practice --time-base lea
 - 防御点下降前后的读数各需连续两帧一致。若第 6 秒还是 3 点，第 8 秒首次看到 2 点，第 10 秒仍为 2 点，`leak_window` 为 `[6, 8]`，查询以第 8 秒为零点。这个区间只说明防御点下降，具体原因要看截图。
 - 每帧的 `nearest_action` 来自同一执行窗口内的作业动作回调。`delta_seconds` 为负表示回调早于截图。回调本身无法证明部署或技能生效。缺少回调时返回 `null`，记录不完整时查看 `actions_truncated`。
 
+每帧的 `phase` 与 `timelines` 中的键一致。根目录录制用 `root`，读取旧版输出的脚本请把对 `.` 的判断改为 `root`。多层目录统一用 `/` 分隔。
+
 旧记录或画面读不清时，仍可用默认时间查看。按开战或掉点时间查询时，`phases_without_anchor` 会列出缺少依据的阶段。全部缺失会返回退出码 2。也可对照截图手动指定时间，两项都用执行器启动后的秒数，只影响本次查询。多段录制需要同时选定 `--phase`。
 
 ```powershell
@@ -97,6 +99,8 @@ python -m maa_agent copilot lint data/copilots/1-7.json --intel data/game-data/i
 
 ## 搜索与账号差距分开表达
 
+`copilot search` 用本地 `Arknights-Tile-Pos/overview.json` 核对关卡，再联网查询 PRTS。只要有地图索引，就无需启动模拟器或配置 ADB。可以把 `resource_dir` 指向含该索引的资源目录，或沿用 maa-cli 的资源配置。
+
 ```powershell
 python -m maa_agent copilot search "能天使 模组 4-3" --account current
 python -m maa_agent copilot search 4-3 --keyword "模组" --account current --owned-only
@@ -106,7 +110,7 @@ python -m maa_agent copilot strip data/copilots/original.json --output data/copi
 
 `copilot search` 默认保留候选顺序、作业编号、备注预览和账号缺口。`doc_truncated` 标记缩短的备注。`truncated` 为真时还有候选或错误未展开。`file` 指向本机缓存 `last-copilot-search.json`，下一次摘要检索会替换它。需要长期保留某份作业时用 `copilot fetch ID`。
 
-需要完整 JSON 的脚本可对这两条命令加 `--full`，或在启动前设置环境变量 `MAA_AGENT_FULL_OUTPUT=1`。显式传 `--compact` 可以恢复摘要。完整字段始终保留在本地文件或 `--full` 输出里。
+需要完整 JSON 的脚本可对这两条命令加 `--full`，或在 `config/agent.toml` 写入 `full_output = true`。环境变量和 `.env` 使用 `MAA_AGENT_FULL_OUTPUT=1`。显式传 `--compact` 可以恢复摘要。完整字段始终保留在本地文件或 `--full` 输出里。
 
 联合检索把文字交给 PRTS `document` 过滤，关卡内部编号继续精确绑定。格式变化以 `upstream_format` 报告，零结果与读取失败分开呈现。
 
