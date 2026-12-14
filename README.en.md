@@ -14,7 +14,7 @@ A local Windows toolkit that lets your AI agent clear stages, host roguelike run
 
 [简体中文](./README.md) | **English**
 
-[Getting Started](#getting-started) · [Main Features](#main-features) · [Docs](#docs) · [Agent Guide](./AGENTS.md)
+[Getting Started](#getting-started) · [Main Features](#main-features) · [Source Map](#source-map) · [Docs](#docs) · [Agent Guide](./AGENTS.md)
 
 </div>
 
@@ -90,6 +90,16 @@ python -m venv .venv
 - Offline checks: `python -m unittest discover -s tests -v` and `python scripts/check_sdk.py`.
 
 </details>
+
+## Source Map
+
+| Area | Start here |
+| --- | --- |
+| Entry points and command arguments | [app](./app/) · [command_groups](./command_groups/) |
+| Battles, operator training and managed runs | [battle](./battle/) · [accounts](./accounts/) · [managed](./managed/) |
+| Screen recognition, input and task execution | [device](./device/) · [execution](./execution/) |
+| Logs, evidence and environment checks | [artifacts](./artifacts/) · [operations](./operations/) |
+| Offline tests and tools | [tests](./tests/) · [scripts](./scripts/) |
 
 ## Docs
 

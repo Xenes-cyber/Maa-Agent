@@ -15,8 +15,16 @@ dependencies = ["maafw==5.14.3", "Pillow>=11,<14"]
 [project.scripts]
 maa-agent = "maa_agent.cli:main"
 
-[tool.setuptools.packages.find]
-include = ["maa_agent*"]
+[tool.setuptools.package-dir]
+maa_agent = "app"
+"maa_agent.accounts" = "accounts"
+"maa_agent.artifacts" = "artifacts"
+"maa_agent.battle" = "battle"
+"maa_agent.command_groups" = "command_groups"
+"maa_agent.device" = "device"
+"maa_agent.execution" = "execution"
+"maa_agent.managed" = "managed"
+"maa_agent.operations" = "operations"
 
 [tool.setuptools.dynamic]
 version = {attr = "maa_agent.__version__"}

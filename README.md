@@ -14,7 +14,7 @@
 
 **简体中文** | [English](./README.en.md)
 
-[怎么用](#怎么用) · [主要功能](#主要功能) · [更多文档](#更多文档) · [Agent 指南](./AGENTS.md)
+[怎么用](#怎么用) · [主要功能](#主要功能) · [源码导航](#源码导航) · [更多文档](#更多文档) · [Agent 指南](./AGENTS.md)
 
 </div>
 
@@ -90,6 +90,16 @@ python -m venv .venv
 - 离线单测与 SDK 检查：`python -m unittest discover -s tests -v`、`python scripts/check_sdk.py`。
 
 </details>
+
+## 源码导航
+
+| 想看什么 | 从哪里开始 |
+| --- | --- |
+| 程序入口与命令参数 | [app](./app/) · [command_groups](./command_groups/) |
+| 战斗、养成与托管 | [battle](./battle/) · [accounts](./accounts/) · [managed](./managed/) |
+| 画面识别、设备输入与任务执行 | [device](./device/) · [execution](./execution/) |
+| 日志、证据与环境检查 | [artifacts](./artifacts/) · [operations](./operations/) |
+| 离线测试与工具脚本 | [tests](./tests/) · [scripts](./scripts/) |
 
 ## 更多文档
 
