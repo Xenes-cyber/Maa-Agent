@@ -79,8 +79,8 @@ Try asking, “What screen is the game on? Just look, don't tap anything.” Whe
 - **Stage chains.** [Check the list](./workflows.md#连续推进复用识别实例) for missing maps and strategies before starting. [Inspect mastery and module levels](./farming-and-inspection.md#按作业要求补查干员) as needed. Follow practice and real runs by stage, then resume at the failed stage after fixing the strategy.
 - **Farming and dailies.** On stages with Auto Deploy unlocked, set a run count or drop target for chips and materials. Farming uses no Sanity potions or Originite Prime. Dailies cover recruitment, base management, the credit store and rewards while leaving the Training Room alone.
 - **Background roguelike runs.** Windows Task Scheduler can keep a run going after you close the terminal or switch chats, as long as you stay signed in to Windows. The controller pauses when progress stalls to preserve the exploration. It can try to recover after a daily reset or announcement.
-- **Account records.** Sync operators and depot items while retaining confirmed skills, masteries and modules. Refresh operator data, inspect details individually or in batches, set a target level or maximum level, and batch promotions, skills and masteries. An optional check pauses automation if Originite Prime or Orundum drops unexpectedly.
-- **Troubleshooting.** Find task IDs in a new chat and review or archive past runs. On failure, the tool tries to save the current screen and MAA screenshots. Enable [frame capture](./battle-analysis.md#低频战斗帧复盘) to review screenshots around a life loss alongside nearby strategy callbacks. Local copies share a device lock and report when desktop MAA holds the emulator.
+- **Account records.** Sync operators and depot items while retaining confirmed skills, masteries and modules. [Plan training offline](./training.md#先在本地算材料) to see how far your stock goes and which materials you still need. Refresh operator data, inspect details individually or in batches, set a target level or maximum level, and batch promotions, skills and masteries. An optional check pauses automation if Originite Prime or Orundum drops unexpectedly.
+- **Troubleshooting.** Find task IDs in a new chat, review past runs or [export a sanitized summary](./battle-analysis.md#导出可分享的诊断摘要) for a bug report. On failure, the tool tries to save the current screen and MAA screenshots. Enable [frame capture](./battle-analysis.md#低频战斗帧复盘) to review screenshots around a life loss alongside nearby strategy callbacks. Local copies share a device lock and report when desktop MAA holds the emulator.
 
 </details>
 
@@ -148,7 +148,7 @@ The [Chinese README](../README.md) is the primary guide. Most detailed guides ar
 | Clear stages or train operators | [Strategies and stage chains](./workflows.md) · [Farming and inspection](./farming-and-inspection.md) · [Training](./training.md) |
 | Manage a running task | [Hosting and stopping at settlement](./field-workflows.md) · [Task history and recovery](./long-run-and-ui.md) · [Exiting a battle](./battle-exit.md) |
 | Understand a failure | [Logs and battle frames](./battle-analysis.md) · [Screen recognition](./lessons.md) |
-| Develop or integrate | [Agent guide](../AGENTS.md) · [Architecture](./architecture.md) · [Python imports](./architecture.md#python-导入迁移) · [Glossary](./GLOSSARY.md) · [Action format](./copilot-actions.md) |
+| Develop or integrate | [CLI results and migration](./cli-contract.md) · [Agent guide](../AGENTS.md) · [Architecture](./architecture.md) · [Python imports](./architecture.md#python-导入迁移) · [Glossary](./GLOSSARY.md) · [Action format](./copilot-actions.md) |
 
 ## Planned Features
 

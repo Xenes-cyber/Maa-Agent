@@ -27,6 +27,8 @@
 | 导航、点击、滑动和文字目标 | [game/battle/navigation.py](../game/battle/navigation.py) 等待符合条件的页面。[engine/device/actions.py](../engine/device/actions.py) 统一校验坐标、定位按钮并提交操作 |
 | 画面识别和弹窗优先级 | [engine/device/state.py](../engine/device/state.py) 决定判定顺序。[engine/device/recognition/](../engine/device/recognition/) 下的 `sanity.py`、`prompts.py`、`roguelike.py` 分别解释理智、弹窗和肉鸽画面 |
 | OCR 模型和模板 | [engine/operations/resources.py](../engine/operations/resources.py) 定义诊断和加载共用的必需文件。[engine/device/templates.py](../engine/device/templates.py) 生成索引并准备模板，[engine/device/vision.py](../engine/device/vision.py) 管理 SDK 和设备连接 |
+| 离线估算养成材料 | [planning.py](../game/accounts/planning.py) 核对账号快照和汇总缺口，[training_costs.py](../game/accounts/training_costs.py) 计算干员各目标费用，[materials.py](../game/accounts/materials.py) 按配方依赖顺序抵扣共享库存 |
+| 适配作业和排障 | [edits.py](../game/battle/edits.py) 校验换人、技能槽和单步修改，[support.py](../engine/operations/support.py) 只导出审阅过的统计字段 |
 | 干员升级或养成 | [game/accounts/leveling.py](../game/accounts/leveling.py) 处理等级选择、确认前复读和实际结果。[game/accounts/training.py](../game/accounts/training.py) 编排养成计划并收集回调事实 |
 | 肉鸽启动、续局与交接 | [game/managed/roguelike.py](../game/managed/roguelike.py) 控制阶段和超时。[game/managed/overlays.py](../game/managed/overlays.py) 生成入口与续局配置。[game/managed/recovery.py](../game/managed/recovery.py) 在原执行器退出后处理现场 |
 | 分析历史任务 | [engine/artifacts/log_reader.py](../engine/artifacts/log_reader.py) 先定位时间段，再按配额读取日志。[engine/artifacts/diagnostics.py](../engine/artifacts/diagnostics.py) 从有序记录提取事件和步骤 |
