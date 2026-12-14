@@ -206,7 +206,8 @@ def stop(run_id, after_current=False, timeout=30, *, after_battle=False):
             scheduler('remove', folder)
             return {'run_id': run_id, 'executor': result['executor'], 'scheduler_removed': True, 'game_stopped': False}
         time.sleep(.2)
-    raise TimeoutError('daemon_stop_pending: cancellation marker retained; inspect daemon status before further input')
+    from ..errors import PendingOperation
+    raise PendingOperation('daemon_stop_pending: cancellation marker retained; inspect daemon status before further input')
 
 
 def worker(folder):

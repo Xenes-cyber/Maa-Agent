@@ -1,9 +1,30 @@
 """Stable CLI exit meanings while keeping game outcomes separate from queries."""
+from subprocess import TimeoutExpired
+
+
+class InterventionRequired(ValueError):
+    code, exit_status = 'intervention_required', 3
+
+
+class NotFound(ValueError):
+    code, exit_status = 'not_found', 2
+
+
+class PendingOperation(TimeoutError):
+    """Completion is uncertain. Observe before retrying an input."""
+    code, exit_status = 'intervention_required', 3
 
 
 def error_code(error):
-    text = str(error)
-    lowered = text.lower()
+    if isinstance(error, (InterventionRequired, NotFound, PendingOperation)):
+        return error.code, error.exit_status
+    if isinstance(error, FileNotFoundError):
+        return 'not_found', 2
+    lowered = str(error).lower()
+    if isinstance(error, (TimeoutError, TimeoutExpired)):
+        if lowered.startswith(('daemon_stop_pending', 'executor_stop_not_verified')):
+            return 'intervention_required', 3
+        return 'timeout', 1
     if 'device_busy' in lowered:
         return 'device_busy', 4
     if 'upstream_format' in lowered:
@@ -41,6 +62,9 @@ def result_exit(result, command, operation=None):
         return 3
     if command == 'doctor' and result.get('ok') is False:
         result.setdefault('error_code', 'environment')
+        return 1
+    if result.get('executor') == 'timed_out':
+        result.setdefault('error_code', 'timeout')
         return 1
     if result.get('valid') is False:
         result.setdefault('error_code', 'invalid_copilot')

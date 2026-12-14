@@ -355,4 +355,5 @@ def cancel_and_wait(run_id, timeout=30):
         if result['executor'] in TERMINAL_EXECUTORS:
             return result['executor']
         time.sleep(.25)
-    raise TimeoutError('executor_stop_not_verified: no game inputs sent')
+    from ..errors import PendingOperation
+    raise PendingOperation('executor_stop_not_verified: no game inputs sent')

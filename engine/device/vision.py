@@ -4,6 +4,7 @@ import re
 import time
 from pathlib import Path
 from ..config import RUNTIME, option, file_lock
+from ..errors import PendingOperation
 from ..artifacts.observations import save_observation
 from .recognition.prompts import defer_video_download, modal_target, story_skip_matches
 from .recognition.sanity import home_sanity_extended_roi, home_sanity_roi
@@ -18,7 +19,7 @@ def wait(job, seconds=30):
     deadline = time.monotonic() + seconds
     while not job.done:
         if time.monotonic() >= deadline:
-            raise TimeoutError('Framework operation timed out; do not blindly repeat inputs')
+            raise PendingOperation('Framework operation timed out; do not blindly repeat inputs')
         time.sleep(.05)
     if not job.succeeded:
         raise RuntimeError('Framework operation failed')
