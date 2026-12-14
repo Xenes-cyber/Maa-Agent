@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./logo.png" alt="Maa-Agent Logo" width="256" />
+<img src="../assets/logo.png" alt="Maa-Agent Logo" width="256" />
 
 # Maa-Agent
 
@@ -10,11 +10,11 @@ A local Windows toolkit that lets your AI agent clear stages, host roguelike run
 ![Platform](https://img.shields.io/badge/Platform-Windows-0078D4)
 [![Windows CI](https://github.com/Xenes-cyber/Maa-Agent/actions/workflows/tests.yml/badge.svg)](https://github.com/Xenes-cyber/Maa-Agent/actions/workflows/tests.yml)
 ![Status](https://img.shields.io/badge/Status-Alpha-orange)
-[![License](https://img.shields.io/badge/License-AGPL--3.0-blue)](./LICENSE)
+[![License](https://img.shields.io/badge/License-AGPL--3.0-blue)](../LICENSE)
 
-[简体中文](./README.md) | **English**
+[简体中文](../README.md) | **English**
 
-[Getting Started](#getting-started) · [Main Features](#main-features) · [Source Map](#source-map) · [Docs](#docs) · [Agent Guide](./AGENTS.md)
+[Getting Started](#getting-started) · [Main Features](#main-features) · [Source Map](#source-map) · [Docs](#docs) · [Agent Guide](../AGENTS.md)
 
 </div>
 
@@ -24,7 +24,7 @@ Having a local AI agent like Codex or Claude Code click through Arknights screen
 
 Maa-Agent wraps official MAA Core, MaaFramework, and `maa-cli` into tools and bundled skills your AI can call directly. The AI reads your roster, picks or edits strategies, and watches progress, while the tool drives the emulator in the background over ADB and official Core without touching your mouse or keyboard. Screen checks stay read-only even while long jobs run, and you can check or stop tasks anytime.
 
-> Maintained as a fork of [TURLEing/Maa-Agent](https://github.com/TURLEing/Maa-Agent) under [AGPL-3.0-only](./LICENSE).
+> Maintained as a fork of [TURLEing/Maa-Agent](https://github.com/TURLEing/Maa-Agent) under [AGPL-3.0-only](../LICENSE).
 >
 > Still in **Alpha** and only live-tested on **Windows + MuMu Emulator (CN)**. Recognition and native task behavior depend on your local MAA Core, game resources, and screens.
 
@@ -84,8 +84,8 @@ python -m venv .venv
 .venv\Scripts\python.exe scripts\install_skills.py --target "$HOME/.agents/skills"
 ```
 
-- Run `python -m maa_agent --help` for the full CLI list, or see [AGENTS.md](./AGENTS.md) and the docs below.
-- Copy [config/agent.example.toml](./config/agent.example.toml) to `config/agent.toml` to adjust paths, cache budgets, or watchdog settings (ignored by Git).
+- Run `python -m maa_agent --help` for the full CLI list, or see [AGENTS.md](../AGENTS.md) and the docs below.
+- Copy [config/agent.example.toml](../config/agent.example.toml) to `config/agent.toml` to adjust paths, cache budgets, or watchdog settings (ignored by Git).
 - Code, local data (`data/`), and temporary cache (`.runtime/`) stay separate; screenshots default to 1 GiB and logs to 256 MiB, trimmed oldest-first.
 - Offline checks: `python -m unittest discover -s tests -v` and `python scripts/check_sdk.py`.
 
@@ -95,32 +95,33 @@ python -m venv .venv
 
 | Area | Start here |
 | --- | --- |
-| Entry points and command arguments | [app](./app/) · [command_groups](./command_groups/) |
-| Battles, operator training and managed runs | [battle](./battle/) · [accounts](./accounts/) · [managed](./managed/) |
-| Screen recognition, input and task execution | [device](./device/) · [execution](./execution/) |
-| Logs, evidence and environment checks | [artifacts](./artifacts/) · [operations](./operations/) |
-| Offline tests and tools | [tests](./tests/) · [scripts](./scripts/) |
+| Entry points and command arguments | [app](../app/) · [command_groups](../command_groups/) |
+| Battles, operator training and managed runs | [battle](../battle/) · [accounts](../accounts/) · [managed](../managed/) |
+| Screen recognition, input and task execution | [device](../device/) · [execution](../execution/) |
+| Logs, evidence and environment checks | [artifacts](../artifacts/) · [operations](../operations/) |
+| Offline tests and tools | [tests](../tests/) · [scripts](../scripts/) |
 
 ## Docs
 
-- [AGENTS.md](./AGENTS.md) — Agent operating guide
-- [Architecture](./docs/architecture.md) and [glossary](./GLOSSARY.md) — Source layout, [Python import migration](./docs/architecture.md#python-导入迁移) and task outcomes (Chinese)
-- [docs/agent-integration.md](./docs/agent-integration.md) — Skills install/upgrade, exit codes, and permission templates
-- [docs/field-workflows.md](./docs/field-workflows.md) — Background roguelike hosting, exact leveling, and currency guard
-- [docs/long-run-and-ui.md](./docs/long-run-and-ui.md) — Task discovery/archiving, dailies, stall watchdog, cross-day recovery, dynamic UI, and Boss overrides
-- [docs/workflows.md](./docs/workflows.md) — Strategy editing, progression chains, and cache cleanup
-- [docs/battle-analysis.md](./docs/battle-analysis.md) — Failure evidence, log review, battle frames, map intel, and old-event navigation
-- [docs/farming-and-inspection.md](./docs/farming-and-inspection.md) — Auto-deploy farming, batch inspection, and detail recording
-- [docs/training.md](./docs/training.md) — Operator training plans and screen steps
-- [docs/configuration.md](./docs/configuration.md) — Config files, env vars, and resource paths
-- [docs/onboarding.md](./docs/onboarding.md) — Account sync and legacy scan import
-- [docs/local-update.md](./docs/local-update.md) — Updating existing local checkouts
-- [docs/lessons.md](./docs/lessons.md) — Field notes on screen recognition
-- [docs/battle-exit.md](./docs/battle-exit.md) — Combat exit flow
-- [docs/copilot-actions.md](./docs/copilot-actions.md) — Strategy and screen action schema
+- [AGENTS.md](../AGENTS.md) — Agent operating guide
+- [Architecture](./architecture.md) and [glossary](./GLOSSARY.md) — Source layout, [Python import migration](./architecture.md#python-导入迁移) and task outcomes (Chinese)
+- [Examples](./examples/) — [Emulator connection](./examples/profile.json), [operator training](./examples/raising-plan.json) and [roguelike runs](./examples/roguelike-jiegarden.json)
+- [docs/agent-integration.md](./agent-integration.md) — Skills install/upgrade, exit codes, and permission templates
+- [docs/field-workflows.md](./field-workflows.md) — Background roguelike hosting, exact leveling, and currency guard
+- [docs/long-run-and-ui.md](./long-run-and-ui.md) — Task discovery/archiving, dailies, stall watchdog, cross-day recovery, dynamic UI, and Boss overrides
+- [docs/workflows.md](./workflows.md) — Strategy editing, progression chains, and cache cleanup
+- [docs/battle-analysis.md](./battle-analysis.md) — Failure evidence, log review, battle frames, map intel, and old-event navigation
+- [docs/farming-and-inspection.md](./farming-and-inspection.md) — Auto-deploy farming, batch inspection, and detail recording
+- [docs/training.md](./training.md) — Operator training plans and screen steps
+- [docs/configuration.md](./configuration.md) — Config files, env vars, and resource paths
+- [docs/onboarding.md](./onboarding.md) — Account sync and legacy scan import
+- [docs/local-update.md](./local-update.md) — Updating existing local checkouts
+- [docs/lessons.md](./lessons.md) — Field notes on screen recognition
+- [docs/battle-exit.md](./battle-exit.md) — Combat exit flow
+- [docs/copilot-actions.md](./copilot-actions.md) — Strategy and screen action schema
 
 ## Credits & License
 
-Simplified Chinese ([README.md](./README.md)) is the primary documentation.
+Simplified Chinese ([README.md](../README.md)) is the primary documentation.
 
-Thanks to [TURLEing/Maa-Agent](https://github.com/TURLEing/Maa-Agent), [MAA](https://github.com/MaaAssistantArknights/MaaAssistantArknights), [maa-cli](https://github.com/MaaAssistantArknights/maa-cli), [MaaFramework](https://github.com/MaaXYZ/MaaFramework), [PRTS Wiki](https://prts.wiki/), [PRTS Plus](https://prts.plus/), and [ArknightsGameData](https://github.com/Kengxxiao/ArknightsGameData) contributors. Battle review, intel, skills, and navigation designs also draw inspiration from [MaaPilot](https://github.com/mansicer/MaaPilot), [arknights-auto-try](https://github.com/github19155/arknights-auto-try), and [MAA-PRTS](https://github.com/OriginiumLab/MAA-PRTS). Licensed under [AGPL-3.0-only](./LICENSE); see [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).
+Thanks to [TURLEing/Maa-Agent](https://github.com/TURLEing/Maa-Agent), [MAA](https://github.com/MaaAssistantArknights/MaaAssistantArknights), [maa-cli](https://github.com/MaaAssistantArknights/maa-cli), [MaaFramework](https://github.com/MaaXYZ/MaaFramework), [PRTS Wiki](https://prts.wiki/), [PRTS Plus](https://prts.plus/), and [ArknightsGameData](https://github.com/Kengxxiao/ArknightsGameData) contributors. Battle review, intel, skills, and navigation designs also draw inspiration from [MaaPilot](https://github.com/mansicer/MaaPilot), [arknights-auto-try](https://github.com/github19155/arknights-auto-try), and [MAA-PRTS](https://github.com/OriginiumLab/MAA-PRTS). Licensed under [AGPL-3.0-only](../LICENSE); see [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).

@@ -36,7 +36,7 @@
 在仓库根目录运行 `python -m maa_agent` 时，[maa_agent.py](../maa_agent.py) 让 Python 从 `app/` 和各业务目录加载模块，再进入 [app/__main__.py](../app/__main__.py)。安装时，[pyproject.toml](../pyproject.toml) 的 `[tool.setuptools.package-dir]` 直接把这些目录映射到同一个 `maa_agent` 包。例如，修改 `battle/farming.py` 就会改变 `maa_agent.battle.farming`。新增根级业务包时，同步登记该表并重新执行可编辑安装。
 
 - [app/cli.py](../app/cli.py) 是进程入口，负责基础调用、内部 worker、输出与退出码。[app/commands.py](../app/commands.py) 固定注册顺序，保留 `add_commands` 和 `dispatch`。新增高阶命令时，在所属命令组定义参数和分发，再按帮助展示顺序接入注册函数。业务模块在选中命令后导入。
-- 命令组调用业务流程。流程通过执行层取得设备控制权，使用设备层观察或输入。嵌套任务沿用父任务的锁和取消标记。游戏结果、执行器状态和命令结果各自表达独立事实，定义见[术语表](../GLOSSARY.md)。
+- 命令组调用业务流程。流程通过执行层取得设备控制权，使用设备层观察或输入。嵌套任务沿用父任务的锁和取消标记。游戏结果、执行器状态和命令结果各自表达独立事实，定义见[术语表](./GLOSSARY.md)。
 - [artifacts/observations.py](../artifacts/observations.py) 处理观察结果的保存和精简输出。[artifacts/evidence.py](../artifacts/evidence.py) 在读取任务时处理延迟到达的截图，并按最终结果区分失败证据和诊断证据。[artifacts/retention.py](../artifacts/retention.py) 统一管理日志保护与配额。
 - [app/config.py](../app/config.py) 负责项目根目录、用户配置与共同路径。增加子目录时沿用这里的根路径。新增需要安装的资源时，同时核对打包配置与离线验证入口。
 

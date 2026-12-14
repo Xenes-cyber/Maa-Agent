@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./logo.png" alt="Maa-Agent Logo" width="256" />
+<img src="./assets/logo.png" alt="Maa-Agent Logo" width="256" />
 
 # Maa-Agent
 
@@ -12,7 +12,7 @@
 ![Status](https://img.shields.io/badge/Status-Alpha-orange)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-blue)](./LICENSE)
 
-**简体中文** | [English](./README.en.md)
+**简体中文** | [English](./docs/README.en.md)
 
 [怎么用](#怎么用) · [主要功能](#主要功能) · [源码导航](#源码导航) · [更多文档](#更多文档) · [Agent 指南](./AGENTS.md)
 
@@ -106,7 +106,8 @@ python -m venv .venv
 | 文档 | 内容 |
 | --- | --- |
 | [AGENTS.md](./AGENTS.md) | 给 AI 看的操作规范 |
-| [维护指南](./docs/architecture.md) · [术语表](./GLOSSARY.md) | 代码目录、入口、[Python 导入迁移](./docs/architecture.md#python-导入迁移)与任务结果含义 |
+| [维护指南](./docs/architecture.md) · [术语表](./docs/GLOSSARY.md) | 代码目录、入口、[Python 导入迁移](./docs/architecture.md#python-导入迁移)与任务结果含义 |
+| [示例文件](./docs/examples/) | [模拟器连接](./docs/examples/profile.json) · [干员养成](./docs/examples/raising-plan.json) · [肉鸽托管](./docs/examples/roguelike-jiegarden.json) |
 | [docs/agent-integration.md](./docs/agent-integration.md) | Skills 安装升级、退出码和权限模板 |
 | [docs/field-workflows.md](./docs/field-workflows.md) | 后台肉鸽托管、保局停机、精确升级与货币对账 |
 | [docs/long-run-and-ui.md](./docs/long-run-and-ui.md) | 任务发现归档、日常收菜、假活看门狗、跨日恢复、动态 UI 与 Boss 候选 |
@@ -135,7 +136,7 @@ python -m venv .venv
 
 ## 致谢与许可
 
-文档以简体中文为主，英文版见 [README.en.md](./README.en.md)。
+文档以简体中文为主，英文版见 [README.en.md](./docs/README.en.md)。
 
 感谢原项目 [TURLEing/Maa-Agent](https://github.com/TURLEing/Maa-Agent)，以及 [MAA](https://github.com/MaaAssistantArknights/MaaAssistantArknights)、[maa-cli](https://github.com/MaaAssistantArknights/maa-cli)、[MaaFramework](https://github.com/MaaXYZ/MaaFramework)、[PRTS Wiki](https://prts.wiki/)、[PRTS 作业站](https://prts.plus/) 与 [ArknightsGameData](https://github.com/Kengxxiao/ArknightsGameData) 的各位贡献者。战斗复盘、地图情报、Skills 与导航思路也参考了 [MaaPilot](https://github.com/mansicer/MaaPilot)、[arknights-auto-try](https://github.com/github19155/arknights-auto-try) 和 [MAA-PRTS](https://github.com/OriginiumLab/MAA-PRTS)。
 

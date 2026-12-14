@@ -5,16 +5,7 @@
 
 ## 晋升与技能
 
-先根据库存和目标准备本地计划。例如希望芬达到精一、技能 7：
-
-```json
-{
-  "operator": "芬",
-  "native": {"elite": 1, "skill_level": 7}
-}
-```
-
-保存为 `data/plans/fang.json`，然后运行：
+[养成计划示例](./examples/raising-plan.json) 的目标是将芬晋升到精一、技能提升到 7 级。把示例另存为 `data/plans/fang.json`，按实际目标和库存调整后，在项目根目录运行以下命令。
 
 ```powershell
 python -m maa_agent raise-operator data/plans/fang.json --account current

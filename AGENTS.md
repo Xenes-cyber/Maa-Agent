@@ -98,6 +98,10 @@ the selected suffix and skipped_stages lists the preceding entries.
 
 ## Train exact targets
 
+When planning a promotion, credit finished items already in stock. Use the
+crafting recipes for the remaining items, then subtract the ingredients on hand.
+See [the worked example](docs/lessons.md#晋升材料先换算再扣库存).
+
 Use level-operator NAME --to max|N for explicit levels, or add top-level level to a
 raise-operator plan. Native promotion already levels the current phase to its cap;
 the wrapper then handles any requested post-promotion level with OCR feedback.
