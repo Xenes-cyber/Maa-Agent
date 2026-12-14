@@ -1,10 +1,10 @@
 <div align="center">
 
-<img src="./assets/logo.png" alt="Maa-Agent Logo" width="256" />
+<img src="./assets/logo.png" alt="Maa-Agent Logo" width="160" />
 
 # Maa-Agent
 
-给 AI 用的明日方舟 Windows 本地工具：推图、长挂肉鸽、日常收菜、刷材料、练干员都能直接交给 AI 跑。
+在 Windows 上，直接跟 AI 说你想在《明日方舟》里做什么。
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
 ![Platform](https://img.shields.io/badge/Platform-Windows-0078D4)
@@ -20,56 +20,73 @@
 
 ## 这是什么
 
-让 Codex、Claude Code 这类本地 AI 直接看截图点鼠标玩明日方舟，又慢又容易点歪。
+> 帮我用代理指挥刷 4 次 PR-D-1，不吃理智药，不用源石。打完告诉我实际刷了几次。
 
-Maa-Agent 基于官方 MAA Core、MaaFramework 和 maa-cli，把游戏里的常用操作做成了 AI 能直接调的工具和配套技能。AI 负责看你的干员、挑作业、改轴、盯进度；具体操作全在后台走 ADB 和官方 Core 完成，不抢你的鼠标键盘，长任务跑着也能随时看画面、随时停。
+装好 Maa-Agent 后，你就可以把这句话发给 Codex 或 Claude Code。AI 负责理解你的要求、选择打法、查看进度。Maa-Agent 在后台操作模拟器，鼠标和键盘仍然归你用。
 
-> 基于 [TURLEing/Maa-Agent](https://github.com/TURLEing/Maa-Agent) 修改维护，沿用 [AGPL-3.0-only](./LICENSE) 协议。
->
-> 目前还是 **Alpha**，只在 **Windows + MuMu 模拟器（国服）** 下实际跑过。具体识图和原生任务效果还是看你本机装的 MAA Core、资源版本和游戏画面。
+游戏操作由 MAA Core、MaaFramework 和 maa-cli 配合完成。任务运行时，你可以随时让 AI 查看当前画面、查询进度或停止操作。
+
+> 项目仍在 **Alpha** 阶段，目前只在 **Windows + MuMu 模拟器 + 国服** 上做过实机测试。识别效果会受本机 MAA Core、游戏资源版本和当前画面影响。
 
 ## 怎么用
 
-没碰过命令行也没关系，不用自己敲任何命令。
-
 ### 1. 准备两样东西
 
-1. **Windows 电脑 + 模拟器 + 登录好的明日方舟**：把游戏开到首页就行。
-2. **一个能在本地干活的 AI 客户端**：比如 Codex、Claude Code（直接用你客户端里现有的模型，这里不用另外填 API Key）。
+- **一台 Windows 电脑**。打开模拟器，登录你要用的《明日方舟》账号，停在游戏首页。
+- **能在这台电脑上运行命令的 AI 助手**，例如 Codex 或 Claude Code。Maa-Agent 使用助手已有的模型，无需另外填写 API 密钥。
 
 ### 2. 把下面这段话直接发给 AI
 
-整段复制发给 AI，下载、装环境、连模拟器、装配套技能、测画面和同步账号全让它自己搞定：
+第一次用，复制整段发到 AI 助手的聊天框里。
 
 ```text
-请帮我把 https://github.com/Xenes-cyber/Maa-Agent 这套明日方舟本地工具装到我这台 Windows 电脑上。
-你自己看仓库里的说明，把需要的运行环境、模拟器连接、工具依赖和配套技能都配好；配完先测一下能不能正常看到游戏画面，再帮我同步一次已经登在首页的明日方舟账号。
-中途哪里缺东西、需要我手动下载、点开模拟器或者确认权限，直接用大白话告诉我怎么做；全部跑通之后等待我的命令。
+请在我的 Windows 电脑上安装 Maa-Agent。
+项目地址是 https://github.com/Xenes-cyber/Maa-Agent
+
+请按仓库说明安装依赖和配套技能，连接我已经打开的模拟器。
+先检查能否识别游戏首页，再同步当前账号的干员和仓库。
+如果需要我下载文件、打开程序或确认权限，请告诉我具体怎么做。
+完成后告诉我识别和同步的结果，等我下一步指令。
 ```
+
+同步时，工具会打开干员列表和仓库，扫描完成后回到首页。如果 AI 读不到画面，可以先问它「请检查模拟器连接，告诉我现在连的是哪台设备」。确认连对了再继续。
 
 ### 3. 配好之后，直接聊天提需求
 
-- **找作业推图**：“帮我通关 xx-xx”
-- **连推活动**：“帮我把这次活动普通关从头连推一遍，剧情和教学关一起过了，哪关翻车停在哪关告诉我。”
-- **日常收菜**：“帮我收一下今天日常（公招、基建、信用商店、领奖励），不刷本。”
-- **代理刷本**：“帮我代理刷 4 次 PR-D-1，不吃药不碎石。”
-- **后台挂肉鸽**：“帮我在后台托管继续打刚才那局界园肉鸽，打完这一局就停。”
-- **练干员**：“帮我把巫恋升到 60 级、精一、技能拉到 7 级，练完更新一下档案。”
-
-以后仓库更新了，也可以直接跟 AI 说“帮我更新一下本地的 Maa-Agent 和技能，保留我本地数据和配置”。
+先试一句「只看一下现在游戏停在哪个页面，别点任何按钮」。确认画面正确后，告诉 AI **要做什么、能用哪些资源、什么时候停**。
 
 ## 主要功能
 
-- **找作业、改作业和连推**：按你的干员和关键词在 PRTS 作业站筛作业，先查地图和敌人情报再换人改轴，原稿不动。推图默认先演习三星再进实战，支持复用第 4 编队；写份清单就能把普通关、教学关、剧情关一起连推，中途翻车改完能接着往后推，也支持打曲谱里的老活动。
-- **后台长挂肉鸽和跨日恢复**：可以通过 Windows 计划任务在后台托管肉鸽，关终端、换新聊天窗口照样跑，随时能查进度，也能设成“打完当前这局就停”。挂机卡死没进展会自动停下来保住当前对局；碰到凌晨跨日同步或公告弹窗，支持清理后接回原局。
-- **日常收菜和代理刷本**：一条指令收完公招、基建（不动训练室）、信用商店和奖励；能代理的关卡直接交给官方 MAA Core 刷芯片和材料，支持设次数和掉落目标，默认不吃理智药、不碎源石。
-- **扫账号、查细节、对账和练干员**：一键扫干员和仓库，保留以前手填的技能/专精/模组，定期补齐新干员资料；想补查干员细节支持批量或交互式巡检并写回档案。干员升级可以直接指定目标等级（或满级），精英化、技能和专精走官方原生流程并支持批量连续练；还能开启源石/合成玉对账，异常减少会自动拦停。
-- **翻车留证和防打架**：报错会自动抓当前画面和 MAA 截图，不碰模拟器就能查日志和抽战斗帧复盘；新聊天窗口随时能找回历史或进行中的任务号并按需归档。多个目录共用同一把设备锁，桌面版 MAA 占着模拟器会直接提示进程；截图和日志按额度自动清理，不删账号、作业和任务记录。
+| 想做的事 | 可以直接发给 AI 的话 |
+| --- | --- |
+| 推新关 | 用我已有的干员打 4-3，先演习。拿到三星再实战，演习失败就停。 |
+| 连推活动 | 按顺序推这次活动的普通关，剧情和教学关也过掉。哪关失败就停在那儿，告诉我原因。 |
+| 收日常 | 处理公招、基建、信用商店和领奖，不刷关，不动训练室。 |
+| 刷材料 | 用代理指挥刷 PR-D-1，最多打 4 次，理智不够就停。 |
+| 挂肉鸽 | 在后台接着打我这局界园，结算后就停，别开下一局。 |
+| 练干员 | 把巫恋练到精一 60 级、技能 7 级。先核对材料，不够就告诉我缺什么，练完更新档案。 |
+
+**想自己接手时**，可以说「停止自动操作，保留当前战斗，我来接手」。等 AI 确认已经停止再操作。停止自动操作后，游戏里的战斗可能还在继续。[放弃当前战斗](./docs/battle-exit.md) 需要单独说明，可能消耗理智。
+
+**以后要更新时**，可以说「帮我更新本地的 Maa-Agent 和配套技能，保留我的账号数据、配置和作业」。已有本地修改时，先看[更新说明](./docs/local-update.md)。
 
 <details>
-<summary>给熟悉终端的用户 / AI 看：手动安装与参考</summary>
+<summary>展开查看推图、刷材料、后台托管和养成的具体用法与限制</summary>
 
-Windows 上准备好 Python 3.11+、ADB、[maa-cli](https://github.com/MaaAssistantArknights/maa-cli) 和 MAA Core 资源（配好 `default` 连接文件）后：
+- **找攻略和改打法**。玩家分享的自动作战方案通常叫“作业”。AI 可以在 PRTS 作业站按关卡、关键词和你的干员筛选，查看地图和敌人信息，把作业另存一份，再换人、调整技能时机。默认先演习三星再实战，可复用第 4 编队。支持从失败的关卡继续连推，也能导航到已收录的老活动。
+- **刷材料和收日常**。已解锁代理指挥的关卡可以按次数或掉落目标刷取芯片和材料，不使用理智药和源石。日常任务可一次处理公招、基建、信用商店和领奖，保留训练室安排。
+- **后台托管肉鸽**。通过 Windows 计划任务托管时，保持 Windows 登录，关闭终端或换个聊天窗口也能继续。长时间没有进展时会暂停，尽量保住当前对局。遇到跨日同步或公告弹窗时可尝试恢复。
+- **同步账号和养成**。扫描干员与仓库时保留已确认的技能、专精和模组记录。可更新新干员资料，逐个或批量检查详情，指定目标等级或满级，也能批量晋升、升级技能和专精。开启源石与合成玉对账后，发现异常减少会暂停操作。
+- **查进度和排错**。新开聊天也可以查找任务号、查看历史或归档。出错时工具会尝试保存现场截图和 MAA 截图，之后可以离线查日志、看战斗帧。多个安装目录共用设备锁，桌面版 MAA 正在控制模拟器时会提示占用进程。
+
+</details>
+
+<details>
+<summary>手动安装与检查（熟悉 PowerShell 的用户可展开）</summary>
+
+先在 Windows 上准备 Git、Python 3.11 或更高版本、ADB、[maa-cli](https://github.com/MaaAssistantArknights/maa-cli) 和 MAA Core 资源。ADB 用来连接模拟器。请先配置好名为 `default` 的[连接文件](./docs/configuration.md#profiles-and-adb)。
+
+打开 PowerShell，下载项目并检查环境。
 
 ```powershell
 git clone https://github.com/Xenes-cyber/Maa-Agent.git
@@ -78,16 +95,24 @@ python -m venv .venv
 .venv\Scripts\python.exe -m pip install -e .
 .venv\Scripts\python.exe -m maa_agent doctor
 .venv\Scripts\python.exe -m maa_agent observe --full
-.venv\Scripts\python.exe -m maa_agent sync-account --account current
+```
 
-# 安装 5 个 Agent Skills（Claude Code 把目标改成 "$HOME/.claude/skills"，升级加 --update）
+确认画面是游戏首页，并核对自己登录的账号后，再同步干员和仓库。`current` 是本地档案名。使用多个账号时，请为每个账号指定不同的名字。
+
+```powershell
+.venv\Scripts\python.exe -m maa_agent sync-account --account current
+```
+
+下面的命令为 Codex 安装 5 个配套技能。使用 Claude Code 时，将目标改成 `"$HOME/.claude/skills"`。更新已有技能时加上 `--update`。
+
+```powershell
 .venv\Scripts\python.exe scripts\install_skills.py --target "$HOME/.agents/skills"
 ```
 
-- 完整命令列表用 `python -m maa_agent --help` 查看，详细参数和示例看 [AGENTS.md](./AGENTS.md) 与下方文档。
-- 自定义路径、缓存额度或看门狗参数：把 [config/agent.example.toml](./config/agent.example.toml) 复制成 `config/agent.toml` 修改（不进 Git）。
-- 本地代码、数据（`data/`）和临时缓存（`.runtime/`）分开存放；截图默认留 1 GiB、日志默认留 256 MiB，满额从旧到新清理。
-- 离线单测与 SDK 检查：`python -m unittest discover -s tests -v`、`python scripts/check_sdk.py`。
+- 查看所有命令可运行 `.venv\Scripts\python.exe -m maa_agent --help`。
+- 要调整路径、缓存额度或长时间无进展时的处理方式，把 [config/agent.example.toml](./config/agent.example.toml) 复制成 `config/agent.toml` 再修改。Git 会忽略这份本机配置。
+- 账号和任务记录默认保存在 `data/`，临时缓存放在 `.runtime/`。截图和日志默认分别保留 1 GiB 和 256 MiB。超出额度时从最旧的文件开始清理，保留账号、作业和任务记录。
+- 离线检查可运行 `.venv\Scripts\python.exe -m unittest discover -s tests -v` 和 `.venv\Scripts\python.exe scripts/check_sdk.py`。
 
 </details>
 
@@ -103,41 +128,28 @@ python -m venv .venv
 
 ## 更多文档
 
-| 文档 | 内容 |
+| 我想了解 | 对应说明 |
 | --- | --- |
-| [AGENTS.md](./AGENTS.md) | 给 AI 看的操作规范 |
-| [维护指南](./docs/architecture.md) · [术语表](./docs/GLOSSARY.md) | 代码目录、入口、[Python 导入迁移](./docs/architecture.md#python-导入迁移)与任务结果含义 |
-| [示例文件](./docs/examples/) | [模拟器连接](./docs/examples/profile.json) · [干员养成](./docs/examples/raising-plan.json) · [肉鸽托管](./docs/examples/roguelike-jiegarden.json) |
-| [docs/agent-integration.md](./docs/agent-integration.md) | Skills 安装升级、退出码和权限模板 |
-| [docs/field-workflows.md](./docs/field-workflows.md) | 后台肉鸽托管、保局停机、精确升级与货币对账 |
-| [docs/long-run-and-ui.md](./docs/long-run-and-ui.md) | 任务发现归档、日常收菜、假活看门狗、跨日恢复、动态 UI 与 Boss 候选 |
-| [docs/workflows.md](./docs/workflows.md) | 找作业、改作业、演习到实战、断点连推和清缓存 |
-| [docs/battle-analysis.md](./docs/battle-analysis.md) | 失败取证、日志复盘、战斗帧、地图情报与老活动导航 |
-| [docs/farming-and-inspection.md](./docs/farming-and-inspection.md) | 代理刷本、批量巡检和细节补录 |
-| [docs/training.md](./docs/training.md) | 干员养成计划与屏幕步骤格式 |
-| [docs/configuration.md](./docs/configuration.md) | 配置文件、环境变量与资源目录规则 |
-| [docs/onboarding.md](./docs/onboarding.md) | 账号同步与旧扫描导入 |
-| [docs/local-update.md](./docs/local-update.md) | 本地已有部署时的更新方式 |
-| [docs/lessons.md](./docs/lessons.md) | 实战踩坑与页面识别经验 |
-| [docs/battle-exit.md](./docs/battle-exit.md) | 停执行器并退出战斗说明 |
-| [docs/copilot-actions.md](./docs/copilot-actions.md) | 作业和屏幕步骤动作格式 |
+| 第一次安装或更新 | [连接模拟器](./docs/configuration.md) · [同步账号](./docs/onboarding.md) · [安装或更新技能](./docs/agent-integration.md) · [保留本地数据更新](./docs/local-update.md) |
+| 找一份能直接改的模板 | [示例目录](./docs/examples/) · [连接配置](./docs/examples/profile.json) · [养成计划](./docs/examples/raising-plan.json) · [肉鸽托管](./docs/examples/roguelike-jiegarden.json) |
+| 推图、刷材料和练干员 | [找作业和连续推图](./docs/workflows.md) · [代理刷本和干员检查](./docs/farming-and-inspection.md) · [养成计划](./docs/training.md) |
+| 挂肉鸽或接手任务 | [托管和结算后停止](./docs/field-workflows.md) · [查找任务和跨日恢复](./docs/long-run-and-ui.md) · [退出战斗](./docs/battle-exit.md) |
+| 排查失败原因 | [看日志和战斗截图](./docs/battle-analysis.md) · [画面识别经验](./docs/lessons.md) |
+| 修改代码或接入 AI | [操作规范](./AGENTS.md) · [维护指南](./docs/architecture.md) · [导入路径变更](./docs/architecture.md#python-导入迁移) · [术语表](./docs/GLOSSARY.md) · [作业动作格式](./docs/copilot-actions.md) |
 
 ## 目前进度
 
-- [x] 搜作业、地图情报校验、改轴、演习到实战、断点连推与老活动导航
-- [x] 后台托管肉鸽、假活保局、跨日弹窗恢复与本局结束后停止
-- [x] 一键日常收菜、原生代理刷本、任务发现与归档
-- [x] 账号同步、动态 UI 巡检、精确升级、批量养成与货币对账
-- [x] 翻车留证、日志与战斗帧复盘、5 个 Agent Skills 接入包与自动清缓存
-- [ ] 自动巡检未知技能/专精/模组并写回档案
-- [ ] 自动认 UID 和多账号切换
-- [ ] 轻量本地图形界面（GUI）
+上面的功能已经可以使用。以下功能还在计划中。
+
+- [ ] 自动检查并补录未知的技能、专精和模组
+- [ ] 自动识别 UID 和切换多个账号
+- [ ] 轻量本地图形界面
 - [ ] 危机合约
 
 ## 致谢与许可
 
-文档以简体中文为主，英文版见 [README.en.md](./docs/README.en.md)。
+本项目基于 [TURLEing/Maa-Agent](https://github.com/TURLEing/Maa-Agent) 修改维护，代码沿用 [GNU AGPL v3.0（AGPL-3.0-only）](./LICENSE)。
 
-感谢原项目 [TURLEing/Maa-Agent](https://github.com/TURLEing/Maa-Agent)，以及 [MAA](https://github.com/MaaAssistantArknights/MaaAssistantArknights)、[maa-cli](https://github.com/MaaAssistantArknights/maa-cli)、[MaaFramework](https://github.com/MaaXYZ/MaaFramework)、[PRTS Wiki](https://prts.wiki/)、[PRTS 作业站](https://prts.plus/) 与 [ArknightsGameData](https://github.com/Kengxxiao/ArknightsGameData) 的各位贡献者。战斗复盘、地图情报、Skills 与导航思路也参考了 [MaaPilot](https://github.com/mansicer/MaaPilot)、[arknights-auto-try](https://github.com/github19155/arknights-auto-try) 和 [MAA-PRTS](https://github.com/OriginiumLab/MAA-PRTS)。
+感谢 [MAA](https://github.com/MaaAssistantArknights/MaaAssistantArknights)、[maa-cli](https://github.com/MaaAssistantArknights/maa-cli)、[MaaFramework](https://github.com/MaaXYZ/MaaFramework)、[PRTS Wiki](https://prts.wiki/)、[PRTS 作业站](https://prts.plus/) 和 [ArknightsGameData](https://github.com/Kengxxiao/ArknightsGameData) 的贡献者。战斗复盘、地图情报、技能和导航设计也参考了 [MaaPilot](https://github.com/mansicer/MaaPilot)、[arknights-auto-try](https://github.com/github19155/arknights-auto-try) 和 [MAA-PRTS](https://github.com/OriginiumLab/MAA-PRTS)。
 
-代码采用 [GNU AGPL v3.0（AGPL-3.0-only）](./LICENSE)。第三方依赖、数据、作业和游戏素材的权利归各自权利人，见 [第三方说明](./THIRD_PARTY_NOTICES.md)。
+第三方依赖、数据、作业和游戏素材的权利归各自权利人，详见[第三方说明](./THIRD_PARTY_NOTICES.md)。

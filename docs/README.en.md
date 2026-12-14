@@ -1,10 +1,10 @@
 <div align="center">
 
-<img src="../assets/logo.png" alt="Maa-Agent Logo" width="256" />
+<img src="../assets/logo.png" alt="Maa-Agent Logo" width="160" />
 
 # Maa-Agent
 
-A local Windows toolkit that lets your AI agent clear stages, host roguelike runs, collect dailies, farm materials, and train operators in Arknights.
+Tell your AI assistant what to do in Arknights on your Windows PC.
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
 ![Platform](https://img.shields.io/badge/Platform-Windows-0078D4)
@@ -20,56 +20,75 @@ A local Windows toolkit that lets your AI agent clear stages, host roguelike run
 
 ## What It Is
 
-Having a local AI agent like Codex or Claude Code click through Arknights screenshots by hand is slow and misses clicks constantly.
+> Run PR-D-1 four times with Auto Deploy. Don't use Sanity potions or Originite Prime. Tell me how many runs finished.
 
-Maa-Agent wraps official MAA Core, MaaFramework, and `maa-cli` into tools and bundled skills your AI can call directly. The AI reads your roster, picks or edits strategies, and watches progress, while the tool drives the emulator in the background over ADB and official Core without touching your mouse or keyboard. Screen checks stay read-only even while long jobs run, and you can check or stop tasks anytime.
+Once you've set up Maa-Agent, you can send that request to Codex or Claude Code. Your AI assistant chooses a strategy and checks progress. Maa-Agent controls the emulator in the background, so you can keep using your mouse and keyboard.
 
-> Maintained as a fork of [TURLEing/Maa-Agent](https://github.com/TURLEing/Maa-Agent) under [AGPL-3.0-only](../LICENSE).
->
-> Still in **Alpha** and only live-tested on **Windows + MuMu Emulator (CN)**. Recognition and native task behavior depend on your local MAA Core, game resources, and screens.
+Maa-Agent uses MAA Core, MaaFramework and maa-cli. While a task is running, you can ask the assistant to check the screen, report progress or stop.
+
+> **Alpha.** Live testing so far covers the Chinese game client on Windows with MuMu Emulator. Screen recognition and task results depend on your MAA Core version, game resources and current screen.
 
 ## Getting Started
 
-No terminal experience needed—you don't have to type any commands.
-
 ### 1. What you need ready
 
-1. **A Windows PC with an emulator and Arknights logged in** (sitting on the homepage).
-2. **A local AI client** like Codex or Claude Code (uses your existing client model; no extra API key needed here).
+- **A Windows PC with an Android emulator.** Open Arknights, sign in to the account you want to use and leave the game on the home screen.
+- **An AI assistant that can run commands on this PC**, such as Codex or Claude Code. Maa-Agent uses your assistant's existing model. It needs no separate API key.
 
 ### 2. Send this prompt to your AI
 
-Copy and paste the block below into your AI client. It will download the repo, set up the environment and emulator connection, install the bundled skills, test screen reading, and sync your account:
+Copy the entire block into your assistant's chat.
 
 ```text
-Please install https://github.com/Xenes-cyber/Maa-Agent on this Windows PC so I can use it right away.
-Read the guides in the repository, set up everything needed (runtime environment, emulator connection, dependencies, and bundled skills), test that you can read the game screen, and sync my Arknights account currently logged in on the homepage.
-If anything is missing or needs me to download a file, open the emulator, or approve a permission, tell me in plain language. Wait for my instructions once everything works.
+Please install Maa-Agent on this Windows PC.
+The repository is https://github.com/Xenes-cyber/Maa-Agent
+
+Follow the repository instructions, install the dependencies and bundled skills,
+and connect to the emulator I have open.
+First check that you can read the Arknights home screen.
+Then sync the current account's operators and depot.
+If I need to download a file, open a program or approve a request,
+tell me exactly what to do. Report the results and wait for my next instruction.
 ```
+
+The sync opens your operator list and depot, scans them and returns to the home screen. If the assistant can't read the screen, ask it to check which emulator it's connected to. Confirm it's the right one before continuing.
 
 ### 3. Just talk to your AI once it's set up
 
-- **Find a strategy & clear a stage**: *"Clear stage xx-xx for me."*
-- **Push an event**: *"Clear the normal stages of this event in order, including story and tutorial stages, and stop if any stage fails."*
-- **Collect dailies**: *"Run my daily harvest (recruit, base, credit store, awards) without farming stages."*
-- **Farm materials**: *"Auto-deploy PR-D-1 four times with no sanity potions or Originite Prime."*
-- **Host roguelike in the background**: *"Continue my current JieGarden roguelike run in the background and stop after this exploration finishes."*
-- **Train operators**: *"Level Shamare to 60, promote her to Elite 1, raise her skill to 7, and update my local account file."*
-
-When the repo updates later, just ask your AI to *"update my local Maa-Agent and bundled skills while keeping my local data and config"*.
+Try asking, “What screen is the game on? Just look, don't tap anything.” When the answer matches your screen, specify **the goal, the resources the assistant can spend and when to stop**.
 
 ## Main Features
 
-- **Strategy search, editing, and stage chains**: search PRTS strategies by stage, keywords, and your roster, inspect map/enemy intel before editing, and leave original files untouched. Runs practice to 3 stars before the real clear (with optional squad 4 reuse), pushes mixed battle/tutorial/story chains with resume-from-stage support, and navigates archived events.
-- **Background roguelike hosting & cross-day recovery**: host long roguelike runs through Windows Task Scheduler so they keep going after closing the terminal or opening a new chat, with real-progress stall protection, "stop after current run" at settlement, and recovery for daily reset sync or announcement popups without abandoning the run.
-- **One-step dailies & auto-deploy farming**: collect recruit, base (leaving the training room untouched), credit store, and awards in one go; farm auto-deploy chip/material stages via official MaaCore with run counts or drop targets and zero sanity potions or Originite Prime.
-- **Account sync, UI inspection, currency guard, and training**: sync your roster and depot while keeping manually recorded skills/masteries/modules and refreshing new operator metadata; run batch or interactive UI inspections when checking details; level operators directly to a target level (or max), batch-run native promotions/skills/masteries, and guard against unexpected Originite Prime or Orundum drops.
-- **Failure evidence & conflict safety**: errors capture the current screen and MAA screenshots automatically, with read-only log analysis and battle frame review that never touch the emulator. Any new session can discover or archive saved runs; local checkouts share one device lock, warn if desktop MAA holds the emulator, and trim old screenshots/logs automatically without touching saved data.
+| Goal | What you can say |
+| --- | --- |
+| Clear a stage | Use my operators for 4-3. Practice first. Start the real run only after a three-star practice clear. Stop if practice fails. |
+| Play an event | Clear the normal stages in order, including story and tutorial stages. Stop at the first failure and tell me why. |
+| Collect dailies | Handle recruitment, the base, the credit store and rewards. Skip farming and leave the Training Room alone. |
+| Farm materials | Run PR-D-1 with Auto Deploy up to four times. Stop if I run out of Sanity. |
+| Continue a roguelike run | Resume my current JieGarden exploration in the background. Stop at settlement before starting another one. |
+| Train an operator | Raise Shamare to Elite 1, level 60 and skill level 7. Check materials first, tell me what's missing and update my records when done. |
+
+**To take over**, say “Stop automation and leave the battle open for me.” Wait for confirmation before taking control. The battle may still be in progress. [Abandoning the battle](./battle-exit.md) is a separate request and may cost Sanity.
+
+**To update**, ask “Update Maa-Agent and its skills. Keep my local account data, configuration and strategies.” See [the update guide](./local-update.md) if you have local changes.
 
 <details>
-<summary>For terminal users / AI agents: manual setup & reference</summary>
+<summary>How stages, farming, background runs and training work</summary>
 
-With Python 3.11+, ADB, [maa-cli](https://github.com/MaaAssistantArknights/maa-cli), and MAA Core resources (plus a working `default` profile) ready on Windows:
+- **Strategies.** Search PRTS by stage, keyword and roster. Check maps and enemy data, then edit a copy to swap operators or change skill timing. By default, practice for a three-star clear before the real run. You can reuse squad 4, resume stage chains after a failure and navigate archived events.
+- **Farming and dailies.** On stages with Auto Deploy unlocked, set a run count or drop target for chips and materials. Farming uses no Sanity potions or Originite Prime. Dailies cover recruitment, base management, the credit store and rewards while leaving the Training Room alone.
+- **Background roguelike runs.** Windows Task Scheduler can keep a run going after you close the terminal or switch chats, as long as you stay signed in to Windows. The controller pauses when progress stalls to preserve the exploration. It can try to recover after a daily reset or announcement.
+- **Account records.** Sync operators and depot items while retaining confirmed skills, masteries and modules. Refresh operator data, inspect details individually or in batches, set a target level or maximum level, and batch promotions, skills and masteries. An optional check pauses automation if Originite Prime or Orundum drops unexpectedly.
+- **Troubleshooting.** Find task IDs in a new chat and review or archive past runs. On failure, the tool tries to save the current screen and MAA screenshots. Review logs and battle frames offline. Local copies share a device lock and report when desktop MAA holds the emulator.
+
+</details>
+
+<details>
+<summary>Manual setup and checks in PowerShell</summary>
+
+On Windows, prepare Git, Python 3.11 or later, ADB, [maa-cli](https://github.com/MaaAssistantArknights/maa-cli) and MAA Core resources. ADB connects to the emulator. Set up a [connection profile](./configuration.md#profiles-and-adb) named `default`.
+
+Download the project and check the connection.
 
 ```powershell
 git clone https://github.com/Xenes-cyber/Maa-Agent.git
@@ -78,16 +97,24 @@ python -m venv .venv
 .venv\Scripts\python.exe -m pip install -e .
 .venv\Scripts\python.exe -m maa_agent doctor
 .venv\Scripts\python.exe -m maa_agent observe --full
-.venv\Scripts\python.exe -m maa_agent sync-account --account current
+```
 
-# Install the 5 bundled Agent Skills (use "$HOME/.claude/skills" for Claude Code; add --update to upgrade)
+Check that the game is on the home screen and you're signed in to the intended account. Then sync the roster and depot. `current` names a local record. Use different names for different accounts.
+
+```powershell
+.venv\Scripts\python.exe -m maa_agent sync-account --account current
+```
+
+This command installs the five bundled skills for Codex. For Claude Code, change the target to `"$HOME/.claude/skills"`. Add `--update` to refresh existing skills.
+
+```powershell
 .venv\Scripts\python.exe scripts\install_skills.py --target "$HOME/.agents/skills"
 ```
 
-- Run `python -m maa_agent --help` for the full CLI list, or see [AGENTS.md](../AGENTS.md) and the docs below.
-- Copy [config/agent.example.toml](../config/agent.example.toml) to `config/agent.toml` to adjust paths, cache budgets, or watchdog settings (ignored by Git).
-- Code, local data (`data/`), and temporary cache (`.runtime/`) stay separate; screenshots default to 1 GiB and logs to 256 MiB, trimmed oldest-first.
-- Offline checks: `python -m unittest discover -s tests -v` and `python scripts/check_sdk.py`.
+- For the command list, run `.venv\Scripts\python.exe -m maa_agent --help`.
+- Copy [config/agent.example.toml](../config/agent.example.toml) to `config/agent.toml` to change paths, storage limits or stall detection. Git ignores this local file.
+- Account and task records live in `data/` and temporary files in `.runtime/` by default. Screenshots have a 1 GiB budget and logs 256 MiB. The oldest files go first, preserving account records, strategies and task history.
+- Run `.venv\Scripts\python.exe -m unittest discover -s tests -v` and `.venv\Scripts\python.exe scripts/check_sdk.py` for offline checks.
 
 </details>
 
@@ -103,25 +130,28 @@ python -m venv .venv
 
 ## Docs
 
-- [AGENTS.md](../AGENTS.md) — Agent operating guide
-- [Architecture](./architecture.md) and [glossary](./GLOSSARY.md) — Source layout, [Python import migration](./architecture.md#python-导入迁移) and task outcomes (Chinese)
-- [Examples](./examples/) — [Emulator connection](./examples/profile.json), [operator training](./examples/raising-plan.json) and [roguelike runs](./examples/roguelike-jiegarden.json)
-- [docs/agent-integration.md](./agent-integration.md) — Skills install/upgrade, exit codes, and permission templates
-- [docs/field-workflows.md](./field-workflows.md) — Background roguelike hosting, exact leveling, and currency guard
-- [docs/long-run-and-ui.md](./long-run-and-ui.md) — Task discovery/archiving, dailies, stall watchdog, cross-day recovery, dynamic UI, and Boss overrides
-- [docs/workflows.md](./workflows.md) — Strategy editing, progression chains, and cache cleanup
-- [docs/battle-analysis.md](./battle-analysis.md) — Failure evidence, log review, battle frames, map intel, and old-event navigation
-- [docs/farming-and-inspection.md](./farming-and-inspection.md) — Auto-deploy farming, batch inspection, and detail recording
-- [docs/training.md](./training.md) — Operator training plans and screen steps
-- [docs/configuration.md](./configuration.md) — Config files, env vars, and resource paths
-- [docs/onboarding.md](./onboarding.md) — Account sync and legacy scan import
-- [docs/local-update.md](./local-update.md) — Updating existing local checkouts
-- [docs/lessons.md](./lessons.md) — Field notes on screen recognition
-- [docs/battle-exit.md](./battle-exit.md) — Combat exit flow
-- [docs/copilot-actions.md](./copilot-actions.md) — Strategy and screen action schema
+The [Chinese README](../README.md) is the primary guide. Most detailed guides are in Chinese.
+
+| I want to… | Read |
+| --- | --- |
+| Install or update | [Emulator connection](./configuration.md) · [Account sync](./onboarding.md) · [Skills and permissions](./agent-integration.md) · [Local updates](./local-update.md) |
+| Start from a template | [All examples](./examples/) · [Connection profile](./examples/profile.json) · [Training plan](./examples/raising-plan.json) · [Roguelike run](./examples/roguelike-jiegarden.json) |
+| Clear stages or train operators | [Strategies and stage chains](./workflows.md) · [Farming and inspection](./farming-and-inspection.md) · [Training](./training.md) |
+| Manage a running task | [Hosting and stopping at settlement](./field-workflows.md) · [Task history and recovery](./long-run-and-ui.md) · [Exiting a battle](./battle-exit.md) |
+| Understand a failure | [Logs and battle frames](./battle-analysis.md) · [Screen recognition](./lessons.md) |
+| Develop or integrate | [Agent guide](../AGENTS.md) · [Architecture](./architecture.md) · [Python imports](./architecture.md#python-导入迁移) · [Glossary](./GLOSSARY.md) · [Action format](./copilot-actions.md) |
+
+## Planned Features
+
+- [ ] Automatically inspect missing skill, mastery and module records
+- [ ] Detect account IDs and switch accounts automatically
+- [ ] A lightweight desktop interface
+- [ ] Contingency Contract
 
 ## Credits & License
 
-Simplified Chinese ([README.md](../README.md)) is the primary documentation.
+Maa-Agent is maintained as a fork of [TURLEing/Maa-Agent](https://github.com/TURLEing/Maa-Agent) under [AGPL-3.0-only](../LICENSE).
 
-Thanks to [TURLEing/Maa-Agent](https://github.com/TURLEing/Maa-Agent), [MAA](https://github.com/MaaAssistantArknights/MaaAssistantArknights), [maa-cli](https://github.com/MaaAssistantArknights/maa-cli), [MaaFramework](https://github.com/MaaXYZ/MaaFramework), [PRTS Wiki](https://prts.wiki/), [PRTS Plus](https://prts.plus/), and [ArknightsGameData](https://github.com/Kengxxiao/ArknightsGameData) contributors. Battle review, intel, skills, and navigation designs also draw inspiration from [MaaPilot](https://github.com/mansicer/MaaPilot), [arknights-auto-try](https://github.com/github19155/arknights-auto-try), and [MAA-PRTS](https://github.com/OriginiumLab/MAA-PRTS). Licensed under [AGPL-3.0-only](../LICENSE); see [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
+Thanks to the contributors to [MAA](https://github.com/MaaAssistantArknights/MaaAssistantArknights), [maa-cli](https://github.com/MaaAssistantArknights/maa-cli), [MaaFramework](https://github.com/MaaXYZ/MaaFramework), [PRTS Wiki](https://prts.wiki/), [PRTS Plus](https://prts.plus/) and [ArknightsGameData](https://github.com/Kengxxiao/ArknightsGameData). Battle review, map intelligence, skills and navigation also draw on [MaaPilot](https://github.com/mansicer/MaaPilot), [arknights-auto-try](https://github.com/github19155/arknights-auto-try) and [MAA-PRTS](https://github.com/OriginiumLab/MAA-PRTS).
+
+See [third-party notices](../THIRD_PARTY_NOTICES.md) for dependency, data, strategy and artwork credits.
