@@ -48,6 +48,14 @@ def add_training(sub):
 
 
 def add_record_operator(sub):
+    inspect = sub.add_parser('inspect-operator', help='Confirm training details from two matching operator screens')
+    inspect.add_argument('name')
+    inspect.add_argument('--account', default='current')
+    inspect.add_argument('--role', help='Role for native operator selection')
+    inspect.add_argument('--from-current', action='store_true', help='Verify the open operator instead of navigating')
+    inspect.add_argument('--full', action='store_true',
+                         help='Also open the verified module panel, read visible cards and return')
+    inspect.add_argument('--timeout', type=int, default=180, help='Native operator selection timeout in seconds')
     record = sub.add_parser('record-operator', help='Record explicitly inspected operator details in the local account')
     record.add_argument('name')
     facts = record.add_mutually_exclusive_group(required=True)
@@ -81,6 +89,10 @@ def dispatch(args):
     if args.command == 'level-operator':
         from ..accounts.leveling import level_operator
         return True, level_operator(Settings.load(), args.name, args.target, args.account, args.role, args.from_current, args.timeout)
+    if args.command == 'inspect-operator':
+        from ..accounts.inspection import inspect_operator
+        return True, inspect_operator(Settings.load(), args.name, args.account, role=args.role,
+                                      from_current=args.from_current, full=args.full, timeout=args.timeout)
     if args.command == 'record-operator':
         from ..accounts.account import record_operator
         facts = args.facts

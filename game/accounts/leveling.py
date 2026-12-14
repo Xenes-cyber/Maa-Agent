@@ -228,6 +228,13 @@ def _record_level(result, key, name, folder):
         result.setdefault('error', 'Account refresh failed after the verified level action; retain the observed facts')
 
 
+def locate_operator(settings, name, role, folder, timeout, cancellations):
+    """A name-only OperProgress plan opens the operator without any training targets."""
+    plan = {'name': name, **({'role': role} if role else {})}
+    return execute_core(settings, [{'type': 'OperProgress', 'params': {'plans': [plan]}}], folder / 'locate',
+                        timeout, cancel_paths=cancellations)
+
+
 def level_operator(settings, name, to, key='current', role=None, from_current=False, timeout=600,
                    *, vision=None, owns_lock=False, cancel_paths=(), record=True):
     from ..device.vision import Vision
@@ -250,9 +257,7 @@ def level_operator(settings, name, to, key='current', role=None, from_current=Fa
         if known.get('special_training'):
             raise ValueError('special_training_required: inspect the JieGarden special-operator training page')
         if not from_current:
-            plan = {'name': name, **({'role': role} if role else {})}
-            located = execute_core(settings, [{'type': 'OperProgress', 'params': {'plans': [plan]}}], folder / 'locate',
-                                   timeout, cancel_paths=cancellations)
+            located = locate_operator(settings, name, role, folder, timeout, cancellations)
             result['locate'] = located
             if located['executor'] != 'completed':
                 raise ValueError('operator_page_not_verified: native operator selection failed')

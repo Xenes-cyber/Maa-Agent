@@ -71,7 +71,7 @@ class ReadOnlyCapture:
                                         screencap_methods=MaaAdbScreencapMethodEnum.RawWithGzip | MaaAdbScreencapMethodEnum.Encode)
         wait(self.controller.post_connection())
 
-    def capture(self, path):
+    def capture(self, path, *, inspect_frame=None):
         from PIL import Image
         path = Path(path)
         image = wait(self.controller.post_screencap()).get()
@@ -82,7 +82,15 @@ class ReadOnlyCapture:
         Image.fromarray(image[:, :, ::-1]).save(path)
         from ..artifacts.retention import retention_checkpoint
         retention_checkpoint(protected=(path,), maa_debug_dir=self.settings.data / 'debug')
-        return {'path': str(path.resolve()), 'observed_at': observed_at}
+        frame = {'path': str(path.resolve()), 'observed_at': observed_at}
+        if inspect_frame is not None:
+            try:
+                hud = inspect_frame(image)
+                if hud:
+                    frame['battle_hud'] = hud
+            except Exception as error:
+                frame['hud_error'] = str(error)
+        return frame
 
 
 class Vision(ReadOnlyCapture):
@@ -117,6 +125,10 @@ class Vision(ReadOnlyCapture):
         task = wait(self.tasker.post_recognition(kind, params, image)).get()
         node = self.tasker.get_node_detail(task.node_id_list[-1])
         return node.recognition
+
+    def capture_battle(self, path):
+        from .recognition.battle import battle_hud
+        return self.capture(path, inspect_frame=lambda image: battle_hud(self, image))
 
     def pixels(self, save=False, evidence_dir=None):
         image = wait(self.controller.post_screencap()).get()
@@ -156,7 +168,7 @@ class Vision(ReadOnlyCapture):
             raise ValueError('Expected normalized 1280x720 capture; refusing coordinate assumptions')
         ocr = self.recognize('OCR', JOCR(roi=(0,0,1280,720), threshold=.6), image)
         words = ocr.raw_detail.get('all', [])
-        selected = {'battle', 'story_skip', 'story_confirm'} if detail == 'story' else set(self.templates) - {'formation_card'}
+        selected = {'battle', 'story_skip', 'story_confirm'} if detail == 'story' else set(self.templates) - {'formation_card', 'battle_hp'}
         matches = {key:self.match(key,image) for key in self.templates if key in selected}
         match_flags = {key: bool(value) for key, value in matches.items()}
         result = interpret(words, match_flags)
@@ -332,13 +344,13 @@ class Vision(ReadOnlyCapture):
         enlarged = ImageOps.autocontrast(crop).resize((width * 2, height * 2))
         views = (ImageOps.invert(enlarged), enlarged.filter(ImageFilter.MinFilter(3)))
         words = []
-        for view in views:
+        for index, view in enumerate(views):
             pixels = np.repeat(np.asarray(view)[:, :, None], 3, axis=2)
             detail = self.recognize('OCR', JOCR(roi=(0, 0, width * 2, height * 2), threshold=.6), pixels)
             for word in detail.raw_detail.get('all', []):
                 bx, by, bw, bh = word['box']
                 words.append({**word, 'box': [x + bx // 2, y + by // 2, max(1, bw // 2), max(1, bh // 2)],
-                              'source': 'operator_identity_preprocessed'})
+                              'source': 'operator_identity_preprocessed', 'view': index})
         return words
 
     def story_step(self, cancel_paths=()):

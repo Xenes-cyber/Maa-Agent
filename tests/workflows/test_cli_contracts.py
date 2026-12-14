@@ -1,28 +1,12 @@
 """User-visible contracts for saved task records and the CLI."""
-import io
-import json
-import sys
 from unittest.mock import patch
 
 from maa_agent import cli
 from maa_agent.execution import runner
-from tests.regression_helpers import IsolatedTest
+from tests.regression_helpers import CliTest
 
 
-class CompatibilityTests(IsolatedTest):
-    def invoke_raw(self, *args):
-        output = io.StringIO()
-        with patch.object(sys, 'argv', ['maa-agent', *args]), patch.object(sys, 'stdout', output):
-            try:
-                cli.main()
-            except SystemExit as error:
-                return error.code, output.getvalue()
-        return 0, output.getvalue()
-
-    def invoke(self, *args):
-        status, output = self.invoke_raw(*args)
-        return status, json.loads(output)
-
+class CompatibilityTests(CliTest):
     def test_workers_do_not_append_cli_output(self):
         workers = {
             '_core-worker': 'maa_agent.execution.core.core_worker',

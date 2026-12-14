@@ -9,6 +9,7 @@ license: AGPL-3.0-only
 先通过同目录 `project.json` 定位项目，或从仓库 `skills/` 定位根目录。使用项目虚拟环境；通用执行约定见 `maa-agent/SKILL.md`。
 
 - `sync-account --account KEY` 同步干员和仓库。完整扫描按已有干员 ID 核对覆盖，保留既有已确认技能、专精和模组；已拥有而练度待核对的条目继续计为持有。
+- `copilot lint FILE --account KEY` 只读本地档案。按 `account.inspection_needed` 选择要补查的干员，核对游戏账号后用 `inspect-operator NAME --account KEY`。已在详情页可加 `--from-current`，只在需要查看其他可见模组卡片时加 `--full`。检查 `confirmed_facts` 和 `conflicts`，再重新核对作业。详情检查不包含养成或切换装备。
 - 日常收菜用 `daily [FILE]`：公招、基建、信用商店和奖励共用一个设备锁，保存首页前后摘要。默认优先读取 `config/tasks/daily-no-fight.json`，也可传入具体原生任务配置；信用作战与训练室由其他入口管理。首页归位失败时先看 `completed_taskchains` 与 `native_result_file`，再选择后续步骤。
 - 代理刷本使用 `fight STAGE --times N`。读取 `progress.completed_times` 与 `goal_status`；多掉落目标按原生 Core 任一目标达成即停。药物与源石参数均为零。
 - 活动关先打开已录代理的目标准备页，再用 `fight CODE --from-current-stage`；保留显示代号与掉落归属核对，连战交给原生处理。

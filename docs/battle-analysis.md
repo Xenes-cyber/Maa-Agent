@@ -34,7 +34,30 @@ python -m maa_agent why --log-dir "<MAA日志目录>" --since 2026-12-03T12:00:0
 
 `--record-frames SECONDS` 在执行期间低频截图，间隔至少两秒，适用于 `advance-stage`、`advance-chain` 和 `run-copilot`。默认保持关闭，按需要选择五至十秒。
 
-`frames.json` 保存图路径、观察时间和执行器启动后的墙钟秒数，包含编队/剧情时段。`review-battle-frames` 从指定时间段均匀选择现存记录，保留首尾并输出 `screenshot_available`。结合日志动作与实际战斗开始画面对齐游戏轴，再分析漏怪、退场与技能时机。实现使用现有截图和 Pillow，视频编码工具保持可选。
+连推时先用 `poll` 找到具体关卡的子任务号。以下示例中的 `RUN_ID` 是单关任务号。演习和实战分别计时，`run-copilot` 的单次录制使用 `--phase root`。
+
+```powershell
+# 从执行器启动开始计时，先找出要看的片段
+python -m maa_agent review-battle-frames RUN_ID --phase practice --limit 8
+
+# 从首次稳定看到战斗界面算起，查看前 30 秒
+python -m maa_agent review-battle-frames RUN_ID --phase practice --time-base battle --until 30
+
+# 查看第一次防御点下降前 6 秒到后 4 秒
+python -m maa_agent review-battle-frames RUN_ID --phase practice --time-base leak --since -6 --until 4
+```
+
+默认时间从执行器启动算起，包含编队和剧情。所有时间都按实际过去的秒数计算，游戏加速和暂停会影响画面进度。查询只读本地记录，按窗口均匀抽样。`frames_total` 是窗口内的记录数，图片是否还在看 `screenshot_available`。
+
+- `timelines.practice` 和 `timelines.real` 分别列出演习和实战的时间依据。连续两帧出现战斗界面，才把第一帧记为 `battle_start`。
+- 防御点下降前后的读数各需连续两帧一致。若第 6 秒还是 3 点，第 8 秒首次看到 2 点，第 10 秒仍为 2 点，`leak_window` 为 `[6, 8]`，查询以第 8 秒为零点。这个区间只说明防御点下降，具体原因要看截图。
+- 每帧的 `nearest_action` 来自同一执行窗口内的作业动作回调。`delta_seconds` 为负表示回调早于截图。回调本身无法证明部署或技能生效。缺少回调时返回 `null`，记录不完整时查看 `actions_truncated`。
+
+旧记录或画面读不清时，仍可用默认时间查看。按开战或掉点时间查询时，`phases_without_anchor` 会列出缺少依据的阶段。全部缺失会返回退出码 2。也可对照截图手动指定时间，两项都用执行器启动后的秒数，只影响本次查询。多段录制需要同时选定 `--phase`。
+
+```powershell
+python -m maa_agent review-battle-frames RUN_ID --phase real --battle-start 21 --leak-at 84 --time-base leak --since -6 --until 4
+```
 
 ## 先查地图、敌人与射程，再改部署
 
@@ -60,12 +83,15 @@ python -m maa_agent copilot lint data/copilots/1-7.json --intel data/game-data/i
 ```powershell
 python -m maa_agent copilot search "能天使 模组 4-3" --account current
 python -m maa_agent copilot search 4-3 --keyword "模组" --account current --owned-only
+python -m maa_agent copilot lint data/copilots/4-3.json --account current
 python -m maa_agent copilot strip data/copilots/original.json --output data/copilots/practice.json
 ```
 
 联合检索把文字交给 PRTS `document` 过滤，关卡内部编号继续精确绑定。格式变化以 `upstream_format` 报告，零结果与读取失败分开呈现。
 
 账号结果包含 `band`：`ready`（已核对满足）、`unchecked`（含待核对项或作者省略要求）、`train`（存在已知练度差距）、`borrow_candidate`（一个席位可评估助战）与 `missing`。同时返回缺员、差距、未知项和干员组优选候选。助战提示表示选项，实际执行继续沿用用户授权与默认关闭策略。
+
+搜索和本地 `lint --account` 共用同一套核对规则。作业要求技能等级 8 到 10 时，按所选技能的专精判断。未指定技能序号或填 0 时保留未知。模组编号 1 到 5 对应 X、Y、A、D、B，短代号 `X` 和完整代号 `ABC-X` 都按 X 分支检查。作业另有 `requirements.module_level` 时，用它核对最低等级。缺少该分支的记录、短代号与完整代号读数冲突时，都需要[补查干员](farming-and-inspection.md#按作业要求补查干员)。检查只给出选择作业的依据，实际装备和通关情况仍需核实。
 
 明确允许借助战时，Copilot 入口可加 `--borrow-missing`，例如：
 
@@ -127,9 +153,9 @@ python -m maa_agent guard status
 
 ## 设计来源与取舍
 
-- [MaaPilot](https://github.com/mansicer/MaaPilot)：错误取证、日志事实、作业要求剥离、系统实体分类、分场景技能和统一权限分类。
-- [arknights-auto-try](https://github.com/github19155/arknights-auto-try)：地图/射程情报与演习帧复盘；本项目使用既有截图链路，保留静态分析的适用范围。
-- [MAA-PRTS](https://github.com/OriginiumLab/MAA-PRTS)：关键词与关卡联合查询、账号缺口分档、停止原生执行器后独立导航。
+- [MaaPilot](https://github.com/mansicer/MaaPilot) 提供了错误取证、作业要求剥离、系统实体分类和[按需核对干员详情](https://github.com/mansicer/MaaPilot/pull/66)的思路。
+- [arknights-auto-try](https://github.com/github19155/arknights-auto-try) 提供了地图、射程情报和[按战斗时间复盘](https://github.com/github19155/arknights-auto-try/blob/a02b51e048aa78846b4f7363861156f06df077b2/src/engine/battle_review.py#L151-L177)的思路。
+- [MAA-PRTS](https://github.com/OriginiumLab/MAA-PRTS) 提供了联合查询、账号缺口分档、独立导航、[提前检查关卡](https://github.com/OriginiumLab/MAA-PRTS/pull/188)和[逐关报告进度](https://github.com/OriginiumLab/MAA-PRTS/pull/194)的思路。
 
 代码按现有 JSON CLI 独立实现，共享既有锁、任务通道、取消和容量管理。父进程继续持锁，原生子进程通过既有任务通道工作；截图/OCR 连接关闭输入服务。新增 MCP 服务留待明确协议客户端场景。
 

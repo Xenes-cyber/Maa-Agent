@@ -75,11 +75,12 @@ Try asking, “What screen is the game on? Just look, don't tap anything.” Whe
 <details>
 <summary>How stages, farming, background runs and training work</summary>
 
-- **Strategies.** Search PRTS by stage, keyword and roster. Check maps and enemy data, then edit a copy to swap operators or change skill timing. By default, practice for a three-star clear before the real run. You can reuse squad 4, resume stage chains after a failure and navigate archived events.
+- **Strategies.** Search PRTS by stage, keyword and roster. Check maps and enemy data, then edit a copy to swap operators or change skill timing. By default, practice for a three-star clear before the real run. You can reuse squad 4 and navigate archived events.
+- **Stage chains.** [Check the list](./workflows.md#连续推进复用识别实例) for missing maps and strategies before starting. [Inspect mastery and module levels](./farming-and-inspection.md#按作业要求补查干员) as needed. Follow practice and real runs by stage, then resume at the failed stage after fixing the strategy.
 - **Farming and dailies.** On stages with Auto Deploy unlocked, set a run count or drop target for chips and materials. Farming uses no Sanity potions or Originite Prime. Dailies cover recruitment, base management, the credit store and rewards while leaving the Training Room alone.
 - **Background roguelike runs.** Windows Task Scheduler can keep a run going after you close the terminal or switch chats, as long as you stay signed in to Windows. The controller pauses when progress stalls to preserve the exploration. It can try to recover after a daily reset or announcement.
 - **Account records.** Sync operators and depot items while retaining confirmed skills, masteries and modules. Refresh operator data, inspect details individually or in batches, set a target level or maximum level, and batch promotions, skills and masteries. An optional check pauses automation if Originite Prime or Orundum drops unexpectedly.
-- **Troubleshooting.** Find task IDs in a new chat and review or archive past runs. On failure, the tool tries to save the current screen and MAA screenshots. Review logs and battle frames offline. Local copies share a device lock and report when desktop MAA holds the emulator.
+- **Troubleshooting.** Find task IDs in a new chat and review or archive past runs. On failure, the tool tries to save the current screen and MAA screenshots. Enable [frame capture](./battle-analysis.md#低频战斗帧复盘) to review screenshots around a life loss alongside nearby strategy callbacks. Local copies share a device lock and report when desktop MAA holds the emulator.
 
 </details>
 

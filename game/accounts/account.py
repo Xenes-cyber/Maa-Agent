@@ -82,12 +82,42 @@ def _write_rosters(target, current):
     write_json(target / 'elite2.json', {**current, 'operators': elite})
 
 
-def update_operator_facts(key, name, facts, evidence, operator_id=None, observed_at=None, training=False):
+def _inspection_facts(operator, facts):
+    """Compare against the latest locked snapshot, including legacy one-letter module keys."""
+    accepted, conflicts = {}, []
+
+    def compatible(field, value, previous):
+        if value is None:
+            return False
+        if previous is not None and value < previous:
+            conflicts.append(field)
+            return False
+        return True
+
+    if 'skill_level' in facts and compatible('skill_level', facts['skill_level'], operator.get('skill_level')):
+        accepted['skill_level'] = facts['skill_level']
+    if 'masteries' in facts:
+        old = operator.get('masteries') or [None] * 3
+        values = [value if compatible(f'masteries.{i + 1}', value, old[i]) else None
+                  for i, value in enumerate(facts['masteries'])]
+        if any(v is not None for v in values):
+            accepted['masteries'] = values
+    modules = operator.get('modules') or {}
+    for code, level in facts.get('modules', {}).items():
+        branch = code.rsplit('-', 1)[-1]
+        keys = {code, *(key for key in modules if key.upper() in (code, branch))}
+        previous = max((modules[k] for k in keys if modules.get(k) is not None), default=None)
+        if compatible('modules.' + code, level, previous):
+            accepted.setdefault('modules', {}).update(dict.fromkeys(sorted(keys), level))
+    return accepted, conflicts
+
+
+def update_operator_facts(key, name, facts, evidence, operator_id=None, observed_at=None, training=False, *, inspection=False):
     with file_lock(account_folder(key) / '.account.lock'):
-        return _update_operator_facts(key, name, facts, evidence, operator_id, observed_at, training)
+        return _update_operator_facts(key, name, facts, evidence, operator_id, observed_at, training, inspection=inspection)
 
 
-def _update_operator_facts(key, name, facts, evidence, operator_id=None, observed_at=None, training=False):
+def _update_operator_facts(key, name, facts, evidence, operator_id=None, observed_at=None, training=False, *, inspection=False):
     validate_facts(facts)
     target = account_folder(key)
     path = target / 'roster.json'
@@ -101,6 +131,12 @@ def _update_operator_facts(key, name, facts, evidence, operator_id=None, observe
     depot_path = target / 'depot.json'
     inventory = read_json(depot_path) if depot_path.is_file() else None
     operator = matches[0]
+    extra = {}
+    if inspection:
+        facts, conflicts = _inspection_facts(operator, facts)
+        extra['conflicts'] = conflicts
+        if not facts:
+            return {'status': 'skipped', 'reason': 'No consistent new readings', 'facts': {}, **extra}
     for field, value in facts.items():
         if field == 'masteries':
             previous = operator.get(field) or [None, None, None]
@@ -115,7 +151,7 @@ def _update_operator_facts(key, name, facts, evidence, operator_id=None, observe
         operator.update(training_verified_at=stamp, training_evidence=str(evidence))
     _write_rosters(target, current)
     roster.write_summary(target, current, inventory)
-    return {'status': 'updated', 'operator': name, 'facts': facts, 'directory': str(target)}
+    return {'status': 'updated', 'operator': name, 'facts': facts, 'directory': str(target), **extra}
 
 
 def record_operator(name, source, evidence, key='current', operator_id=None):

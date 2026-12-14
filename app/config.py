@@ -121,6 +121,31 @@ def executable(value, label):
     return path.resolve()
 
 
+def cli_environment_paths(local):
+    env = os.environ.copy()
+    for name in ('CONFIG', 'DATA'):
+        agent_key, cli_key = f'MAA_AGENT_{name}_DIR', f'MAA_{name}_DIR'
+        if env.get(agent_key):
+            env[cli_key] = str(Path(env[agent_key]).expanduser().resolve())
+        elif not env.get(cli_key) and local.get(agent_key):
+            env[cli_key] = str(project_path(local[agent_key]))
+    if not env.get('MAA_CONFIG_DIR') and (ROOT / 'config/profiles').is_dir():
+        env['MAA_CONFIG_DIR'] = str(ROOT / 'config')
+    return env
+
+
+def cli_executable(local):
+    local_cli = local.get('MAA_AGENT_CLI')
+    if local_cli and ('/' in local_cli or '\\' in local_cli):
+        local_cli = str(project_path(local_cli))
+    path = os.environ.get('MAA_AGENT_CLI') or local_cli or shutil.which('maa')
+    if not path and os.name == 'nt':
+        path = Path(os.environ.get('LOCALAPPDATA', Path.home() / 'AppData/Local')) / 'Programs/maa-cli/maa.exe'
+    if not path:
+        raise ValueError('MAA CLI not found; install maa-cli or set MAA_AGENT_CLI')
+    return executable(path, 'MAA CLI')
+
+
 def cli_directory(cli, name, env):
     try:
         output = subprocess.run([str(cli), 'dir', name], env=env, check=True,
@@ -209,24 +234,8 @@ class Settings:
     @classmethod
     def load(cls):
         local = local_options()
-        local_cli = local.get('MAA_AGENT_CLI')
-        if local_cli and ('/' in local_cli or '\\' in local_cli):
-            local_cli = str(project_path(local_cli))
-        cli_path = os.environ.get('MAA_AGENT_CLI') or local_cli or shutil.which('maa')
-        if not cli_path and os.name == 'nt':
-            cli_path = Path(os.environ.get('LOCALAPPDATA', Path.home() / 'AppData/Local')) / 'Programs/maa-cli/maa.exe'
-        if not cli_path:
-            raise ValueError('MAA CLI not found; install maa-cli or set MAA_AGENT_CLI')
-        cli = executable(cli_path, 'MAA CLI')
-        env = os.environ.copy()
-        for name in ('CONFIG', 'DATA'):
-            agent_key, cli_key = f'MAA_AGENT_{name}_DIR', f'MAA_{name}_DIR'
-            if env.get(agent_key):
-                env[cli_key] = str(Path(env[agent_key]).expanduser().resolve())
-            elif not env.get(cli_key) and local.get(agent_key):
-                env[cli_key] = str(project_path(local[agent_key]))
-        if not env.get('MAA_CONFIG_DIR') and (ROOT / 'config/profiles').is_dir():
-            env['MAA_CONFIG_DIR'] = str(ROOT / 'config')
+        cli = cli_executable(local)
+        env = cli_environment_paths(local)
         config = (Path(env['MAA_CONFIG_DIR']).expanduser().resolve() if env.get('MAA_CONFIG_DIR')
                   else cli_directory(cli, 'config', env))
         data = (Path(env['MAA_DATA_DIR']).expanduser().resolve() if env.get('MAA_DATA_DIR')

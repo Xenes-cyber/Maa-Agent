@@ -9,6 +9,20 @@ _AFTER = timedelta(seconds=5)
 _BYTE_BUDGET = 16 * 1024**2
 
 
+CALLBACK = re.compile(r'append_callback\s*\|\s*(\w+)\s+(\{.*)')
+
+
+def decode_callback(line, parsed):
+    callback = CALLBACK.search(line)
+    if callback:
+        try:
+            body, _ = json.JSONDecoder().raw_decode(callback[2])
+            return {'event': callback[1], 'body': body}
+        except ValueError:
+            pass
+    return parsed
+
+
 def timestamp(value):
     if value is None:
         return None
@@ -93,7 +107,7 @@ def read_records(roots, start, end):
     files, seen, total_bytes, truncated = [], set(), 0, False
     records = []
     for root in roots:
-        paths = sorted((p for p in root.rglob('*') if p.is_file() and re.search(r'\.(?:log|jsonl)(?:\.\d+)?$', p.name, re.I)),
+        paths = sorted((p for p in root.rglob('*') if re.search(r'\.(?:log|jsonl)(?:\.\d+)?$', p.name, re.I) and p.is_file()),
                        key=lambda p: p.stat().st_mtime, reverse=True) if root.is_dir() else []
         for path in paths:
             if path.is_symlink():

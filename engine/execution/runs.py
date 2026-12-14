@@ -69,6 +69,8 @@ def list_runs(kind=None, active=False, limit=20, *, managed=False):
                'updated_at': datetime.fromtimestamp(updated, timezone.utc).isoformat(),
                'game_result': result.get('game_result', 'unknown'), 'evidence_dir': str(folder),
                'managed': host_file.is_file(), 'archived': archived, 'archive': archive, 'warnings': warnings}
+        if context.get('kind') == 'advance-chain' and isinstance(result.get('progress'), dict):
+            row['progress'] = {key: result['progress'].get(key) for key in ('current', 'total', 'completed')}
         rows.append(row)
     rows.sort(key=lambda row: (row['updated_at'], row['run_id']), reverse=True)
     selected = rows[:limit]

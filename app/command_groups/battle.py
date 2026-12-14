@@ -28,6 +28,7 @@ def add_strategies(sub):
     lint.add_argument('file', type=Path)
     lint.add_argument('--intel', type=Path, help='Local stage intelligence JSON for tile and range checks')
     lint.add_argument('--game-data', type=Path)
+    lint.add_argument('--account', help='Compare requirements with a local account, without opening the game')
     strip = operations.add_parser('strip', help='Create a new local strategy with author training requirements removed')
     strip.add_argument('file', type=Path)
     strip.add_argument('--output', required=True, type=Path)
@@ -48,6 +49,8 @@ def add_strategies(sub):
         else:
             parser.add_argument('manifest', type=Path)
             parser.add_argument('--from', dest='from_stage', metavar='CODE', help='Start at this unique manifest stage, including it')
+            parser.add_argument('--check-only', action='store_true',
+                                help='Check all selected strategies and local maps without connecting to a device')
         parser.add_argument('--practice-first', action=argparse.BooleanOptionalAction, default=True)
         parser.add_argument('--zero-ap', action='store_true', default=None, help='Require a verified zero-cost stage; otherwise detect each stage independently')
         parser.add_argument('--difficulty', choices=['standard', 'adverse'], default='standard')
@@ -141,6 +144,8 @@ def dispatch(args):
         elif args.operation == 'lint':
             document = read_json(args.file)
             result = copilot.lint(document, intel=args.intel, game_data=args.game_data)
+            if args.account is not None:
+                result['account'] = copilot.check_account(document, args.account, args.game_data)
         elif args.operation == 'strip':
             result = copilot.strip(args.file, args.output, args.note)
         else:
@@ -155,6 +160,9 @@ def dispatch(args):
         options.update({key: True for key in OPT_IN_OPTIONS if getattr(args, key, False)})
         if args.command == 'advance-stage':
             result = advance_stage(Settings.load(), args.stage, args.file, **options)
+        elif args.check_only:
+            from ..battle.preflight import prepare_chain
+            result = prepare_chain(None, args.manifest, args.from_stage, options, collect_invalid=True).report()
         else:
             result = advance_chain(Settings.load(), args.manifest, from_stage=args.from_stage, **options)
         return True, result

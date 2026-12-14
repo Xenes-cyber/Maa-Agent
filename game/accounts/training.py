@@ -14,18 +14,19 @@ from ..artifacts.retention import retain_observation, retention_scope
 from ..execution.cancellation import check_cancel as ensure_active
 
 
-def confirm_identity(vision, observation, name, roi, *, native_selected=None, metadata=None):
+def confirm_identity(vision, observation, name, roi, *, native_selected=None, metadata=None, image=None):
     if matching(observation, [name], roi, threshold=.75):
         return {'method': 'complete_name', 'name': name}
     regional = []
+    source = {'image': image} if image is not None else {}
     for contrast in (False, True):
-        words = vision.read_words(roi, contrast=contrast)
+        words = vision.read_words(roi, contrast=contrast, **source)
         regional.extend(words)
         if matching({'words': words}, [name], roi, threshold=.6):
             return {'method': 'regional_name', 'name': name}
     preprocess = getattr(type(vision), 'identity_words', None)
     if callable(preprocess):
-        words = vision.identity_words(roi)
+        words = vision.identity_words(roi, **source)
         regional.extend(words)
         if matching({'words': words}, [name], roi, threshold=.6):
             return {'method': 'preprocessed_name', 'name': name}
@@ -64,7 +65,7 @@ def confirm_identity(vision, observation, name, roi, *, native_selected=None, me
         detail_roi = [650, 100, 630, 620]
         words = list(observation.get('words', []))
         for contrast in (False, True):
-            words.extend(vision.read_words(detail_roi, contrast=contrast))
+            words.extend(vision.read_words(detail_roi, contrast=contrast, **source))
         details = {'words': words}
         branch_hit = matching(details, [branch], detail_roi, .85) if branch else []
         talent_hits = matching(details, sorted(unique), detail_roi, .85) if unique else []
