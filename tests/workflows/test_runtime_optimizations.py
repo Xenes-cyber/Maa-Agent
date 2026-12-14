@@ -262,7 +262,7 @@ class RuntimeOptimizationTests(unittest.TestCase):
             full = vision.observe(evidence_dir=folder, name='after')
             self.assertEqual(checkpoint.call_count, 2)
             self.assertEqual(vision.recognize.call_count, 1)
-            for result, call in zip((pixels, full), checkpoint.call_args_list):
+            for result, call in zip((pixels, full), checkpoint.call_args_list, strict=True):
                 path = Path(result['screenshot'])
                 self.assertEqual(call.kwargs['protected'], (path,))
                 self.assertEqual(json.loads(path.with_suffix('.json').read_text(encoding='utf-8')), result)

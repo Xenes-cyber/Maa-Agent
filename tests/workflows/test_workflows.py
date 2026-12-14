@@ -155,7 +155,7 @@ class WorkflowTests(unittest.TestCase):
     def test_mixed_chain_runs_practice_only_for_paid_stages(self):
         source = self.root / 'chain.json'
         source.write_text(json.dumps([{'stage': stage, 'file': f'{name}.json'}
-                                      for name, stage in zip('abc', ('17-13', '17-14', '17-15'))]))
+                                      for name, stage in zip('abc', ('17-13', '17-14', '17-15'), strict=True)]))
         vision = Mock()
         vision.observe.return_value = {'state': 'formation'}
         def opened(stage, *, cancel_paths):

@@ -96,7 +96,7 @@ class Progress:
         signature = str(found.get('text', '')) if floor_read else str(found.get('template', ''))
         key = (task, str(self.stage), tuple(found.get('rect') or []), signature)
         if self.key and key[:2] == self.key[:2] and key[3] == self.key[3] and len(key[2]) == len(self.key[2]) \
-                and all(abs(a - b) <= 4 for a, b in zip(key[2], self.key[2])):
+                and all(abs(a - b) <= 4 for a, b in zip(key[2], self.key[2], strict=True)):
             key = self.key
         counter = details.get('exec_times')
         if key != self.key:

@@ -224,7 +224,7 @@ class JobStartupTests(IsolatedTest):
             with self.subTest(executor=executor):
                 saved = {'run_id': self.folder.name, 'executor': executor, 'game_result': 'full_clear',
                          'completion_events': [{'message': 20003, 'body': {'what': 'StageDrops'}}]}
-                def finish(run_id):
+                def finish(run_id, saved=saved):
                     self.save(self.folder / 'result.json', saved)
                     raise failure
                 with patch.object(runner, 'worker', side_effect=finish):

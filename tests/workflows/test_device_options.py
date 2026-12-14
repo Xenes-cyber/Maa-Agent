@@ -1,6 +1,6 @@
 import os
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from maa_agent.device.vision import Vision
 from maa_agent.managed import roguelike
@@ -37,7 +37,8 @@ class DeploymentOptionsTests(CliTest):
     def test_bad_frame_reports_actual_width_height_before_coordinate_or_ocr_use(self):
         instance = Vision.__new__(Vision)
         for width, height in ((720, 1280), (1280, 800)):
-            job = SimpleNamespace(done=True, succeeded=True, get=lambda: SimpleNamespace(shape=(height, width, 3)))
-            instance.controller = SimpleNamespace(post_screencap=lambda: job)
+            image = SimpleNamespace(shape=(height, width, 3))
+            job = SimpleNamespace(done=True, succeeded=True, get=Mock(return_value=image))
+            instance.controller = SimpleNamespace(post_screencap=Mock(return_value=job))
             with self.assertRaisesRegex(ValueError, f'{width}x{height}'):
                 instance.pixels()

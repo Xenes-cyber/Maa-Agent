@@ -103,10 +103,13 @@ class ResumeAndOcrTests(IsolatedTest):
                       calendar, calendar, {'state': 'home'},
                       {'state': 'announcement', 'matches': {'announcement_close': {'box': [1175, 40, 58, 58]}}}]
             vision = Vision.__new__(Vision)
-            vision.observe = Mock(side_effect=lambda **kwargs: frames.pop(0) if frames else {'state': 'home'})
+            vision.observe = Mock(side_effect=lambda frames=frames, **kwargs: frames.pop(0) if frames else {'state': 'home'})
             vision.click_match = Mock()
-            with patch.object(recovery.time, 'monotonic', side_effect=lambda: clock[0]), \
-                    patch.object(recovery.time, 'sleep', side_effect=lambda t: clock.__setitem__(0, clock[0] + t)):
+            def sleep(seconds, clock=clock):
+                clock[0] += seconds
+
+            with patch.object(recovery.time, 'monotonic', side_effect=lambda clock=clock: clock[0]), \
+                    patch.object(recovery.time, 'sleep', side_effect=sleep):
                 if direct:
                     self.assertEqual(vision.home()['state'], 'home')
                 else:

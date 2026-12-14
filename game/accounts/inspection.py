@@ -44,7 +44,7 @@ def _confirmed(first, second, conflicts):
         facts['skill_level'] = first['skill_level']
     if 'masteries' in first and 'masteries' in second:
         levels = [a if agree(f'masteries.{i}', a, b) else None
-                  for i, (a, b) in enumerate(zip(first['masteries'], second['masteries']), 1)]
+                  for i, (a, b) in enumerate(zip(first['masteries'], second['masteries'], strict=False), 1)]
         if any(value is not None for value in levels):
             facts['masteries'] = levels
     modules = {code: value for code, value in first.get('modules', {}).items()
@@ -57,7 +57,7 @@ def _confirmed(first, second, conflicts):
 def _read_cards(vision, known, folder, frames, cancellations):
     from ..device.vision import wait
     a, b = (row['manage'] for row in frames)
-    if not a or not b or any(abs(x - y) > 6 for x, y in zip(a['box'], b['box'])):
+    if not a or not b or any(abs(x - y) > 6 for x, y in zip(a['box'], b['box'], strict=False)):
         raise ValueError('module_entry_not_verified: expected a stable management button')
     check_cancel(cancellations)
     vision.click_match(b)
