@@ -34,6 +34,10 @@ def add_training(sub):
     sync.add_argument('--account', default='current')
     sync.add_argument('--refresh-catalog', action='store_true')
     sync.add_argument('--timeout', type=int, default=1800)
+    estimate = sub.add_parser('plan-training', help='Calculate inventory and crafting needs from saved data offline')
+    estimate.add_argument('plan', type=Path)
+    estimate.add_argument('--account', default='current')
+    estimate.add_argument('--game-data', type=Path)
     raising = sub.add_parser('raise-operator', help='Execute an explicit native or identity-checked screen training plan')
     raising.add_argument('plan', type=Path)
     raising.add_argument('--account', default='current')
@@ -86,6 +90,9 @@ def dispatch(args):
     if args.command == 'raise-operator':
         from ..accounts.training import train
         return True, train(Settings.load(), args.plan, args.account, args.timeout)
+    if args.command == 'plan-training':
+        from ..accounts.planning import plan_training
+        return True, plan_training(args.plan, args.account, args.game_data)
     if args.command == 'level-operator':
         from ..accounts.leveling import level_operator
         return True, level_operator(Settings.load(), args.name, args.target, args.account, args.role, args.from_current, args.timeout)

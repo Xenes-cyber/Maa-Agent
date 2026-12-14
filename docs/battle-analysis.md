@@ -70,9 +70,9 @@ python -m maa_agent intel stage 1-7 --stage-id main_01-07
 python -m maa_agent copilot lint data/copilots/1-7.json --intel data/game-data/intel/main_01-07.json
 ```
 
-数据源是 [Kengxxiao/ArknightsGameData](https://github.com/Kengxxiao/ArknightsGameData)，保存于本地 `data/game-data/`；可通过 `MAA_AGENT_GAME_DATA_DIR`、`config/agent.toml` 的 `game_data_dir` 或 `--game-data` 指定其他位置。`sources.json` 记录下载来源和时间。表数据覆盖干员、基础/技能射程、关卡、区域和敌人。
+数据源是 [Kengxxiao/ArknightsGameData](https://github.com/Kengxxiao/ArknightsGameData)，保存于本地 `data/game-data/`；可通过 `MAA_AGENT_GAME_DATA_DIR`、`config/agent.toml` 的 `game_data_dir` 或 `--game-data` 指定其他位置。`sources.json` 记录下载来源和时间。表数据覆盖干员、基础与技能射程、关卡、区域、敌人、物品、合成配方、升级费用与模组。养成表供[离线计算材料](./training.md#先在本地算材料)使用。
 
-`intel stage` 输出地块、路线检查点、原始波次、敌人数据库属性与关卡覆盖项、关卡规则和预设。敌人覆盖项单独保留，便于 Agent 核对当前关卡机制。重复代号通过 `--activity` / `--stage-id` 选择；读取已有单关缓存，更新时显式加 `--refresh`。
+`intel stage` 的完整文件包含地块、路线检查点、原始波次、敌人数据库属性与关卡覆盖项、关卡规则和预设。敌人覆盖项单独保留，便于 Agent 核对当前关卡机制。重复代号通过 `--activity` / `--stage-id` 选择；读取已有单关缓存，更新时显式加 `--refresh`。
 
 `intel stage` 默认输出尺寸、地面和高台格数、路线与波次数、敌人和特殊机制摘要。两用格计在 `tiles.deployable.both`，不会重复计入其他两类。`file` 指向完整地图 JSON，供后续 `lint --intel` 使用。要在终端查看完整地图，加 `--full`。
 

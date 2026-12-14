@@ -82,6 +82,8 @@ def _exact_label(label, value):
 
 
 def validate_plan(plan):
+    if not isinstance(plan, dict) or not isinstance(plan.get('native', {}), dict):
+        raise ValueError('Training plans and native targets must be JSON objects')
     if not isinstance(plan.get('operator'), str) or not plan['operator'].strip():
         raise ValueError('Training requires an exact operator name')
     native = plan.get('native', {})
@@ -284,15 +286,23 @@ def _train_locked(settings, plan, key='current', timeout=1800, parent=None, core
     return result
 
 
-def train(settings, source, key='current', timeout=1800):
+def read_plans(source):
     plan = read_json(source)
     plans = plan if isinstance(plan, list) else [plan]
     if not plans:
         raise ValueError('A training batch requires at least one operator plan')
     for entry in plans:
-        validate_plan(entry)
+        try:
+            validate_plan(entry)
+        except (KeyError, AttributeError, TypeError) as error:
+            raise ValueError('Incomplete screen steps in training plan') from error
+    return plans, isinstance(plan, list)
+
+
+def train(settings, source, key='current', timeout=1800):
+    plans, is_batch = read_plans(source)
     with device_lock(), retention_scope(settings.data / 'debug'):
-        batch_folder = RUNS / uuid4().hex if isinstance(plan, list) else None
+        batch_folder = RUNS / uuid4().hex if is_batch else None
         if batch_folder is not None:
             write_json(batch_folder / 'request.json', {'context': {'kind': 'training-batch', 'account': key}, 'plans': plans})
             write_json(batch_folder / 'result.json', {'run_id': batch_folder.name, 'executor': 'running', 'operators': []})
@@ -321,9 +331,9 @@ def train(settings, source, key='current', timeout=1800):
             if batch_folder is None:
                 raise
             session_error = str(error)
-        if isinstance(plan, list):
+        if is_batch:
             target = account_folder(key)
-            write_json(target / 'last-training-plan.json', plan)
+            write_json(target / 'last-training-plan.json', plans)
             cancelled = (batch_folder / 'cancel').exists() or any(r['executor'] == 'cancelled' for r in results)
             batch = {'run_id': batch_folder.name, 'evidence_dir': str(batch_folder),
                      'executor': 'cancelled' if cancelled else 'error' if session_error or any(r.get('error') for r in results) else 'completed',

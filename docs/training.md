@@ -3,6 +3,31 @@
 晋升、技能升级和专精优先采用已安装 MaaCore 的 `OperProgress`，绕开 maa-cli 对任务类型的覆盖差异。
 等级可使用正式目标命令，模组继续使用当前画面生成的步骤；身份、选择值与结果均按实机证据核对。
 
+## 先在本地算材料
+
+已经有账号的干员和仓库记录时，先用 `plan-training` 看缺口。第一次准备游戏数据需要运行 `intel sync` 下载公开数据。也可用 `intel sync --from DIR` 导入 [ArknightsGameData](https://github.com/Kengxxiao/ArknightsGameData) 的本地副本。老版本的关卡数据包仍能导入，`skipped_tables` 列出需要另行补齐的养成表。
+
+```powershell
+python -m maa_agent intel sync
+python -m maa_agent plan-training docs/examples/raising-plan.json --account current
+```
+
+第二条命令完全离线。它只读取本地计划、`roster.json`、`depot.json` 和游戏表，不启动模拟器、不写档案、不消耗材料。用 `--game-data DIR` 可选另一份含 `excel/` 或直接存放表文件的目录。需要 `character_table`、`gamedata_const`、`item_table` 和 `building_data`，计划涉及模组时还需 `uniequip_table`。
+
+计划与 `raise-operator` 共用格式。单人用一个对象，批量用数组，重复出现的同一干员从前一次预计达到的状态继续计算。工具会计入晋升前升满级、晋升费用、晋升后从 1 级升级、技能、专精和指定模组各级消耗。屏幕步骤只读取目标，执行前仍需核对现场。
+
+| 需要确认什么 | 读哪个字段 |
+| --- | --- |
+| 能否据此准备材料 | `status` 为 `incomplete` 时先看 `unresolved`。`shortage` 表示已知缺口，`estimate` 表示精度有限，`covered` 表示现有记录可覆盖材料 |
+| 手上材料如何抵扣 | `materials` 按物品 ID 索引。`direct` 是养成本身所需，`required` 还包含合成所需。`credited` 只扣一次库存，`missing` 是合成前的差额 |
+| 从哪一步开始加工 | `crafts` 按先原料后成品排序。`batches` 是计划批数，`craftable_now` 是保留直接消耗、按该顺序模拟后现有材料能支付的批数 |
+| 最终还要获取什么 | `shortages` 列出按配方拆到底仍需获取的物品数量，`4001` 是龙门币。经验另看 `experience` |
+| 需要多少经验和龙门币 | `experience` 将作战记录折成总经验，`lmd` 包含升级、晋升、模组和加工费用。`required` 与 `missing` 按整级预算，`minimum_required` 与 `minimum_missing` 给出对应下界 |
+
+例如目标需要 4 个双芯片，库存有 1 个双芯片、3 个芯片组和 1 个助剂。只需再合成 3 个双芯片，扣除库存后还缺 3 个同职业芯片组和 2 个助剂。批量计划也只共用一份库存。
+
+`precision_limited` 会指出当前等级内已有经验未知、库存取整或龙门币缺读等情况。金额优先采用同一份仓库记录内的精确首页读数。预算忽略副产物、芯片互换、作战记录溢出和基建设施条件，不能证明当前页面可以执行。检查 `roster_at`、`depot_at` 和 `unresolved`，根据最新画面确认账号、训练室、模组任务与资源授权。
+
 ## 晋升与技能
 
 [养成计划示例](./examples/raising-plan.json) 的目标是将芬晋升到精一、技能提升到 7 级。把示例另存为 `data/plans/fang.json`，按实际目标和库存调整后，在项目根目录运行以下命令。
