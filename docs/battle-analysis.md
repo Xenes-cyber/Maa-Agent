@@ -19,7 +19,7 @@ python -m maa_agent support-bundle RUN_ID
 命令在本机临时目录创建一个 ZIP，返回 `file` 路径。也可用 `--output .runtime/report.zip` 指定新文件，已有文件会保留。压缩包只含两份摘要。
 
 - `doctor.json` 包含操作系统、架构、Python 和依赖版本以及配置、资源等检查的状态。跳过 ADB 设备、进程和画面检查。
-- `why.json` 包含执行状态、游戏结果、步骤与错误等类别的数量、是否截断和是否有证据。
+- `why.json` 包含任务类型 `kind`、执行状态、游戏结果、错误码 `error_code`、步骤与错误等类别的数量、是否截断和是否有证据。`core_version_source` 为 `task` 时，`core_version` 来自任务记录。标为 `doctor` 时仅表示导出时的本机版本。无法确认的字段显示 `unknown`。
 
 导出使用固定字段和枚举值，省略任务号、账号、设备地址、绝对路径、原始日志、报错正文、截图和 OCR 文本。`file` 是本机路径，请勿把整段终端输出发到公开问题里。命令不会上传文件。请先解压检查，再决定是否分享。
 

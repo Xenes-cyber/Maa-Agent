@@ -44,8 +44,57 @@ class SupportTests(CliTest):
         why = contents['why.json']
         self.assertEqual(why['executor'], 'failed')
         self.assertEqual(why['game_result'], 'partial_clear')
+        self.assertEqual(why['kind'], 'fight')
+        self.assertEqual(why['error_code'], 'unknown')
+        self.assertEqual(why['core_version'], 'unknown')
         self.assertEqual(why['totals']['errors'], 1)
         self.assertTrue(why['has_evidence'])
+
+    def test_task_categories_and_recorded_core_version_survive_without_a_device(self):
+        self.save(self.folder / 'request.json', {'context': {'kind': 'story', 'note': self.private}})
+        self.save(self.folder / 'result.json', {'executor': 'starting', 'game_result': 'not_applicable',
+                  'error_code': 'intervention_required', 'core_version': 'v6.23.3'})
+        status, result = self.invoke('support-bundle', self.folder.name)
+        self.assertEqual(status, 0, result)
+        with ZipFile(result['file']) as archive:
+            task = json.loads(archive.read('why.json'))
+        self.assertEqual(task['kind'], 'story')
+        self.assertEqual(task['executor'], 'starting')
+        self.assertEqual(task['game_result'], 'not_applicable')
+        self.assertEqual(task['error_code'], 'intervention_required')
+        self.assertEqual((task['core_version'], task['core_version_source']), ('v6.23.3', 'task'))
+        self.assertNotIn('PrivateName', str(task))
+
+    def test_current_core_is_labeled_and_never_overrides_a_native_task_version(self):
+        for native, expected in (({}, ('v6.23.3', 'doctor')), ({'core_version': '6.20.1'}, ('6.20.1', 'task'))):
+            self.save(self.folder / 'result.json', {'context': {'kind': 'daily'}, 'native': native})
+            with patch.object(doctor.Settings, 'load', return_value=self.settings), \
+                    patch.object(doctor, '_command', return_value='maa-cli v0.7.8\r\nMaaCore v6.23.3'), \
+                    patch.object(config.Settings, 'resource_root', side_effect=ValueError(self.private)):
+                status, result = self.invoke('support-bundle', self.folder.name)
+            self.assertEqual(status, 0, result)
+            with ZipFile(result['file']) as archive:
+                task = json.loads(archive.read('why.json'))
+                checks = json.loads(archive.read('doctor.json'))['checks']
+            self.assertEqual(checks['maa_core']['version'], 'v6.23.3')
+            self.assertEqual((task['core_version'], task['core_version_source']), expected)
+
+    def test_malformed_or_untrusted_additions_are_not_exported(self):
+        for value in (self.private, '127.0.0.1', 'v6.23.3 ' + self.private, [self.private], {'key': self.private}):
+            self.save(self.folder / 'result.json', {'context': {'kind': value}, 'error_code': value,
+                      'core_version': value, 'native': value, 'executor': value, 'game_result': value})
+            with patch.object(doctor.Settings, 'load', return_value=self.settings), \
+                    patch.object(doctor, '_command', return_value='MaaCore ' + str(value)), \
+                    patch.object(config.Settings, 'resource_root', side_effect=ValueError(self.private)):
+                status, result = self.invoke('support-bundle', self.folder.name)
+            self.assertEqual(status, 0, result)
+            with ZipFile(result['file']) as archive:
+                task = json.loads(archive.read('why.json'))
+                content = str(task) + str(archive.read('doctor.json'))
+            for field in ('kind', 'executor', 'game_result', 'error_code', 'core_version', 'core_version_source'):
+                self.assertEqual(task[field], 'unknown')
+            for private in ('PrivateName', '127.0.0.1', 'NOT_FOR_EXPORT'):
+                self.assertNotIn(private, content)
 
     def test_no_device_checks_even_when_settings_resolve_and_package_version_is_untrusted(self):
         with patch.object(doctor.Settings, 'load', return_value=self.settings), \
