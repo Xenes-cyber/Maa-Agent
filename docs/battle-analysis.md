@@ -8,6 +8,21 @@ python -m maa_agent why RUN_ID
 python -m maa_agent review-battle-frames RUN_ID --since 30 --until 120 --limit 8
 ```
 
+## 导出可分享的诊断摘要
+
+用 `runs` 找到任务号，把下方 `RUN_ID` 换成该值。
+
+```powershell
+python -m maa_agent support-bundle RUN_ID
+```
+
+命令在本机临时目录创建一个 ZIP，返回 `file` 路径。也可用 `--output .runtime/report.zip` 指定新文件，已有文件会保留。压缩包只含两份摘要。
+
+- `doctor.json` 包含操作系统、架构、Python 和依赖版本以及配置、资源等检查的状态。跳过 ADB 设备、进程和画面检查。
+- `why.json` 包含执行状态、游戏结果、步骤与错误等类别的数量、是否截断和是否有证据。
+
+导出使用固定字段和枚举值，省略任务号、账号、设备地址、绝对路径、原始日志、报错正文、截图和 OCR 文本。`file` 是本机路径，请勿把整段终端输出发到公开问题里。命令不会上传文件。请先解压检查，再决定是否分享。
+
 ## 自动保留错误出现时的画面
 
 CLI 检测到错误日志时先留图，再进行后续识别。原生 Core 在错误回调后读取最近采集帧。结果的 `evidence` 包含：

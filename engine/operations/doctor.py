@@ -41,7 +41,9 @@ def _git_check():
             'fix': 'Reuse the existing executable path for repository commands; configure the user environment separately if desired.'}
 
 
-def diagnose(observe=False, activity=None):
+def diagnose(observe=False, activity=None, *, check_device=True):
+    if observe and not check_device:
+        raise ValueError('Observation requires device access')
     checks = []
     resource_info = None
 
@@ -78,6 +80,7 @@ def diagnose(observe=False, activity=None):
             return detail
 
         check('resources', resources, 'Repair MAA resources with maa install or correct MAA_AGENT_DATA_DIR.')
+    if settings is not None and check_device:
         check('adb_device', lambda: _device_state(settings), 'Start the emulator and check its ADB address and authorization.')
         from ..execution.ownership import adb_paths
         paths = adb_paths(settings.adb)

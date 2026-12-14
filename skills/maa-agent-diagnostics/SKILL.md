@@ -16,6 +16,6 @@ license: AGPL-3.0-only
 
 退出码：`0` 调用成功，`1` 执行、战斗或综合诊断失败，`2` 参数/作业格式需调整，`3` 需要人工确认或新画面，`4` 设备占用，`5` 环境或上游格式问题。`upstream_format` 与 `not_found` 分开处理：前者核对数据协议，后者调整查询。
 
-完整说明见项目 `docs/battle-analysis.md`。
+准备反馈问题时可用 `support-bundle RUN_ID` 在本机生成只包含检查状态和统计信息的 ZIP，设备检查会跳过。请用户审阅内容后决定是否分享，保留原始日志、截图和本机路径在本地。完整说明见项目 `docs/battle-analysis.md`。
 
 长挂使用 daemon status 的语义进度，结合连续目标与时间判断假活。why 的时间窗先定位当前和轮转文件；window_indexed、tail_only、truncated 报告覆盖。CLI 错误留图通过独立只读连接响应，原生缓存帧仍明确标注来源。
