@@ -1,26 +1,19 @@
 """Local log facts and time-scoped MAA evidence, independent of device access."""
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
 from ..config import RUNS, write_json, read_json
 from .evidence import attach_evidence as attach_evidence
+from .log_reader import (
+    STAMP as STAMP, log_time as log_time, read_records, timestamp, window_slice as window_slice,
+)
 
-STAMP = re.compile(r'^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)?)\]')
 CALLBACK = re.compile(r'append_callback\s*\|\s*(\w+)\s+(\{.*)')
 
 
 def now():
     return datetime.now(timezone.utc).isoformat()
-
-
-def timestamp(value):
-    if value is None:
-        return None
-    if not isinstance(value, str):
-        raise ValueError('Expected an ISO timestamp')
-    value = datetime.fromisoformat(value.replace('Z', '+00:00'))
-    return value.astimezone(timezone.utc)
 
 
 def maa_shots(root, since, until, limit=12):
@@ -74,77 +67,6 @@ def _event(message, body, at, source):
     return {'event': message, 'body': body, 'at': at, 'source': source}
 
 
-def _parse_log_line(line):
-    match = STAMP.match(line)
-    if match:
-        return timestamp(match[1]), None
-    parsed = None
-    if line.startswith('{'):
-        try:
-            parsed = json.loads(line)
-            return timestamp(parsed.get('observed_at')), parsed
-        except ValueError:
-            # A usable callback may have a malformed timestamp.
-            pass
-    return None, parsed
-
-
-def log_time(line):
-    return _parse_log_line(line)[0]
-
-
-def window_slice(path, start, end, budget):
-    """Locate the requested time before applying the retained-byte budget."""
-    size = path.stat().st_size
-    indexed = False
-    offset = max(0, size - budget)
-    with path.open('rb') as file:
-        if start is not None:
-            low, high = 0, size
-            indexed = True
-            while high - low > 65536:
-                middle = (low + high) // 2
-                file.seek(middle)
-                file.readline()
-                found = None
-                for _ in range(128):
-                    line = file.readline(16384)
-                    if not line:
-                        break
-                    found = log_time(line.decode('utf-8-sig', errors='replace'))
-                    if found is not None:
-                        break
-                if found is None:
-                    indexed = False
-                    break
-                if found < start - timedelta(seconds=3):
-                    low = file.tell()
-                else:
-                    high = middle
-            if indexed:
-                offset = low
-        file.seek(offset)
-        if offset and not indexed:
-            file.readline()
-        offset = file.tell()
-        data, used, cut = [], 0, False
-        while True:
-            line = file.readline(budget - used + 1)
-            if not line:
-                break
-            at = log_time(line.decode('utf-8-sig', errors='replace'))
-            if at is not None and start is not None and at < start - timedelta(seconds=3):
-                continue
-            if at is not None and end is not None and at > end + timedelta(seconds=5):
-                break
-            if used + len(line) > budget:
-                cut = True
-                break
-            data.append(line)
-            used += len(line)
-    return b''.join(data), offset, indexed, cut or (offset > 0 and not indexed)
-
-
 def _diagnostic_sources(run_id, log_dir, since, until):
     if run_id:
         from ..execution.runner import run_folder
@@ -181,46 +103,6 @@ def _diagnostic_sources(run_id, log_dir, since, until):
     if start and end and start > end:
         raise ValueError('until must follow since')
     return folder, roots, start, end
-
-
-def _read_records(roots, start, end):
-    files, seen, total_bytes, truncated = [], set(), 0, False
-    budget = 16 * 1024**2
-    records = []
-    for root in roots:
-        paths = sorted((p for p in root.rglob('*') if p.is_file() and re.search(r'\.(?:log|jsonl)(?:\.\d+)?$', p.name, re.I)),
-                       key=lambda p: p.stat().st_mtime, reverse=True) if root.is_dir() else []
-        for path in paths:
-            if path.is_symlink():
-                continue
-            resolved = path.resolve()
-            if resolved in seen:
-                continue
-            seen.add(resolved)
-            source_path = str(resolved)
-            remaining = budget - total_bytes
-            if remaining <= 0:
-                truncated = True
-                break
-            try:
-                data, offset, indexed, cut = window_slice(path, start, end, remaining)
-            except OSError as error:
-                files.append({'path': source_path, 'error': str(error)})
-                truncated = True
-                continue
-            total_bytes += len(data)
-            truncated |= cut
-            files.append({'path': source_path, 'bytes_read': len(data), 'tail_only': bool(offset and not indexed), 'window_indexed': indexed})
-            for number, line in enumerate(data.decode('utf-8-sig', errors='replace').splitlines(), 1):
-                at, parsed = _parse_log_line(line)
-                if at and ((start and at < start - timedelta(seconds=3)) or (end and at > end + timedelta(seconds=5))):
-                    continue
-                source = {'path': source_path, 'line': number, 'tail_offset': offset}
-                records.append((at, line, parsed, source))
-    # Stable sorting retains file and line order for tied or absent timestamps.
-    earliest = datetime.min.replace(tzinfo=timezone.utc)
-    records.sort(key=lambda record: record[0] or earliest)
-    return records, files, total_bytes, truncated
 
 
 def _record_step(facts, details, found, stamp, source):
@@ -306,7 +188,7 @@ def explain(run_id=None, log_dir=None, since=None, until=None, limit=100):
     if type(limit) is not int or not 1 <= limit <= 2000:
         raise ValueError('limit uses 1..2000')
     folder, roots, start, end = _diagnostic_sources(run_id, log_dir, since, until)
-    records, files, total_bytes, cut = _read_records(roots, start, end)
+    records, files, total_bytes, cut = read_records(roots, start, end)
     facts, malformed = _collect_facts(records)
     totals = {key: len(value) for key, value in facts.items() if isinstance(value, list)}
     for key, value in facts.items():
