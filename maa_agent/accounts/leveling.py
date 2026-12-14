@@ -137,6 +137,97 @@ def select_target(vision, observation, target, maximum, cancellations):
     raise ValueError('level_selection_limit: target remains unconfirmed; experience and LMD stay unspent')
 
 
+def _confirmed_level(result, actual, elite, status):
+    facts = {'level': actual}
+    if elite is not None:
+        facts['elite'] = elite
+    result.update(executor='completed', status=status, actual_level=actual, confirmed_facts=facts)
+
+
+def _already_satisfied(result, before, known, target, elite):
+    initial = current_level(before)
+    if target != 'max' and initial is not None and initial >= target:
+        status = 'already_satisfied' if initial == target else 'already_above_target'
+        _confirmed_level(result, initial, elite, status)
+        return True
+    if not before.get('matches', {}).get('level_max'):
+        return False
+    caps = known.get('level_caps', [])
+    actual = initial or (caps[elite] if elite is not None and elite < len(caps) else None)
+    if actual is None:
+        raise ValueError('level_max_value_not_verified: inspect current level and phase')
+    if target == 'max' or actual >= target:
+        _confirmed_level(result, actual, elite, 'already_satisfied')
+        return True
+    return False
+
+
+def _open_level_panel(vision, before):
+    enter = before.get('matches', {}).get('level_enter')
+    if not enter:
+        label = text_target(before, 'LV', [880, 70, 200, 150])
+        if label:
+            enter = {'box': [label['box'][0] + 10, label['box'][1] + 50, 20, 20]}
+    if not enter:
+        raise ValueError('level_entry_not_verified: inspect the operator level button')
+    vision.click_match(enter)
+    time.sleep(.5)
+    panel = vision.observe(save=False, detail='state')
+    maximum = maximum_level(panel)
+    if maximum is None or not text_target(panel, '目标等级', [300, 360, 240, 110]):
+        raise ValueError('level_panel_not_verified: target label and phase maximum are required')
+    return panel, maximum
+
+
+def _confirm_selection(vision, folder, desired, cancellations):
+    # Always reread the target on a fresh frame before each confirmation.
+    selected = vision.observe(evidence_dir=folder, name='selected', detail='state')
+    if read_selection(vision, selected) != desired:
+        raise ValueError('level_changed_before_confirmation: inspect the fresh target reading')
+    book_confirm = text_target(selected, '确定', [1080, 400, 200, 150]) or selected.get('matches', {}).get('level_book_confirm')
+    if book_confirm:
+        check_cancel(cancellations)
+        vision.click_match(book_confirm)
+        time.sleep(.8)
+        selected = vision.observe(save=False, detail='state')
+    elif not (text_target(selected, '提升等级', [1040, 530, 240, 170]) or selected.get('matches', {}).get('level_confirm')):
+        raise ValueError('level_book_confirm_not_verified: inspect the level-selection confirm button')
+    settled_selection(vision, selected, cancellations)
+    selected = vision.observe(evidence_dir=folder, name='before-spend', detail='state')
+    if read_selection(vision, selected) != desired:
+        raise ValueError('level_changed_before_confirmation: inspect selection before spending')
+    confirm = text_target(selected, '提升等级', [1040, 530, 240, 170]) or selected.get('matches', {}).get('level_confirm')
+    if not confirm:
+        raise ValueError('level_confirm_not_verified: inspect selected experience records')
+    check_cancel(cancellations)
+    vision.click_match(confirm)
+
+
+def _verify_level(vision, folder, result, desired, target, cancellations):
+    for _ in range(12):
+        check_cancel(cancellations)
+        time.sleep(.4)
+        after = vision.observe(evidence_dir=folder, name='after')
+        result['after'] = after
+        actual = current_level(after)
+        if actual == desired:
+            return actual
+        if target == 'max' and after.get('matches', {}).get('level_max'):
+            return desired
+    raise ValueError('level_result_not_verified: retain the submitted action and inspect current level before retrying')
+
+
+def _record_level(result, key, name, folder):
+    if 'elite' not in result['confirmed_facts']:
+        result['account_update'] = {'status': 'pending', 'reason': 'Level observed; sync account to bind the current elite phase'}
+        return
+    try:
+        result['account_update'] = update_operator_facts(key, name, result['confirmed_facts'], str(folder), training=True)
+    except Exception as error:
+        result['account_update'] = {'status': 'failed', 'error': str(error)}
+        result.setdefault('error', 'Account refresh failed after the verified level action; retain the observed facts')
+
+
 def level_operator(settings, name, to, key='current', role=None, from_current=False, timeout=600,
                    *, vision=None, owns_lock=False, cancel_paths=(), record=True):
     from ..device.vision import Vision
@@ -172,75 +263,20 @@ def level_operator(settings, name, to, key='current', role=None, from_current=Fa
         check_cancel(cancellations)
         phases = [phase for phase in range(3) if before.get('matches', {}).get(f'elite_{phase}')]
         elite = phases[0] if len(phases) == 1 else None
-        initial = current_level(before)
-        if target != 'max' and initial is not None and initial >= target:
-            result.update(executor='completed', status='already_satisfied' if initial == target else 'already_above_target',
-                          actual_level=initial, confirmed_facts={'level': initial, **({'elite': elite} if elite is not None else {})})
+        if _already_satisfied(result, before, known, target, elite):
             return result
-        if before.get('matches', {}).get('level_max'):
-            caps = known.get('level_caps', [])
-            actual = initial or (caps[elite] if elite is not None and elite < len(caps) else None)
-            if actual is None:
-                raise ValueError('level_max_value_not_verified: inspect current level and phase')
-            if target == 'max' or actual >= target:
-                result.update(executor='completed', status='already_satisfied', actual_level=actual,
-                              confirmed_facts={'level': actual, **({'elite': elite} if elite is not None else {})})
-                return result
-        enter = before.get('matches', {}).get('level_enter')
-        if not enter:
-            label = text_target(before, 'LV', [880, 70, 200, 150])
-            if label:
-                enter = {'box': [label['box'][0] + 10, label['box'][1] + 50, 20, 20]}
-        if not enter:
-            raise ValueError('level_entry_not_verified: inspect the operator level button')
-        vision.click_match(enter)
-        time.sleep(.5)
-        panel = vision.observe(save=False, detail='state')
-        maximum = maximum_level(panel)
-        if maximum is None or not text_target(panel, '目标等级', [300, 360, 240, 110]):
-            raise ValueError('level_panel_not_verified: target label and phase maximum are required')
+
+        panel, maximum = _open_level_panel(vision, before)
         desired = maximum if target == 'max' else target
-        selected = select_target(vision, panel, desired, maximum, cancellations)
-        selected = vision.observe(evidence_dir=folder, name='selected', detail='state')
-        if read_selection(vision, selected) != desired:
-            raise ValueError('level_changed_before_confirmation: inspect the fresh target reading')
-        book_confirm = text_target(selected, '确定', [1080, 400, 200, 150]) or selected.get('matches', {}).get('level_book_confirm')
-        if book_confirm:
-            check_cancel(cancellations)
-            vision.click_match(book_confirm)
-            time.sleep(.8)
-            selected = vision.observe(save=False, detail='state')
-        elif not (text_target(selected, '提升等级', [1040, 530, 240, 170]) or selected.get('matches', {}).get('level_confirm')):
-            raise ValueError('level_book_confirm_not_verified: inspect the level-selection confirm button')
-        selected, _ = settled_selection(vision, selected, cancellations)
-        selected = vision.observe(evidence_dir=folder, name='before-spend', detail='state')
-        if read_selection(vision, selected) != desired:
-            raise ValueError('level_changed_before_confirmation: inspect selection before spending')
-        confirm = text_target(selected, '提升等级', [1040, 530, 240, 170]) or selected.get('matches', {}).get('level_confirm')
-        if not confirm:
-            raise ValueError('level_confirm_not_verified: inspect selected experience records')
-        check_cancel(cancellations)
-        vision.click_match(confirm)
+        select_target(vision, panel, desired, maximum, cancellations)
+        _confirm_selection(vision, folder, desired, cancellations)
         result['upgrade_submitted'] = True
-        for _ in range(12):
-            check_cancel(cancellations)
-            time.sleep(.4)
-            after = vision.observe(evidence_dir=folder, name='after')
-            result['after'] = after
-            actual = current_level(after)
-            if actual == desired:
-                break
-            if target == 'max' and after.get('matches', {}).get('level_max'):
-                actual = maximum
-                break
-        else:
-            raise ValueError('level_result_not_verified: retain the submitted action and inspect current level before retrying')
+        actual = _verify_level(vision, folder, result, desired, target, cancellations)
         if elite is None:
             caps = known.get('level_caps', [])
             phases = [phase for phase, cap in enumerate(caps) if cap == maximum]
             elite = phases[0] if len(phases) == 1 else None
-        result.update(executor='completed', status='verified', actual_level=actual, after=after,
-                      confirmed_facts={'level': actual, **({'elite': elite} if elite is not None else {})})
+        _confirmed_level(result, actual, elite, 'verified')
     except InterruptedError:
         result.update(executor='cancelled', game_stopped=False)
     except Exception as error:
@@ -248,13 +284,7 @@ def level_operator(settings, name, to, key='current', role=None, from_current=Fa
     finally:
         try:
             if record and result['confirmed_facts']:
-                if 'elite' in result['confirmed_facts']:
-                    result['account_update'] = update_operator_facts(key, name, result['confirmed_facts'], str(folder), training=True)
-                else:
-                    result['account_update'] = {'status': 'pending', 'reason': 'Level observed; sync account to bind the current elite phase'}
-        except Exception as error:
-            result['account_update'] = {'status': 'failed', 'error': str(error)}
-            result.setdefault('error', 'Account refresh failed after the verified level action; retain the observed facts')
+                _record_level(result, key, name, folder)
         finally:
             write_json(folder / 'result.json', result)
     return result
