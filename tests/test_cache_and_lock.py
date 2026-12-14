@@ -99,6 +99,46 @@ class CacheAndLockTests(IsolatedTest):
         self.assertEqual(target.read_bytes(), b'previous fixture')
         self.assertEqual(list(self.root.glob('*.tmp')), [])
 
+    def test_extended_drive_spelling_contends_on_the_same_local_mutex(self):
+        import msvcrt
+        path = self.root / 'cache.lock'
+        extended = Path('\\\\?\\' + str(path))
+        # Simulate resolve() retaining the extended prefix for only one caller.
+        with patch.object(Path, 'resolve', lambda p: p), patch.object(config, '_FILE_LOCKS', {}), \
+                patch.object(msvcrt, 'locking', wraps=msvcrt.locking) as locking:
+            with config.file_lock(path):
+                with self.assertRaises(TimeoutError):
+                    with config.file_lock(extended, timeout=0):
+                        self.fail('Alias entered while the first caller owned the file')
+                self.assertEqual(locking.call_count, 1)
+            with config.file_lock(extended, timeout=.5):
+                pass
+        self.assertEqual(path.read_bytes(), b'0')
+
+    def test_unc_aliases_share_a_key_without_rewriting_volume_paths(self):
+        unc = Path(r'\\server\share\folder\cache.lock')
+        extended = Path(r'\\?\UNC\server\share\folder\cache.lock')
+        volume = Path(r'\\?\Volume{f14f7834-8db8-4bc9-8f53-70b7df2147b1}\cache.lock')
+        self.assertEqual(config._file_lock_key(unc), config._file_lock_key(extended))
+        self.assertEqual(config._file_lock_key(volume), volume)
+
+    def test_new_lock_file_waits_for_ownership_before_writing(self):
+        import msvcrt
+        path = self.root / 'empty.lock'
+        with path.open('a+b') as owner:
+            msvcrt.locking(owner.fileno(), msvcrt.LK_NBLCK, 1)
+            try:
+                with self.assertRaises(TimeoutError):
+                    with config.file_lock(path, timeout=0):
+                        self.fail('Competing writer entered')
+            finally:
+                owner.seek(0)
+                msvcrt.locking(owner.fileno(), msvcrt.LK_UNLCK, 1)
+        self.assertEqual(path.read_bytes(), b'')
+        with config.file_lock(path, timeout=.5):
+            pass
+        self.assertEqual(path.read_bytes(), b'0')
+
     def test_lock_polling_can_cross_ten_seconds(self):
         import msvcrt
         clock = [0]

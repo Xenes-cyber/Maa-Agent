@@ -18,6 +18,19 @@ _FILE_LOCKS = {}
 _FILE_LOCKS_GUARD = threading.Lock()
 
 
+def _file_lock_key(path):
+    """Use one local mutex for ordinary and extended spellings of a resolved Windows path."""
+    prefix = '\\\\?\\'
+    if not path.drive.startswith(prefix):
+        return path
+    suffix = str(path)[len(prefix):]
+    if suffix[:4].lower() == 'unc\\':
+        return Path('\\\\' + suffix[4:])
+    if suffix[1:3] == ':\\':
+        return Path(suffix)
+    return path
+
+
 @contextmanager
 def file_lock(path, timeout=10):
     """Serialize local writers within an explicit monotonic wait budget."""
@@ -27,16 +40,12 @@ def file_lock(path, timeout=10):
     path = Path(path).resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
     with _FILE_LOCKS_GUARD:
-        mutex = _FILE_LOCKS.setdefault(path, threading.Lock())
+        mutex = _FILE_LOCKS.setdefault(_file_lock_key(path), threading.Lock())
     deadline = time.monotonic() + timeout
     if not mutex.acquire(timeout=timeout):
         raise TimeoutError(f'File lock wait exceeded {timeout:g}s: {path}')
     try:
         with path.open('a+b') as file:
-            file.seek(0, os.SEEK_END)
-            if file.tell() == 0:
-                file.write(b'0')
-                file.flush()
             while True:
                 file.seek(0)
                 try:
@@ -50,6 +59,12 @@ def file_lock(path, timeout=10):
                         raise TimeoutError(f'File lock wait exceeded {timeout:g}s: {path}') from error
                     time.sleep(min(.05, remaining))
             try:
+                # Windows permits locking the first byte before it exists. A
+                # second process must also own that byte before initializing it.
+                file.seek(0, os.SEEK_END)
+                if file.tell() == 0:
+                    file.write(b'0')
+                    file.flush()
                 yield
             finally:
                 file.seek(0)
