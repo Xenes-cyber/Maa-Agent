@@ -1,8 +1,5 @@
 """Persistent jobs. Process completion and game completion are distinct."""
-from contextlib import contextmanager
 from collections import deque
-import csv
-import json
 import math
 import os
 from pathlib import Path
@@ -12,20 +9,13 @@ import threading
 import time
 from uuid import uuid4
 from .cancellation import check_cancel
+from .ownership import device_lock
 from . import TERMINAL_EXECUTORS
 from ..config import ROOT, RUNTIME, RUNS, Settings, child_environment, write_json, read_json
-from ..device.state import stage_matches
-from ..artifacts.evidence import restore_evidence
+from ..device.state import stage_matches, verdict
+from ..artifacts.evidence import attach_evidence, restore_evidence
 from ..artifacts.retention import retain_observation, retention_scope
 from .logio import ProcessLog, worker_log
-
-LOCK_DIRECTORY = Path(os.environ.get('LOCALAPPDATA', Path.home() / 'AppData/Local')) / 'Maa-Agent/locks'
-
-
-class DeviceBusy(ValueError):
-    def __init__(self, message, owners=None):
-        super().__init__(message)
-        self.owners = owners or []
 
 
 def run_folder(run_id):
@@ -36,74 +26,9 @@ def run_folder(run_id):
     return legacy if legacy.is_dir() and not current.exists() else current
 
 
-def _process_rows(image):
-    command = ("[Console]::OutputEncoding=[Text.UTF8Encoding]::new(); "
-               f"Get-CimInstance Win32_Process -Filter \"Name='{image}'\" | "
-               "Select-Object ProcessId,ExecutablePath | ConvertTo-Json -Compress")
-    result = subprocess.run(['powershell.exe', '-NoProfile', '-Command', command],
-                            capture_output=True, text=True, encoding='utf-8-sig', timeout=5,
-                            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-    if result.returncode:
-        raise ValueError(result.stderr.strip())
-    rows = json.loads(result.stdout.strip() or '[]')
-    return rows if isinstance(rows, list) else [rows]
-
-
-def process_paths(owners):
-    try:
-        rows = _process_rows('maa.exe')
-        paths = {str(row['ProcessId']): row.get('ExecutablePath') for row in rows}
-        return [{**owner, 'path': paths.get(owner['pid'])} for owner in owners]
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
-        return [{**owner, 'path_status': str(error)} for owner in owners]
-
-
-def adb_paths(configured):
-    detail = {'configured': str(configured), 'processes': [], 'status': 'unavailable'}
-    if os.name != 'nt':
-        detail['reason'] = 'Windows process-path query applies on Windows deployments'
-        return detail
-    try:
-        rows = _process_rows('adb.exe')
-        detail['processes'] = [{'pid': row['ProcessId'], 'path': row.get('ExecutablePath')} for row in rows]
-        paths = [row['path'] for row in detail['processes'] if row['path']]
-        detail['status'] = 'mismatch' if any(
-            os.path.normcase(str(Path(path).resolve())) != os.path.normcase(str(Path(configured).resolve()))
-            for path in paths) else 'aligned' if paths else 'unavailable'
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
-        detail['reason'] = str(error)
-    return detail
-
-
-@contextmanager
-def device_lock():
-    """One active controller per user, shared across checkout/runtime locations."""
-    from ..accounts.guard import assert_clear
-    assert_clear()
-    RUNTIME.mkdir(parents=True, exist_ok=True)
-    LOCK_DIRECTORY.mkdir(parents=True, exist_ok=True)
-    with (LOCK_DIRECTORY / 'device.lock').open('a+b') as file:
-        import msvcrt
-        file.seek(0)
-        try:
-            if file.read(1) == b'':
-                file.write(b'0')
-                file.flush()
-            file.seek(0)
-            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
-        except OSError as error:
-            raise DeviceBusy('device_busy: another harness operation owns the device') from error
-        try:
-            output = subprocess.check_output(['tasklist','/FI','IMAGENAME eq maa.exe','/FO','CSV','/NH'], encoding='utf-8', errors='replace', creationflags=subprocess.CREATE_NO_WINDOW)
-            owners = [{'image': row[0], 'pid': row[1]} for row in csv.reader(output.splitlines())
-                      if len(row) > 1 and row[0].lower() == 'maa.exe']
-            if owners:
-                owners = process_paths(owners)
-                raise DeviceBusy(f'device_busy: external MAA/maa-cli processes: {owners}; close an idle desktop MAA window or stop the other controller first', owners)
-            yield
-        finally:
-            file.seek(0)
-            msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
+def validate_frame_interval(interval, message='record-frames uses zero (disabled) or an interval of at least two seconds'):
+    if not math.isfinite(interval) or (interval != 0 and interval < 2):
+        raise ValueError(message)
 
 
 def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, capture=None, frame_interval=0, cancel_paths=()):
@@ -111,8 +36,7 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
     folder.mkdir(parents=True, exist_ok=True)
     write_json(folder / 'task.json', task)
     from ..artifacts.diagnostics import now, failure_evidence
-    if not math.isfinite(frame_interval) or (frame_interval != 0 and frame_interval < 2):
-        raise ValueError('frame_interval requires at least two seconds')
+    validate_frame_interval(frame_interval, 'frame_interval requires at least two seconds')
     evidence, frames = None, []
     cancellations = (folder / 'cancel', *(Path(path) for path in cancel_paths))
     check_cancel(cancellations)
@@ -155,7 +79,7 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
                 cancelled = any(path.exists() for path in cancellations)
                 if cancelled or time.monotonic() > deadline:
                     reason = 'cancelled' if cancelled else 'timed_out'
-                    if reason == 'timed_out' and evidence is None:
+                    if reason == 'timed_out':
                         evidence = failure_evidence(settings, folder, window['started_at'], capture)
                     break
                 if frame_interval and capture is not None and time.monotonic() >= next_frame:
@@ -193,15 +117,12 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
             'log_capture_complete': not log.drain_incomplete,
             'game_result': 'unknown', 'game_stopped': False}
     if evidence is not None:
-        from ..artifacts.diagnostics import attach_evidence
         attach_evidence(result, evidence)
     return result
 
 
 def start_job(task, context, timeout, sync=False):
-    interval = context.get('frame_interval', 0)
-    if not math.isfinite(interval) or (interval != 0 and interval < 2):
-        raise ValueError('record-frames uses zero (disabled) or an interval of at least two seconds')
+    validate_frame_interval(context.get('frame_interval', 0))
     run_id = uuid4().hex
     folder = run_folder(run_id)
     if context['kind'] == 'copilot':
@@ -235,13 +156,75 @@ def start_job(task, context, timeout, sync=False):
     return {'run_id':run_id, 'executor':'queued', 'worker_pid':process.pid, 'next':'poll'}
 
 
+def _preflight(settings, request, result):
+    before, context = result['before'], request['context']
+    if context['kind'] == 'copilot':
+        confirmed_formation = (context.get('from_formation') and before['state'] == 'formation'
+                               and bool(context.get('expected_stage', '').strip()))
+        if not confirmed_formation and (before['state'] != 'stage_ready' or not stage_matches(context['expected_stage'], before['stage_text'])):
+            raise ValueError('precondition_failed: expected stage must be visible on stage-ready page')
+        from ..battle.copilot import copilot_request, verify_stage_id
+        _, internal = copilot_request(request['task']['tasks'][0]['params']['filename'])
+        if context.get('stage_id') and context['stage_id'] != internal:
+            raise ValueError('precondition_failed: stored stage ID differs from the executable Copilot')
+        difficulty = context.get('difficulty')
+        if difficulty and before.get('difficulty') and before['difficulty'] != difficulty:
+            raise ValueError('precondition_failed: stage difficulty differs from the requested mode')
+        result['stage_binding'] = verify_stage_id(
+            settings, context['expected_stage'], internal, before,
+            activity=context.get('activity'), stage_id=context.get('selected_stage_id'), difficulty=difficulty)
+        context['stage_id'] = internal
+    elif context['kind'] == 'resume':
+        parent = read_json(run_folder(context['parent']) / 'request.json')
+        parent_result = poll(context['parent'])
+        if not parent_result.get('preflight_passed') or parent_result['executor'] not in ('completed', 'failed', 'cancelled', 'timed_out'):
+            raise ValueError('precondition_failed: parent must have passed preflight and stopped its executor')
+        if parent['context'].get('stage_id') != context['stage_id'] or before['state'] != 'in_battle':
+            raise ValueError('precondition_failed: resume requires active battle and matching parent stage')
+
+
+def _observe_after_execution(vision, folder, result, context):
+    # A successful CLI can exit during the black transition before settlement.
+    # Publish each frame so the last observation survives a later capture failure.
+    for attempt in range(4):
+        if attempt:
+            time.sleep(2)
+        if not attempt and context.get('skip_story') and result['executor'] == 'completed':
+            from ..battle.workflow import settle
+            proxy_options = {'save_auto_deploy': True} if context.get('save_auto_deploy') is True else {}
+            after = settle(vision, folder, True, **proxy_options)
+        else:
+            after = retain_observation(vision.observe(evidence_dir=folder, name='after'), folder, 'after')
+        result['after'] = after
+        write_json(folder / 'result.json', {**result, 'executor': 'running'})
+        if result['executor'] != 'completed' or after['state'] != 'unknown':
+            break
+    return after
+
+
+def _finish_battle(vision, folder, result, context):
+    from ..battle.workflow import confirm_proxy_save, dismiss_settlement
+    after = _observe_after_execution(vision, folder, result, context)
+    if after['state'] == 'auto_deploy_save_prompt':
+        after = confirm_proxy_save(vision, after, context.get('save_auto_deploy') is True, (folder / 'cancel',))
+        result['after'] = retain_observation(after, folder, 'after')
+    result['game_result'] = verdict(after, context.get('expected_kills', 400))
+    if context.get('save_auto_deploy') is True and result['executor'] == 'completed' and result['game_result'] == 'full_clear':
+        result['settlement_return'] = dismiss_settlement(vision, folder, context.get('skip_story', False), save_auto_deploy=True)
+    if after['state'] == 'in_battle':
+        result['next'] = 'monitor_or_resume'
+    elif result['game_result'] == 'unknown':
+        result['next'] = 'observe_or_verify'
+    else:
+        result['next'] = 'review_result'
+
+
 def worker(run_id):
     from ..device.vision import Vision
-    from ..device.state import verdict
     folder = run_folder(run_id)
     request = read_json(folder / 'request.json')
-    result = {'run_id':run_id,'executor':'starting','game_result':'unknown',
-              'context':request.get('context', {})}
+    result = {'run_id': run_id, 'executor': 'starting', 'game_result': 'unknown',
+              'context': request.get('context', {})}
     try:
         settings = Settings.load()
         with device_lock(), retention_scope(settings.data / 'debug'):
@@ -253,70 +236,18 @@ def worker(run_id):
             context = request['context']
             result.update(before=before, context=context, preflight_passed=False)
             write_json(folder / 'result.json', result)
-            if context['kind'] == 'copilot':
-                confirmed_formation = (context.get('from_formation') and before['state'] == 'formation'
-                                       and bool(context.get('expected_stage', '').strip()))
-                if not confirmed_formation and (before['state'] != 'stage_ready' or not stage_matches(context['expected_stage'], before['stage_text'])):
-                    raise ValueError('precondition_failed: expected stage must be visible on stage-ready page')
-                from ..battle.copilot import copilot_request, verify_stage_id
-                _, internal = copilot_request(request['task']['tasks'][0]['params']['filename'])
-                if context.get('stage_id') and context['stage_id'] != internal:
-                    raise ValueError('precondition_failed: stored stage ID differs from the executable Copilot')
-                difficulty = context.get('difficulty')
-                if difficulty and before.get('difficulty') and before['difficulty'] != difficulty:
-                    raise ValueError('precondition_failed: stage difficulty differs from the requested mode')
-                result['stage_binding'] = verify_stage_id(
-                    settings, context['expected_stage'], internal, before,
-                    activity=context.get('activity'), stage_id=context.get('selected_stage_id'), difficulty=difficulty)
-                context['stage_id'] = internal
-            elif context['kind'] == 'resume':
-                parent = read_json(run_folder(context['parent']) / 'request.json')
-                parent_result = poll(context['parent'])
-                if not parent_result.get('preflight_passed') or parent_result['executor'] not in ('completed','failed','cancelled','timed_out'):
-                    raise ValueError('precondition_failed: parent must have passed preflight and stopped its executor')
-                if parent['context'].get('stage_id') != context['stage_id'] or before['state'] != 'in_battle':
-                    raise ValueError('precondition_failed: resume requires active battle and matching parent stage')
+            _preflight(settings, request, result)
             result.update(executor='running', preflight_passed=True)
             write_json(folder / 'result.json', result)
             if (folder / 'cancel').exists():
                 result.update(executor='cancelled', game_stopped=False)
                 return
+            options = {}
             if context.get('skip_story'):
-                result.update(execute(settings, request['task'], folder, request['timeout'],
-                                      on_tick=lambda: vision.story_step(cancel_paths=(folder / 'cancel',)), capture=vision.capture,
-                                      frame_interval=context.get('frame_interval', 0)))
-            else:
-                result.update(execute(settings, request['task'], folder, request['timeout'], capture=vision.capture,
-                                      frame_interval=context.get('frame_interval', 0)))
-            if context.get('skip_story') and result['executor'] == 'completed':
-                from ..battle.workflow import settle
-                proxy_options = {'save_auto_deploy': True} if context.get('save_auto_deploy') is True else {}
-                after = settle(vision, folder, True, **proxy_options)
-            else:
-                after = retain_observation(vision.observe(evidence_dir=folder, name='after'), folder, 'after')
-            result['after'] = after
-            write_json(folder / 'result.json', {**result, 'executor': 'running'})
-            # A successful CLI can exit during the black transition before settlement.
-            for _ in range(3):
-                if result['executor'] != 'completed' or after['state'] != 'unknown':
-                    break
-                time.sleep(2)
-                after = retain_observation(vision.observe(evidence_dir=folder, name='after'), folder, 'after')
-                result['after'] = after
-                write_json(folder / 'result.json', {**result, 'executor': 'running'})
-            from ..battle.workflow import confirm_proxy_save, dismiss_settlement
-            if after['state'] == 'auto_deploy_save_prompt':
-                after = confirm_proxy_save(vision, after, context.get('save_auto_deploy') is True, (folder / 'cancel',))
-                result['after'] = retain_observation(after, folder, 'after')
-            result['game_result'] = verdict(after, context.get('expected_kills',400))
-            if context.get('save_auto_deploy') is True and result['executor'] == 'completed' and result['game_result'] == 'full_clear':
-                result['settlement_return'] = dismiss_settlement(vision, folder, context.get('skip_story', False), save_auto_deploy=True)
-            if after['state'] == 'in_battle':
-                result['next'] = 'monitor_or_resume'
-            elif result['game_result'] == 'unknown':
-                result['next'] = 'observe_or_verify'
-            else:
-                result['next'] = 'review_result'
+                options['on_tick'] = lambda: vision.story_step(cancel_paths=(folder / 'cancel',))
+            result.update(execute(settings, request['task'], folder, request['timeout'], **options,
+                                  capture=vision.capture, frame_interval=context.get('frame_interval', 0)))
+            _finish_battle(vision, folder, result, context)
     except InterruptedError:
         result.update(executor='cancelled', game_stopped=False, next='observe_or_verify')
     except Exception as error:
@@ -398,12 +329,16 @@ def handoff_summary(folder, result):
     }
 
 
-def cancel_and_wait(run_id, timeout=30):
-    """Wait for the worker's terminal result before another device operation."""
-    folder = run_folder(run_id)
+def request_cancel(folder):
+    """Signal an existing run without claiming the game has stopped."""
     if not (folder / 'request.json').exists():
         raise ValueError('Unknown run')
     (folder / 'cancel').touch()
+
+
+def cancel_and_wait(run_id, timeout=30):
+    """Wait for the worker's terminal result before another device operation."""
+    request_cancel(run_folder(run_id))
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         result = poll(run_id)

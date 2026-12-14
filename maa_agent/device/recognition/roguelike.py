@@ -1,0 +1,104 @@
+"""Identify theme-specific pages and dialogs from text and template evidence."""
+import re
+from ..labels import matching, normalized
+
+
+def exploration_notes_prompt(words):
+    return bool(matching({'words': words}, ['探索笔记已更新'], [480, 330, 340, 85], .9))
+
+
+def modal(words):
+    observation = {'words': words}
+    for theme, title in (('Sami', '队员访谈录已更新'), ('Sarkaz', '遐想交织录已更新')):
+        titles = matching(observation, [title], [480, 290, 340, 115], .9)
+        if len(titles) == 1:
+            x, _, width, _ = titles[0]['box']
+            return {'kind': 'roguelike_notes_update', 'theme': theme,
+                    'box': [x + width // 2 - 15, 507, 30, 30], 'source': 'verified_' + theme.lower() + '_notes_layout'}
+    close = matching(observation, ['×关闭', 'x关闭'], [90, 65, 150, 80], .8)
+    body = ''.join(normalized(w['text']) for w in words if w.get('score', 0) >= .8
+                   and 180 <= w['box'][0] < 1100 and 140 <= w['box'][1] < 640)
+    theme = 'Sami' if '萨米' in body and any(t in body for t in ('勘察设备', '坍缩范式', '密文板')) else \
+            'Sarkaz' if '思绪' in body and any(t in body for t in ('3种思绪', '思维负荷')) else None
+    if theme and len(close) == 1:
+        return {**close[0], 'kind': 'roguelike_tutorial', 'theme': theme, 'source': 'verified_theme_tutorial_close'}
+    return None
+
+
+def interview_subpage(words):
+    observation = {'words': words}
+    return bool(matching(observation, ['FILE'], [100, 300, 150, 100], .8)
+                and matching(observation, ['PART'], [650, 150, 180, 130], .8)
+                and matching(observation, ['已收录'], [300, 430, 320, 130], .8)
+                and any(w.get('score', 0) >= .8 and re.fullmatch(r'[0-3]\s*/\s*3', w['text'])
+                        and 400 <= w['box'][0] < 650 and 430 <= w['box'][1] < 550 for w in words))
+
+
+def hall(words, flags):
+    observation = {'words': words}
+    right = [950, 470, 330, 250]
+    active_labels = [w for w in words if w.get('score', 0) >= .8 and w['box'][0] >= 950
+                     and 300 <= w['box'][1] < 470 and any(t in normalized(w['text']) for t in ('放弃本次探索', '始于', '驻足于'))]
+    if active_labels or flags.get('roguelike_continue') or matching(observation, ['继续探索'], right, .8):
+        return 'roguelike_hall_active'
+    if flags.get('roguelike_start') or matching(observation, ['开始探索'], right, .8):
+        return 'roguelike_hall_fresh'
+    labels = {normalized(w['text']) for w in words if w.get('score', 0) >= .8 and w['box'][0] >= 950
+              and 490 <= w['box'][1] < 650}
+    if {'开始', '探索'} <= labels:
+        return 'roguelike_hall_fresh'
+    return None
+
+
+def archive_page(words, flags):
+    observation = {'words': words}
+    header = matching(observation, ['查看数据回溯'], [20, 0, 300, 90], .8, 'contains')
+    if not header:
+        return None
+    if matching(observation, ['通讯记录已收录'], [750, 160, 450, 150], .8, 'contains'):
+        return 'roguelike_archive_settlement'
+    title = matching(observation, ['风雪蔽目', '浪离灯熄'], [400, 30, 450, 150], .8)
+    if title or flags.get('roguelike_pass') or flags.get('roguelike_failed'):
+        return 'roguelike_settlement_overview'
+    return None
+
+
+def result_page(words):
+    observation = {'words': words}
+    return bool(matching(observation, ['成功通过'], [0, 460, 500, 200], .8, 'contains')
+                and matching(observation, ['目标生命值'], [580, 100, 360, 150], .8, 'contains')
+                and matching(observation, ['指挥等级'], [580, 230, 360, 150], .8, 'contains'))
+
+
+def special_exp_settlement(words):
+    observation = {'words': words}
+    return bool(matching(observation, ['特勤经验转化已达上限'], [780, 90, 450, 120], .8, 'contains')
+                and matching(observation, ['特勤干员升级'], [780, 210, 450, 100], .8, 'contains'))
+
+
+def theme_entry_blocked(words):
+    return any(word.get('score', 0) >= .8 and 600 <= word['box'][1] < 710
+               and '正在游玩其他主题无法进入' in re.sub(r'[\s,，]', '', word.get('text', '')) for word in words)
+
+
+def classify(state, raw_words, compact, flags):
+    if not flags.get('battle'):
+        if result_page(raw_words):
+            return 'roguelike_battle_report'
+        if special_exp_settlement(raw_words):
+            return 'roguelike_special_exp'
+        if theme_entry_blocked(raw_words):
+            return 'roguelike_theme_blocked'
+        if (archive := archive_page(raw_words, flags)):
+            return archive
+    if state in ('home', 'in_battle', 'stage_ready', 'formation'):
+        return None
+    if flags.get('roguelike_pass') or flags.get('roguelike_failed') or flags.get('roguelike_score'):
+        return 'roguelike_settlement'
+    if (page := hall(raw_words, flags)):
+        return page
+    if state in ('unknown', 'navigable_page') and not flags.get('battle') and \
+            sum(label in compact for label in ('收藏品', '编队', '干员', '密文板', '思绪')) >= 2 and \
+            (flags.get('roguelike_back') or flags.get('menu')):
+        return 'roguelike_rewards' if any(label in compact for label in ('收下', '直接离开', '不要了')) else 'roguelike_map'
+    return None

@@ -3,6 +3,7 @@ import time
 import math
 from ..execution.cancellation import check_cancel
 from ..execution.core import execute_core
+from .overlays import entry_overlay
 from .recovery import recover
 
 FINAL_PAGES = {'roguelike_settlement', 'roguelike_settlement_overview', 'roguelike_archive_settlement',
@@ -20,7 +21,6 @@ def capture(settings, folder, theme, timeout):
 
 
 def prepare_entry(settings, plan, folder, *, finished_exploration=False, cancel_paths=(), timeout=120):
-    from .roguelike import entry_overlay
     theme = plan['params']['theme']
     result = {'theme': theme, 'mode': plan['params'].get('mode', 0)}
     deadline = time.monotonic() + timeout

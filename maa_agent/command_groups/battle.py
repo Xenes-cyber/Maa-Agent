@@ -149,11 +149,10 @@ def dispatch(args):
                                    args.relax_requirements, args.note)
         return True, result
     if args.command in ('advance-stage', 'advance-chain'):
+        from ..battle.manifest import OPT_IN_OPTIONS, STAGE_OPTIONS
         from ..battle.workflow import advance_stage, advance_chain
-        options = {key: getattr(args, key) for key in
-                   ('practice_first', 'zero_ap', 'difficulty', 'formation', 'skip_story', 'timeout',
-                    'activity', 'stage_id', 'reuse_practice_formation', 'frame_interval', 'navigation', 'startup', 'event')}
-        options.update({key: True for key in ('borrow_missing', 'save_auto_deploy') if getattr(args, key, False)})
+        options = {key: getattr(args, key) for key in STAGE_OPTIONS}
+        options.update({key: True for key in OPT_IN_OPTIONS if getattr(args, key, False)})
         if args.command == 'advance-stage':
             result = advance_stage(Settings.load(), args.stage, args.file, **options)
         else:

@@ -7,7 +7,37 @@ import os
 from pathlib import Path
 import shutil
 from ..config import ROOT, Settings, RUNTIME, RUNS
-from .resources import summary, metadata
+from .resources import summary, metadata, missing_assets
+
+
+def _command(args, env=None):
+    result = subprocess.run([str(arg) for arg in args], capture_output=True,
+                            text=True, timeout=20, env=env)
+    if result.returncode:
+        raise ValueError((result.stderr or result.stdout).strip())
+    return result.stdout.strip()
+
+
+def _device_state(settings):
+    state = _command([settings.adb, '-s', settings.device, 'get-state'])
+    if state != 'device':
+        raise ValueError(f'Device is {state}; connect and authorize ADB first')
+    return state
+
+
+def _framework_version():
+    from maa.library import Library
+    return Library.version()
+
+
+def _git_check():
+    git = shutil.which('git')
+    candidates = [Path('C:/Program Files/Git/cmd/git.exe'), Path('C:/Program Files/Git/bin/git.exe'),
+                  Path(os.environ.get('LOCALAPPDATA', str(Path.home() / 'AppData/Local'))) / 'Programs/Git/cmd/git.exe']
+    installed = git or next((str(path) for path in candidates if path.is_file()), None)
+    return {'name': 'git', 'ok': True, 'status': 'passed' if git else 'warning',
+            'detail': {'path': installed, 'on_path': bool(git), 'required_for_game_control': False},
+            'fix': 'Reuse the existing executable path for repository commands; configure the user environment separately if desired.'}
 
 
 def diagnose(observe=False, activity=None):
@@ -22,13 +52,6 @@ def diagnose(observe=False, activity=None):
         except Exception as error:
             checks.append({'name': name, 'ok': False, 'status': 'failed', 'error': str(error), 'fix': fix})
 
-    def command(args, env=None):
-        result = subprocess.run([str(arg) for arg in args], capture_output=True,
-                                text=True, timeout=20, env=env)
-        if result.returncode:
-            raise ValueError((result.stderr or result.stdout).strip())
-        return result.stdout.strip()
-
     settings = check('configuration', Settings.load,
                      'Check the installed maa-cli, profile format, configured paths and ADB address; see docs/configuration.md.')
     # Keep the public result JSON serializable, including failures before settings.
@@ -37,20 +60,14 @@ def diagnose(observe=False, activity=None):
                                 'data': str(settings.data), 'adb': str(settings.adb),
                                 'device': settings.device, 'profile': settings.profile,
                                 'runtime': str(RUNTIME), 'runs': str(RUNS)}
-        check('maa_core', lambda: command([settings.cli, 'version'], settings.cli_environment()),
+        check('maa_core', lambda: _command([settings.cli, 'version'], settings.cli_environment()),
               'Check that maa-cli can run and that MAA Core is installed in the configured data directory.')
 
         def resources():
             nonlocal resource_info
             root = settings.resource_root()
             resource_info = summary(settings)
-            required = ['PaddleOCR/det/inference.onnx', 'PaddleOCR/rec/inference.onnx',
-                        'PaddleOCR/rec/keys.txt', 'template/QuickSwitch/Menu.png',
-                        'template/QuickSwitch/Home.png',
-                        'template/Battle/BattleFlag/BattleOfficiallyBegin.png',
-                        'template/Battle/StageDrops/StageDrops-Stars-3.png',
-                        'template/Battle/StageDrops/StageDrops-Stars-2.png']
-            missing = [path for path in required if not (root / path).is_file()]
+            missing = missing_assets(root)
             if missing:
                 raise ValueError(f'Missing MAA resources in {root}: {", ".join(missing)}; run maa install')
             detail = dict(resource_info)
@@ -60,33 +77,16 @@ def diagnose(observe=False, activity=None):
             return detail
 
         check('resources', resources, 'Repair MAA resources with maa install or correct MAA_AGENT_DATA_DIR.')
-
-        def device():
-            state = command([settings.adb, '-s', settings.device, 'get-state'])
-            if state != 'device':
-                raise ValueError(f'Device is {state}; connect and authorize ADB first')
-            return state
-
-        check('adb_device', device, 'Start the emulator and check its ADB address and authorization.')
-        from ..execution.runner import adb_paths
+        check('adb_device', lambda: _device_state(settings), 'Start the emulator and check its ADB address and authorization.')
+        from ..execution.ownership import adb_paths
         paths = adb_paths(settings.adb)
         checks.append({'name': 'adb_paths', 'ok': True,
                        'status': 'passed' if paths['status'] == 'aligned' else 'warning', 'detail': paths,
                        'fix': 'After game controllers stop, select one ADB executable for the CLI profile and desktop MAA; retain the active server during gameplay.'})
 
-    def framework():
-        from maa.library import Library
-        return Library.version()
-
-    check('maafw', framework, 'Install the project dependencies in the active Python environment and check the native library architecture.')
+    check('maafw', _framework_version, 'Install the project dependencies in the active Python environment and check the native library architecture.')
     check('pillow', lambda: importlib.metadata.version('Pillow'), 'Install the project dependencies in the active Python environment.')
-    git = shutil.which('git')
-    candidates = [Path('C:/Program Files/Git/cmd/git.exe'), Path('C:/Program Files/Git/bin/git.exe'),
-                  Path(os.environ.get('LOCALAPPDATA', str(Path.home() / 'AppData/Local'))) / 'Programs/Git/cmd/git.exe']
-    installed = git or next((str(path) for path in candidates if path.is_file()), None)
-    checks.append({'name': 'git', 'ok': True, 'status': 'passed' if git else 'warning',
-                   'detail': {'path': installed, 'on_path': bool(git), 'required_for_game_control': False},
-                   'fix': 'Reuse the existing executable path for repository commands; configure the user environment separately if desired.'})
+    checks.append(_git_check())
     ok = all(item['ok'] for item in checks)
     if observe and ok:
         def observation():

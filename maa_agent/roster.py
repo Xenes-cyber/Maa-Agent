@@ -1,8 +1,6 @@
-"""Compatibility import for maa_agent.accounts.roster."""
-import sys
-from .accounts import roster as _implementation
+"""Command-line entry point for python -m maa_agent.roster."""
 
 if __name__ == '__main__':
-    _implementation.main()
-else:
-    sys.modules[__name__] = _implementation
+    from .accounts.roster import main
+
+    main()

@@ -3,6 +3,35 @@ from pathlib import Path
 import shutil
 from ..config import read_json
 
+OCR_MODELS = (
+    ('det/inference.onnx', 'det.onnx'),
+    ('rec/inference.onnx', 'rec.onnx'),
+    ('rec/keys.txt', 'keys.txt'),
+)
+REQUIRED_TEMPLATES = {
+    'menu': 'QuickSwitch/Menu.png',
+    'home_entry': 'QuickSwitch/Home.png',
+    'battle': 'Battle/BattleFlag/BattleOfficiallyBegin.png',
+    'stars_3': 'Battle/StageDrops/StageDrops-Stars-3.png',
+    'stars_2': 'Battle/StageDrops/StageDrops-Stars-2.png',
+}
+
+
+def missing_assets(root):
+    required = [f'PaddleOCR/{source}' for source, _ in OCR_MODELS]
+    required.extend(f'template/{source}' for source in REQUIRED_TEMPLATES.values())
+    return [path for path in required if not (root / path).is_file()]
+
+
+def task_definitions(resource):
+    directory = resource / 'tasks'
+    sources = directory.rglob('*.json') if directory.is_dir() else [resource / 'tasks.json']
+    definitions = {}
+    for path in sources:
+        if path.is_file():
+            definitions.update(read_json(path))
+    return definitions
+
 
 def overview_path(settings):
     primary = settings.resource_root() / 'Arknights-Tile-Pos/overview.json'
@@ -34,7 +63,7 @@ def summary(settings):
 
 
 def sync_resources(settings, source):
-    from ..execution.runner import device_lock
+    from ..execution.ownership import device_lock
     source = Path(source).expanduser().resolve()
     if (source / 'resource').is_dir():
         source = (source / 'resource').resolve()

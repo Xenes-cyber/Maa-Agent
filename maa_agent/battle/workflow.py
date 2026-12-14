@@ -2,9 +2,12 @@
 from pathlib import Path
 import time
 from uuid import uuid4
-from ..config import RUNS, write_json, read_json
+from ..config import RUNS, write_json
+from .manifest import entry_options, load_entries, manifest_path
 from .copilot import copilot_request, stage_ids, metadata
-from ..execution.runner import device_lock, execute
+from ..execution.ownership import device_lock
+from ..execution.runner import execute, validate_frame_interval
+from ..device.actions import tap_text
 from ..device.state import stage_matches, verdict, button_matches
 from ..artifacts.retention import retain_observation, retention_scope
 from ..execution.cancellation import check_cancel
@@ -17,7 +20,7 @@ class ProxySaveWaiting(ValueError):
 
 
 def confirm_proxy_save(vision, observation, approved, cancel_paths=()):
-    from ..device.state import auto_deploy_save_prompt
+    from ..device.recognition.prompts import auto_deploy_save_prompt
     if not auto_deploy_save_prompt(observation.get('words', [])):
         raise ValueError('auto_deploy_save_not_verified: inspect the current save confirmation')
     if approved is not True:
@@ -57,19 +60,6 @@ def save_auto_deploy(settings):
         finally:
             write_json(folder / 'result.json', result)
     return result
-
-
-def tap_text(vision, observation, text, min_x=0):
-    if text in ('开始行动', '演习', '开始剧情'):
-        words = button_matches(observation.get('words', []), text)
-    else:
-        from ..device.labels import matching
-        words = matching(observation, [text], [min_x, 0, 1280 - min_x, 720], .85)
-    words = [w for w in words if w['box'][0] + w['box'][2] / 2 >= min_x]
-    if len(words) != 1:
-        raise ValueError(f'Expected one visible {text} button; inspect the current game capture')
-    vision.click_match(words[0])
-    time.sleep(1)
 
 
 def prepared_page(vision, folder, skip_story, allow_battle=False, detail='full'):
@@ -198,20 +188,65 @@ def verify_stage(observation, code, difficulty):
         raise ValueError(f'difficulty_mismatch: expected {difficulty}, observed {actual}')
 
 
+def _check_stage_cost(settings, before, result):
+    # The original frame in result['before'] stays intact when metadata supplies the cost.
+    context = result['context']
+    code, internal, zero_ap = context['expected_stage'], context['stage_id'], context['zero_ap']
+    if before.get('ap_cost') is None and not button_matches(before.get('words', []), '演习'):
+        tutorial = zero_ap is True and '-TR-' in code.upper()
+        rows = metadata(settings) if not tutorial else []
+        known_zero = any(m['stageId'] == internal and m.get('apCost', m.get('ap_cost')) == 0 for m in rows)
+        if tutorial or known_zero:
+            before = {**before, 'ap_cost': 0, 'ap_cost_source': 'tutorial_and_explicit_zero_ap' if tutorial else 'map_metadata'}
+            result['zero_ap_evidence'] = before['ap_cost_source']
+    if zero_ap is None:
+        zero_ap = before.get('ap_cost') == 0 and not button_matches(before.get('words', []), '演习')
+        result['context']['zero_ap'] = zero_ap
+    if zero_ap:
+        if before.get('ap_cost') != 0:
+            raise ValueError('zero_ap_not_verified: explicitly confirmed zero cost is required')
+    elif before.get('ap_cost') is None or before.get('sanity') is None:
+        raise ValueError('sanity_not_verified: inspect the stage cost and current sanity')
+    elif before['sanity'] < before['ap_cost']:
+        raise ValueError('low_sanity: task stopped with medicine and stones disabled')
+    return before, zero_ap
+
+
+def _reopen_after_practice(vision, folder, code, difficulty, skip_story, practice):
+    if practice.get('game_result') != 'full_clear':
+        raise ValueError('practice_not_three_stars: inspect or adapt the strategy before spending sanity')
+    after = practice['after']
+    if after['state'] != 'settlement':
+        raise ValueError('practice_settlement_not_verified')
+    dismiss_settlement(vision, folder / 'practice', skip_story)
+    before = vision.open_stage(code, cancel_paths=(folder / 'cancel',))
+    verify_stage(before, code, difficulty)
+    if before.get('sanity') is None or before.get('ap_cost') is None or before['sanity'] < before['ap_cost']:
+        raise ValueError('low_or_unknown_sanity_before_real: inspect the current stage')
+    return before
+
+
+def _record_battle_result(result, real):
+    result.update(real=real, executor=real['executor'], game_result=real.get('game_result', 'unknown'), after=real.get('after'))
+    if real.get('error'):
+        result['error'] = real['error']
+        result['next'] = real.get('next', 'inspect_real_result')
+    elif real['game_result'] != 'full_clear':
+        result['error'] = f'real_result_not_verified: {real["game_result"]}; inspect or adapt the strategy'
+
+
 def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
                   difficulty='standard', formation=True, skip_story=True, timeout=2400,
                   vision=None, owns_lock=False, activity=None, stage_id=None, reuse_practice_formation=False,
                   frame_interval=0, navigation=None, startup=False, event=None, *, borrow_missing=False, save_auto_deploy=False):
     from ..device.vision import Vision
-    import math
     if type(borrow_missing) is not bool or type(save_auto_deploy) is not bool:
         raise ValueError('Support and proxy-save permissions require explicit booleans')
     if borrow_missing and save_auto_deploy:
         raise ValueError('Choose support-assisted clearing or auto-deploy recording as separate goals')
     if borrow_missing and not formation:
         raise ValueError('Borrowing missing operators requires native automatic formation')
-    if not math.isfinite(frame_interval) or (frame_interval != 0 and frame_interval < 2):
-        raise ValueError('record-frames uses zero (disabled) or an interval of at least two seconds')
+    validate_frame_interval(frame_interval)
     if not owns_lock:
         with device_lock(), retention_scope(settings.data / 'debug'):
             return advance_stage(settings, code, path, practice_first, zero_ap, difficulty,
@@ -228,49 +263,34 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
     result = {'run_id': run_id, 'context': context, 'executor': 'running', 'game_result': 'unknown',
               'evidence_dir': str(folder), 'resource_limits': {'medicine': 0, 'stone': 0}}
     write_json(folder / 'result.json', result)
+    cancellations = (folder / 'cancel',)
     try:
         if navigation or startup or event:
             from .navigation import navigate
             result['navigation'] = navigate(settings, code, navigation, startup, event=event, vision=vision, owns_lock=True,
-                                            cancel_paths=(folder / 'cancel',))
+                                            cancel_paths=cancellations)
             if result['navigation']['executor'] == 'cancelled':
                 raise InterruptedError('cancelled')
             if result['navigation']['executor'] != 'completed':
                 raise ValueError('navigation_failed: inspect the separate startup/navigation phases')
         if skip_story:
             for _ in range(6):
-                if not vision.story_step(cancel_paths=(folder / 'cancel',)):
+                if not vision.story_step(cancel_paths=cancellations):
                     break
                 time.sleep(1)
-        before = vision.open_stage(code, cancel_paths=(folder / 'cancel',))
+        before = vision.open_stage(code, cancel_paths=cancellations)
         verify_stage(before, code, difficulty)
         if internal not in stage_ids(settings, code, activity=activity, stage_id=stage_id, observation=before, difficulty=difficulty):
             raise ValueError(f'Copilot stage {internal} differs from the selected activity/stage ID for {code}')
         result['before'] = retain_observation(before, folder, 'before')
-        if before.get('ap_cost') is None and not button_matches(before.get('words', []), '演习'):
-            tutorial = zero_ap is True and '-TR-' in code.upper()
-            rows = metadata(settings) if not tutorial else []
-            known_zero = any(m['stageId'] == internal and m.get('apCost', m.get('ap_cost')) == 0 for m in rows)
-            if tutorial or known_zero:
-                before = {**before, 'ap_cost': 0, 'ap_cost_source': 'tutorial_and_explicit_zero_ap' if tutorial else 'map_metadata'}
-                result['zero_ap_evidence'] = before['ap_cost_source']
-        if zero_ap is None:
-            zero_ap = before.get('ap_cost') == 0 and not button_matches(before.get('words', []), '演习')
-            result['context']['zero_ap'] = zero_ap
-        if zero_ap:
-            if before.get('ap_cost') != 0:
-                raise ValueError('zero_ap_not_verified: explicitly confirmed zero cost is required')
-        elif before.get('ap_cost') is None or before.get('sanity') is None:
-            raise ValueError('sanity_not_verified: inspect the stage cost and current sanity')
-        elif before['sanity'] < before['ap_cost']:
-            raise ValueError('low_sanity: task stopped with medicine and stones disabled')
+        before, zero_ap = _check_stage_cost(settings, before, result)
+        phase_options = {'frame_interval': frame_interval} if frame_interval else {}
+        if borrow_missing:
+            phase_options['borrow_missing'] = True
         if practice_first and not zero_ap:
-            check_cancel((folder / 'cancel',))
+            check_cancel(cancellations)
             tap_text(vision, before, '演习')
             prepared_page(vision, folder, skip_story, detail='state')
-            phase_options = {'frame_interval': frame_interval} if frame_interval else {}
-            if borrow_missing:
-                phase_options['borrow_missing'] = True
             practice = run_phase(settings, vision, task.document, folder / 'practice', timeout, formation, skip_story, **phase_options)
             result['practice'] = practice
             write_json(folder / 'result.json', result)
@@ -279,17 +299,8 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
                               after=practice.get('after'), game_result=practice.get('game_result', 'unknown'),
                               next=practice.get('next', 'inspect_practice'))
                 return result
-            if practice.get('game_result') != 'full_clear':
-                raise ValueError('practice_not_three_stars: inspect or adapt the strategy before spending sanity')
-            after = practice['after']
-            if after['state'] != 'settlement':
-                raise ValueError('practice_settlement_not_verified')
-            dismiss_settlement(vision, folder / 'practice', skip_story)
-            before = vision.open_stage(code, cancel_paths=(folder / 'cancel',))
-            verify_stage(before, code, difficulty)
-            if before.get('sanity') is None or before.get('ap_cost') is None or before['sanity'] < before['ap_cost']:
-                raise ValueError('low_or_unknown_sanity_before_real: inspect the current stage')
-        check_cancel((folder / 'cancel',))
+            before = _reopen_after_practice(vision, folder, code, difficulty, skip_story, practice)
+        check_cancel(cancellations)
         tap_text(vision, before, '开始行动', min_x=900)
         prepared = prepared_page(vision, folder, skip_story, allow_battle=bool(zero_ap and not formation),
                                  detail='full' if reuse_practice_formation and formation else 'state')
@@ -297,18 +308,10 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
         if reuse_practice_formation and result.get('practice', {}).get('game_result') == 'full_clear' and formation and not borrow_missing:
             result['formation_reuse'] = formation_reusable(task.document, prepared)
             real_formation = not result['formation_reuse']['verified']
-        phase_options = {'frame_interval': frame_interval} if frame_interval else {}
-        if borrow_missing:
-            phase_options['borrow_missing'] = True
         if save_auto_deploy:
             phase_options['save_auto_deploy'] = True
         real = run_phase(settings, vision, task.document, folder / 'real', timeout, real_formation, skip_story, **phase_options)
-        result.update(real=real, executor=real['executor'], game_result=real.get('game_result', 'unknown'), after=real.get('after'))
-        if real.get('error'):
-            result['error'] = real['error']
-            result['next'] = real.get('next', 'inspect_real_result')
-        elif real['game_result'] != 'full_clear':
-            result['error'] = f'real_result_not_verified: {real["game_result"]}; inspect or adapt the strategy'
+        _record_battle_result(result, real)
         if save_auto_deploy and not result.get('error'):
             result['settlement_return'] = dismiss_settlement(vision, folder / 'real', skip_story, save_auto_deploy=True)
     except InterruptedError:
@@ -349,98 +352,68 @@ def advance_story(settings, code, vision, skip_story=True, timeout=120, **option
     return result
 
 
+def _run_chain_entry(settings, vision, entry, directory, options):
+    if entry.get('type') != 'story':
+        path = manifest_path(directory, entry['file'])
+        return advance_stage(settings, entry['stage'], path, vision=vision, owns_lock=True, **options)
+    if options.get('navigation') or options.get('startup') or options.get('event'):
+        from .navigation import navigate
+        navigation = navigate(settings, entry['stage'], options.pop('navigation', None), options.pop('startup', False),
+                              event=options.pop('event', None), vision=vision, owns_lock=True)
+        if navigation['executor'] != 'completed':
+            return navigation
+    options['timeout'] = entry.get('timeout', 120)
+    return advance_story(settings, entry['stage'], vision, **options)
+
+
+def _stage_cleared(result):
+    return result.get('story_result') == 'completed' or result['game_result'] == 'full_clear'
+
+
+def _leave_chain_stage(vision, result, options):
+    try:
+        proxy_options = {'save_auto_deploy': True} if options.get('save_auto_deploy') else {}
+        dismiss_settlement(vision, Path(result['evidence_dir']), options.get('skip_story', True), **proxy_options)
+    except ProxySaveWaiting as pending:
+        result.update(executor='error', error=str(pending), after=pending.observation,
+                      game_result=verdict(pending.observation), next='save-auto-deploy')
+    except InterruptedError:
+        result.update(executor='cancelled', game_stopped=False)
+    except Exception as error:
+        result.update(executor='timed_out' if isinstance(error, TimeoutError) else 'error',
+                      error=str(error), next='inspect_return_page')
+    else:
+        return True
+    write_json(Path(result['evidence_dir']) / 'result.json', result)
+    return False
+
+
 def advance_chain(settings, manifest, from_stage=None, **options):
     from ..device.vision import Vision
     source = Path(manifest).resolve()
-    entries = read_json(source)
-    if not isinstance(entries, list) or not entries:
-        raise ValueError('A chain is a nonempty array of {stage, file} entries')
-    skipped = []
-    if from_stage is not None:
-        matches = [index for index, entry in enumerate(entries) if isinstance(entry, dict)
-                   and str(entry.get('stage', '')).strip().upper() == from_stage.strip().upper()]
-        if len(matches) != 1:
-            raise ValueError(f'--from requires one unique stage in the manifest: {from_stage}; matches={len(matches)}')
-        skipped, entries = entries[:matches[0]], entries[matches[0]:]
-    for index, entry in enumerate(entries):
-        if not isinstance(entry, dict) or not isinstance(entry.get('stage'), str) or not entry['stage'].strip():
-            raise ValueError(f'Chain entry {index} requires a stage string')
-        if entry.get('type', 'battle') not in ('battle', 'story'):
-            raise ValueError(f'Chain entry {index} type must be battle or story')
-        if entry.get('type', 'battle') == 'battle' and (not isinstance(entry.get('file'), str) or not entry['file'].strip()):
-            raise ValueError(f'Chain battle entry {index} requires a copilot file')
-        for key in ('practice_first', 'zero_ap', 'formation', 'skip_story', 'reuse_practice_formation',
-                    'borrow_missing', 'save_auto_deploy', 'startup'):
-            value = entry.get(key, options.get(key))
-            if value is not None and type(value) is not bool:
-                raise ValueError(f'{key} requires a JSON boolean')
-        borrow = entry.get('borrow_missing', options.get('borrow_missing', False))
-        save = entry.get('save_auto_deploy', options.get('save_auto_deploy', False))
-        formation = entry.get('formation', options.get('formation', True))
-        if borrow and (save or not formation):
-            raise ValueError('Support-assisted clearing uses automatic formation and a separate proxy-recording goal')
+    entries, skipped = load_entries(source, from_stage, options)
     results = []
     with device_lock(), retention_scope(settings.data / 'debug'):
         vision = Vision(settings)
-        first_navigation = options.pop('navigation', None)
-        first_startup = options.pop('startup', False)
-        first_event = options.pop('event', None)
+        first = {'navigation': options.pop('navigation', None), 'startup': options.pop('startup', False),
+                 'event': options.pop('event', None)}
         for index, entry in enumerate(entries):
-            stage_options = dict(options)
-            for key in ('practice_first', 'zero_ap', 'difficulty', 'formation', 'skip_story', 'timeout',
-                        'activity', 'stage_id', 'reuse_practice_formation', 'frame_interval', 'navigation', 'startup', 'event',
-                        'borrow_missing', 'save_auto_deploy'):
-                if key in entry:
-                    stage_options[key] = entry[key]
-            if index == 0:
-                stage_options.setdefault('navigation', first_navigation)
-                stage_options.setdefault('startup', first_startup)
-                stage_options.setdefault('event', first_event)
-            if stage_options.get('navigation'):
-                route = Path(stage_options['navigation'])
-                stage_options['navigation'] = route if route.is_absolute() else source.parent / route
-            if entry.get('type', 'battle') == 'story' and (stage_options.get('navigation') or stage_options.get('startup') or stage_options.get('event')):
-                from .navigation import navigate
-                navigation_result = navigate(settings, entry['stage'], stage_options.pop('navigation', None),
-                                             stage_options.pop('startup', False), event=stage_options.pop('event', None), vision=vision, owns_lock=True)
-                if navigation_result['executor'] != 'completed':
-                    results.append(navigation_result)
-                    break
-            if entry.get('type', 'battle') == 'story':
-                stage_options['timeout'] = entry.get('timeout', 120)
-                result = advance_story(settings, entry['stage'], vision, **stage_options)
-            else:
-                path = Path(entry['file'])
-                result = advance_stage(settings, entry['stage'], path if path.is_absolute() else source.parent / path,
-                                       vision=vision, owns_lock=True, **stage_options)
+            stage_options = entry_options(entry, options, first if index == 0 else {}, source.parent)
+            result = _run_chain_entry(settings, vision, entry, source.parent, stage_options)
             results.append(result)
-            succeeded = result['executor'] == 'completed' and (result.get('story_result') == 'completed' or result['game_result'] == 'full_clear')
-            if not succeeded:
+            if result['executor'] != 'completed' or not _stage_cleared(result):
                 break
-            if entry.get('type', 'battle') != 'story':
-                try:
-                    proxy_options = {'save_auto_deploy': True} if stage_options.get('save_auto_deploy') else {}
-                    dismiss_settlement(vision, Path(result['evidence_dir']), stage_options.get('skip_story', True), **proxy_options)
-                except ProxySaveWaiting as pending:
-                    result.update(executor='error', error=str(pending), after=pending.observation,
-                                  game_result=verdict(pending.observation), next='save-auto-deploy')
-                except InterruptedError:
-                    result.update(executor='cancelled', game_stopped=False)
-                except Exception as error:
-                    result.update(executor='timed_out' if isinstance(error, TimeoutError) else 'error',
-                                  error=str(error), next='inspect_return_page')
-                else:
-                    continue
-                write_json(Path(result['evidence_dir']) / 'result.json', result)
+            if entry.get('type') != 'story' and not _leave_chain_stage(vision, result, stage_options):
                 break
-    completed = len(results) == len(entries) and all(r['executor'] == 'completed' and not r.get('error')
-                    and (r.get('story_result') == 'completed' or r['game_result'] == 'full_clear') for r in results)
+    completed = len(results) == len(entries) and all(
+        r['executor'] == 'completed' and not r.get('error') and _stage_cleared(r) for r in results)
     result = {'stages': results, 'completed': completed}
     if from_stage is not None:
         result.update(from_stage=entries[0]['stage'], skipped_stages=[entry.get('stage') for entry in skipped if isinstance(entry, dict)],
                       completion_scope='selected_manifest_suffix')
     if not completed:
-        result['error'] = (results[-1].get('error') if results else None) or 'Chain stopped at the last reported stage; inspect or adapt that strategy'
-        if results and results[-1].get('next'):
-            result['next'] = results[-1]['next']
+        last = results[-1]
+        result['error'] = last.get('error') or 'Chain stopped at the last reported stage; inspect or adapt that strategy'
+        if last.get('next'):
+            result['next'] = last['next']
     return result

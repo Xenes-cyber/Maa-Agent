@@ -17,9 +17,6 @@ CATALOG = DATA / 'catalog/prts-operators.json'
 SOURCE = 'https://prts.wiki/w/' + quote('干员一览')
 
 
-save = write_json  # Compatibility for the original roster script.
-
-
 class OperatorParser(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
@@ -46,8 +43,8 @@ def refresh_catalog():
     parser.feed(raw.decode('utf-8'))
     if len(parser.operators) < 300:
         raise ValueError('PRTS page structure changed or incomplete; refusing catalog update')
-    save(CATALOG, {'source': SOURCE, 'retrieved_at': datetime.now(timezone.utc).isoformat(),
-                   'operators': parser.operators})
+    write_json(CATALOG, {'source': SOURCE, 'retrieved_at': datetime.now(timezone.utc).isoformat(),
+                         'operators': parser.operators})
 
 
 def metadata_for_scan(catalog, operator_ids=()):
@@ -100,7 +97,7 @@ def metadata_for_scan(catalog, operator_ids=()):
                                             'reminder': 'Inspect the special-operator training page; retain its separately verified skill and promotion facts'}
     catalog['metadata_sources'] = [catalog['source'], BASE + TABLES['character_table']]
     catalog['game_data_retrieved_at'] = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat() if path.is_file() else None
-    save(CATALOG, catalog)
+    write_json(CATALOG, catalog)
     return catalog, warnings
 
 
@@ -227,10 +224,10 @@ def _import_scan(log_path, account):
         retain_confirmed_details(roster, previous)
     roster['evidence'] = {'cli_log': str(log_path.resolve()),
                           'raw_scan': 'scan.json'}
-    save(account / 'scan.json', event)
-    save(account / 'roster.json', roster)
+    write_json(account / 'scan.json', event)
+    write_json(account / 'roster.json', roster)
     elite = [o for o in roster['operators'] if o['elite'] >= 2]
-    save(account / 'elite2.json', {**{k: v for k, v in roster.items() if k != 'operators'}, 'operators': elite})
+    write_json(account / 'elite2.json', {**{k: v for k, v in roster.items() if k != 'operators'}, 'operators': elite})
     lines = ['# 当前账号精二干员', '', f'扫描时间：{roster["observed_at"]}。精二 {len(elite)} 名；扫描到已拥有 {len(roster["operators"])} 名。',
              '', '等级和精英阶段来自 MAA 截图识别；职业/分支来自 PRTS，按干员 ID 关联。技能、专精和模组以 roster.json 中已确认记录为准。',
              '', '| 干员 | 星级 | 等级 | 职业 | 分支（副职业） | 标签 |', '|---|---:|---:|---|---|---|']

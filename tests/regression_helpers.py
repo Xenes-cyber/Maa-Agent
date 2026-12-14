@@ -6,6 +6,8 @@ from unittest.mock import patch
 
 from maa_agent.config import Settings, write_json
 
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
 
 class IsolatedTest(unittest.TestCase):
     def setUp(self):

@@ -4,6 +4,19 @@ import time
 import math
 
 
+def phase_files(directory):
+    """Locations published for daemon status while the native worker owns a phase."""
+    return {
+        'active_phase_dir': str(directory),
+        'progress_file': str(directory / 'progress.json'),
+        'logs': {
+            'native': str(directory / 'debug/asst.log'),
+            'events': str(directory / 'events.jsonl'),
+            'output': str(directory / 'core.log'),
+        },
+    }
+
+
 class ReclamationProgress:
     """RA-1 repeats wait tasks normally. Only new steps advance the clock."""
     def __init__(self):

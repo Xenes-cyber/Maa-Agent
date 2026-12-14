@@ -6,10 +6,11 @@ import math
 from uuid import uuid4
 from ..config import DATA, RUNS, write_json, file_lock, read_json
 from . import roster
-from ..execution.runner import device_lock
+from ..execution.ownership import device_lock
 from ..execution.events import completion_events
 from ..artifacts.evidence import copy_evidence
 from ..execution.core import execute_core
+from ..execution import record_task_exception
 from ..execution.cancellation import check_cancel
 from ..artifacts.retention import retention_scope, retain_observation
 
@@ -74,6 +75,13 @@ def validate_facts(facts):
     return facts
 
 
+def _write_rosters(target, current):
+    """Publish the full roster and its elite subset under the caller's account lock."""
+    write_json(target / 'roster.json', current)
+    elite = [operator for operator in current['operators'] if operator['elite'] == 2]
+    write_json(target / 'elite2.json', {**current, 'operators': elite})
+
+
 def update_operator_facts(key, name, facts, evidence, operator_id=None, observed_at=None, training=False):
     with file_lock(account_folder(key) / '.account.lock'):
         return _update_operator_facts(key, name, facts, evidence, operator_id, observed_at, training)
@@ -105,8 +113,7 @@ def _update_operator_facts(key, name, facts, evidence, operator_id=None, observe
     operator.setdefault('detail_observations', []).append({'observed_at': stamp, 'evidence': str(evidence), 'facts': facts})
     if training:
         operator.update(training_verified_at=stamp, training_evidence=str(evidence))
-    write_json(path, current)
-    write_json(target / 'elite2.json', {**current, 'operators': [o for o in current['operators'] if o['elite'] == 2]})
+    _write_rosters(target, current)
     roster.write_summary(target, current, inventory)
     return {'status': 'updated', 'operator': name, 'facts': facts, 'directory': str(target)}
 
@@ -164,8 +171,7 @@ def sync_account(settings, key='current', refresh=False, timeout=1800):
                 current['evidence'] = {'events': str(folder / 'events.jsonl'),
                                        'completion_events': str(folder / 'native-result.json')}
                 write_json(target / 'scan.json', operators)
-                write_json(old_path, current)
-                write_json(target / 'elite2.json', {**current, 'operators': [o for o in current['operators'] if o['elite'] == 2]})
+                _write_rosters(target, current)
                 inventory = {'schema_version': 1, 'account': key, 'observed_at': current['observed_at'],
                              'scan_complete': True, 'items': depot, 'evidence': str(folder / 'native-result.json')}
                 inventory['currency_observations'] = {'before': result['before'].get('currency_observations', {})}
@@ -187,12 +193,8 @@ def sync_account(settings, key='current', refresh=False, timeout=1800):
                 if result['currency_guard']['status'] == 'stopped':
                     raise ValueError('currency_guard_stopped: inspect the recorded currency discrepancy')
             result.update(after=home, state=home['state'], executor='completed')
-    except InterruptedError:
-        result.update(executor='cancelled', game_stopped=False)
     except Exception as error:
-        if result['executor'] == 'running':
-            result['executor'] = 'error'
-        result['error'] = str(error)
+        record_task_exception(result, error)
     finally:
         write_json(folder / 'result.json', result)
     return result
