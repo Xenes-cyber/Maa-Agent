@@ -24,7 +24,7 @@ jobs:
         with:
           python-version: '3.13'
       - run: python -m pip install ruff==0.17.6
-      - run: ruff check maa_agent scripts tests
+      - run: ruff check .
 
   unit:
     name: Unit tests (Windows, Python ${{ matrix.python }})
