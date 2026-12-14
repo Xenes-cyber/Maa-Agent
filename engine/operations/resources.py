@@ -33,12 +33,40 @@ def task_definitions(resource):
     return definitions
 
 
-def overview_path(settings):
-    primary = settings.resource_root() / 'Arknights-Tile-Pos/overview.json'
-    if primary.is_file():
+def _offline_overview():
+    """Resolve map data without requiring an ADB executable or a device profile."""
+    from ..config import cli_directory, cli_environment_paths, cli_executable, local_options, project_path
+    local = local_options()
+    env = cli_environment_paths(local)
+    data = Path(env['MAA_DATA_DIR']).expanduser().resolve() if env.get('MAA_DATA_DIR') else None
+    root = env.get('MAA_AGENT_RESOURCE_DIR') or local.get('MAA_AGENT_RESOURCE_DIR')
+    if root:
+        primary = project_path(root) / 'Arknights-Tile-Pos/overview.json'
+        if primary.is_file():
+            return primary
+    else:
+        try:
+            primary = cli_directory(cli_executable(local), 'resource', env) / 'Arknights-Tile-Pos/overview.json'
+        except ValueError:
+            if data is None:
+                raise
+            return data / 'MaaResource/resource/Arknights-Tile-Pos/overview.json'
+    if not primary.is_file() and data is None:
+        data = cli_directory(cli_executable(local), 'data', env)
+    return _preferred_index(primary, data)
+
+
+def _preferred_index(primary, directory):
+    if primary.is_file() or directory is None:
         return primary
-    legacy = settings.data / 'MaaResource/resource/Arknights-Tile-Pos/overview.json'
+    legacy = directory / 'MaaResource/resource/Arknights-Tile-Pos/overview.json'
     return legacy if legacy.is_file() else primary
+
+
+def overview_path(settings):
+    if settings is None:
+        return _offline_overview()
+    return _preferred_index(settings.resource_root() / 'Arknights-Tile-Pos/overview.json', settings.data)
 
 
 def metadata(settings):
@@ -46,6 +74,11 @@ def metadata(settings):
     if not path.is_file():
         return []
     rows = read_json(path)
+    if not isinstance(rows, dict) or any(
+            not isinstance(row, dict) or not isinstance(row.get('stageId', key), str)
+            or any(row.get(field) is not None and not isinstance(row[field], str)
+                   for field in ('code', 'name', 'levelId')) for key, row in rows.items()):
+        raise ValueError(f'Invalid map index: {path}')
     return [{**value, 'stageId': value.get('stageId', key)} for key, value in rows.items()]
 
 

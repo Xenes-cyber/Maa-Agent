@@ -3,7 +3,7 @@ from pathlib import Path
 import time
 from uuid import uuid4
 from ..config import RUNS, write_json
-from .manifest import entry_options, load_entries, manifest_path
+from .preflight import prepare_chain
 from .copilot import copilot_request, stage_ids, metadata
 from ..execution.ownership import device_lock
 from ..execution.runner import execute, validate_frame_interval
@@ -238,7 +238,8 @@ def _record_battle_result(result, real):
 def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
                   difficulty='standard', formation=True, skip_story=True, timeout=2400,
                   vision=None, owns_lock=False, activity=None, stage_id=None, reuse_practice_formation=False,
-                  frame_interval=0, navigation=None, startup=False, event=None, *, borrow_missing=False, save_auto_deploy=False):
+                  frame_interval=0, navigation=None, startup=False, event=None, *, borrow_missing=False, save_auto_deploy=False,
+                  document=None):
     from ..device.vision import Vision
     if type(borrow_missing) is not bool or type(save_auto_deploy) is not bool:
         raise ValueError('Support and proxy-save permissions require explicit booleans')
@@ -252,8 +253,8 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
             return advance_stage(settings, code, path, practice_first, zero_ap, difficulty,
                                  formation, skip_story, timeout, vision or Vision(settings), True,
                                  activity, stage_id, reuse_practice_formation, frame_interval, navigation, startup, event,
-                                 borrow_missing=borrow_missing, save_auto_deploy=save_auto_deploy)
-    task, internal = copilot_request(path, formation=formation, borrow_missing=borrow_missing)
+                                 borrow_missing=borrow_missing, save_auto_deploy=save_auto_deploy, document=document)
+    task, internal = copilot_request(path, formation=formation, borrow_missing=borrow_missing, document=document)
     run_id = uuid4().hex
     folder = RUNS / run_id
     context = {'kind': 'advance-stage', 'expected_stage': code, 'stage_id': internal,
@@ -352,18 +353,18 @@ def advance_story(settings, code, vision, skip_story=True, timeout=120, **option
     return result
 
 
-def _run_chain_entry(settings, vision, entry, directory, options):
-    if entry.get('type') != 'story':
-        path = manifest_path(directory, entry['file'])
-        return advance_stage(settings, entry['stage'], path, vision=vision, owns_lock=True, **options)
+def _run_chain_entry(settings, vision, stage):
+    options = stage.options.copy()
+    if stage.path is not None:
+        return advance_stage(settings, stage.code, stage.path, vision=vision, owns_lock=True,
+                             document=stage.document, **options)
     if options.get('navigation') or options.get('startup') or options.get('event'):
         from .navigation import navigate
-        navigation = navigate(settings, entry['stage'], options.pop('navigation', None), options.pop('startup', False),
+        navigation = navigate(settings, stage.code, options.pop('navigation', None), options.pop('startup', False),
                               event=options.pop('event', None), vision=vision, owns_lock=True)
         if navigation['executor'] != 'completed':
             return navigation
-    options['timeout'] = entry.get('timeout', 120)
-    return advance_story(settings, entry['stage'], vision, **options)
+    return advance_story(settings, stage.code, vision, **options)
 
 
 def _stage_cleared(result):
@@ -390,27 +391,24 @@ def _leave_chain_stage(vision, result, options):
 
 def advance_chain(settings, manifest, from_stage=None, **options):
     from ..device.vision import Vision
-    source = Path(manifest).resolve()
-    entries, skipped = load_entries(source, from_stage, options)
+    plan = prepare_chain(settings, manifest, from_stage, options)
+    if any(stage.status == 'blocked' for stage in plan.stages):
+        return {'completed': False, 'stages': [], 'device_access': False, **plan.scope,
+                'error': 'Chain preflight failed before device access', 'error_code': 'chain_preflight',
+                'valid': False, 'preflight': plan.report(), 'next': 'review_preflight'}
     results = []
     with device_lock(), retention_scope(settings.data / 'debug'):
         vision = Vision(settings)
-        first = {'navigation': options.pop('navigation', None), 'startup': options.pop('startup', False),
-                 'event': options.pop('event', None)}
-        for index, entry in enumerate(entries):
-            stage_options = entry_options(entry, options, first if index == 0 else {}, source.parent)
-            result = _run_chain_entry(settings, vision, entry, source.parent, stage_options)
+        for stage in plan.stages:
+            result = _run_chain_entry(settings, vision, stage)
             results.append(result)
             if result['executor'] != 'completed' or not _stage_cleared(result):
                 break
-            if entry.get('type') != 'story' and not _leave_chain_stage(vision, result, stage_options):
+            if stage.path is not None and not _leave_chain_stage(vision, result, stage.options):
                 break
-    completed = len(results) == len(entries) and all(
+    completed = len(results) == len(plan.stages) and all(
         r['executor'] == 'completed' and not r.get('error') and _stage_cleared(r) for r in results)
-    result = {'stages': results, 'completed': completed}
-    if from_stage is not None:
-        result.update(from_stage=entries[0]['stage'], skipped_stages=[entry.get('stage') for entry in skipped if isinstance(entry, dict)],
-                      completion_scope='selected_manifest_suffix')
+    result = {'stages': results, 'completed': completed, **plan.scope}
     if not completed:
         last = results[-1]
         result['error'] = last.get('error') or 'Chain stopped at the last reported stage; inspect or adapt that strategy'

@@ -11,7 +11,7 @@ from maa_agent.battle import copilot, farming, workflow
 from maa_agent.device import ui
 from maa_agent.execution import runner
 from maa_agent.device.state import interpret, verdict
-from tests.regression_helpers import IsolatedTest, word
+from tests.regression_helpers import IsolatedTest, chain_settings, word
 
 
 def proxy_prompt():
@@ -160,7 +160,7 @@ class SupportAndFactsTests(IsolatedTest):
                 patch.object(workflow, 'retention_scope', side_effect=lambda *args: nullcontext()), \
                 patch('maa_agent.device.vision.Vision'), patch.object(workflow, 'advance_stage', return_value=result) as advance, \
                 patch.object(workflow, 'dismiss_settlement'):
-            workflow.advance_chain(self.settings, source)
+            workflow.advance_chain(chain_settings(self.root, {'main_01-07': '1-7'}), source)
         self.assertTrue(advance.call_args.kwargs['borrow_missing'])
 
     def test_support_permission_reaches_the_native_phase_task(self):
@@ -393,7 +393,7 @@ class ProxySaveTests(IsolatedTest):
                 patch.object(workflow, 'retention_scope', side_effect=lambda *args: nullcontext()), patch('maa_agent.device.vision.Vision'), \
                 patch.object(workflow, 'advance_stage', return_value=completed), \
                 patch.object(workflow, 'dismiss_settlement', side_effect=workflow.ProxySaveWaiting(proxy_prompt())):
-            result = workflow.advance_chain(self.settings, manifest)
+            result = workflow.advance_chain(chain_settings(self.root, {'fixture': '1-7'}), manifest)
         self.assertFalse(result['completed'])
         self.assertEqual(errors.result_exit(result, 'advance-chain'), 3)
         self.assertEqual(result['stages'][0]['game_result'], 'full_clear')

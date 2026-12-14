@@ -4,7 +4,7 @@ from unittest.mock import Mock, patch
 
 from maa_agent.battle import workflow
 from maa_agent.managed import recovery, roguelike, roguelike_safety
-from tests.regression_helpers import IsolatedTest
+from tests.regression_helpers import IsolatedTest, chain_settings
 
 
 class BattleCancellationTests(IsolatedTest):
@@ -35,8 +35,10 @@ class BattleCancellationTests(IsolatedTest):
                 self.assertEqual(saved['executor'], executor)
 
     def test_chain_return_failures_stop_the_suffix_and_publish_result(self):
+        settings = chain_settings(self.root, {'main_01-01': '1-1', 'main_01-02': '1-2'})
+        self.save(self.root / 'next.json', {**self.document, 'stage_name': 'main_01-02'})
         manifest = self.save(self.root / 'chain.json', [
-            {'stage': '1-1', 'file': 'copilot.json'}, {'stage': '1-2', 'file': 'copilot.json'}])
+            {'stage': '1-1', 'file': 'copilot.json'}, {'stage': '1-2', 'file': 'next.json'}])
         cases = [(ValueError('return_page_not_verified'), 'error'),
                  (TimeoutError('return_timeout'), 'timed_out'), (InterruptedError('cancelled'), 'cancelled')]
         for error, executor in cases:
@@ -49,7 +51,7 @@ class BattleCancellationTests(IsolatedTest):
                     patch('maa_agent.device.vision.Vision'), \
                     patch.object(workflow, 'advance_stage', return_value=stage) as advance, \
                     patch.object(workflow, 'dismiss_settlement', side_effect=error):
-                result = workflow.advance_chain(self.settings, manifest)
+                result = workflow.advance_chain(settings, manifest)
                 self.assertFalse(result['completed'])
                 self.assertEqual(len(result['stages']), 1)
                 self.assertEqual(result['stages'][0]['executor'], executor)

@@ -11,6 +11,7 @@ from maa_agent.artifacts import retention
 from maa_agent.battle import copilot, workflow
 from maa_agent.device.state import interpret, button_matches
 from maa_agent.device.vision import Vision
+from tests.regression_helpers import chain_settings
 
 
 def word(text, x=1050, y=640, width=180, score=.8):
@@ -130,6 +131,13 @@ class WorkflowTests(unittest.TestCase):
             self.assertFalse(vision.story_step())
         vision.click_match.assert_not_called()
 
+    def chapter_chain_settings(self):
+        maps = {'a': '17-13', 'b': '17-14', 'c': '17-15'}
+        for internal in maps:
+            (self.root / f'{internal}.json').write_text(json.dumps({
+                'stage_name': internal, 'actions': [{'type': 'SkillDaemon'}]}))
+        return chain_settings(self.root, maps)
+
     def test_chain_accepts_per_stage_zero_cost_and_other_options(self):
         source = self.root / 'chain.json'
         source.write_text(json.dumps([{'stage': '17-13', 'file': 'a.json', 'zero_ap': False},
@@ -140,14 +148,14 @@ class WorkflowTests(unittest.TestCase):
              patch.object(workflow.time, 'sleep'), \
              patch.object(workflow, 'dismiss_settlement'), \
              patch.object(workflow, 'advance_stage', return_value={'executor': 'completed', 'game_result': 'full_clear', 'evidence_dir': str(self.root)}) as advance:
-            result = workflow.advance_chain(Mock(data=self.root), source)
+            result = workflow.advance_chain(self.chapter_chain_settings(), source)
         self.assertTrue(result['completed'])
         self.assertEqual([call.kwargs['zero_ap'] for call in advance.call_args_list], [False, True, False])
 
     def test_mixed_chain_runs_practice_only_for_paid_stages(self):
         source = self.root / 'chain.json'
-        source.write_text(json.dumps([{'stage': stage, 'file': 'a.json'} for stage in ('17-13', '17-14', '17-15')]))
-        (self.root / 'a.json').write_text(json.dumps({'stage_name': 'map', 'actions': [{'type': 'SkillDaemon'}]}))
+        source.write_text(json.dumps([{'stage': stage, 'file': f'{name}.json'}
+                                      for name, stage in zip('abc', ('17-13', '17-14', '17-15'))]))
         vision = Mock()
         vision.observe.return_value = {'state': 'formation'}
         def opened(stage, *, cancel_paths):
@@ -159,11 +167,10 @@ class WorkflowTests(unittest.TestCase):
         phase = {'executor': 'completed', 'game_result': 'full_clear', 'after': {'state': 'settlement', 'stars': 3}}
         with patch.object(workflow, 'device_lock', return_value=nullcontext()), \
              patch('maa_agent.device.vision.Vision', return_value=vision), patch('maa_agent.device.vision.wait'), \
-             patch.object(workflow, 'stage_ids', return_value={'map'}), \
              patch.object(workflow, 'tap_text'), patch.object(workflow.time, 'sleep'), \
              patch.object(workflow, 'dismiss_settlement'), \
              patch.object(workflow, 'run_phase', return_value=phase) as run:
-            result = workflow.advance_chain(Mock(data=self.root), source, skip_story=False)
+            result = workflow.advance_chain(self.chapter_chain_settings(), source, skip_story=False)
         self.assertTrue(result['completed'])
         self.assertEqual(run.call_count, 5)
 

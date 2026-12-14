@@ -59,11 +59,18 @@ def _open_event(settings, vision, event, folder, cancellations):
     _label(vision, '进入活动', folder, cancel_paths=cancellations)
 
 
-def _wait_for_step(vision, step, index, cancellations):
-    if step.get('action') not in ('clickword', 'click', 'swipe', 'home'):
+def _validate_step(step):
+    if not isinstance(step, dict) or step.get('action') not in ('clickword', 'click', 'swipe', 'home'):
         raise ValueError('Navigation actions use home, clickword, click or swipe')
     if step['action'] != 'home' and not (step.get('expect_state') or step.get('before')):
         raise ValueError('Navigation clicks/swipes require expect_state or before labels from the inspected page')
+    if step['action'] == 'clickword' and (not isinstance(step.get('text'), str) or not step['text'].strip()):
+        raise ValueError('Navigation clickword requires text')
+    if step['action'] in ('click', 'swipe'):
+        coordinate_action(step['action'], step.get('values', []))
+
+
+def _wait_for_step(vision, step, index, cancellations):
     deadline = time.monotonic() + step.get('timeout', 20)
     while True:
         check_cancel(cancellations)
@@ -80,10 +87,17 @@ def _wait_for_step(vision, step, index, cancellations):
         time.sleep(.5)
 
 
-def _follow_route(vision, route, folder, result, cancellations):
+def read_route(route):
     steps = read_json(route)
     if not isinstance(steps, list) or not steps:
         raise ValueError('Navigation route requires a JSON array of observed screen steps')
+    for step in steps:
+        _validate_step(step)
+    return steps
+
+
+def _follow_route(vision, route, folder, result, cancellations):
+    steps = read_route(route)
     for index, step in enumerate(steps):
         check_cancel(cancellations)
         observation = _wait_for_step(vision, step, index, cancellations)
