@@ -17,14 +17,13 @@ maa-agent = "maa_agent.cli:main"
 
 [tool.setuptools.package-dir]
 maa_agent = "app"
-"maa_agent.accounts" = "accounts"
-"maa_agent.artifacts" = "artifacts"
-"maa_agent.battle" = "battle"
-"maa_agent.command_groups" = "command_groups"
-"maa_agent.device" = "device"
-"maa_agent.execution" = "execution"
-"maa_agent.managed" = "managed"
-"maa_agent.operations" = "operations"
+"maa_agent.accounts" = "game/accounts"
+"maa_agent.battle" = "game/battle"
+"maa_agent.managed" = "game/managed"
+"maa_agent.artifacts" = "engine/artifacts"
+"maa_agent.device" = "engine/device"
+"maa_agent.execution" = "engine/execution"
+"maa_agent.operations" = "engine/operations"
 
 [tool.setuptools.dynamic]
 version = {attr = "maa_agent.__version__"}

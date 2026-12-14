@@ -3,9 +3,9 @@ from pathlib import Path
 
 from app import __version__ as __version__
 
-# Core modules live in app/ and the domain packages are its siblings.
+# Match the three source roots in pyproject.toml when running without installation.
 _root = Path(__file__).resolve().parent
-__path__ = [str(_root / 'app'), str(_root)]
+__path__ = [str(_root / folder) for folder in ('app', 'game', 'engine')]
 
 if __name__ == '__main__':
     from runpy import run_module

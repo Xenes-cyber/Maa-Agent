@@ -1,52 +1,52 @@
 # 按职责定位代码
 
-追踪 `fight DS-8 --times 1 --from-current-stage` 时，先看 [command_groups/battle.py](../command_groups/battle.py) 如何解析参数，再看 [battle/farming.py](../battle/farming.py) 如何核对关卡和发起任务。[execution/core.py](../execution/core.py) 启动并监管子进程，[execution/native.py](../execution/native.py) 在子进程里调用 MaaCore 并接收回调。
+追踪 `fight DS-8 --times 1 --from-current-stage` 时，先看 [app/command_groups/battle.py](../app/command_groups/battle.py) 如何解析参数，再看 [game/battle/farming.py](../game/battle/farming.py) 如何核对关卡和发起任务。[engine/execution/core.py](../engine/execution/core.py) 启动并监管子进程，[engine/execution/native.py](../engine/execution/native.py) 在子进程里调用 MaaCore 并接收回调。
 
 ## 目录与职责
 
-业务源码直接放在仓库根目录的各职责目录下。[scripts/](../scripts/) 存放启动和离线检查脚本，[tasks/](../tasks/) 存放通用任务模板，[skills/](../skills/) 存放操作指南，[tests/](../tests/) 存放离线测试。
+从命令入口开始看 [app/](../app/)，改游戏流程看 [game/](../game/)，改设备连接、任务执行和日志看 [engine/](../engine/)。[scripts/](../scripts/) 存放启动和离线检查脚本，[tasks/](../tasks/) 存放通用任务模板，[skills/](../skills/) 存放操作指南，[tests/](../tests/) 存放离线测试。
 
 | 目录 | 主要职责 |
 | --- | --- |
 | [app](../app/) | 进程入口、命令注册、配置、错误处理和退出码 |
-| [command_groups](../command_groups/) | 战斗、账号、受管任务、运维、设备交互五组命令的参数定义与高阶命令分发 |
-| [battle](../battle/) | 作业、地图情报、导航、编队、演习与实战、代理刷本、撤退 |
-| [accounts](../accounts/) | 日常、账号与干员档案、养成、货币观察与消费保护 |
-| [managed](../managed/) | 肉鸽、生息演算、任务托管、进度判定、跨日恢复 |
-| [device](../device/) | 设备连接、观察、OCR 标签与页面识别、单次与会话输入 |
-| [execution](../execution/) | 设备锁、任务启动、Core 会话、日志、取消、任务发现与归档 |
-| [artifacts](../artifacts/) | 截图与配套记录、证据分类与回读、日志复盘、截图及日志配额 |
-| [operations](../operations/) | 环境诊断、资源更新和宿主权限规则 |
+| [app/command_groups](../app/command_groups/) | 战斗、账号、受管任务、运维、设备交互五组命令的参数定义与高阶命令分发 |
+| [game/battle](../game/battle/) | 作业、地图情报、导航、编队、演习与实战、代理刷本、撤退 |
+| [game/accounts](../game/accounts/) | 日常、账号与干员档案、养成、货币观察与消费保护 |
+| [game/managed](../game/managed/) | 肉鸽、生息演算、任务托管、进度判定、跨日恢复 |
+| [engine/device](../engine/device/) | 设备连接、观察、OCR 标签与页面识别、单次与会话输入 |
+| [engine/execution](../engine/execution/) | 设备锁、任务启动、Core 会话、日志、取消、任务发现与归档 |
+| [engine/artifacts](../engine/artifacts/) | 截图与配套记录、证据分类与回读、日志复盘、截图及日志配额 |
+| [engine/operations](../engine/operations/) | 环境诊断、资源更新和宿主权限规则 |
 
 ## 常见改动从哪里开始
 
 | 需要修改的行为 | 相关代码 |
 | --- | --- |
-| 后台任务和设备占用 | [execution/ownership.py](../execution/ownership.py) 负责设备锁与进程查询。[execution/runner.py](../execution/runner.py) 核对关卡、启动任务、记录结算和响应取消 |
-| 连续推图、从某关继续、单关覆盖默认参数 | [battle/manifest.py](../battle/manifest.py) 校验选中范围并合并选项。[battle/workflow.py](../battle/workflow.py) 编排演习、实战、剧情和关间结算 |
-| 导航、点击、滑动和文字目标 | [battle/navigation.py](../battle/navigation.py) 等待符合条件的页面。[device/actions.py](../device/actions.py) 统一校验坐标、定位按钮并提交操作 |
-| 画面识别和弹窗优先级 | [device/state.py](../device/state.py) 决定判定顺序。[device/recognition/](../device/recognition/) 下的 `sanity.py`、`prompts.py`、`roguelike.py` 分别解释理智、弹窗和肉鸽画面 |
-| OCR 模型和模板 | [operations/resources.py](../operations/resources.py) 定义诊断和加载共用的必需文件。[device/templates.py](../device/templates.py) 生成索引并准备模板，[device/vision.py](../device/vision.py) 管理 SDK 和设备连接 |
-| 干员升级或养成 | [accounts/leveling.py](../accounts/leveling.py) 处理等级选择、确认前复读和实际结果。[accounts/training.py](../accounts/training.py) 编排养成计划并收集回调事实 |
-| 肉鸽启动、续局与交接 | [managed/roguelike.py](../managed/roguelike.py) 控制阶段和超时。[managed/overlays.py](../managed/overlays.py) 生成入口与续局配置。[managed/recovery.py](../managed/recovery.py) 在原执行器退出后处理现场 |
-| 分析历史任务 | [artifacts/log_reader.py](../artifacts/log_reader.py) 先定位时间段，再按配额读取日志。[artifacts/diagnostics.py](../artifacts/diagnostics.py) 从有序记录提取事件和步骤 |
+| 后台任务和设备占用 | [engine/execution/ownership.py](../engine/execution/ownership.py) 负责设备锁与进程查询。[engine/execution/runner.py](../engine/execution/runner.py) 核对关卡、启动任务、记录结算和响应取消 |
+| 连续推图、从某关继续、单关覆盖默认参数 | [game/battle/manifest.py](../game/battle/manifest.py) 校验选中范围并合并选项。[game/battle/workflow.py](../game/battle/workflow.py) 编排演习、实战、剧情和关间结算 |
+| 导航、点击、滑动和文字目标 | [game/battle/navigation.py](../game/battle/navigation.py) 等待符合条件的页面。[engine/device/actions.py](../engine/device/actions.py) 统一校验坐标、定位按钮并提交操作 |
+| 画面识别和弹窗优先级 | [engine/device/state.py](../engine/device/state.py) 决定判定顺序。[engine/device/recognition/](../engine/device/recognition/) 下的 `sanity.py`、`prompts.py`、`roguelike.py` 分别解释理智、弹窗和肉鸽画面 |
+| OCR 模型和模板 | [engine/operations/resources.py](../engine/operations/resources.py) 定义诊断和加载共用的必需文件。[engine/device/templates.py](../engine/device/templates.py) 生成索引并准备模板，[engine/device/vision.py](../engine/device/vision.py) 管理 SDK 和设备连接 |
+| 干员升级或养成 | [game/accounts/leveling.py](../game/accounts/leveling.py) 处理等级选择、确认前复读和实际结果。[game/accounts/training.py](../game/accounts/training.py) 编排养成计划并收集回调事实 |
+| 肉鸽启动、续局与交接 | [game/managed/roguelike.py](../game/managed/roguelike.py) 控制阶段和超时。[game/managed/overlays.py](../game/managed/overlays.py) 生成入口与续局配置。[game/managed/recovery.py](../game/managed/recovery.py) 在原执行器退出后处理现场 |
+| 分析历史任务 | [engine/artifacts/log_reader.py](../engine/artifacts/log_reader.py) 先定位时间段，再按配额读取日志。[engine/artifacts/diagnostics.py](../engine/artifacts/diagnostics.py) 从有序记录提取事件和步骤 |
 
 ## 入口和依赖方向
 
-在仓库根目录运行 `python -m maa_agent` 时，[maa_agent.py](../maa_agent.py) 让 Python 从 `app/` 和各业务目录加载模块，再进入 [app/__main__.py](../app/__main__.py)。安装时，[pyproject.toml](../pyproject.toml) 的 `[tool.setuptools.package-dir]` 直接把这些目录映射到同一个 `maa_agent` 包。例如，修改 `battle/farming.py` 就会改变 `maa_agent.battle.farming`。新增根级业务包时，同步登记该表并重新执行可编辑安装。
+在仓库根目录运行 `python -m maa_agent` 时，[maa_agent.py](../maa_agent.py) 让 Python 从 `app/`、`game/` 和 `engine/` 加载模块，再进入 [app/__main__.py](../app/__main__.py)。安装时，[pyproject.toml](../pyproject.toml) 的 `[tool.setuptools.package-dir]` 直接把这些目录映射到同一个 `maa_agent` 包。例如，`game/battle/farming.py` 的导入路径是 `maa_agent.battle.farming`。新建 `game/` 或 `engine/` 下的一级业务包时，在该表登记它的导入名和源码目录，再重新执行可编辑安装。
 
 - [app/cli.py](../app/cli.py) 是进程入口，负责基础调用、内部 worker、输出与退出码。[app/commands.py](../app/commands.py) 固定注册顺序，保留 `add_commands` 和 `dispatch`。新增高阶命令时，在所属命令组定义参数和分发，再按帮助展示顺序接入注册函数。业务模块在选中命令后导入。
 - 命令组调用业务流程。流程通过执行层取得设备控制权，使用设备层观察或输入。嵌套任务沿用父任务的锁和取消标记。游戏结果、执行器状态和命令结果各自表达独立事实，定义见[术语表](./GLOSSARY.md)。
-- [artifacts/observations.py](../artifacts/observations.py) 处理观察结果的保存和精简输出。[artifacts/evidence.py](../artifacts/evidence.py) 在读取任务时处理延迟到达的截图，并按最终结果区分失败证据和诊断证据。[artifacts/retention.py](../artifacts/retention.py) 统一管理日志保护与配额。
+- [engine/artifacts/observations.py](../engine/artifacts/observations.py) 处理观察结果的保存和精简输出。[engine/artifacts/evidence.py](../engine/artifacts/evidence.py) 在读取任务时处理延迟到达的截图，并按最终结果区分失败证据和诊断证据。[engine/artifacts/retention.py](../engine/artifacts/retention.py) 统一管理日志保护与配额。
 - [app/config.py](../app/config.py) 负责项目根目录、用户配置与共同路径。增加子目录时沿用这里的根路径。新增需要安装的资源时，同时核对打包配置与离线验证入口。
 
 ## 共享逻辑与验证
 
 - 本地 JSON 用 `config.read_json` 读取，兼容带 BOM 的 UTF-8。任务记录仍通过 `write_json` 原子替换。Core、UI 和托管进程通过 `worker_fields`、`restore_worker_paths` 传递配置。Core 允许延迟发现资源目录，UI 和托管进程在启动前确定资源路径。
 - Windows 上，`config.file_lock` 让指向同一文件的常规路径和扩展路径共用进程内互斥锁。跨进程写入者先取得首字节锁，再初始化空锁文件。SDK 加载完资源包才释放文件锁。设备控制权由 `execution.ownership.device_lock` 单独管理。
-- [battle/requirements.py](../battle/requirements.py) 负责作业练度评估。一次带账号的搜索共用一份持有索引，分组选择和结果汇总使用相同的练度差距与未知项计数规则。
-- [device/regions.py](../device/regions.py) 计算二值图中四连通区域的位置、尺寸和面积。颜色定位与首页理智补读各自保留原有阈值。运行 `python scripts/check_sdk.py` 可用合成画面检查两条路径。
-- [execution/events.py](../execution/events.py) 统一原生回调与日志回放的保留规则。`completion_events` 即使为空也优先于诊断日志，只有旧记录缺少该字段时才回退。结算边界由 Core 回调更新，主循环负责写入文件。
+- [game/battle/requirements.py](../game/battle/requirements.py) 负责作业练度评估。一次带账号的搜索共用一份持有索引，分组选择和结果汇总使用相同的练度差距与未知项计数规则。
+- [engine/device/regions.py](../engine/device/regions.py) 计算二值图中四连通区域的位置、尺寸和面积。颜色定位与首页理智补读各自保留原有阈值。运行 `python scripts/check_sdk.py` 可用合成画面检查两条路径。
+- [engine/execution/events.py](../engine/execution/events.py) 统一原生回调与日志回放的保留规则。`completion_events` 即使为空也优先于诊断日志，只有旧记录缺少该字段时才回退。结算边界由 Core 回调更新，主循环负责写入文件。
 
 ### 在 Windows 上离线验证
 
@@ -80,4 +80,4 @@ python scripts/check_sdk.py
 
 表格列出各模块的主要入口。部分函数随职责拆分迁移，例如 `home_sanity` 在 `maa_agent.device.recognition.sanity`，`modal_target` 在 `maa_agent.device.recognition.prompts`，`resume_overlay` 在 `maa_agent.managed.overlays`。调用方应直接从定义所在模块导入。
 
-从 `6733a3f` 更新时，业务目录已移至仓库根级，Python 导入路径保持不变。原有命令、任务记录和本地作业沿用现有路径，操作步骤见[本地更新](local-update.md)。
+从 `6733a3f` 或 `809e590` 更新时，Python 导入路径保持不变。原有命令、任务记录和本地作业沿用现有路径，操作步骤见[本地更新](local-update.md)。

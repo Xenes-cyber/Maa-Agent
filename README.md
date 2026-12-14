@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./assets/logo.png" alt="Maa-Agent Logo" width="160" />
+<img src="./docs/assets/logo.png" alt="Maa-Agent Logo" width="160" />
 
 # Maa-Agent
 
@@ -71,7 +71,7 @@
 **以后要更新时**，可以说「帮我更新本地的 Maa-Agent 和配套技能，保留我的账号数据、配置和作业」。已有本地修改时，先看[更新说明](./docs/local-update.md)。
 
 <details>
-<摘要>展开查看推图、刷材料、后台托管和养成的具体用法与限制</摘要>
+<summary>展开查看推图、刷材料、后台托管和养成的具体用法与限制</summary>
 
 - **找攻略和改打法**。玩家分享的自动作战方案通常叫“作业”。AI 可以在 PRTS 作业站按关卡、关键词和你的干员筛选，查看地图和敌人信息，把作业另存一份，再换人、调整技能时机。默认先演习三星再实战，可复用第 4 编队。支持从失败的关卡继续连推，也能导航到已收录的老活动。
 - **刷材料和收日常**。已解锁代理指挥的关卡可以按次数或掉落目标刷取芯片和材料，不使用理智药和源石。日常任务可一次处理公招、基建、信用商店和领奖，保留训练室安排。
@@ -82,7 +82,7 @@
 </details>
 
 <details>
-<摘要>手动安装与检查（熟悉 PowerShell 的用户可展开）</摘要>
+<summary>手动安装与检查（熟悉 PowerShell 的用户可展开）</summary>
 
 先在 Windows 上准备 Git、Python 3.11 或更高版本、ADB、[maa-cli](https://github.com/MaaAssistantArknights/maa-cli) 和 MAA Core 资源。ADB 用来连接模拟器。请先配置好名为 `default` 的[连接文件](./docs/configuration.md#profiles-and-adb)。
 
@@ -110,7 +110,7 @@ python -m venv .venv
 ```
 
 - 查看所有命令可运行 `.venv\Scripts\python.exe -m maa_agent --help`。
-- 要调整路径、缓存额度或长时间无进展时的处理方式，把 [config/agent.example.toml](./config/agent.example.toml) 复制成 `config/agent.toml` 再修改。Git 会忽略这份本机配置。
+- 要调整路径、缓存额度或长时间无进展时的处理方式，在项目根目录创建 `config/`，把[配置示例](./docs/examples/agent.example.toml)另存为 `config/agent.toml`。已有配置可直接修改，Git 会忽略这份本机配置。
 - 账号和任务记录默认保存在 `data/`，临时缓存放在 `.runtime/`。截图和日志默认分别保留 1 GiB 和 256 MiB。超出额度时从最旧的文件开始清理，保留账号、作业和任务记录。
 - 离线检查可运行 `.venv\Scripts\python.exe -m unittest discover -s tests -v` 和 `.venv\Scripts\python.exe scripts/check_sdk.py`。
 
@@ -118,20 +118,20 @@ python -m venv .venv
 
 ## 源码导航
 
-| 想看什么 | 从哪里开始 |
+| 源码目录 | 直接打开 |
 | --- | --- |
-| 程序入口与命令参数 | [app](./app/) · [command_groups](./command_groups/) |
-| 战斗、养成与托管 | [battle](./battle/) · [accounts](./accounts/) · [managed](./managed/) |
-| 画面识别、设备输入与任务执行 | [device](./device/) · [execution](./execution/) |
-| 日志、证据与环境检查 | [artifacts](./artifacts/) · [operations](./operations/) |
-| 离线测试与工具脚本 | [tests](./tests/) · [scripts](./scripts/) |
+| [app/](./app/) | [程序入口](./app/cli.py) · [命令参数](./app/command_groups/) · [配置读取](./app/config.py) |
+| [game/](./game/) | [账号与养成](./game/accounts/) · [战斗与推图](./game/battle/) · [后台托管](./game/managed/) |
+| [engine/](./engine/) | [识图与设备输入](./engine/device/) · [执行任务](./engine/execution/) · [日志与截图](./engine/artifacts/) · [环境检查](./engine/operations/) |
+
+其他常用入口有[工具脚本](./scripts/)、[配套技能](./skills/)、[任务模板](./tasks/)和[离线测试](./tests/)。
 
 ## 更多文档
 
 | 我想了解 | 对应说明 |
 | --- | --- |
 | 第一次安装或更新 | [连接模拟器](./docs/configuration.md) · [同步账号](./docs/onboarding.md) · [安装或更新技能](./docs/agent-integration.md) · [保留本地数据更新](./docs/local-update.md) |
-| 找一份能直接改的模板 | [示例目录](./docs/examples/) · [连接配置](./docs/examples/profile.json) · [养成计划](./docs/examples/raising-plan.json) · [肉鸽托管](./docs/examples/roguelike-jiegarden.json) |
+| 找一份能直接改的模板 | [示例目录](./docs/examples/) · [本机设置](./docs/examples/agent.example.toml) · [连接配置](./docs/examples/profile.json) · [养成计划](./docs/examples/raising-plan.json) · [肉鸽托管](./docs/examples/roguelike-jiegarden.json) |
 | 推图、刷材料和练干员 | [找作业和连续推图](./docs/workflows.md) · [代理刷本和干员检查](./docs/farming-and-inspection.md) · [养成计划](./docs/training.md) |
 | 挂肉鸽或接手任务 | [托管和结算后停止](./docs/field-workflows.md) · [查找任务和跨日恢复](./docs/long-run-and-ui.md) · [退出战斗](./docs/battle-exit.md) |
 | 排查失败原因 | [看日志和战斗截图](./docs/battle-analysis.md) · [画面识别经验](./docs/lessons.md) |
