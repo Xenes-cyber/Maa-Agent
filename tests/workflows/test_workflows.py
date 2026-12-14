@@ -200,11 +200,11 @@ class WorkflowTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'complete name'):
             training.confirm_identity(vision, {'words': []}, '芬·另一个形态', [0, 0, 200, 200])
 
-    def test_copilot_adaptation_preserves_requirements_by_default(self):
+    def test_copilot_adaptation_preserves_requirements_when_requested(self):
         source, target = self.root / 'original.json', self.root / 'adapted.json'
         source.write_text(json.dumps({'stage_name': 'test', 'opers': [{'name': 'A', 'requirements': {'elite': 2}}],
                                      'actions': [{'type': 'Deploy', 'name': 'A'}]}))
-        copilot.adapt(source, target, replacements=['A=B'])
+        copilot.adapt(source, target, replacements=['A=B'], keep_settings=True)
         result = json.loads(target.read_text())
         self.assertEqual(result['opers'][0]['requirements'], {'elite': 2})
         self.assertEqual(result['actions'][0]['name'], 'B')
