@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .copilot import AmbiguousStage, decode_content, stage_ids, validate
-from .manifest import entry_options, load_entries, manifest_path
+from .manifest import entry_options, load_entries, manifest_path, validate_entry
 from ..config import read_json
 from ..execution.runner import validate_frame_interval
 from ..operations.resources import metadata
@@ -15,6 +15,7 @@ class StagePlan:
     code: str
     options: dict
     path: Path | None
+    kind: str
     document: dict | None = None
     issues: list = field(default_factory=list)
 
@@ -30,7 +31,7 @@ class StagePlan:
         return 'story' if self.path is None else 'ready'
 
     def summary(self):
-        return {'index': self.index, 'stage': self.code, 'type': 'story' if self.path is None else 'battle',
+        return {'index': self.index, 'stage': self.code, 'type': self.kind,
                 'difficulty': self.options.get('difficulty', 'standard'), 'status': self.status,
                 'stage_id': self.document['stage_name'] if self.document else None, 'issues': self.issues}
 
@@ -54,7 +55,10 @@ def _check_options(stage):
         timeout = options.get('timeout', 2400)
         if type(timeout) is not int or timeout <= 0:
             raise ValueError('timeout must be a positive integer')
-        validate_frame_interval(options.get('frame_interval', 0))
+        interval = options.get('frame_interval', 0)
+        if type(interval) not in (int, float):
+            raise ValueError('frame_interval must be numeric')
+        validate_frame_interval(interval)
         for key in ('activity', 'stage_id', 'event'):
             if options.get(key) is not None and not isinstance(options[key], str):
                 raise ValueError(f'{key} requires text')
@@ -66,7 +70,7 @@ def _check_options(stage):
             if options.get('event'):
                 raise ValueError('Choose an event-name navigator or an inspected route')
             read_route(options['navigation'])
-        except (OSError, ValueError, TypeError) as error:
+        except (OSError, ValueError, TypeError, OverflowError) as error:
             stage.issue('invalid_navigation', error, 'check_navigation_route')
 
 
@@ -96,9 +100,9 @@ def _check_battle(stage, maps, resource_error):
                     'select_matching_copilot')
 
 
-def prepare_chain(settings, manifest, from_stage, options):
+def prepare_chain(settings, manifest, from_stage, options, *, collect_invalid=False):
     source = Path(manifest).resolve()
-    entries, skipped = load_entries(source, from_stage, options)
+    entries, skipped = load_entries(source, from_stage)
     scope = {}
     if from_stage is not None:
         scope = {'from_stage': entries[0]['stage'], 'completion_scope': 'selected_manifest_suffix',
@@ -108,10 +112,21 @@ def prepare_chain(settings, manifest, from_stage, options):
     stages = []
     maps, resource_error = None, None
     for offset, entry in enumerate(entries):
+        index = len(skipped) + offset + 1
+        try:
+            validate_entry(entry, index, options)
+        except ValueError as error:
+            if not collect_invalid:
+                raise
+            code = entry.get('stage') if isinstance(entry, dict) else None
+            stage = StagePlan(index, code if isinstance(code, str) else '', {}, None, 'invalid')
+            stage.issue('invalid_entry', error, 'check_manifest_entry')
+            stages.append(stage)
+            continue
         effective = entry_options(entry, defaults, first if not offset else {}, source.parent)
         story = entry.get('type') == 'story'
         path = None if story else manifest_path(source.parent, entry['file'])
-        stage = StagePlan(len(skipped) + offset + 1, entry['stage'], effective, path)
+        stage = StagePlan(index, entry['stage'], effective, path, entry.get('type', 'battle'))
         stages.append(stage)
         _check_options(stage)
         if story:

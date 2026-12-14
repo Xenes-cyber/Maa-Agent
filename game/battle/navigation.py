@@ -1,4 +1,5 @@
 """Separate login, stopped executor, inspected map navigation and Copilot phases."""
+import math
 from pathlib import Path
 import time
 from uuid import uuid4
@@ -62,6 +63,12 @@ def _open_event(settings, vision, event, folder, cancellations):
 def _validate_step(step):
     if not isinstance(step, dict) or step.get('action') not in ('clickword', 'click', 'swipe', 'home'):
         raise ValueError('Navigation actions use home, clickword, click or swipe')
+    timeout = step.get('timeout', 20)
+    if type(timeout) not in (int, float) or timeout < 0 or not math.isfinite(timeout):
+        raise ValueError('Navigation timeout requires finite nonnegative seconds')
+    labels = step.get('before', [])
+    if not isinstance(labels, list) or any(not isinstance(label, dict) for label in labels):
+        raise ValueError('Navigation before requires a list of label assertions')
     if step['action'] != 'home' and not (step.get('expect_state') or step.get('before')):
         raise ValueError('Navigation clicks/swipes require expect_state or before labels from the inspected page')
     if step['action'] == 'clickword' and (not isinstance(step.get('text'), str) or not step['text'].strip()):

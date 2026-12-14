@@ -98,3 +98,26 @@ class ChainPreflightTests(CliTest):
         status, result = self.invoke('advance-chain', manifest, '--check-only')
         self.assertEqual(status, 0)
         self.assertTrue(result['valid'])
+
+    def test_check_only_reports_invalid_entries_alongside_unrelated_missing_files(self):
+        self.plan('one.json', 'act_01')
+        manifest = self.save(self.folder / 'chain.json', [
+            None, {'stage': 'EX-2'}, {'stage': 'EX-1', 'file': 'one.json', 'navigation': 3},
+            {'stage': 'EX-1', 'file': 'one.json', 'startup': 'false'},
+            {'stage': 'EX-2', 'file': 'absent.json'}, {'stage': 'EX-1', 'file': 'one.json'}])
+        status, result = self.invoke('advance-chain', manifest, '--check-only')
+        self.assertEqual(status, 2)
+        self.assertEqual([s['status'] for s in result['stages']], ['blocked'] * 5 + ['ready'])
+        self.assertEqual(result['stages'][4]['issues'][0]['code'], 'missing_copilot')
+
+    def test_no_profile_check_catches_invalid_route_deadline_and_real_flag_types(self):
+        self.plan('one.json', 'act_01')
+        self.save(self.folder / 'bad.json', [{'action': 'home', 'timeout': 'soon'}])
+        manifest = self.save(self.folder / 'chain.json', [
+            {'stage': 'EX-1', 'file': 'one.json', 'navigation': 'bad.json'},
+            {'stage': 'EX-1', 'file': 'one.json', 'borrow_missing': None},
+            {'stage': 'EX-1', 'file': 'one.json', 'frame_interval': False},
+        ])
+        status, result = self.invoke('advance-chain', manifest, '--check-only')
+        self.assertEqual(status, 2)
+        self.assertEqual([s['status'] for s in result['stages']], ['blocked'] * 3)

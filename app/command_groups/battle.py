@@ -162,7 +162,7 @@ def dispatch(args):
             result = advance_stage(Settings.load(), args.stage, args.file, **options)
         elif args.check_only:
             from ..battle.preflight import prepare_chain
-            result = prepare_chain(None, args.manifest, args.from_stage, options).report()
+            result = prepare_chain(None, args.manifest, args.from_stage, options, collect_invalid=True).report()
         else:
             result = advance_chain(Settings.load(), args.manifest, from_stage=args.from_stage, **options)
         return True, result
