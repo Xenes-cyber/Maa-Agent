@@ -1,0 +1,102 @@
+"""CLI options and handlers for operations commands."""
+from pathlib import Path
+from ..config import Settings
+
+
+def add_runs(sub):
+    runs = sub.add_parser('runs', help='Discover current and recent task IDs from local records')
+    runs.add_argument('operation', nargs='?', choices=['list', 'archive'], default='list')
+    runs.add_argument('run_id', nargs='?')
+    runs.add_argument('--reason')
+    runs.add_argument('--kind')
+    runs.add_argument('--active', action='store_true')
+    runs.add_argument('--limit', type=int, default=20)
+
+
+def add_diagnostics(sub):
+    why = sub.add_parser('why', help='Read local run/MAA logs as structured facts; device access stays off')
+    why.add_argument('run_id', nargs='?')
+    why.add_argument('--log-dir', type=Path)
+    why.add_argument('--since')
+    why.add_argument('--until')
+    why.add_argument('--limit', type=int, default=100)
+    frames = sub.add_parser('review-battle-frames', help='Select saved battle frames for multimodal review')
+    frames.add_argument('run_id')
+    frames.add_argument('--since', type=float, default=0)
+    frames.add_argument('--until', type=float)
+    frames.add_argument('--limit', type=int, default=12)
+
+
+def add_policy(sub):
+    policy = sub.add_parser('policy', help='Export optional Claude/Codex command approval templates')
+    policy.add_argument('operation', choices=['export'])
+    policy.add_argument('--output', required=True, type=Path)
+
+
+def add_resources(sub):
+    resources = sub.add_parser('sync-resources', help='Copy an updated local MAA resource tree into the effective CLI resource directory')
+    resources.add_argument('--from', dest='source', type=Path, required=True)
+
+
+def add_gc(sub):
+    gc = sub.add_parser('gc', help='Preview or trim screenshots and logs using independent budgets')
+    gc.add_argument('--apply', action='store_true')
+    gc.add_argument('--keep', type=int)
+    gc.add_argument('--max-mb', type=int, help='Legacy alias for --log-mb')
+    gc.add_argument('--screenshot-mb', type=int)
+    gc.add_argument('--log-mb', type=int)
+    gc.add_argument('--maa-debug-dir', type=Path)
+
+
+def add_doctor(sub):
+    doctor = sub.add_parser('doctor', help='Check deployment, resources and ADB without game inputs')
+    doctor.add_argument('--observe', action='store_true', help='Also capture the game and check OCR')
+    doctor.add_argument('--activity', help='Check whether map metadata contains this activity ID')
+
+
+def add_job_control(sub):
+    query = sub.add_parser('poll')
+    query.add_argument('run_id')
+    query.add_argument('--observe',action='store_true',help='Attach fresh read-only game observation')
+    cancel = sub.add_parser('cancel')
+    cancel.add_argument('run_id')
+
+
+def dispatch(args):
+    if args.command == 'runs':
+        from ..execution.runs import list_runs, archive_run
+        if args.operation == 'archive':
+            if not args.run_id:
+                raise ValueError('Use runs archive RUN_ID')
+            return True, archive_run(args.run_id, args.reason)
+        if args.run_id:
+            raise ValueError('runs list uses filters; use runs archive RUN_ID for a record change')
+        return True, list_runs(args.kind, args.active, args.limit)
+    if args.command == 'why':
+        from ..artifacts.diagnostics import explain
+        return True, explain(args.run_id, args.log_dir, args.since, args.until, args.limit)
+    if args.command == 'review-battle-frames':
+        from ..artifacts.diagnostics import review_frames
+        return True, review_frames(args.run_id, args.since, args.until, args.limit)
+    if args.command == 'policy':
+        from ..operations.policy import export
+        return True, export(args.output)
+    if args.command == 'sync-resources':
+        from ..operations.resources import sync_resources
+        return True, sync_resources(Settings.load(), args.source)
+    if args.command == 'gc':
+        from ..artifacts.retention import trim_cache
+        debug = args.maa_debug_dir
+        unavailable = None
+        if debug is None:
+            try:
+                debug = Settings.load().data / 'debug'
+            except (ValueError, OSError) as error:
+                unavailable = str(error)
+        result = trim_cache(args.keep, args.max_mb, args.apply, screenshot_mb=args.screenshot_mb,
+                            log_mb=args.log_mb, maa_debug_dir=debug)
+        if unavailable:
+            result['maa_debug_status'] = {'status': 'unconfigured', 'detail': unavailable,
+                                           'fix': 'Set the MAA configuration or pass --maa-debug-dir PATH'}
+        return True, result
+    return False, None

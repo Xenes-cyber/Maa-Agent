@@ -34,6 +34,27 @@ class RetentionTests(unittest.TestCase):
         os.utime(path, (100 + age, 100 + age))
         return path
 
+    def test_scan_skips_record_paths_and_counts_image_sidecars_once(self):
+        record = self.file(self.runs / 'job/result.json')
+        image = self.file(self.runtime / 'shots/frame.png', 101)
+        sidecar = self.file(image.with_suffix('.json'), 37)
+        resolved = []
+        resolve = Path.resolve
+
+        def track(path, *args, **kwargs):
+            resolved.append(path)
+            return resolve(path, *args, **kwargs)
+
+        with patch.object(Path, 'resolve', track):
+            report = storage.trim_cache(apply=False, maa_debug_dir=self.runtime / 'shots')
+        self.assertNotIn(record, resolved)
+        self.assertEqual(report['screenshots']['before_bytes'], 138)
+        self.assertEqual(report['retained_observations'], 1)
+        preview = storage.trim_cache(keep=0, apply=False)
+        self.assertEqual(preview['files'], [str(image), str(sidecar)])
+        self.assertEqual(preview['retained_observations'], 0)
+        self.assertTrue(image.exists() and sidecar.exists())
+
     def test_defaults_are_independent_and_keep_count_is_optional(self):
         with patch.dict(os.environ, {}, clear=True):
             self.assertEqual(storage.limits(), (1024, 256))

@@ -1,0 +1,100 @@
+"""CLI options and handlers for account commands."""
+import json
+from pathlib import Path
+from ..config import Settings
+
+
+def add_daily(sub):
+    daily = sub.add_parser('daily', help='Native daily harvest with home summaries and shared device ownership')
+    daily.add_argument('file', nargs='?', type=Path)
+    daily.add_argument('--timeout', type=int, default=1800)
+    daily.add_argument('--skip-infrast', action='store_true')
+    daily.add_argument('--infrast-file', type=Path)
+    daily.add_argument('--plan-index', type=int, help='Zero-based custom infrastructure shift index')
+
+
+def add_guard(sub):
+    guard = sub.add_parser('guard', help='Reconcile observed premium currency; halt inputs on an unexplained decrease')
+    guard_ops = guard.add_subparsers(dest='operation', required=True)
+    for operation in ('record', 'check'):
+        child = guard_ops.add_parser(operation)
+        child.add_argument('--account', default='current')
+        child.add_argument('--from-depot', type=Path)
+        child.add_argument('--home-observation', type=Path, help='Saved current home JSON with precise currency observations')
+        if operation == 'check':
+            child.add_argument('--allow-originite', type=int, default=0)
+            child.add_argument('--allow-orundum', type=int, default=0)
+    guard_ops.add_parser('status')
+    acknowledgement = guard_ops.add_parser('acknowledge')
+    acknowledgement.add_argument('--reason', required=True)
+
+
+def add_training(sub):
+    sync = sub.add_parser('sync-account', help='Scan owned operators and depot through the installed MaaCore')
+    sync.add_argument('--account', default='current')
+    sync.add_argument('--refresh-catalog', action='store_true')
+    sync.add_argument('--timeout', type=int, default=1800)
+    raising = sub.add_parser('raise-operator', help='Execute an explicit native or identity-checked screen training plan')
+    raising.add_argument('plan', type=Path)
+    raising.add_argument('--account', default='current')
+    raising.add_argument('--timeout', type=int, default=1800)
+    level = sub.add_parser('level-operator', help='Select an exact operator and verify max or numeric level before spending')
+    level.add_argument('name')
+    level.add_argument('--to', required=True, dest='target')
+    level.add_argument('--account', default='current')
+    level.add_argument('--role')
+    level.add_argument('--from-current', action='store_true', help='Verify the currently open operator rather than navigating the list')
+    level.add_argument('--timeout', type=int, default=600)
+
+
+def add_record_operator(sub):
+    record = sub.add_parser('record-operator', help='Record explicitly inspected operator details in the local account')
+    record.add_argument('name')
+    facts = record.add_mutually_exclusive_group(required=True)
+    facts.add_argument('--facts', type=Path)
+    facts.add_argument('--facts-json', help='Inline JSON object, or - for UTF-8 stdin')
+    record.add_argument('--evidence', type=Path, required=True)
+    record.add_argument('--account', default='current')
+    record.add_argument('--operator-id')
+
+
+def dispatch(args):
+    if args.command == 'daily':
+        from ..accounts.daily import daily
+        options = {key: getattr(args, key) for key in ('skip_infrast', 'infrast_file', 'plan_index') if getattr(args, key, None)}
+        if getattr(args, 'plan_index', None) == 0:
+            options['plan_index'] = 0
+        return True, daily(Settings.load(), args.file, args.timeout, **options)
+    if args.command == 'guard':
+        from ..accounts import guard
+        if args.operation == 'record':
+            return True, guard.record(args.account, args.from_depot, args.home_observation)
+        if args.operation == 'check':
+            return True, guard.check(args.account, args.from_depot, args.allow_originite, args.allow_orundum, args.home_observation)
+        return True, guard.status() if args.operation == 'status' else guard.acknowledge(args.reason)
+    if args.command == 'sync-account':
+        from ..accounts.account import sync_account
+        return True, sync_account(Settings.load(), args.account, args.refresh_catalog, args.timeout)
+    if args.command == 'raise-operator':
+        from ..accounts.training import train
+        return True, train(Settings.load(), args.plan, args.account, args.timeout)
+    if args.command == 'level-operator':
+        from ..accounts.leveling import level_operator
+        return True, level_operator(Settings.load(), args.name, args.target, args.account, args.role, args.from_current, args.timeout)
+    if args.command == 'record-operator':
+        from ..accounts.account import record_operator
+        facts = args.facts
+        if getattr(args, 'facts_json', None) is not None:
+            text = args.facts_json
+            if text == '-':
+                import sys
+                if sys.stdin is None:
+                    raise ValueError('--facts-json - requires a readable stdin stream')
+                if hasattr(sys.stdin, 'reconfigure'):
+                    sys.stdin.reconfigure(encoding='utf-8')
+                text = sys.stdin.read()
+            facts = json.loads(text.lstrip('\ufeff'))
+            if not isinstance(facts, dict):
+                raise ValueError('--facts-json requires a JSON object')
+        return True, record_operator(args.name, facts, args.evidence, args.account, args.operator_id)
+    return False, None

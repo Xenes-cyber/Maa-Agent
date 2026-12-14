@@ -94,6 +94,7 @@ python -m venv .venv
 ## Docs
 
 - [AGENTS.md](./AGENTS.md) — Agent operating guide
+- [Architecture](./docs/architecture.md) and [glossary](./GLOSSARY.md) — Source layout, compatibility and task outcomes (Chinese)
 - [docs/agent-integration.md](./docs/agent-integration.md) — Skills install/upgrade, exit codes, and permission templates
 - [docs/field-workflows.md](./docs/field-workflows.md) — Background roguelike hosting, exact leveling, and currency guard
 - [docs/long-run-and-ui.md](./docs/long-run-and-ui.md) — Task discovery/archiving, dailies, stall watchdog, cross-day recovery, dynamic UI, and Boss overrides
