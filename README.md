@@ -9,7 +9,7 @@
 ![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
 ![Platform](https://img.shields.io/badge/Platform-Windows-0078D4)
 [![Windows CI](https://github.com/Xenes-cyber/Maa-Agent/actions/workflows/tests.yml/badge.svg)](https://github.com/Xenes-cyber/Maa-Agent/actions/workflows/tests.yml)
-![Status](https://img.shields.io/badge/Status-Alpha-orange)
+![状态](https://img.shields.io/badge/Status-Alpha-orange)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-blue)](./LICENSE)
 
 **简体中文** | [English](./docs/README.en.md)
@@ -20,7 +20,7 @@
 
 ## 这是什么
 
-> 帮我用代理指挥刷 4 次 PR-D-1，不吃理智药，不用源石。打完告诉我实际刷了几次。
+> 帮我用代理指挥刷 4 次 PR-D-1。
 
 装好 Maa-Agent 后，你就可以把这句话发给 Codex 或 Claude Code。AI 负责理解你的要求、选择打法、查看进度。Maa-Agent 在后台操作模拟器，鼠标和键盘仍然归你用。
 
