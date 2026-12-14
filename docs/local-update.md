@@ -8,7 +8,7 @@
 
 更新包含目录调整时，按 [README](../README.md) 在原虚拟环境重新执行可编辑安装，再运行[离线验证](architecture.md#在-windows-上离线验证)。使用源码包更新时也应检查外部脚本的导入路径。
 
-示例文件已从 `examples/` 移入 [docs/examples/](./examples/)。本地脚本若直接引用旧路径，请更新文件参数。已另存的连接配置和个人计划继续使用各自的路径。
+示例文件及[配置模板](./examples/agent.example.toml)已移入 [docs/examples/](./examples/)。本地脚本若直接引用旧示例路径，请更新文件参数。本机的 `config/agent.toml`、`config/profiles/` 和个人计划继续使用原路径。
 
 ## 使用源码包更新
 

@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./assets/logo.png" alt="Maa-Agent Logo" width="160" />
+<img src="./docs/assets/logo.png" alt="Maa-Agent Logo" width="160" />
 
 # Maa-Agent
 
@@ -110,7 +110,7 @@ python -m venv .venv
 ```
 
 - 查看所有命令可运行 `.venv\Scripts\python.exe -m maa_agent --help`。
-- 要调整路径、缓存额度或长时间无进展时的处理方式，把 [config/agent.example.toml](./config/agent.example.toml) 复制成 `config/agent.toml` 再修改。Git 会忽略这份本机配置。
+- 要调整路径、缓存额度或长时间无进展时的处理方式，在项目根目录创建 `config/`，把[配置示例](./docs/examples/agent.example.toml)另存为 `config/agent.toml`。已有配置可直接修改，Git 会忽略这份本机配置。
 - 账号和任务记录默认保存在 `data/`，临时缓存放在 `.runtime/`。截图和日志默认分别保留 1 GiB 和 256 MiB。超出额度时从最旧的文件开始清理，保留账号、作业和任务记录。
 - 离线检查可运行 `.venv\Scripts\python.exe -m unittest discover -s tests -v` 和 `.venv\Scripts\python.exe scripts/check_sdk.py`。
 

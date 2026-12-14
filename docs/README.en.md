@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="../assets/logo.png" alt="Maa-Agent Logo" width="160" />
+<img src="./assets/logo.png" alt="Maa-Agent Logo" width="160" />
 
 # Maa-Agent
 
@@ -112,7 +112,7 @@ This command installs the five bundled skills for Codex. For Claude Code, change
 ```
 
 - For the command list, run `.venv\Scripts\python.exe -m maa_agent --help`.
-- Copy [config/agent.example.toml](../config/agent.example.toml) to `config/agent.toml` to change paths, storage limits or stall detection. Git ignores this local file.
+- To change paths, storage limits or stall detection, create `config/` at the repository root and save the [configuration example](./examples/agent.example.toml) as `config/agent.toml`. Edit an existing file in place. Git ignores this local file.
 - Account and task records live in `data/` and temporary files in `.runtime/` by default. Screenshots have a 1 GiB budget and logs 256 MiB. The oldest files go first, preserving account records, strategies and task history.
 - Run `.venv\Scripts\python.exe -m unittest discover -s tests -v` and `.venv\Scripts\python.exe scripts/check_sdk.py` for offline checks.
 

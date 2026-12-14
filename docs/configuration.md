@@ -1,6 +1,8 @@
 # Configure once, reuse the same installation
 
-Copy `config/agent.example.toml` to the ignored `config/agent.toml`. Point `cli`,
+If you already have `config/agent.toml`, keep using it. For a new setup, create
+`config/` at the repository root and save [the example](./examples/agent.example.toml)
+as `config/agent.toml`. Git ignores this local file. Point `cli`,
 `data_dir`, and optionally `core_dir` at your existing installations. Keep the
 resolved ADB path and device address in the maa-cli JSON/TOML connection profile.
 
@@ -56,7 +58,8 @@ the project-only cleanup scope so the actual coverage is visible.
 
 ## Profiles and ADB
 
-For a new local profile, copy [the connection example](./examples/profile.json)
+For a new local profile, create `config/profiles/` at the repository root and
+copy [the connection example](./examples/profile.json)
 to `config/profiles/default.json` and replace `PATH_TO_ADB` and `PORT` with the
 ADB executable path and emulator port. Keep an existing working profile in place.
 
