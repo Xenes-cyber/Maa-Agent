@@ -9,6 +9,7 @@ from ..execution.runner import device_lock, run_folder
 from ..artifacts.retention import retention_scope
 from ..execution.cancellation import check_cancel
 from .roguelike_safety import prepare_entry, verify_battle_pause
+from .overlays import resume_overlay
 
 THEMES = {'Phantom', 'Mizuki', 'Sami', 'Sarkaz', 'JieGarden', 'BlackFlow'}
 
@@ -61,92 +62,6 @@ def task_plan(source=None, theme='JieGarden', times=None, startup=False, resume=
             'watchdog': {'repeats': int(option('MAA_AGENT_WATCHDOG_REPEATS', 30)),
                          'seconds': float(option('MAA_AGENT_WATCHDOG_SECONDS', 90))},
             'recovery_attempts': int(option('MAA_AGENT_RECOVERY_ATTEMPTS', 8))}
-
-
-def task_definitions(resource):
-    directory = resource / 'tasks'
-    sources = directory.rglob('*.json') if directory.is_dir() else [resource / 'tasks.json']
-    definitions = {}
-    for path in sources:
-        if path.is_file():
-            definitions.update(read_json(path))
-    return definitions
-
-
-def recovery_assets(resource, theme):
-    definitions = task_definitions(resource)
-    result = {}
-    for key, name, default_roi in (
-            ('roguelike_pass', 'Roguelike@GamePass', [350, 0, 600, 350]),
-            ('roguelike_failed', 'Roguelike@MissionFailedFlag2', [350, 0, 600, 350]),
-            ('roguelike_score', 'RoguelikeSettlementConfirm', [580, 590, 130, 130]),
-            ('roguelike_start', 'Roguelike@StartExplore', [950, 470, 330, 250]),
-            ('roguelike_continue', 'Roguelike@Continue', [950, 470, 330, 250])):
-        native = definitions.get(theme + '@' + name, {})
-        base = definitions.get(name, {})
-        template = native.get('template', theme + '@' + name + '.png')
-        result[key] = (template, native.get('roi', base.get('roi', default_roi)))
-    result['roguelike_back'] = ('Roguelike@ExitThenAbandon.png', [0, 0, 320, 160])
-    return result
-
-
-def resume_routes(resource, theme):
-    """Read the installed native Begin order, including explicit theme inheritance."""
-    definitions = task_definitions(resource)
-
-    def routes(name, visited):
-        if name in visited:
-            raise ValueError('upstream_format: cyclic native Begin inheritance')
-        entry = definitions.get(name, {})
-        if 'next' in entry:
-            order = entry['next']
-            if not isinstance(order, list) or any(not isinstance(node, str) for node in order):
-                raise ValueError('upstream_format: installed Begin.next requires task expressions')
-            return order
-        visited = {*visited, name}
-        if entry.get('baseTask'):
-            return routes(entry['baseTask'], visited)
-        if '@' in name:
-            prefix, base = name.split('@', 1)
-            return [prefix + ('' if node.startswith('#') else '@') + node for node in routes(base, visited)]
-        raise ValueError('upstream_format: installed resources require Roguelike@Begin.next for safe resume')
-
-    return routes(theme + '@Roguelike@Begin', set())
-
-
-def resume_overlay(settings, folder, theme):
-    """Preserve theme routing while blocking abandonment and fresh starts."""
-    prefix = theme + '@'
-    excluded_names = (
-        'ExitThenAbandon', 'Abandon', 'StartExplore', 'StartExploreCD', 'ChooseDifficulty')
-    excluded = {scope + 'Roguelike@' + name for scope in ('', prefix) for name in excluded_names}
-    order = [prefix + 'Roguelike@' + name for name in ('GamePass', 'MissionFailedFlag2', 'Continue')]
-    order += [node for node in resume_routes(settings.resource_root(), theme) if node not in excluded and node not in order]
-    tasks = {prefix + 'Roguelike@Begin': {'algorithm': 'JustReturn', 'next': order}}
-    tasks[prefix + 'Roguelike@Continue'] = {'next': [node for node in order if node != prefix + 'Roguelike@Continue']}
-    for name in ('Roguelike@ExitThenAbandon', 'Roguelike@ExitThenAbandon_ToHardest', 'Roguelike@Abandon'):
-        tasks[prefix + name] = {'action': 'DoNothing',
-                                'next': [prefix + 'RoguelikeControlTaskPlugin-Stop']}
-        tasks[name] = {'action': 'DoNothing', 'next': ['RoguelikeControlTaskPlugin-Stop']}
-    overlay = Path(folder) / 'resume-resources'
-    write_json(overlay / 'resource/tasks.json', tasks)
-    return overlay
-
-
-def entry_overlay(settings, folder, theme):
-    """Navigate to a theme while retaining starts, continuations and abandon controls."""
-    prefix = theme + '@'
-    stop = [prefix + 'RoguelikeControlTaskPlugin-Stop']
-    tasks = {prefix + 'Roguelike@Begin': {'algorithm': 'JustReturn', 'next': [
-        prefix + 'Roguelike@Continue', prefix + 'Roguelike@StartExplore',
-        prefix + 'Roguelike@ReturnButtons#next', prefix + 'Roguelike@ReturnConfirm',
-        prefix + 'Roguelike@StartUpThemes#next']}}
-    for name in ('Continue', 'StartExplore', 'ChooseDifficulty', 'ExitThenAbandon', 'ExitThenAbandon_ToHardest', 'Abandon'):
-        for scope in ('', prefix):
-            tasks[scope + 'Roguelike@' + name] = {'action': 'DoNothing', 'next': stop}
-    overlay = Path(folder) / 'entry-resources'
-    write_json(overlay / 'resource/tasks.json', tasks)
-    return overlay
 
 
 def stop_after_current(run_id):

@@ -101,7 +101,7 @@ class GroupCRoguelikeTests(IsolatedTest):
                     patch.object(roguelike_safety, 'capture', side_effect=late_capture), \
                     patch.object(roguelike_safety, 'execute_core') as native, \
                     patch.object(roguelike_safety, 'recover') as recover_entry, \
-                    patch.object(roguelike, 'entry_overlay'):
+                    patch.object(roguelike_safety, 'entry_overlay'):
                 with self.assertRaises(TimeoutError):
                     roguelike_safety.prepare_entry(self.settings, {**self.plan, 'resume': False},
                                                    self.root / 'entry', timeout=10)
@@ -111,7 +111,7 @@ class GroupCRoguelikeTests(IsolatedTest):
     def test_cancelled_entry_navigation_does_not_reobserve_or_resume(self):
         with patch.object(roguelike_safety, 'capture', return_value={'state': 'home'}) as capture, \
                 patch.object(roguelike_safety, 'execute_core', return_value={'executor': 'cancelled'}), \
-                patch.object(roguelike, 'entry_overlay'), \
+                patch.object(roguelike_safety, 'entry_overlay'), \
                 self.assertRaises(InterruptedError):
             roguelike_safety.prepare_entry(self.settings, {**self.plan, 'resume': False}, self.root / 'entry')
         capture.assert_called_once()

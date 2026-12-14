@@ -5,6 +5,7 @@ from maa_agent import errors
 from maa_agent.execution import core
 from maa_agent.managed import daemon, recovery, roguelike, roguelike_safety as safety
 from maa_agent.device.state import interpret
+from maa_agent.device.templates import recovery_assets
 from regression_helpers import IsolatedTest, settlement, word
 
 
@@ -237,8 +238,8 @@ class SettlementRecoveryTests(IsolatedTest):
         resource = self.root / 'resource'
         self.save(resource / 'tasks/Roguelike/Sami.json', {'Sami@RoguelikeSettlementConfirm': {'template': 'RoguelikeSettlementConfirm.png'}})
         self.save(resource / 'tasks/Roguelike/Phantom.json', {'Phantom@Roguelike@GamePass': {'template': ['ending1.png', 'ending4.png']}})
-        self.assertEqual(roguelike.recovery_assets(resource, 'Sami')['roguelike_score'][0], 'RoguelikeSettlementConfirm.png')
-        self.assertEqual(roguelike.recovery_assets(resource, 'Phantom')['roguelike_pass'][0], ['ending1.png', 'ending4.png'])
+        self.assertEqual(recovery_assets(resource, 'Sami')['roguelike_score'][0], 'RoguelikeSettlementConfirm.png')
+        self.assertEqual(recovery_assets(resource, 'Phantom')['roguelike_pass'][0], ['ending1.png', 'ending4.png'])
 
     def test_retained_old_boundary_does_not_turn_a_live_map_into_a_final_page(self):
         result = self.recover(frame('roguelike_map', matches={'roguelike_back': {'box': [21, 9, 48, 49]}}),

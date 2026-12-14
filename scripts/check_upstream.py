@@ -93,7 +93,7 @@ def validate(args):
         feature_tasks = []
         if getattr(args, 'field_features', False):
             from maa_agent.managed.reclamation import task_plan as ra_plan, loop_overlay
-            from maa_agent.managed.roguelike import resume_overlay, entry_overlay
+            from maa_agent.managed.overlays import resume_overlay, entry_overlay
             source = Path(__file__).resolve().parents[1] / 'tasks/reclamation-ra1.json'
             ra = ra_plan(json.loads(source.read_text(encoding='utf-8-sig')), 2)
             overlay = loop_overlay(root / 'ra1', ra['requested_runs'])

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from maa_agent.device import ui_session
-from maa_agent.managed import recovery, roguelike
+from maa_agent.managed import overlays, recovery, roguelike
 from maa_agent.managed.progress import Progress
 from maa_agent.device.recognition.prompts import modal_target
 from maa_agent.device.state import interpret
@@ -35,7 +35,7 @@ class ThemeResumeTests(IsolatedTest):
         self.settings = SimpleNamespace(resource_root=lambda: self.resource, data=self.root / 'data')
 
     def overlay(self, theme='BlackFlow'):
-        overlay = roguelike.resume_overlay(self.settings, self.root / theme, theme)
+        overlay = overlays.resume_overlay(self.settings, self.root / theme, theme)
         return json.loads((overlay / 'resource/tasks.json').read_text(encoding='utf-8'))
 
     def test_blackflow_preserves_zoom_floor_stage_order_and_native_expressions(self):
@@ -70,18 +70,18 @@ class ThemeResumeTests(IsolatedTest):
 
     def test_task_directory_takes_precedence_over_retired_flat_resource(self):
         self.save(self.resource / 'tasks.json', {'BlackFlow@Roguelike@Begin': {'next': ['OldStage']}})
-        self.assertEqual(roguelike.resume_routes(self.resource, 'BlackFlow'), BLACKFLOW_ORDER)
+        self.assertEqual(overlays.resume_routes(self.resource, 'BlackFlow'), BLACKFLOW_ORDER)
 
     def test_legacy_flat_resources_keep_their_theme_order(self):
         legacy = self.root / 'legacy'
         self.save(legacy / 'tasks.json', {'Roguelike@Begin': {'next': BASE_ORDER},
                                         'BlackFlow@Roguelike@Begin': {'next': BLACKFLOW_ORDER}})
-        self.assertEqual(roguelike.resume_routes(legacy, 'BlackFlow'), BLACKFLOW_ORDER)
+        self.assertEqual(overlays.resume_routes(legacy, 'BlackFlow'), BLACKFLOW_ORDER)
 
     def test_explicit_base_alias_uses_its_routes_without_an_extra_theme_prefix(self):
         self.save(self.resource / 'tasks/Roguelike/BlackFlow.json', {
             'BlackFlow@Roguelike@Begin': {'baseTask': 'CustomBegin'}, 'CustomBegin': {'next': BLACKFLOW_ORDER}})
-        self.assertEqual(roguelike.resume_routes(self.resource, 'BlackFlow'), BLACKFLOW_ORDER)
+        self.assertEqual(overlays.resume_routes(self.resource, 'BlackFlow'), BLACKFLOW_ORDER)
 
     def test_native_source_files_remain_unchanged(self):
         before = {p: p.read_bytes() for p in self.resource.rglob('*.json')}

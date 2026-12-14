@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 from maa_agent.accounts import currency, daily
 from maa_agent.artifacts import evidence, retention
 from maa_agent.execution import core, runner, runs
-from maa_agent.managed import recovery, roguelike
+from maa_agent.managed import overlays, recovery
 from maa_agent.device.recognition.sanity import home_sanity_extended_roi
 from maa_agent.device.recognition.prompts import modal_target
 from maa_agent.device.state import interpret
@@ -27,7 +27,7 @@ class ResumeAndOcrTests(IsolatedTest):
         self.settings = SimpleNamespace(resource_root=lambda: self.resource, data=self.root / 'data')
 
     def test_resume_leaf_keeps_native_recognition_conditions(self):
-        overlay = roguelike.resume_overlay(self.settings, self.root, 'JieGarden')
+        overlay = overlays.resume_overlay(self.settings, self.root, 'JieGarden')
         tasks = json.loads((overlay / 'resource/tasks.json').read_text())
         for prefix in ('', 'JieGarden@'):
             for name in ('Roguelike@Abandon', 'Roguelike@ExitThenAbandon', 'Roguelike@ExitThenAbandon_ToHardest'):
@@ -39,7 +39,7 @@ class ResumeAndOcrTests(IsolatedTest):
                 self.assertEqual(effective['action'], 'DoNothing')
 
     def test_begin_and_continue_keep_native_popup_routes(self):
-        overlay = roguelike.resume_overlay(self.settings, self.root, 'JieGarden')
+        overlay = overlays.resume_overlay(self.settings, self.root, 'JieGarden')
         tasks = json.loads((overlay / 'resource/tasks.json').read_text())
         for name in ('JieGarden@Roguelike@Begin', 'JieGarden@Roguelike@Continue'):
             self.assertIn('JieGarden@CloseAnnos#next', tasks[name]['next'])

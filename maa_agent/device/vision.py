@@ -1,15 +1,14 @@
 """MaaFramework screenshot/OCR/template matching. Never uses desktop automation."""
 from datetime import datetime, timezone
-import shutil
 import re
 import time
-from uuid import uuid4
 from pathlib import Path
-from ..config import RUNTIME, option, write_json, file_lock, read_json
+from ..config import RUNTIME, option, file_lock
 from ..artifacts.observations import save_observation
 from .recognition.prompts import defer_video_download, modal_target, story_skip_matches
 from .recognition.sanity import home_sanity_extended_roi, home_sanity_roi
 from .state import interpret, STAGE_CODE, stage_matches
+from .templates import prepare_bundle
 from ..operations.resources import metadata
 from ..battle.formation import tab_evidence, cells, empty_card
 from ..execution.cancellation import check_cancel
@@ -24,40 +23,6 @@ def wait(job, seconds=30):
     if not job.succeeded:
         raise RuntimeError('Framework operation failed')
     return job
-
-
-def _copy_asset(source, target):
-    if target.is_file():
-        original, copied = source.stat(), target.stat()
-        if original.st_size == copied.st_size and original.st_mtime_ns == copied.st_mtime_ns:
-            return
-    temporary = target.with_name(f'.{target.name}.{uuid4().hex}.tmp')
-    try:
-        shutil.copy2(source, temporary)
-        temporary.replace(target)
-    finally:
-        temporary.unlink(missing_ok=True)
-
-
-def _native_index(root, bundle):
-    if not root.is_dir():
-        return {}
-    path = bundle / 'template-index.json'
-    version = root.parent / 'version.json'
-    stamp = [root.stat().st_mtime_ns, version.stat().st_mtime_ns if version.is_file() else None]
-    try:
-        cached = read_json(path) if path.is_file() else {}
-    except ValueError:
-        cached = {}
-    if not isinstance(cached, dict):
-        cached = {}
-    if cached.get('root') != str(root.resolve()) or cached.get('stamp') != stamp or not isinstance(cached.get('files'), dict):
-        files = {}
-        for template in sorted(root.rglob('*.png')):
-            files.setdefault(template.name, str(template.relative_to(root)))
-        cached = {'root': str(root.resolve()), 'stamp': stamp, 'files': files}
-        write_json(path, cached)
-    return {name: root / relative for name, relative in cached['files'].items()}
 
 
 def stage_header_evidence(words, metadata):
@@ -120,41 +85,6 @@ class ReadOnlyCapture:
         return {'path': str(path.resolve()), 'observed_at': observed_at}
 
 
-_COMMON_TEMPLATES = {
-    'menu': 'QuickSwitch/Menu.png',
-    'home_entry': 'QuickSwitch/Home.png',
-    'battle': 'Battle/BattleFlag/BattleOfficiallyBegin.png',
-    'stars_3': 'Battle/StageDrops/StageDrops-Stars-3.png',
-    'stars_2': 'Battle/StageDrops/StageDrops-Stars-2.png',
-    'story_skip': 'Battle/Plot/SkipThePreBattlePlot.png',
-    'story_confirm': 'Battle/Plot/SkipThePreBattlePlotConfirm.png',
-    'formation_card': 'Battle/Formation/BattleFormationOCRNameFlag.png',
-}
-
-
-def _native_templates(root, operator_level, recovery, theme):
-    native = {
-        'offline_confirm': ('OfflineConfirm.png', [310, 409, 648, 165]),
-        'announcement_close': ('CloseAnno.png', [950, 0, 330, 220]),
-        'announcement_close_alt': ('CloseAnnoTexas.png', [950, 0, 330, 220]),
-        'announcement_close_special': ('CloseAnnoSpecialAccess.png', [950, 0, 330, 220]),
-    }
-    if operator_level:
-        native.update({
-            'elite_0': ('OperFilesElite0.png', [866, 235, 119, 88]),
-            'elite_1': ('OperFilesElite1.png', [866, 235, 119, 88]),
-            'elite_2': ('OperFilesElite2.png', [866, 235, 119, 88]),
-            'level_enter': ('OperFilesEnterLevelUpButton.png', [1147, 109, 103, 70]),
-            'level_max': ('OperFilesLevelMax.png', [974, 111, 76, 64]),
-            'level_book_confirm': ('LevelUpPageConfirm.png', [1071, 425, 209, 134]),
-            'level_confirm': ('LevelUpPageConfirm2.png', [1041, 533, 162, 143]),
-        })
-    if recovery:
-        from ..managed.roguelike import recovery_assets
-        native.update(recovery_assets(root, theme))
-    return native
-
-
 class Vision(ReadOnlyCapture):
     def __init__(self, settings, *, readonly=False, operator_level=False, recovery=False, theme='JieGarden'):
         from maa.controller import AdbController
@@ -170,7 +100,8 @@ class Vision(ReadOnlyCapture):
         self.resource_root = settings.resource_root()
         bundle = RUNTIME / 'vision'
         with file_lock(RUNTIME / 'vision-init.lock', timeout=120):
-            self._prepare_bundle(bundle, operator_level, recovery, theme)
+            self.templates, self.template_rois = prepare_bundle(
+                self.resource_root, bundle, operator_level, recovery, theme)
             self.resource = Resource()
             wait(self.resource.post_bundle(bundle))
         methods = {'input_methods': MaaAdbInputMethodEnum.Null,
@@ -181,42 +112,6 @@ class Vision(ReadOnlyCapture):
         self.tasker.bind(self.resource, self.controller)
         if not self.tasker.inited:
             raise RuntimeError('Framework tasker not initialized')
-
-    def _prepare_bundle(self, bundle, operator_level, recovery, theme):
-        # Called under vision-init.lock until the SDK has loaded the entire bundle.
-        model = bundle / 'model/ocr'
-        model.mkdir(parents=True, exist_ok=True)
-        for src, name in [('det/inference.onnx', 'det.onnx'), ('rec/inference.onnx', 'rec.onnx'), ('rec/keys.txt', 'keys.txt')]:
-            _copy_asset(self.resource_root / 'PaddleOCR' / src, model / name)
-        images = bundle / 'image'
-        images.mkdir(exist_ok=True)
-        self.templates = {}
-        self.template_rois = {}
-        for name, source in _COMMON_TEMPLATES.items():
-            original = self.resource_root / 'template' / source
-            if original.is_file():
-                _copy_asset(original, images / f'{name}.png')
-                self.templates[name] = f'{name}.png'
-
-        native = _native_templates(self.resource_root, operator_level, recovery, theme)
-        files = _native_index(self.resource_root / 'template', bundle)
-        for key, (sources, roi) in native.items():
-            selected = []
-            prefix = f'{theme}-{key}' if recovery and key.startswith('roguelike_') else key
-            for index, filename in enumerate(sources if isinstance(sources, list) else [sources]):
-                if filename not in files or not files[filename].is_file():
-                    continue
-                suffix = f'-{index}' if index else ''
-                asset = f'{prefix}{suffix}.png'
-                _copy_asset(files[filename], images / asset)
-                selected.append(asset)
-            if selected:
-                self.templates[key] = selected[0] if len(selected) == 1 else selected
-                self.template_rois[key] = roi
-
-        pipeline = bundle / 'pipeline/observe.json'
-        if not pipeline.exists():
-            write_json(pipeline, {'Observe': {'recognition': 'DirectHit', 'action': 'DoNothing'}})
 
     def recognize(self, kind, params, image):
         task = wait(self.tasker.post_recognition(kind, params, image)).get()

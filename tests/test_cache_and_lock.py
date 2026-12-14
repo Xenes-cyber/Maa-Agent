@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from maa_agent import config
 from maa_agent.accounts import roster, training
-from maa_agent.device import vision
+from maa_agent.device import templates, vision
 from regression_helpers import IsolatedTest, word
 
 
@@ -60,8 +60,8 @@ class CacheAndLockTests(IsolatedTest):
         self.assertEqual(instance.controller.options['input_methods'], 0)
 
     def test_parallel_initialization_reuses_complete_assets(self):
-        original = vision.shutil.copy2
-        with patch.dict(sys.modules, self.sdk_modules([])), patch.object(vision.shutil, 'copy2', wraps=original) as copy:
+        original = templates.shutil.copy2
+        with patch.dict(sys.modules, self.sdk_modules([])), patch.object(templates.shutil, 'copy2', wraps=original) as copy:
             with ThreadPoolExecutor(2) as executor:
                 instances = list(executor.map(lambda value: vision.Vision(self.settings, readonly=value), (True, False)))
         self.assertEqual(len(instances), 2)
@@ -89,7 +89,7 @@ class CacheAndLockTests(IsolatedTest):
         (bundle / 'template-index.json').write_text('{broken')
         source = self.resource / 'template/Native.png'
         source.touch()
-        self.assertEqual(vision._native_index(source.parent, bundle)['Native.png'], source)
+        self.assertEqual(templates._native_index(source.parent, bundle)['Native.png'], source)
         self.assertIsInstance(json.loads((bundle / 'template-index.json').read_text())['files'], dict)
 
     def test_asset_replacement_error_preserves_previous_file(self):
@@ -97,7 +97,7 @@ class CacheAndLockTests(IsolatedTest):
         source.write_bytes(b'new fixture')
         target.write_bytes(b'previous fixture')
         with patch.object(Path, 'replace', side_effect=PermissionError('fixture reader')), self.assertRaises(PermissionError):
-            vision._copy_asset(source, target)
+            templates._copy_asset(source, target)
         self.assertEqual(target.read_bytes(), b'previous fixture')
         self.assertEqual(list(self.root.glob('*.tmp')), [])
 

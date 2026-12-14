@@ -4,6 +4,16 @@ import shutil
 from ..config import read_json
 
 
+def task_definitions(resource):
+    directory = resource / 'tasks'
+    sources = directory.rglob('*.json') if directory.is_dir() else [resource / 'tasks.json']
+    definitions = {}
+    for path in sources:
+        if path.is_file():
+            definitions.update(read_json(path))
+    return definitions
+
+
 def overview_path(settings):
     primary = settings.resource_root() / 'Arknights-Tile-Pos/overview.json'
     if primary.is_file():
