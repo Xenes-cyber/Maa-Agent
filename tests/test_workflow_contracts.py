@@ -39,6 +39,21 @@ class WorkflowContracts(IsolatedTest):
             with self.subTest(texts=texts):
                 self.assertEqual(interpret([word(text) for text in texts], flags)['state'], expected)
 
+    def test_chinese_report_fields_survive_mixed_inline_and_adjacent_numbers(self):
+        words = [word('作战简报'), word('已歼灭400'), word('已攻入敌方数', (150, 300, 160, 30)),
+                 word('0', (320, 300, 20, 30)), word('剩余防御点数10'), word('可以使用代理指挥了')]
+        result = interpret(words)
+        self.assertEqual((result['kills'], result['leaks'], result['remaining_life']), (400, 0, 10))
+        self.assertIs(result['auto_deploy_unlocked'], True)
+
+    def test_regional_sanity_digits_require_a_nearby_home_label(self):
+        home = [word(label) for label in ('公开招募', '干员寻访', '仓库')]
+        digits = word('25/180', (720, 240, 120, 40), source='stage_sanity_ocr')
+        for delta, expected in [(299, 25), (300, None)]:
+            with self.subTest(delta=delta):
+                label = word('理智', (720 - delta, 240, 70, 40))
+                self.assertEqual(interpret([*home, digits, label])['sanity'], expected)
+
     def test_inconsistent_stars_and_formation_facts_stay_unknown(self):
         result = interpret([], {'stars_3': True, 'stars_2': True})
         self.assertEqual(result['state'], 'settlement')
