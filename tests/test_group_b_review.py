@@ -4,6 +4,7 @@ import json
 from unittest.mock import patch
 
 from maa_agent.device import state, ui, ui_session
+from maa_agent.device.recognition import roguelike
 from regression_helpers import IsolatedTest, word
 
 
@@ -23,12 +24,12 @@ class StateReviewTests(IsolatedTest):
 
     def test_recognized_roguelike_pages_reuse_their_detection_result(self):
         cases = [
-            ('roguelike_modal', {'kind': 'roguelike_notes_update'}, 'roguelike_notes_update'),
-            ('roguelike_archive_page', 'roguelike_archive_settlement', 'roguelike_archive_settlement'),
-            ('roguelike_hall', 'roguelike_hall_active', 'roguelike_hall_active'),
+            ('modal', {'kind': 'roguelike_notes_update'}, 'roguelike_notes_update'),
+            ('archive_page', 'roguelike_archive_settlement', 'roguelike_archive_settlement'),
+            ('hall', 'roguelike_hall_active', 'roguelike_hall_active'),
         ]
         for name, evidence, expected in cases:
-            with self.subTest(detector=name), patch.object(state, name, return_value=evidence) as detector:
+            with self.subTest(detector=name), patch.object(roguelike, name, return_value=evidence) as detector:
                 self.assertEqual(state.interpret([])['state'], expected)
                 detector.assert_called_once()
 

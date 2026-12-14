@@ -5,7 +5,8 @@ from maa_agent import errors
 from maa_agent.accounts import account, leveling
 from maa_agent.execution import runs
 from maa_agent.managed import recovery, roguelike
-from maa_agent.device.state import home_sanity, home_sanity_extended_roi, interpret
+from maa_agent.device.recognition.sanity import home_sanity, home_sanity_extended_roi
+from maa_agent.device.state import interpret
 from regression_helpers import IsolatedTest, settlement, word
 
 

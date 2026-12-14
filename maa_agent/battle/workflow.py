@@ -18,7 +18,7 @@ class ProxySaveWaiting(ValueError):
 
 
 def confirm_proxy_save(vision, observation, approved, cancel_paths=()):
-    from ..device.state import auto_deploy_save_prompt
+    from ..device.recognition.prompts import auto_deploy_save_prompt
     if not auto_deploy_save_prompt(observation.get('words', [])):
         raise ValueError('auto_deploy_save_not_verified: inspect the current save confirmation')
     if approved is not True:

@@ -4,7 +4,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from maa_agent.device.state import home_sanity_roi, interpret
+from maa_agent.device.recognition.sanity import home_sanity_roi
+from maa_agent.device.state import interpret
 from maa_agent.device.vision import Vision
 
 

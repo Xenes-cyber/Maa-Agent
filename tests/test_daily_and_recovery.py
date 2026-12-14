@@ -11,7 +11,9 @@ from maa_agent.accounts import currency, daily
 from maa_agent.artifacts import evidence, retention
 from maa_agent.execution import core, runner, runs
 from maa_agent.managed import recovery, roguelike
-from maa_agent.device.state import home_sanity_extended_roi, interpret
+from maa_agent.device.recognition.sanity import home_sanity_extended_roi
+from maa_agent.device.recognition.prompts import modal_target
+from maa_agent.device.state import interpret
 from maa_agent.device.vision import Vision
 from regression_helpers import IsolatedTest, word
 
@@ -46,7 +48,7 @@ class ResumeAndOcrTests(IsolatedTest):
         words = [word('今日配给', (560, 70, 160, 40))]
         observation = {**interpret(words), 'words': words}
         self.assertEqual(observation['state'], 'daily_supplies')
-        self.assertEqual(recovery.modal_target(observation)['box'], [1000, 1, 270, 340])
+        self.assertEqual(modal_target(observation)['box'], [1000, 1, 270, 340])
 
     def test_supply_label_outside_modal_region_keeps_state(self):
         words = [word('今日配给', (900, 400, 160, 40))]
@@ -57,7 +59,7 @@ class ResumeAndOcrTests(IsolatedTest):
         words = [word('今日', (560, 70, 70, 40)), word('配给', (635, 70, 70, 40))]
         observation = {**interpret(words), 'words': words}
         self.assertEqual(observation['state'], 'daily_supplies')
-        self.assertEqual(recovery.modal_target(observation)['box'], [1000, 1, 270, 340])
+        self.assertEqual(modal_target(observation)['box'], [1000, 1, 270, 340])
 
     def test_resume_recovery_closes_supply_then_preserves_home(self):
         vision = Mock()
@@ -88,7 +90,7 @@ class ResumeAndOcrTests(IsolatedTest):
             self.assertEqual(interpret(words, {'battle': True})['state'], 'in_battle')
         for partial in (labels, words[:2], words[::2], [word('十二月签到'), *labels]):
             self.assertNotEqual(interpret(partial)['state'], 'monthly_sign_in')
-            self.assertIsNone(recovery.modal_target({'state': 'monthly_sign_in', 'words': partial}))
+            self.assertIsNone(modal_target({'state': 'monthly_sign_in', 'words': partial}))
 
     def test_cross_day_calendar_closes_once_then_waits_for_announcement(self):
         words = [word('十二月', (90, 90, 90, 40)), word('签到', (185, 90, 60, 40)), word('月卡配给（已签到）')]

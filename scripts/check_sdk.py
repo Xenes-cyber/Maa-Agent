@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 def check_regions():
     import numpy as np
-    from maa_agent.device.state import home_sanity_extended_roi
+    from maa_agent.device.recognition.sanity import home_sanity_extended_roi
     from maa_agent.device.ui_session import color_targets
 
     image = np.full((720, 1280, 3), 140, dtype=np.uint8)

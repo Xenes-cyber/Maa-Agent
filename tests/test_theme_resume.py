@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 from maa_agent.device import ui_session
 from maa_agent.managed import recovery, roguelike
 from maa_agent.managed.progress import Progress
+from maa_agent.device.recognition.prompts import modal_target
 from maa_agent.device.state import interpret
 from regression_helpers import IsolatedTest, settlement, word
 
@@ -110,25 +111,25 @@ class NotesRecoveryTests(IsolatedTest):
     def test_notes_title_is_a_modal_ahead_of_underlying_settlement(self):
         self.assertEqual(interpret(notes_words(), {'roguelike_pass': True})['state'], 'exploration_notes')
         self.assertEqual(interpret(notes_words(), {'battle': True})['state'], 'in_battle')
-        self.assertEqual(recovery.modal_target(self.frame)['box'], [633, 501, 40, 42])
+        self.assertEqual(modal_target(self.frame)['box'], [633, 501, 40, 42])
 
     def test_same_row_split_title_uses_the_same_matcher(self):
         words = [word('探索笔记', (537, 366, 130, 36)), word('已更新', (671, 366, 95, 36))]
         frame = {**interpret(words), 'words': words}
         self.assertEqual(frame['state'], 'exploration_notes')
-        self.assertEqual(recovery.modal_target(frame)['source'], 'verified_blackflow_notes_layout')
+        self.assertEqual(modal_target(frame)['source'], 'verified_blackflow_notes_layout')
 
     def test_title_outside_verified_region_and_low_confidence_stay_unclassified(self):
         for sample in (word('探索笔记已更新', (40, 40, 220, 36)), word('探索笔记已更新', (537, 366, 229, 36), score=.6)):
             self.assertNotEqual(interpret([sample])['state'], 'exploration_notes')
-            self.assertIsNone(recovery.modal_target({'state': 'exploration_notes', 'words': [sample]}))
+            self.assertIsNone(modal_target({'state': 'exploration_notes', 'words': [sample]}))
 
     def test_confirm_once_then_wait_through_transition_and_return_to_core(self):
         result = self.recover(self.frame, self.frame, {'state': 'unknown', 'words': [word('地图')]})
         self.assertEqual(result['executor'], 'completed')
         self.assertTrue(result['recovered'])
         self.assertEqual(result['actions'], ['exploration_notes'])
-        self.vision.click_match.assert_called_once_with(recovery.modal_target(self.frame))
+        self.vision.click_match.assert_called_once_with(modal_target(self.frame))
         self.vision.controller.post_click.assert_not_called()
 
     def test_other_theme_keeps_the_modal_for_inspection(self):

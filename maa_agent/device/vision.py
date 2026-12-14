@@ -7,7 +7,9 @@ from uuid import uuid4
 from pathlib import Path
 from ..config import RUNTIME, option, write_json, file_lock, read_json
 from ..artifacts.observations import save_observation
-from .state import interpret, STAGE_CODE, stage_matches, story_skip_matches, defer_video_download, home_sanity_roi, home_sanity_extended_roi
+from .recognition.prompts import defer_video_download, modal_target, story_skip_matches
+from .recognition.sanity import home_sanity_extended_roi, home_sanity_roi
+from .state import interpret, STAGE_CODE, stage_matches
 from ..operations.resources import metadata
 from ..battle.formation import tab_evidence, cells, empty_card
 from ..execution.cancellation import check_cancel
@@ -593,7 +595,6 @@ class Vision(ReadOnlyCapture):
                 if state in ('monthly_sign_in', 'roguelike_notes_update', 'roguelike_tutorial') and state in closed_modals:
                     time.sleep(.5)
                     continue
-                from ..managed.recovery import modal_target
                 target = modal_target(observation)
                 if target is None:
                     raise ValueError('recovery_target_not_verified: inspect the current modal before home navigation')

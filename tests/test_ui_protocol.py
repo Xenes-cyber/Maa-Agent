@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from maa_agent.accounts import roster
 from maa_agent.device import labels, ui_session
-from maa_agent.device.state import home_sanity, home_sanity_extended_roi
+from maa_agent.device.recognition.sanity import home_sanity, home_sanity_extended_roi
 from regression_helpers import IsolatedTest, word
 
 

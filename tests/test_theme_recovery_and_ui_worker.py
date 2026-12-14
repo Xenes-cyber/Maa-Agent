@@ -7,6 +7,7 @@ from unittest.mock import Mock, MagicMock, patch
 from maa_agent.device import ui_worker
 from maa_agent.managed import recovery
 from maa_agent.config import write_json
+from maa_agent.device.recognition.prompts import modal_target
 from maa_agent.device.state import interpret
 from maa_agent.device.vision import Vision
 from regression_helpers import IsolatedTest, word
@@ -45,7 +46,7 @@ class ThemeRecoveryTests(IsolatedTest):
         for theme in ('Sami', 'Sarkaz'):
             words = tutorial(theme)
             self.assertEqual(interpret(words)['state'], 'roguelike_tutorial')
-            self.assertEqual(recovery.modal_target(frame(words))['theme'], theme)
+            self.assertEqual(modal_target(frame(words))['theme'], theme)
             self.assertNotEqual(interpret(words[:1])['state'], 'roguelike_tutorial')
             self.assertNotEqual(interpret(words[1:])['state'], 'roguelike_tutorial')
             self.assertEqual(interpret(words, {'battle': True})['state'], 'in_battle')
@@ -54,7 +55,7 @@ class ThemeRecoveryTests(IsolatedTest):
         for theme, center in (('Sami', 639), ('Sarkaz', 659)):
             observation = frame(notes(theme))
             self.assertEqual(observation['state'], 'roguelike_notes_update')
-            target = recovery.modal_target(observation)
+            target = modal_target(observation)
             self.assertEqual(target['box'], [center - 15, 507, 30, 30])
             self.assertEqual(target['theme'], theme)
 

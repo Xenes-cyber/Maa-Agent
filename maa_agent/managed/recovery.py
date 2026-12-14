@@ -7,8 +7,8 @@ from ..config import RUNS, write_json, read_json
 from ..execution.runner import device_lock
 from ..artifacts.retention import retention_scope
 from ..execution.cancellation import check_cancel
-from ..device.labels import matching, normalized
-from ..device.state import daily_supplies_prompt, monthly_sign_in_prompt, exploration_notes_prompt, roguelike_modal, interview_subpage
+from ..device.labels import matching
+from ..device.recognition.prompts import modal_target
 
 
 def game_running(settings, client):
@@ -46,40 +46,6 @@ def finished_context(run_id):
     if not isinstance(theme, str) or not theme:
         raise ValueError('Settlement context requires a recorded theme')
     return theme
-
-
-def modal_target(observation):
-    state, words = observation['state'], observation.get('words', [])
-    if state in ('roguelike_notes_update', 'roguelike_tutorial'):
-        return roguelike_modal(words)
-    if state == 'roguelike_interview_subpage' and interview_subpage(words):
-        return {'box': [55, 37, 10, 10], 'source': 'verified_interview_subpage_back'}
-    if state == 'exploration_notes' and exploration_notes_prompt(words):
-        return {'box': [633, 501, 40, 42], 'source': 'verified_blackflow_notes_layout'}
-    if state == 'daily_supplies' and daily_supplies_prompt(words):
-        return {'box': [1000, 1, 270, 340], 'source': 'native_daily_supplies_layout'}
-    if state == 'monthly_sign_in' and monthly_sign_in_prompt(words):
-        return {'box': [1201, 53, 30, 30], 'source': 'verified_monthly_sign_in_layout'}
-    if state == 'data_sync_prompt':
-        buttons = matching(observation, ['确定', '确认'], [300, 400, 680, 180], .8)
-        if len(buttons) == 1:
-            return buttons[0]
-        native = observation.get('matches', {}).get('offline_confirm')
-        if native:
-            return native
-        anchor = [word for word in words if word.get('score', 0) >= .9 and
-                  normalized(word['text']).replace('，', '').replace(',', '') == '数据已更新即将进行同步'
-                  and 300 <= word['box'][0] < 900 and 200 <= word['box'][1] < 420]
-        if len(anchor) == 1:
-            return {'box': [620, 470, 40, 40], 'source': 'verified_daily_sync_layout'}
-    if state == 'announcement':
-        for name in ('announcement_close', 'announcement_close_alt', 'announcement_close_special'):
-            if observation.get('matches', {}).get(name):
-                return observation['matches'][name]
-        headers = {normalized(w['text']) for w in words if w.get('score', 0) >= .9 and 70 <= w['box'][1] <= 170}
-        if {'活动公告', '系统公告', '资讯速报'} <= headers:
-            return {'box': [1175, 40, 58, 58], 'source': 'verified_announcement_layout'}
-    return None
 
 
 _SETTLEMENT_PAGES = ('roguelike_settlement', 'roguelike_settlement_overview', 'roguelike_archive_settlement')
