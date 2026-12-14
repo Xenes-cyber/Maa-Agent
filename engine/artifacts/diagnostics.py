@@ -4,9 +4,7 @@ import json
 from pathlib import Path
 import re
 from ..config import RUNS, write_json, read_json
-from .log_reader import read_records, timestamp
-
-CALLBACK = re.compile(r'append_callback\s*\|\s*(\w+)\s+(\{.*)')
+from .log_reader import decode_callback, read_records, timestamp
 
 
 def now():
@@ -118,17 +116,6 @@ def _record_step(facts, details, found, stamp, source):
         facts['waits'][-1]['_open'] = False
 
 
-def _decode_callback(line, parsed):
-    callback = CALLBACK.search(line)
-    if callback:
-        try:
-            body, _ = json.JSONDecoder().raw_decode(callback[2])
-            return {'event': callback[1], 'body': body}
-        except ValueError:
-            pass
-    return parsed
-
-
 def _collect_facts(records):
     facts = {key: [] for key in ('steps', 'tried', 'ocr', 'waits', 'screencap_failures', 'errors', 'taskchains')}
     facts.update(last_match=None)
@@ -136,7 +123,7 @@ def _collect_facts(records):
     ocr_seen = {}
     for at, line, raw, source in records:
         stamp = at.isoformat() if at else None
-        parsed = _decode_callback(line, raw)
+        parsed = decode_callback(line, raw)
         if isinstance(parsed, dict) and ('body' in parsed or 'cur_task' in parsed):
             body = parsed.get('body', parsed)
             if not isinstance(body, dict):
@@ -204,27 +191,12 @@ def explain(run_id=None, log_dir=None, since=None, until=None, limit=100):
     }
 
 
-def review_frames(run_id, since=0, until=None, limit=12):
+def review_frames(run_id, since=0, until=None, limit=12, *, phase=None, time_base='executor',
+                  battle_start=None, leak_at=None):
     from ..execution.runner import run_folder
+    from .timeline import select_frames
     root = run_folder(run_id)
     if not root.is_dir():
         raise ValueError('Unknown run')
-    if since < 0 or (until is not None and until < since):
-        raise ValueError('Frame review requires 0 <= since <= until')
-    if type(limit) is not int or not 1 <= limit <= 100:
-        raise ValueError('limit uses 1..100')
-    selected = []
-    for path in root.rglob('frames.json'):
-        document = read_json(path)
-        phase = str(path.parent.relative_to(root))
-        for row in document.get('frames', []):
-            if row['elapsed_seconds'] >= since and (until is None or row['elapsed_seconds'] <= until):
-                selected.append({**row, 'phase': phase})
-    total = len(selected)
-    if total > limit:
-        indices = sorted({round(i * (total - 1) / (limit - 1)) for i in range(limit)}) if limit > 1 else [total - 1]
-        selected = [selected[index] for index in indices]
-    for row in selected:
-        row['screenshot_available'] = Path(row['path']).is_file()
-    return {'run_id': run_id, 'frames': selected, 'frames_total': total, 'time_base': 'executor_wall_seconds',
-            'interpretation': 'Captured observations; compare with action/log facts to assess battle timing', 'device_access': False}
+    return {'run_id': run_id, 'device_access': False,
+            **select_frames(root, phase, time_base, since, until, limit, battle_start, leak_at)}

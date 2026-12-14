@@ -10,6 +10,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 def check_regions():
     import numpy as np
+    from unittest.mock import Mock
+    from maa_agent.device.recognition.battle import battle_hud
     from maa_agent.device.recognition.sanity import home_sanity_extended_roi
     from maa_agent.device.ui_session import color_targets
 
@@ -25,10 +27,21 @@ def check_regions():
         roi = home_sanity_extended_roi(words, image)
         if not roi or roi[0] != 742:
             raise RuntimeError(f'Unexpected extended sanity ROI: {roi}')
+    observer = Mock()
+    observer.match.return_value = None
+    observer.read_words.return_value = [{'text': 'I', 'score': .8}]
+    image[14:44, 680:710] = [255, 205, 0]
+    if battle_hud(observer, image) or observer.read_words.called:
+        raise RuntimeError('A blue region alone cannot identify a life counter')
+    image[18:42, 758:762] = image[39:42, 754:766] = [0, 0, 255]
+    if battle_hud(observer, image) != {'source': 'colored_counter', 'life_points': 1}:
+        raise RuntimeError('Missed a single-stem life counter')
 
 
 def run(root):
     import numpy as np
+    from types import SimpleNamespace
+    from unittest.mock import patch
     from PIL import Image
     from maa.controller import CustomController
     from maa.define import LoggingLevelEnum
@@ -79,8 +92,17 @@ def run(root):
     variants = observer.match('offline_variants', captured)
     if variants is None or variants['box'][:2] != [300, 200]:
         raise RuntimeError('Offline multi-template recovery recognition failed')
+    observer.settings = SimpleNamespace(data=root)
+    observer.controller = controller
+    observer.templates = {'battle': 'sdk-template.png'}
+    frame[20:44, 1160:1192] = template
+    with patch('maa_agent.artifacts.retention.retention_checkpoint'):
+        shot = observer.capture_battle(root / 'battle.png')
+    if shot.get('battle_hud') != {'source': 'battle_template'} or not Path(shot['path']).is_file():
+        raise RuntimeError(f'Offline battle capture failed: {shot}')
     print(json.dumps({'sdk_version': Library.version(), 'capture_shape': list(captured.shape),
-                      'template_box': match.raw_detail['best']['box'], 'recovery_variants_checked': True, 'offline': True}))
+                      'template_box': match.raw_detail['best']['box'], 'recovery_variants_checked': True,
+                      'battle_hud_checked': True, 'offline': True}))
     tasker.post_stop().wait()
     del observer, tasker, controller, resource
 

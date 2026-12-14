@@ -25,6 +25,11 @@ def add_diagnostics(sub):
     frames.add_argument('--since', type=float, default=0)
     frames.add_argument('--until', type=float)
     frames.add_argument('--limit', type=int, default=12)
+    frames.add_argument('--phase', choices=['practice', 'real', 'root'], help='Select one independent execution')
+    frames.add_argument('--time-base', choices=['executor', 'battle', 'leak'], default='executor',
+                        help='Use executor, first observed battle, or first confirmed life drop as zero')
+    frames.add_argument('--battle-start', type=float, help='Verified battle start in executor seconds, for this query only')
+    frames.add_argument('--leak-at', type=float, help='Verified leak in executor seconds, for this query only')
 
 
 def add_policy(sub):
@@ -77,7 +82,8 @@ def dispatch(args):
         return True, explain(args.run_id, args.log_dir, args.since, args.until, args.limit)
     if args.command == 'review-battle-frames':
         from ..artifacts.diagnostics import review_frames
-        return True, review_frames(args.run_id, args.since, args.until, args.limit)
+        return True, review_frames(args.run_id, args.since, args.until, args.limit, phase=args.phase,
+                                   time_base=args.time_base, battle_start=args.battle_start, leak_at=args.leak_at)
     if args.command == 'policy':
         from ..operations.policy import export
         return True, export(args.output)

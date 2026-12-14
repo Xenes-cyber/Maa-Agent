@@ -65,6 +65,7 @@ def recovery_assets(resource, theme):
 
 def _native_templates(root, operator_level, recovery, theme):
     native = {
+        'battle_hp': (['BattleHpFlag.png', 'BattleHpFlag2.png'], [400, 0, 650, 60]),
         'offline_confirm': ('OfflineConfirm.png', [310, 409, 648, 165]),
         'announcement_close': ('CloseAnno.png', [950, 0, 330, 220]),
         'announcement_close_alt': ('CloseAnnoTexas.png', [950, 0, 330, 220]),

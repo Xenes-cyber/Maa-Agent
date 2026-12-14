@@ -58,8 +58,8 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
         asynchronous.append(failure_evidence(settings, folder, window['started_at'], snapshot))
     with retention_scope(settings.data / 'debug'), ProcessLog(folder / 'cli.log', on_failure=capture_failure) as log:
         window = {'started_at': now(), 'debug_dir': str(settings.data / 'debug')}
-        write_json(folder / 'execution-window.json', window)
         started, next_frame = time.monotonic(), 0
+        write_json(folder / 'execution-window.json', window)
         process = None
         try:
             env = settings.cli_environment()
@@ -83,9 +83,10 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
                         evidence = failure_evidence(settings, folder, window['started_at'], capture)
                     break
                 if frame_interval and capture is not None and time.monotonic() >= next_frame:
+                    from ..artifacts.timeline import timed_frame
                     try:
                         frame = capture(folder / 'frames' / f'{len(frames):05d}.png')
-                        frames.append({**frame, 'elapsed_seconds': round(time.monotonic() - started, 3)})
+                        frames.append(timed_frame(frame, window['started_at'], time.monotonic() - started))
                     except Exception as error:
                         frames.append({'path': '', 'elapsed_seconds': round(time.monotonic() - started, 3), 'capture_error': str(error)})
                     write_json(folder / 'frames.json', {'time_base': 'executor_wall_seconds', 'frames': frames})
@@ -105,6 +106,14 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
                 process.wait()
             window['ended_at'] = now()
             write_json(folder / 'execution-window.json', window)
+    if frames:
+        # Rotation may remove the original callbacks before the next review.
+        from ..artifacts.timeline import action_evidence
+        try:
+            write_json(folder / 'frames.json', {'time_base': 'executor_wall_seconds', 'frames': frames,
+                                                'action_evidence': action_evidence(folder)})
+        except OSError:
+            pass  # Keep the incrementally saved frames and the actual executor status.
     if asynchronous:
         evidence = asynchronous[0]
     elif log.failure_seen.is_set():
@@ -245,8 +254,9 @@ def worker(run_id):
             options = {}
             if context.get('skip_story'):
                 options['on_tick'] = lambda: vision.story_step(cancel_paths=(folder / 'cancel',))
+            interval = context.get('frame_interval', 0)
             result.update(execute(settings, request['task'], folder, request['timeout'], **options,
-                                  capture=vision.capture, frame_interval=context.get('frame_interval', 0)))
+                                  capture=vision.capture_battle if interval else vision.capture, frame_interval=interval))
             _finish_battle(vision, folder, result, context)
     except InterruptedError:
         result.update(executor='cancelled', game_stopped=False, next='observe_or_verify')

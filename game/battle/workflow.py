@@ -170,7 +170,8 @@ def run_phase(settings, vision, document, folder, timeout, formation, skip_story
         check_cancel(cancellations)
         if skip_story:
             vision.story_step(cancel_paths=cancellations)
-    result = execute(settings, task, folder, timeout, on_tick=tick, capture=vision.capture, frame_interval=frame_interval,
+    capture = vision.capture_battle if frame_interval else vision.capture
+    result = execute(settings, task, folder, timeout, on_tick=tick, capture=capture, frame_interval=frame_interval,
                      cancel_paths=parents)
     if result['executor'] != 'completed':
         return {**result, 'error': f'Copilot executor {result["executor"]}; inspect {folder / "cli.log"}'}
