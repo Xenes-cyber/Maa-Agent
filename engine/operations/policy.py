@@ -1,6 +1,7 @@
 """Generate optional harness policy files from explicit CLI command categories."""
 import json
 from pathlib import Path
+from .. import config
 from ..config import write_json
 
 # Each prefix is scoped to its actual effects; shell and raw UI retain approval.
@@ -10,7 +11,7 @@ COMMANDS = {
               ('copilot', 'adapt'), ('copilot', 'strip'), ('guard', 'status'),
               ('guard', 'record'), ('ui', 'shot'), ('intel', 'stage'), ('daemon', 'status'),
                ('intel', 'sync'), ('fight',), ('farm',), ('sync-account',), ('home',), ('stage',)],
-    'prompt': [('daily',), ('reclamation',), ('save-auto-deploy',), ('runs', 'archive'), ('ui', 'click'), ('ui', 'clickword'), ('ui', 'swipe'), ('ui', 'batch'),
+    'prompt': [('setup',), ('daily',), ('reclamation',), ('save-auto-deploy',), ('runs', 'archive'), ('ui', 'click'), ('ui', 'clickword'), ('ui', 'swipe'), ('ui', 'batch'),
                ('raise-operator',), ('record-operator',), ('inspect-operator',), ('navigate',), ('resume',),
                ('exit-battle',), ('cancel',), ('gc',), ('sync-resources',),
                ('guard', 'acknowledge'), ('guard', 'check'), ('advance-stage',), ('advance-chain',), ('run-copilot',),
@@ -26,13 +27,17 @@ def export(directory):
                 ('scripts/maa-agent.cmd',), ('scripts\\maa-agent.cmd',),
                 ('./scripts/maa-agent.cmd',), ('.\\scripts\\maa-agent.cmd',),
                 ('.venv/Scripts/python.exe', '-m', 'maa_agent'), ('.venv\\Scripts\\python.exe', '-m', 'maa_agent')]
+    python = config.ROOT / '.venv/Scripts/python.exe'
+    for spelling in dict.fromkeys((str(python), python.as_posix())):
+        programs.append((spelling, '-m', 'maa_agent'))
     for decision, prefixes in COMMANDS.items():
         for program in programs:
             for prefix in prefixes:
                 command = (*program, *prefix)
+                rendered = ' '.join(f'"{arg}"' if ' ' in arg else arg for arg in command)
                 for shell in ('Bash', 'PowerShell'):
                     for tail in ('', ' *'):
-                        claude['permissions']['allow' if decision == 'allow' else 'ask'].append(shell + '(' + ' '.join(command) + tail + ')')
+                        claude['permissions']['allow' if decision == 'allow' else 'ask'].append(shell + '(' + rendered + tail + ')')
                 codex.append(f'prefix_rule(pattern={json.dumps(command)}, decision={json.dumps(decision)})')
     claude_path = directory / '.claude/settings.json'
     codex_path = directory / '.codex/rules/maa-agent.rules'

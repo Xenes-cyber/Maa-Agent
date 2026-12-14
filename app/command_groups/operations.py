@@ -54,6 +54,15 @@ def add_gc(sub):
 
 
 def add_doctor(sub):
+    setup = sub.add_parser('setup', help='Find local ADB, emulator and MAA paths without game input')
+    mode = setup.add_mutually_exclusive_group()
+    mode.add_argument('--detect', action='store_true', help='Preview candidates and missing tools (default)')
+    mode.add_argument('--write', action='store_true', help='Create a new agent.toml and default.json if both are absent')
+    setup.add_argument('--cli', type=Path, help='Path to maa-cli, separate from the desktop application')
+    setup.add_argument('--adb', type=Path)
+    setup.add_argument('--address', help='Explicit ADB serial, especially for multiple emulator instances')
+    setup.add_argument('--maa-dir', type=Path, help='Desktop installation containing MaaCore.dll and resource/')
+    setup.add_argument('--client-type', choices=['Official', 'Bilibili'], default='Official')
     doctor = sub.add_parser('doctor', help='Check deployment, resources and ADB without game inputs')
     doctor.add_argument('--observe', action='store_true', help='Also capture the game and check OCR')
     doctor.add_argument('--activity', help='Check whether map metadata contains this activity ID')
@@ -68,6 +77,9 @@ def add_job_control(sub):
 
 
 def dispatch(args):
+    if args.command == 'setup':
+        from ..operations.setup import setup
+        return True, setup(args)
     if args.command == 'runs':
         from ..execution.runs import list_runs, archive_run
         if args.operation == 'archive':
