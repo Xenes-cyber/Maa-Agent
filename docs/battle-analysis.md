@@ -74,6 +74,8 @@ python -m maa_agent copilot lint data/copilots/1-7.json --intel data/game-data/i
 
 `intel stage` 输出地块、路线检查点、原始波次、敌人数据库属性与关卡覆盖项、关卡规则和预设。敌人覆盖项单独保留，便于 Agent 核对当前关卡机制。重复代号通过 `--activity` / `--stage-id` 选择；读取已有单关缓存，更新时显式加 `--refresh`。
 
+`intel stage` 默认输出尺寸、地面和高台格数、路线与波次数、敌人和特殊机制摘要。两用格计在 `tiles.deployable.both`，不会重复计入其他两类。`file` 指向完整地图 JSON，供后续 `lint --intel` 使用。要在终端查看完整地图，加 `--full`。
+
 `copilot lint --intel` 校验关卡绑定、坐标范围、地面/高台/两用地块和朝向。干员组按候选逐一检查；候选站位各异时提示核对具体选择。角色类型明确的召唤物与装置单独标记。默认 `lint` 也会使用本地已生成的同关情报。
 
 射程输出保留各阶段及所选技能的可能覆盖格。路线目前提供检查点，技能、天赋和时序还会改变覆盖，因此零交集作为演习前提示；确定的地块与坐标错误计入失败。仅校验旧格式的作业继续沿用原有入口。
@@ -86,6 +88,10 @@ python -m maa_agent copilot search 4-3 --keyword "模组" --account current --ow
 python -m maa_agent copilot lint data/copilots/4-3.json --account current
 python -m maa_agent copilot strip data/copilots/original.json --output data/copilots/practice.json
 ```
+
+`copilot search` 默认保留候选顺序、作业编号、备注预览和账号缺口。`doc_truncated` 标记缩短的备注。`truncated` 为真时还有候选或错误未展开。`file` 指向本机缓存 `last-copilot-search.json`，下一次摘要检索会替换它。需要长期保留某份作业时用 `copilot fetch ID`。
+
+需要完整 JSON 的脚本可对这两条命令加 `--full`，或在启动前设置环境变量 `MAA_AGENT_FULL_OUTPUT=1`。显式传 `--compact` 可以恢复摘要。完整字段始终保留在本地文件或 `--full` 输出里。
 
 联合检索把文字交给 PRTS `document` 过滤，关卡内部编号继续精确绑定。格式变化以 `upstream_format` 报告，零结果与读取失败分开呈现。
 
