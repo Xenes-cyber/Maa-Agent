@@ -1,8 +1,10 @@
-# 维护指南：按职责定位代码
+# 按职责定位代码
 
-以 `fight DS-8 --times 1 --from-current-stage` 为例：参数定义和分发在 [command_groups/battle.py](../maa_agent/command_groups/battle.py)，刷本流程在 [battle/farming.py](../maa_agent/battle/farming.py)，关卡核对在 [device/state.py](../maa_agent/device/state.py)，原生执行在 [execution/core.py](../maa_agent/execution/core.py)。修改其中一项时，先从对应职责入手。
+追踪 `fight DS-8 --times 1 --from-current-stage` 时，先看 [command_groups/battle.py](../maa_agent/command_groups/battle.py) 如何解析参数，再看 [battle/farming.py](../maa_agent/battle/farming.py) 如何核对关卡和发起任务。[execution/core.py](../maa_agent/execution/core.py) 启动并监管子进程，[execution/native.py](../maa_agent/execution/native.py) 在子进程里调用 MaaCore 并接收回调。
 
 ## 目录与职责
+
+仓库的 Python 源码集中在 `maa_agent/`。包根目录只放进程入口、命令注册、配置和错误处理。项目根目录的 `scripts/` 存放启动和离线检查脚本，`tasks/` 存放通用任务模板，`skills/` 存放操作指南，`tests/` 存放离线测试。
 
 | 目录 | 主要职责 |
 | --- | --- |
@@ -15,23 +17,50 @@
 | [artifacts](../maa_agent/artifacts/) | 截图与配套记录、证据分类与回读、日志复盘、截图及日志配额 |
 | [operations](../maa_agent/operations/) | 环境诊断、资源更新和宿主权限规则 |
 
+## 常见改动从哪里开始
+
+| 需要修改的行为 | 相关代码 |
+| --- | --- |
+| 后台任务和设备占用 | [execution/ownership.py](../maa_agent/execution/ownership.py) 负责设备锁与进程查询。[execution/runner.py](../maa_agent/execution/runner.py) 核对关卡、启动任务、记录结算和响应取消 |
+| 连续推图、从某关继续、单关覆盖默认参数 | [battle/manifest.py](../maa_agent/battle/manifest.py) 校验选中范围并合并选项。[battle/workflow.py](../maa_agent/battle/workflow.py) 编排演习、实战、剧情和关间结算 |
+| 导航、点击、滑动和文字目标 | [battle/navigation.py](../maa_agent/battle/navigation.py) 等待符合条件的页面。[device/actions.py](../maa_agent/device/actions.py) 统一校验坐标、定位按钮并提交操作 |
+| 画面识别和弹窗优先级 | [device/state.py](../maa_agent/device/state.py) 决定判定顺序。[device/recognition/](../maa_agent/device/recognition/) 下的 `sanity.py`、`prompts.py`、`roguelike.py` 分别解释理智、弹窗和肉鸽画面 |
+| OCR 模型和模板 | [operations/resources.py](../maa_agent/operations/resources.py) 定义诊断和加载共用的必需文件。[device/templates.py](../maa_agent/device/templates.py) 生成索引并准备模板，[device/vision.py](../maa_agent/device/vision.py) 管理 SDK 和设备连接 |
+| 干员升级或养成 | [accounts/leveling.py](../maa_agent/accounts/leveling.py) 处理等级选择、确认前复读和实际结果。[accounts/training.py](../maa_agent/accounts/training.py) 编排养成计划并收集回调事实 |
+| 肉鸽启动、续局与交接 | [managed/roguelike.py](../maa_agent/managed/roguelike.py) 控制阶段和超时。[managed/overlays.py](../maa_agent/managed/overlays.py) 生成入口与续局配置。[managed/recovery.py](../maa_agent/managed/recovery.py) 在原执行器退出后处理现场 |
+| 分析历史任务 | [artifacts/log_reader.py](../maa_agent/artifacts/log_reader.py) 先定位时间段，再按配额读取日志。[artifacts/diagnostics.py](../maa_agent/artifacts/diagnostics.py) 从有序记录提取事件和步骤 |
+
 ## 入口和依赖方向
 
 - [cli.py](../maa_agent/cli.py) 是进程入口，负责基础调用、内部 worker、输出与退出码。[commands.py](../maa_agent/commands.py) 固定注册顺序，保留 `add_commands` 和 `dispatch`。新增高阶命令时，在所属命令组定义参数和分发，再按帮助展示顺序接入注册函数。业务模块在选中命令后导入。
 - 命令组调用业务流程。流程通过执行层取得设备控制权，使用设备层观察或输入。嵌套任务沿用父任务的锁和取消标记。游戏结果、执行器状态和命令结果各自表达独立事实，定义见[术语表](../GLOSSARY.md)。
-- 观察结果由 `artifacts/observations.py` 保存；`artifacts/evidence.py` 在读取任务时处理延迟到达的截图，并按最终结果区分失败证据和诊断证据；`artifacts/retention.py` 统一管理日志保护与配额。
+- [artifacts/observations.py](../maa_agent/artifacts/observations.py) 处理观察结果的保存和精简输出。[artifacts/evidence.py](../maa_agent/artifacts/evidence.py) 在读取任务时处理延迟到达的截图，并按最终结果区分失败证据和诊断证据。[artifacts/retention.py](../maa_agent/artifacts/retention.py) 统一管理日志保护与配额。
 - [config.py](../maa_agent/config.py) 负责项目根目录、用户配置与共同路径。增加子目录时沿用这里的根路径。新增需要安装的资源时，同时核对打包配置与离线验证入口。
 
 ## 共享逻辑与验证
 
 - 本地 JSON 用 `config.read_json` 读取，兼容带 BOM 的 UTF-8。任务记录仍通过 `write_json` 原子替换。Core、UI 和托管进程通过 `worker_fields`、`restore_worker_paths` 传递配置。Core 允许延迟发现资源目录，UI 和托管进程在启动前确定资源路径。
+- Windows 上，`config.file_lock` 让指向同一文件的常规路径和扩展路径共用进程内互斥锁。跨进程写入者先取得首字节锁，再初始化空锁文件。SDK 加载完资源包才释放文件锁。设备控制权由 `execution.ownership.device_lock` 单独管理。
 - [battle/requirements.py](../maa_agent/battle/requirements.py) 负责作业练度评估。一次带账号的搜索共用一份持有索引，分组选择和结果汇总使用相同的练度差距与未知项计数规则。
 - [device/regions.py](../maa_agent/device/regions.py) 计算二值图中四连通区域的位置、尺寸和面积。颜色定位与首页理智补读各自保留原有阈值。运行 `python scripts/check_sdk.py` 可用合成画面检查两条路径。
 - [execution/events.py](../maa_agent/execution/events.py) 统一原生回调与日志回放的保留规则。`completion_events` 即使为空也优先于诊断日志，只有旧记录缺少该字段时才回退。结算边界由 Core 回调更新，主循环负责写入文件。
 
+### 在 Windows 上离线验证
+
+从项目根目录运行。模块测试按业务归入 `tests/` 下的同名目录。涉及多条工作流、CLI 退出码或历史数据时，先看 [tests/workflows/](../tests/workflows/)。
+
+```powershell
+python -m unittest tests.execution.test_cache_and_lock -v
+python -m unittest discover -s tests -v
+python -m ruff check maa_agent scripts tests
+python scripts/check_sdk.py
+```
+
+单测使用标准库和模拟输入。静态检查需要 Ruff，SDK 检查需要安装项目依赖。[Windows CI](../.github/workflows/tests.yml) 还会加载官方 Core 资源并用 CLI 做离线演练。合成画面能核对识别逻辑与操作顺序，真实设备的 OCR 效果、加载时长和触控位置需要另行验证。
+
 ## Python 导入迁移
 
-从 `9056839` 更新时，只有直接导入旧模块的 Python 调用方需要改路径。命令行、已有脚本命令和任务数据的用法保持不变。移除旧名称映射的原因见 [ADR 0002](adr/0002-direct-imports.md)。
+从 `9056839` 更新时，直接使用 Python 模块的脚本和测试需要同步调整导入和模拟路径。命令行、脚本命令和任务数据的用法保持不变。移除旧名称映射的原因见 [ADR 0002](adr/0002-direct-imports.md)。
 
 | 原先直接放在 `maa_agent` 下的模块 | 现在的导入位置 |
 | --- | --- |
@@ -45,5 +74,7 @@
 | `doctor`、`policy`、`resources` | `maa_agent.operations` 下的同名模块 |
 
 例如，任务脚本改用 `from maa_agent.execution import runner`。名单查询改用 `from maa_agent.accounts.roster import lookup`。`python -m maa_agent.roster` 和 `python scripts/operator_roster.py` 仍可执行，两者都调用同一份名单逻辑。
+
+表格列出各模块的主要入口。部分函数随职责拆分迁移，例如 `home_sanity` 在 `maa_agent.device.recognition.sanity`，`modal_target` 在 `maa_agent.device.recognition.prompts`，`resume_overlay` 在 `maa_agent.managed.overlays`。调用方应直接从定义所在模块导入。
 
 源码包更新需覆盖完整的 `maa_agent/` 目录树，包括各子包。原有命令、任务记录和本地作业沿用现有路径，操作步骤见[本地更新](local-update.md)。

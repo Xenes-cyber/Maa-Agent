@@ -1,28 +1,16 @@
-# 将正式修复接入本地源码
+# 更新本地源码和回退代码
 
 先结束当前执行器，再更新正在使用的目录。已有账号、机器配置、虚拟环境、作业和清单继续沿用。
 
-## 本地存在临时热修
+## 从主分支继续开发
 
-实战临时热修涉及 `maa_agent/workflow.py`、`maa_agent/vision.py` 及 `maa_agent/copilot.py` 中的 MoveCamera 白名单。
-正式版本已覆盖结算过渡、剧情入口和镜头移动兼容；更新前先对照这些文件，确认保留其他独立修改。
+日常开发从更新后的 `main` 新建分支。在仓库根目录先用 `git status --short` 核对本地修改，保存好尚未提交的工作。当前分支为 `main` 且工作区干净时，可用 `git pull --ff-only origin main` 更新。若已出现分叉，先对照本地提交，避免覆盖独立改动。
 
-以上路径对应旧版源码。目录重构后，相关实现分别位于 `maa_agent/battle/workflow.py`、`maa_agent/device/vision.py` 和 `maa_agent/battle/copilot.py`。从新版继续更新时，请按[维护指南](architecture.md)核对实际修改的文件。
+更新包含目录调整时，按 [README](../README.md) 在原虚拟环境重新执行可编辑安装，再运行[离线验证](architecture.md#在-windows-上离线验证)。使用源码包更新时也应检查外部脚本的导入路径。
 
-已有 Git 可用时，在实际源码目录查看修改：
+## 核对旧版临时修改
 
-```powershell
-git diff -- maa_agent/workflow.py maa_agent/vision.py maa_agent/copilot.py
-```
-
-确认内容仅为上述临时修复后，可将对应文件交回当前已提交版本，再拉取正式修复：
-
-```powershell
-git restore --source=HEAD -- maa_agent/workflow.py maa_agent/vision.py maa_agent/copilot.py
-git pull --ff-only
-```
-
-Git 远端需指向自己的 `Xenes-cyber/Maa-Agent` 仓库。其他本地源码修改先独立对照处理。
+若本地还保留结算过渡、剧情入口或 MoveCamera 白名单的临时修复，用 `git diff HEAD` 核对修改。旧版的 `maa_agent/workflow.py`、`maa_agent/vision.py`、`maa_agent/copilot.py` 已分别迁入 `maa_agent/battle/workflow.py`、`maa_agent/device/vision.py`、`maa_agent/battle/copilot.py`。正式版本已包含上述修复，其他独立修改请逐项核对后再迁移。
 
 ## 使用源码包更新
 
@@ -39,3 +27,7 @@ python -m maa_agent observe --full
 
 核对实际执行目录、有效资源路径、活动地图与当前画面，再继续活动清单。
 仓库回归测试覆盖控制流程和已报告的页面文字样例；真实画面中的模板、放大 OCR 和编队识别以当前设备观察为准。
+
+## 回退代码
+
+本次重构前的基准提交是 `9056839`。若合并后需要撤回整次重构，先停止控制器，从最新 `main` 创建修复分支，核对 PR 的合并提交及第一父提交，再用 `git revert -m 1 <合并提交>` 生成反向提交。离线测试通过后，提交 PR 合回主分支。账号数据、历史任务和机器配置保留在原位置。
