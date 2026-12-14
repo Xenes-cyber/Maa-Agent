@@ -9,6 +9,12 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class RepositoryLayoutTests(unittest.TestCase):
+    def test_agent_guide_stays_short_and_routes_to_packaged_skills(self):
+        guide = (ROOT / 'AGENTS.md').read_text(encoding='utf-8')
+        self.assertLessEqual(len(guide.splitlines()), 60)
+        for skill in (ROOT / 'skills').glob('*/SKILL.md'):
+            self.assertIn(skill.relative_to(ROOT).as_posix(), guide)
+
     @unittest.skipUnless((ROOT / '.git').exists() and shutil.which('git'), 'Requires a Git checkout')
     def test_tracked_directories_stay_with_their_owners(self):
         paths = subprocess.check_output(['git', 'ls-files', '-z'], cwd=ROOT).decode('utf-8')

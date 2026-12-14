@@ -17,6 +17,7 @@ def add_commands(sub):
     rogue.add_argument('--times', type=int)
     rogue.add_argument('--resume', action='store_true')
     rogue.add_argument('--startup', action='store_true')
+    rogue.add_argument('--client-type', help='Override the client used by --startup, e.g. Official or Bilibili')
     _stop_options(rogue)
     rogue.add_argument('--run-id', help='Arm an already-running managed task to stop at its next settlement')
     rogue.add_argument('--timeout', type=int, default=86400,
@@ -34,6 +35,7 @@ def add_commands(sub):
     daemon_start.add_argument('--mode', type=int, choices=[0, 6, 7])
     daemon_start.add_argument('--resume', action='store_true')
     daemon_start.add_argument('--startup', action='store_true')
+    daemon_start.add_argument('--client-type', help='Override the Roguelike startup client')
     _stop_options(daemon_start)
     daemon_start.add_argument('--timeout', type=int, default=604800)
     daemon_start.add_argument('--boss-override', type=Path)
@@ -65,6 +67,8 @@ def add_commands(sub):
 def _start_roguelike(args, source, start):
     from ..managed.roguelike import task_plan
     options = {'theme': args.theme} if args.command == 'roguelike' else {}
+    if args.client_type is not None:
+        options['client_type'] = args.client_type
     plan = task_plan(source, times=args.times, startup=args.startup, resume=args.resume,
                      mode=getattr(args, 'mode', None), **options)
     if args.boss_override:
@@ -97,7 +101,7 @@ def dispatch(args):
                 raise ValueError('Use a task file containing a tasks array')
             if any(isinstance(t, dict) and t.get('type') == 'Reclamation' for t in document['tasks']):
                 from ..managed import reclamation
-                if (args.mode is not None or args.startup or args.resume or args.stop_after_current
+                if (args.mode is not None or args.startup or args.resume or args.client_type is not None or args.stop_after_current
                         or args.stop_after_battle or args.boss_override or args.experimental_boss):
                     raise ValueError('Reclamation uses the RA-1 task file, --times and --timeout')
                 plan = reclamation.task_plan(document, args.times)

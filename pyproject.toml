@@ -10,7 +10,7 @@ readme = "README.md"
 license = "AGPL-3.0-only"
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 requires-python = ">=3.11"
-dependencies = ["maafw==5.14.3", "Pillow>=11,<14"]
+dependencies = ["maafw==5.14.3", "Pillow>=11,<14", "numpy>=1.26,<3"]
 
 [project.scripts]
 maa-agent = "maa_agent.cli:main"

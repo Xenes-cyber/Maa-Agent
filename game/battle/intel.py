@@ -6,6 +6,7 @@ import re
 from urllib.request import Request, urlopen
 from .. import __version__
 from ..config import read_json as read, DATA, option, project_path, write_json
+from ..errors import InterventionRequired, NotFound
 
 BASE = 'https://raw.githubusercontent.com/Kengxxiao/ArknightsGameData/master/zh_CN/gamedata/'
 TABLES = {name: f'excel/{name}.json' for name in
@@ -89,8 +90,10 @@ def stage(code, *, activity=None, stage_id=None, directory=None, refresh=False):
         found = [s for s in found if s['stageId'].startswith(activity + '_') or s.get('zoneId', '').startswith(activity + '_')]
     if stage_id:
         found = [s for s in found if s['stageId'] == stage_id]
-    if len(found) != 1:
-        raise ValueError(f'stage_selection: select one --stage-id; candidates={[(s["stageId"], s.get("name")) for s in found]}')
+    if not found:
+        raise NotFound(f'Stage {code} is absent from the selected game data')
+    if len(found) > 1:
+        raise InterventionRequired(f'stage_selection: select one --stage-id; candidates={[(s["stageId"], s.get("name")) for s in found]}')
     selected = found[0]
     if not re.fullmatch(r'[A-Za-z0-9_#-]+', selected['stageId']):
         raise ValueError('upstream_format: stageId requires a game stage identifier')

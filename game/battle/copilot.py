@@ -8,6 +8,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from .. import __version__
 from ..config import DATA, write_json, read_json
+from ..errors import InterventionRequired, NotFound
 from ..device.actions import validate_screen_action
 from ..operations.resources import metadata
 
@@ -87,7 +88,7 @@ def lint(content, intel=None, game_data=None):
     return result
 
 
-class AmbiguousStage(ValueError):
+class AmbiguousStage(InterventionRequired):
     def __init__(self, code, choices):
         self.candidates = {row['id'] for row in choices}
         super().__init__(f'Ambiguous stage {code}: {choices}; select --activity or --stage-id')
@@ -110,7 +111,7 @@ def stage_ids(settings, code, activity=None, stage_id=None, observation=None, di
                     or (prefix and m['stageId'].startswith(prefix + '_'))]
     ids = {m['stageId'] for m in rows}
     if not ids:
-        raise ValueError(f'Stage {code} is absent from installed MAA map metadata')
+        raise NotFound(f'Stage {code} is absent from installed MAA map metadata')
     if len(ids) > 1 and observation:
         title = ''.join(observation.get('stage_text', [])).replace(' ', '')
         named = {m['stageId'] for m in rows if len(m.get('name', '')) > 1

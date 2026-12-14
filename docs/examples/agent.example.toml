@@ -2,6 +2,7 @@
 # Environment variables take priority; relative paths start at the checkout.
 cli = "maa"
 profile = "default"
+# client_type = "Bilibili"  # Official is the default for generated Roguelike startup tasks
 # config_dir = "config"
 # data_dir = "C:/Users/YourName/AppData/Roaming/loong/maa/data"
 # core_dir = "C:/Users/YourName/AppData/Roaming/loong/maa/data/lib"

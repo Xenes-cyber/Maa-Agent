@@ -8,7 +8,7 @@ import time
 
 from ..artifacts.evidence import restore_evidence
 from ..artifacts.retention import retention_scope
-from ..config import ROOT, Settings, read_json, restore_worker_paths, worker_fields, write_json
+from ..config import worker_directory, Settings, read_json, restore_worker_paths, worker_fields, write_json
 from .events import completion_event, restore_events, retain_completion
 from .logio import ProcessLog
 
@@ -37,7 +37,7 @@ def execute_core(settings, tasks, folder, timeout=1800, cancel_paths=(), *, cont
     reason, guard_error = None, None
     with retention_scope(settings.data / 'debug'), ProcessLog(folder / 'core.log') as log:
         process = subprocess.Popen([sys.executable, '-m', 'maa_agent', '_core-worker', str(folder)],
-                                   cwd=str(ROOT), env=settings.cli_environment(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                   cwd=worker_directory(), env=settings.cli_environment(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                    creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         try:
             log.attach(process.stdout)
@@ -117,7 +117,7 @@ class CoreSession:
             self.stack.enter_context(retention_scope(self.settings.data / 'debug'))
             self.log = self.stack.enter_context(ProcessLog(self.folder / 'core.log'))
             self.process = subprocess.Popen([sys.executable, '-m', 'maa_agent', '_core-session', str(self.folder)],
-                                            cwd=str(ROOT), env=self.settings.cli_environment(), stdin=subprocess.PIPE,
+                                            cwd=worker_directory(), env=self.settings.cli_environment(), stdin=subprocess.PIPE,
                                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             self.stack.callback(_stop_worker, self.process)

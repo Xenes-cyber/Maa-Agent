@@ -4,6 +4,14 @@ from pathlib import Path
 from ..config import Settings, read_json
 
 
+def _output_mode(parser):
+    import os
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--full', action='store_true', help='Print the complete JSON record')
+    mode.add_argument('--compact', action='store_false', dest='full', help='Print a bounded summary')
+    parser.set_defaults(full=os.environ.get('MAA_AGENT_FULL_OUTPUT') == '1')
+
+
 def add_save_auto_deploy(sub):
     sub.add_parser('save-auto-deploy', help='Explicitly confirm the currently visible proxy-save prompt')
 
@@ -12,6 +20,7 @@ def add_strategies(sub):
     copilot = sub.add_parser('copilot', help='Search, fetch, lint and adapt editable community strategies')
     operations = copilot.add_subparsers(dest='operation', required=True)
     search = operations.add_parser('search')
+    _output_mode(search)
     search.add_argument('stage')
     search.add_argument('--page', type=int, default=1)
     search.add_argument('--limit', type=int, default=20)
@@ -75,6 +84,7 @@ def add_navigation(sub):
     sync_intel.add_argument('--from', dest='source', type=Path)
     sync_intel.add_argument('--game-data', type=Path)
     stage_intel = intel_ops.add_parser('stage')
+    _output_mode(stage_intel)
     stage_intel.add_argument('stage')
     stage_intel.add_argument('--activity')
     stage_intel.add_argument('--stage-id')

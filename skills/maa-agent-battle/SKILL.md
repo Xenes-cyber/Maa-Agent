@@ -26,3 +26,7 @@ license: AGPL-3.0-only
 帧时间使用执行器墙钟，包含编队和剧情时段；以实际战斗开始证据对齐游戏轴。结算 `full_clear` 才作为三星依据。`poll` 查询返回成功表示查询完成，任务结果从 JSON 字段读取。
 
 详细命令与导航格式见项目 `docs/battle-analysis.md`。
+
+`copilot search` 和 `intel stage` 默认返回摘要。需要完整结果时读取 `file` 指向的本地 JSON 或加 `--full`。同名关卡用 `--activity` 或 `--stage-id` 选择，先用 `doctor --activity ID` 核对资源。更新本地资源可用 `sync-resources --from DIR`，先停止控制器。换人时记录原因和演习证据。
+
+短命令宿主用 `run-copilot --sync`，等任务结束再退出。仅在已经确认关卡时用 `--from-formation`。复用编队时核对四号队伍的选中标签、人数和完整姓名，改名后也需要核实。用 `--skip-story` 处理剧情。纯剧情项设 `type: story`，明确的零理智直入教学关才可同时使用 `zero_ap: true` 和 `formation: false`。结算后等页面确认，再继续。视频资源提示与剧情跳过分开处理，默认暂缓下载，陌生弹窗先查看证据。

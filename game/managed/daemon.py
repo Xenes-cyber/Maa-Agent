@@ -12,7 +12,7 @@ from uuid import uuid4
 from ..artifacts.log_reader import timestamp
 from ..execution import TERMINAL_EXECUTORS
 from ..config import restore_worker_paths, worker_fields
-from ..config import ROOT, RUNS, Settings, write_json, child_environment, option, project_path, read_json
+from ..config import worker_directory, RUNS, Settings, write_json, child_environment, option, project_path, read_json
 from ..execution.runner import run_folder
 
 
@@ -82,9 +82,9 @@ def start(settings, plan, stop_current=False, timeout=604800, *, stop_battle=Fal
     if not python.is_file():
         raise ValueError('daemon_host_environment: the project Windows Python environment requires pythonw.exe for hidden hosting')
     host = {'task_name': 'Maa-Agent-' + run_id, 'python': str(python),
-            'arguments': subprocess.list2cmdline([str(folder / 'bootstrap.py')]), 'cwd': str(ROOT)}
+            'arguments': subprocess.list2cmdline([str(folder / 'bootstrap.py')]), 'cwd': worker_directory()}
     environment = {key: value for key, value in child_environment().items() if key in
-                   ('MAA_AGENT_RUNTIME_DIR', 'MAA_AGENT_RUNS_DIR', 'MAA_AGENT_ACCOUNT_DATA_DIR', 'MAA_AGENT_SETTINGS')}
+                   ('MAA_AGENT_ROOT', 'MAA_AGENT_RUNTIME_DIR', 'MAA_AGENT_RUNS_DIR', 'MAA_AGENT_ACCOUNT_DATA_DIR', 'MAA_AGENT_SETTINGS')}
     environment['MAA_AGENT_CORE_DIR'] = str(project_path(option('MAA_AGENT_CORE_DIR', settings.data / 'lib')))
     with device_lock():
         write_json(folder / 'host.json', host)
@@ -206,7 +206,8 @@ def stop(run_id, after_current=False, timeout=30, *, after_battle=False):
             scheduler('remove', folder)
             return {'run_id': run_id, 'executor': result['executor'], 'scheduler_removed': True, 'game_stopped': False}
         time.sleep(.2)
-    raise TimeoutError('daemon_stop_pending: cancellation marker retained; inspect daemon status before further input')
+    from ..errors import PendingOperation
+    raise PendingOperation('daemon_stop_pending: cancellation marker retained; inspect daemon status before further input')
 
 
 def worker(folder):

@@ -176,13 +176,19 @@ def _report_result(args, result):
             raise SystemExit(status)
         return
     status = result_exit(result, args.command, getattr(args, 'operation', None))
-    if args.command == 'ui' and getattr(args, 'compact', False):
+    indent = 2
+    operation = (args.command, getattr(args, 'operation', None))
+    if operation in (('copilot', 'search'), ('intel', 'stage')) and not args.full:
+        from .command_groups.summaries import search_summary, stage_summary
+        output = search_summary(result) if args.command == 'copilot' else stage_summary(result)
+        indent = None
+    elif args.command == 'ui' and getattr(args, 'compact', False):
         from .device.ui import compact_batch
         output = compact_batch(result)
     else:
         output = result if getattr(args, 'full', False) else compact(result)
     if sys.stdout is not None:
-        print(json.dumps(output, ensure_ascii=False, indent=2))
+        print(json.dumps(output, ensure_ascii=False, indent=indent))
     if status:
         sys.exit(status)
 

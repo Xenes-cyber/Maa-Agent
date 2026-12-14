@@ -43,8 +43,8 @@ Copy the entire block into your assistant's chat.
 Please install Maa-Agent on this Windows PC.
 The repository is https://github.com/Xenes-cyber/Maa-Agent
 
-Follow the repository instructions, install the dependencies and bundled skills,
-and connect to the emulator I have open.
+Install the dependencies and bundled skills, then run setup --detect.
+Keep my existing settings. On first use, check the emulator and use setup --write.
 First check that you can read the Arknights home screen.
 Then sync the current account's operators and depot.
 If I need to download a file, open a program or approve a request,
@@ -87,7 +87,7 @@ Try asking, “What screen is the game on? Just look, don't tap anything.” Whe
 <details>
 <summary>Manual setup and checks in PowerShell</summary>
 
-On Windows, prepare Git, Python 3.11 or later, ADB, [maa-cli](https://github.com/MaaAssistantArknights/maa-cli) and MAA Core resources. ADB connects to the emulator. Set up a [connection profile](./configuration.md#profiles-and-adb) named `default`.
+On Windows, prepare Git, Python 3.11 or later, ADB, [maa-cli](https://github.com/MaaAssistantArknights/maa-cli) and MAA Core resources. You can reuse desktop MAA resources. Install maa-cli separately.
 
 Download the project and check the connection.
 
@@ -96,6 +96,14 @@ git clone https://github.com/Xenes-cyber/Maa-Agent.git
 cd Maa-Agent
 python -m venv .venv
 .venv\Scripts\python.exe -m pip install -e .
+.venv\Scripts\python.exe -m maa_agent setup --detect
+```
+
+Keep an existing working profile. For a new installation, check the emulator address and tool paths in `selected`. If `can_write` is `true`, run `.venv\Scripts\python.exe -m maa_agent setup --write`. For multiple instances or missing paths, [select the tools explicitly](./configuration.md#first-run). Add `--client-type Bilibili` for the Bilibili client.
+
+Check the connection and screen.
+
+```powershell
 .venv\Scripts\python.exe -m maa_agent doctor
 .venv\Scripts\python.exe -m maa_agent observe --full
 ```

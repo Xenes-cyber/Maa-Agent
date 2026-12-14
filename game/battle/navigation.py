@@ -3,7 +3,7 @@ import math
 from pathlib import Path
 import time
 from uuid import uuid4
-from ..config import RUNS, write_json, read_json
+from ..config import RUNS, write_json, read_json, startup_client
 from ..execution.cancellation import check_cancel
 from ..device.actions import coordinate_action, screen_action, tap_text
 from ..device.labels import assertions
@@ -144,7 +144,10 @@ def navigate(settings, code, route=None, startup=False, *, event=None, vision=No
         check_cancel(cancellations)
         if startup:
             from ..execution.core import execute_core
-            execution = execute_core(settings, [{'type': 'StartUp', 'params': {'start_game_enabled': True}}], folder / 'startup', 180,
+            params = {'start_game_enabled': True}
+            if client := startup_client():
+                params['client_type'] = client
+            execution = execute_core(settings, [{'type': 'StartUp', 'params': params}], folder / 'startup', 180,
                                      cancel_paths=cancellations)
             phases.append({'phase': 'startup', 'execution': execution, 'core_session': 'stopped_before_navigation'})
             if execution['executor'] == 'cancelled':

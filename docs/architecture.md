@@ -33,7 +33,7 @@
 
 ## 入口和依赖方向
 
-在仓库根目录运行 `python -m maa_agent` 时，[maa_agent.py](../maa_agent.py) 让 Python 从 `app/`、`game/` 和 `engine/` 加载模块，再进入 [app/__main__.py](../app/__main__.py)。安装时，[pyproject.toml](../pyproject.toml) 的 `[tool.setuptools.package-dir]` 直接把这些目录映射到同一个 `maa_agent` 包。例如，`game/battle/farming.py` 的导入路径是 `maa_agent.battle.farming`。新建 `game/` 或 `engine/` 下的一级业务包时，在该表登记它的导入名和源码目录，再重新执行可编辑安装。
+在仓库根目录运行 `python -m maa_agent` 时，[maa_agent.py](../maa_agent.py) 让 Python 从 `app/`、`game/` 和 `engine/` 加载模块，再进入 [app/__main__.py](../app/__main__.py)。安装时，[pyproject.toml](../pyproject.toml) 的 `[tool.setuptools.package-dir]` 直接把这些目录映射到同一个 `maa_agent` 包。例如，`game/battle/farming.py` 的导入路径是 `maa_agent.battle.farming`。现有目录和子目录保持不变。新模块放进负责该功能的现有目录，配套测试也放进对应目录。只有用户明确要求时才调整目录结构。
 
 - [app/cli.py](../app/cli.py) 是进程入口，负责基础调用、内部 worker、输出与退出码。[app/commands.py](../app/commands.py) 固定注册顺序，保留 `add_commands` 和 `dispatch`。新增高阶命令时，在所属命令组定义参数和分发，再按帮助展示顺序接入注册函数。业务模块在选中命令后导入。
 - 命令组调用业务流程。流程通过执行层取得设备控制权，使用设备层观察或输入。嵌套任务沿用父任务的锁和取消标记。游戏结果、执行器状态和命令结果各自表达独立事实，定义见[术语表](./GLOSSARY.md)。
@@ -47,6 +47,18 @@
 - [game/battle/requirements.py](../game/battle/requirements.py) 负责作业练度评估。一次带账号的搜索共用一份持有索引，分组选择和结果汇总使用相同的练度差距与未知项计数规则。
 - [engine/device/regions.py](../engine/device/regions.py) 计算二值图中四连通区域的位置、尺寸和面积。颜色定位与首页理智补读各自保留原有阈值。运行 `python scripts/check_sdk.py` 可用合成画面检查两条路径。
 - [engine/execution/events.py](../engine/execution/events.py) 统一原生回调与日志回放的保留规则。`completion_events` 即使为空也优先于诊断日志，只有旧记录缺少该字段时才回退。结算边界由 Core 回调更新，主循环负责写入文件。
+
+### 修改前核对这些约束
+
+- 源码和可编辑安装从项目目录读取配置，普通安装使用用户数据目录。通过 `MAA_AGENT_ROOT` 传递绝对路径。原生、UI 和托管子进程继承同一配置与父任务控制权，短命令超时后保留模拟器和 ADB 服务。
+- 同一系统用户的所有副本共用一个设备锁。只读观察关闭原生输入服务。错误截图使用独立的只读连接。每次识别结束和真正提交输入前都检查取消标记，结算与剧情处理也一样。输入结果不确定时先重新观察。
+- 完整 `observe()` 保留全部识别能力。局部 OCR 复用原帧，剧情和状态查询只做必要识别。像素观测保持页面未知，命名截图只保存一次。单次 UI 由父进程持锁，长会话共用连接和 JSONL 条件。
+- 关卡选择核对作业内的关卡 ID。合并同一地图变体时分开活动、普通和突袭难度。同等条件下优先选择练度已核实的组员。编队复用需确认队伍标签、人数和完整姓名。
+- 养成批次按干员确认，每个原生任务的回调按任务号和结束事件隔离。纯原生批次复用前台进程和连接，含屏幕步骤的计划逐人执行。已确认的晋升重置等级至 1，未完成专精保留待确认状态，归档失败仍保留执行结果。
+- 托管健康检查依赖语义进度。进程存活和日志修改时间各自报告。原生执行器退出后才能恢复现场。战后交接需核实只读截图，恢复覆盖保留原生放弃识别条件和主题顺序。
+- 新记录写入 `data/runs`，旧 `.runtime/runs` 仍可查询。归档只影响任务列表可见性。账号手写计划与执行快照分开。精确货币观察与库存取整值并存，低精度记录保留 `precision_limited` 和上次精确值。
+- 嵌套任务共用一次清理维护。截图和日志默认分别保留 1 GiB 和 256 MiB，先清最旧的记录。`screenshot_available` 指示图片是否仍在。成功任务的临时留图归入 `diagnostic_evidence`，失败才填主证据。诊断日志有上限，`events_truncated` 说明覆盖范围。`why` 先定位请求时段再限量读取。
+- 保留现有命令、脚本入口和任务文件。执行失败与游戏目标失败分别检查，查询成功的 `poll`、`why`、`verify` 可以返回失败任务。修复归档或重建临时目录前，确认控制器已退出并保留长期记录。
 
 ### 在 Windows 上离线验证
 

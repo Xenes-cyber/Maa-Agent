@@ -11,7 +11,7 @@ from uuid import uuid4
 from .cancellation import check_cancel
 from .ownership import device_lock
 from . import TERMINAL_EXECUTORS
-from ..config import ROOT, RUNTIME, RUNS, Settings, child_environment, write_json, read_json
+from ..config import worker_directory, RUNTIME, RUNS, Settings, child_environment, write_json, read_json
 from ..device.state import stage_matches, verdict
 from ..artifacts.evidence import attach_evidence, restore_evidence
 from ..artifacts.retention import retain_observation, retention_scope
@@ -153,7 +153,7 @@ def start_job(task, context, timeout, sync=False):
                 process = subprocess.Popen([sys.executable,'-m','maa_agent','_worker',run_id], stdout=output, stderr=output,
                                            env=child_environment(),
                                            creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0), start_new_session=os.name != 'nt',
-                                           cwd=str(ROOT))
+                                           cwd=worker_directory())
     except Exception as error:
         result = read_json(folder / 'result.json')
         if isinstance(result, dict) and result.get('executor') == 'queued':
@@ -355,4 +355,5 @@ def cancel_and_wait(run_id, timeout=30):
         if result['executor'] in TERMINAL_EXECUTORS:
             return result['executor']
         time.sleep(.25)
-    raise TimeoutError('executor_stop_not_verified: no game inputs sent')
+    from ..errors import PendingOperation
+    raise PendingOperation('executor_stop_not_verified: no game inputs sent')

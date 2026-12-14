@@ -33,3 +33,9 @@ license: AGPL-3.0-only
 合成玉采用排除加号和日期的数字区域。历史对账记录若含旧误读，先核对新实机证据，按现有 `guard check` 与用户认可后的 `guard acknowledge` 流程处理。
 
 动态清红点可用 `ui session` 复用同一连接，先按文字确定页面，再在页签/按钮 ROI 内识别颜色目标。像素请求省去 OCR，状态保持 unknown；涉及姓名、等级和消耗时采用完整文字证据。通过 JSONL 返回结果自行分支，结束时 close 或结束标准输入。
+
+## 核对养成和日常任务
+
+先抵扣成品库存，剩余需求再按配方逐级拆解，详见 `docs/lessons.md`。晋升后等级从 1 开始。专精 `AlreadySatisfied` 可以确认等级，刚进入训练的目标保留待确认。记录时保留证据路径和完整干员名，归档失败时用确认过的事实补录，避免重复执行养成。手写 `raising-plan.md` 与 `last-training-plan.json`、任务 `plan.json` 分开维护。
+
+`daily --skip-infrast` 保留基建排班。自定义轮班用 `--infrast-file FILE --plan-index N`，序号从 0 开始，保留原文件和设施顺序。用 `runs --active` 找回同步和养成任务号，取消后确认原生任务退出。

@@ -3,7 +3,7 @@ from copy import deepcopy
 from pathlib import Path
 import time
 from uuid import uuid4
-from ..config import RUNS, write_json, option, read_json
+from ..config import RUNS, write_json, option, read_json, startup_client
 from ..execution.core import execute_core
 from ..execution.ownership import device_lock
 from ..execution.runner import run_folder
@@ -28,7 +28,9 @@ def theme_entry_limit(execution):
     return None
 
 
-def task_plan(source=None, theme='JieGarden', times=None, startup=False, resume=False, *, mode=None):
+def task_plan(source=None, theme='JieGarden', times=None, startup=False, resume=False, *, mode=None, client_type=None):
+    if client_type is not None and (not startup or resume):
+        raise ValueError('--client-type requires --startup without --resume')
     if source is not None:
         content = source if isinstance(source, dict) else read_json(source)
         tasks = content.get('tasks') if isinstance(content, dict) else None
@@ -57,8 +59,15 @@ def task_plan(source=None, theme='JieGarden', times=None, startup=False, resume=
     if type(count) is not int or count < 1:
         raise ValueError('times requires a positive integer')
     params['starts_count'] = count
-    if startup and not starts:
-        starts = [{'type': 'StartUp', 'params': {'client_type': 'Official', 'start_game_enabled': True}}]
+    if startup and not resume:
+        if not starts:
+            starts = [{'type': 'StartUp', 'params': {'start_game_enabled': True}}]
+        for task in starts:
+            start = task.setdefault('params', {})
+            if not isinstance(start, dict):
+                raise ValueError('StartUp params must be an object')
+            if client_type is not None or 'client_type' not in start:
+                start['client_type'] = startup_client(client_type) or 'Official'
     return {'params': params, 'startup': [] if resume else starts if startup else [],
             'resume': resume, 'requested_runs': count,
             'watchdog': {'repeats': int(option('MAA_AGENT_WATCHDOG_REPEATS', 30)),
