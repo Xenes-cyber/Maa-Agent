@@ -55,6 +55,7 @@ class InspectionTests(CliTest):
         self.assertEqual(status, 0, result)
         self.assertEqual(result['confirmed_facts']['masteries'], [2, None, 3])
         self.assertEqual(result['confirmed_facts']['skill_level'], 7)
+        self.assertIn('masteries.2', result['conflicts'])
         self.assertEqual(read_json(self.roster)['operators'][0]['masteries'], [2, None, 3])
 
     def test_wrong_identity_or_unstable_module_does_not_touch_roster(self):
@@ -123,6 +124,40 @@ class InspectionTests(CliTest):
         self.assertEqual(status, 0, result)
         self.assertEqual(core.call_args.args[1], [{'type': 'OperProgress', 'params': {'plans': [{'name': '干员甲'}]}}])
         self.assertTrue(self.connection.call_args.kwargs['readonly'])
+
+    def test_fallback_identity_uses_the_same_frames_as_the_badges(self):
+        image = self.camera.last_image = Badges([1, 2, 3])
+        self.camera.observe.return_value = detail(name='模糊')
+        self.camera.read_words.return_value = [word('干员甲', (65, 500, 108, 36))]
+        status, result = self.invoke('inspect-operator', '干员甲', '--from-current')
+        self.assertEqual(status, 0, result)
+        self.assertEqual(self.camera.read_words.call_count, 2)
+        self.assertTrue(all(call.kwargs.get('image') is image for call in self.camera.read_words.call_args_list))
+
+    def test_disputed_card_cannot_be_silently_replaced_by_the_equipped_reading(self):
+        def inventory(label):
+            return {'words': [word('基础数值', (20, 90, 100, 32)),
+                              word('ABC X', (853, 200, 50, 25)), word(label, (857, 245, 47, 22))]}
+
+        self.camera.observe.side_effect = [detail(), detail(), inventory('MAX'), inventory('解锁'), detail()]
+        self.camera.click_match = Mock()
+        self.camera.controller = SimpleNamespace(post_click_key=lambda key: SimpleNamespace(done=True, succeeded=True))
+        before = self.roster.read_bytes()
+        status, result = self.invoke('inspect-operator', '干员甲', '--full', '--from-current')
+        self.assertNotEqual(status, 0)
+        self.assertIn('modules.ABC-X', result['conflicts'])
+        self.assertEqual(before, self.roster.read_bytes())
+
+    def test_lower_reading_does_not_override_a_lowercase_full_code(self):
+        data = read_json(self.roster)
+        data['operators'][0]['modules']['abc-x'] = 3
+        self.save(self.roster, data)
+        before = self.roster.read_bytes()
+        self.camera.observe.side_effect = [detail(rank=2), detail(rank=2)]
+        status, result = self.invoke('inspect-operator', '干员甲', '--from-current')
+        self.assertNotEqual(status, 0)
+        self.assertIn('modules.ABC-X', result['conflicts'])
+        self.assertEqual(before, self.roster.read_bytes())
 
     def test_cancel_before_second_frame_keeps_account_unchanged(self):
         def cancel(**kwargs):

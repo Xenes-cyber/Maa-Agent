@@ -57,6 +57,7 @@ def operator_details(observation, image=None):
         facts['modules'] = {module: level}
     return facts
 
+
 def management_button(observation):
     words = observation.get('words', [])
     # The level-up controls use the same plus glyph. Require the module panel

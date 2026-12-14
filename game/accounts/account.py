@@ -105,7 +105,7 @@ def _inspection_facts(operator, facts):
     modules = operator.get('modules') or {}
     for code, level in facts.get('modules', {}).items():
         branch = code.rsplit('-', 1)[-1]
-        keys = {code, *(key for key in modules if key.upper() == branch)}
+        keys = {code, *(key for key in modules if key.upper() in (code, branch))}
         previous = max((modules[k] for k in keys if modules.get(k) is not None), default=None)
         if compatible('modules.' + code, level, previous):
             accepted.setdefault('modules', {}).update(dict.fromkeys(sorted(keys), level))

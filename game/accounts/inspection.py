@@ -23,23 +23,32 @@ def _known_operator(key, name):
 def _read_detail(vision, known, folder, index, cancellations):
     check_cancel(cancellations)
     observation = vision.observe(evidence_dir=folder, name=f'detail-{index}', detail='state')
-    identity = confirm_identity(vision, observation, known['name'], NAME_ROI, metadata=known)
+    identity = confirm_identity(vision, observation, known['name'], NAME_ROI, metadata=known, image=vision.last_image)
     facts = operator_details(observation, vision.last_image)
     return {'identity': identity, 'facts': facts, 'manage': management_button(observation),
             'screenshot': observation.get('screenshot'),
             'observed_at': observation.get('observed_at')}
 
 
-def _confirmed(first, second):
+def _confirmed(first, second, conflicts):
+    def agree(field, a, b):
+        if a is None or b is None:
+            return False
+        if a != b:
+            conflicts.append(field)
+            return False
+        return True
+
     facts = {}
-    if first.get('skill_level') is not None and first['skill_level'] == second.get('skill_level'):
+    if agree('skill_level', first.get('skill_level'), second.get('skill_level')):
         facts['skill_level'] = first['skill_level']
     if 'masteries' in first and 'masteries' in second:
-        levels = [a if a == b else None for a, b in zip(first['masteries'], second['masteries'])]
+        levels = [a if agree(f'masteries.{i}', a, b) else None
+                  for i, (a, b) in enumerate(zip(first['masteries'], second['masteries']), 1)]
         if any(value is not None for value in levels):
             facts['masteries'] = levels
     modules = {code: value for code, value in first.get('modules', {}).items()
-               if second.get('modules', {}).get(code) == value}
+               if agree('modules.' + code, value, second.get('modules', {}).get(code))}
     if modules:
         facts['modules'] = modules
     return facts
@@ -64,11 +73,20 @@ def _read_cards(vision, known, folder, frames, cancellations):
     time.sleep(.7)
     check_cancel(cancellations)
     returned = vision.observe(evidence_dir=folder, name='returned', detail='state')
-    confirm_identity(vision, returned, known['name'], NAME_ROI, metadata=known)
-    modules = _confirmed(frames[-2]['facts'], frames[-1]['facts']).get('modules', {})
-    if not modules:
+    confirm_identity(vision, returned, known['name'], NAME_ROI, metadata=known, image=vision.last_image)
+
+
+def _merge_cards(frames, facts, conflicts):
+    cards = _confirmed(frames[-2]['facts'], frames[-1]['facts'], conflicts).get('modules', {})
+    equipped = facts.pop('modules', {})
+    for code, level in cards.items():
+        if code in equipped and equipped[code] != level:
+            conflicts.append('modules.' + code)
+    accepted = {code: level for code, level in (equipped | cards).items() if 'modules.' + code not in conflicts}
+    if accepted:
+        facts['modules'] = accepted
+    if not cards:
         raise ValueError('module_levels_not_verified: no consistent module levels')
-    return modules
 
 
 def inspect_operator(settings, name, key='current', *, role=None, from_current=False, full=False, timeout=180):
@@ -100,21 +118,13 @@ def inspect_operator(settings, name, key='current', *, role=None, from_current=F
             first = _read_detail(vision, known, folder, 1, cancellations)
             time.sleep(.25)
             second = _read_detail(vision, known, folder, 2, cancellations)
-            facts = _confirmed(first['facts'], second['facts'])
+            facts = _confirmed(first['facts'], second['facts'], result['conflicts'])
             frames = [first, second]
             if full:
                 try:
-                    cards = _read_cards(vision, known, folder, frames, cancellations)
+                    _read_cards(vision, known, folder, frames, cancellations)
                     result['returned_to_operator'] = True
-                    modules = facts.setdefault('modules', {})
-                    for code, level in cards.items():
-                        if code in modules and modules[code] != level:
-                            result['conflicts'].append('modules.' + code)
-                            del modules[code]
-                        else:
-                            modules[code] = level
-                    if not modules:
-                        del facts['modules']
+                    _merge_cards(frames, facts, result['conflicts'])
                 except InterruptedError:
                     raise
                 except Exception as error:
