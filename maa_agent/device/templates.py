@@ -2,14 +2,10 @@
 import shutil
 from uuid import uuid4
 from ..config import read_json, write_json
-from ..operations.resources import task_definitions
+from ..operations.resources import OCR_MODELS, REQUIRED_TEMPLATES, task_definitions
 
 _COMMON_TEMPLATES = {
-    'menu': 'QuickSwitch/Menu.png',
-    'home_entry': 'QuickSwitch/Home.png',
-    'battle': 'Battle/BattleFlag/BattleOfficiallyBegin.png',
-    'stars_3': 'Battle/StageDrops/StageDrops-Stars-3.png',
-    'stars_2': 'Battle/StageDrops/StageDrops-Stars-2.png',
+    **REQUIRED_TEMPLATES,
     'story_skip': 'Battle/Plot/SkipThePreBattlePlot.png',
     'story_confirm': 'Battle/Plot/SkipThePreBattlePlotConfirm.png',
     'formation_card': 'Battle/Formation/BattleFormationOCRNameFlag.png',
@@ -93,7 +89,7 @@ def prepare_bundle(resource_root, bundle, operator_level, recovery, theme):
     # Called under vision-init.lock until the SDK has loaded the entire bundle.
     model = bundle / 'model/ocr'
     model.mkdir(parents=True, exist_ok=True)
-    for src, name in [('det/inference.onnx', 'det.onnx'), ('rec/inference.onnx', 'rec.onnx'), ('rec/keys.txt', 'keys.txt')]:
+    for src, name in OCR_MODELS:
         _copy_asset(resource_root / 'PaddleOCR' / src, model / name)
     images = bundle / 'image'
     images.mkdir(exist_ok=True)
