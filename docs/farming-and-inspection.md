@@ -76,6 +76,33 @@ Python 接口使用 `device_lock()` 和 `Vision(settings).observe(save=False)`�
 内部心跳可选 `observe(save=False, detail='story')`；页面等待可选 `detail='state'`。完整识别仍是默认行为，区域补读始终复用当前帧。
 干员列表排序、职业栏与分支浮层的操作要点见 [实战经验](lessons.md)。
 
+## 按作业要求补查干员
+
+先用本地作业和已有账号档案核对练度。这一步不会打开游戏。
+
+```powershell
+python -m maa_agent copilot lint data/copilots/4-3.json --account current
+```
+
+看 `account.inspection_needed`。例如 `masteries.3` 表示第三个技能的专精未知，`modules.X` 表示 X 分支还需要核对。已确认的练度差距单独列在 `differences` 里。作业格式通过时，账号仍可能缺人或练度不足。
+
+先核对当前登录账号，确认这名干员在该账号的名单里。需要查看游戏时，选下面一条命令，把名称换成待查干员的完整姓名。
+
+```powershell
+# 自动打开指定干员，核对技能、专精和当前装备的模组
+python -m maa_agent inspect-operator "干员完整姓名" --account current
+
+# 已打开干员详情页时，直接读取当前页面
+python -m maa_agent inspect-operator "干员完整姓名" --account current --from-current
+
+# 还要核对其他分支时，打开模组管理页并尝试返回
+python -m maa_agent inspect-operator "干员完整姓名" --account current --from-current --full
+```
+
+详情页核对两次完整身份，只回写两张截图一致的读数。`--full` 只读管理页当前可见的卡片，不滚动、不切换装备、不解锁或升级。无法确认页面时会停下，可能需要手动返回。对特殊养成干员，请先打开正确页面并使用 `--from-current`。
+
+`confirmed_facts` 列出实际写入的字段。识别不清、两次读数冲突或新等级低于已有记录时保留旧值，冲突记在 `conflicts`。即使模组页检查失败，详情页已经确认的字段仍可能写入。再次运行上面的 `lint`，就能看到还缺哪些信息。
+
 ## 把巡检确认的练度写回账号
 
 先从近期截图或观察 JSON 核对完整干员名与技能、专精、模组值，再保存事实文件。例如只补充技能 7、第三技能专三与一个模组等级：

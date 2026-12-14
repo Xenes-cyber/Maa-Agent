@@ -50,7 +50,11 @@ explanation of the substitution and relevant practice evidence.
    doctor --activity ID and use sync-resources --from DIR for updated local assets.
    --account KEY --owned-only filters ownership while keeping training gaps visible.
 4. Use copilot lint FILE, then advance-stage CODE FILE for practice-to-real work.
-   advance-chain MANIFEST reuses the same controller and recognizes each target.
+   Use --account KEY on lint to see inspection_needed. Verify identity before
+   inspect-operator and use --full only to check visible module cards.
+   Check advance-chain MANIFEST --check-only offline. The actual run reuses
+   one controller and checks the target on screen. Use runs --kind advance-chain
+   --active and poll to find stage IDs for review-battle-frames.
    Story-only entries use type: story. Tutorial direct-battle entries can use
    zero_ap:true with formation:false. Settlement dismissal waits for recognized
    return pages rather than assuming a fixed loading time.

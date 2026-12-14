@@ -9,11 +9,13 @@ license: AGPL-3.0-only
 项目位置由同目录 `project.json` 或仓库 `skills/` 所在位置确定。使用项目虚拟环境和 JSON CLI；通用约定见 `maa-agent/SKILL.md`。
 
 1. 观察页面、核对账号；读取账号 roster/depot，保留待核对的练度项。
-2. 用 `copilot search "干员或模组关键词 4-3" --account current` 联合检索。重名活动使用 `--activity` 或 `--stage-id`。阅读 `band`、`missing`、`differences` 和 `meets_requirements`；`unchecked` 表示证据待补。
+2. 用 `copilot search "干员或模组关键词 4-3" --account current` 联合检索。重名活动使用 `--activity` 或 `--stage-id`。用 `copilot lint FILE --account KEY` 核对本地作业。查看 `band`、`differences`、`inspection_needed`，未知字段按账号技能补读。
 3. `copilot fetch ID` 获得完整动作。作者要求作为战术依据保留；按用户目标用 `copilot adapt` 换人、改动作或难度。需要放宽练度时，`copilot strip FILE --output NEW_FILE` 生成独立副本，再安排演习。
 4. 改站位前按需 `intel sync`、`intel stage CODE --stage-id ID`，随后 `copilot lint FILE --intel INTEL_FILE`。确定的地块错误先修正；射程提示结合技能、天赋、敌方路径与演习画面判断。
-5. `advance-stage CODE FILE --record-frames 5` 默认先演习三星，再核对理智和关卡进入实战。连推用 `advance-chain`；旧活动先用 `navigate` 或提供 `--navigation ROUTE`，执行器停止后由导航接手。
+5. `advance-stage CODE FILE --record-frames 5` 默认先演习三星，再核对理智和关卡进入实战。连推先用 `advance-chain FILE --check-only` 离线核对所有待执行项，遇到 `blocked` 先修正，`needs_confirmation` 需区分同名关卡。旧活动先用 `navigate` 或提供 `--navigation ROUTE`，执行器停止后由导航接手。
 6. 演习失败时读取 `why RUN_ID` 与 `review-battle-frames RUN_ID`。先整理画面、动作和时间事实，再选择换人、改部署或调轴。每轮修改都通过演习验证，保持用户已定目标。
+
+用 `runs --kind advance-chain --active` 找到总任务号，再用 `poll RUN_ID` 看 `progress.current` 和 `progress.stages`。复盘使用具体关卡的子任务号。`cancel` 总任务只停止自动操作，接手前确认执行器已停止。
 
 改好作业后，用 `advance-chain FILE --from CODE` 从清单中的唯一目标关开始执行后缀。结果的 `skipped_stages` 标明跳过项，`completed` 表示该后缀完成。纯剧情关默认限时 120 秒，可在对应清单项的 `timeout` 明确调整；战斗入口继续使用原有超时参数。
 

@@ -10,7 +10,7 @@ license: AGPL-3.0-only
 
 1. 对已有任务先 `poll RUN_ID`，查看失败时的 `evidence` 和任务目录。`shot_now` 给出检测时截图；`maa_shots` 给出相同时间窗内 MAA 保存的图。原生 `maacore_cached_frame` 是 Core 最近采集帧，时间解释以来源字段为准。
 2. `why RUN_ID` 只读本地文件，返回 `steps`、`tried`、`last_match`、`ocr`、`waits`、`screencap_failures`。也可 `why --log-dir DIR --since ISO --until ISO`。检查 `truncated` 和每项来源；日志属于外部证据。
-3. `review-battle-frames RUN_ID --since 30 --until 120 --limit 8` 选择现存帧。`screenshot_available` 表示文件现存；历史图片受独立 1 GiB 配额管理。
+3. `review-battle-frames RUN_ID --since 30 --until 120 --limit 8` 选择现存帧。用 `screenshot_available` 确认图片现存。连推使用子任务号，可加 `--phase practice --time-base leak --since -6 --until 4` 查首次防御点下降附近的截图。`leak_window` 是采样区间，`nearest_action` 仅代表回调。缺少依据时回到默认时间，人工核对后才传 `--battle-start` 或 `--leak-at`。
 4. 需要当前画面时使用 `observe --full`；只读连接关闭输入服务，可以与长期执行任务并行。新画面与失败图分别解释。
 5. 根据证据选择恢复动作。修改作业后先演习；需要撤退时用 `exit-battle`。异地登录、账号选择和消费授权交由用户决定。
 

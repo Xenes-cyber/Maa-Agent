@@ -72,7 +72,7 @@ python -m maa_agent advance-stage 17-3 data/copilots/17-3-adapted.json
 
 ## 连续推进，复用识别实例
 
-在本地创建关卡清单，例如 `data/plans/main.json`：
+先把要推的关卡写进本地文件 `data/plans/main.json`。
 
 ```json
 [
@@ -82,9 +82,41 @@ python -m maa_agent advance-stage 17-3 data/copilots/17-3-adapted.json
 ]
 ```
 
+### 先检查清单
+
+```powershell
+python -m maa_agent advance-chain data/plans/main.json --check-only
+```
+
+这一步只读本地文件，不连接设备、不下载资源，也不创建任务。没有配置模拟器时，可用 `MAA_AGENT_RESOURCE_DIR` 指向含 `Arknights-Tile-Pos/overview.json` 的资源目录。只查续推部分时，加 `--from DS-TR-1`，起点必须在清单中唯一。
+
+| 每关的 `status` | 下一步 |
+| --- | --- |
+| `ready` | 作业和地图匹配，开打时仍要核对画面 |
+| `story` | 剧情关无需作业文件 |
+| `blocked` | 按 `issues` 检查文件、作业内容、地图、路线或难度 |
+| `needs_confirmation` | 有多个同名关卡，可在清单里指定 `activity` 或 `stage_id`，也可在执行时核对关卡标题 |
+
+有阻塞或待确认项时，预检返回退出码 2。正常连推也会在取得设备锁前检查所选关卡。遇到阻塞项会整条停下，修好后再执行。若只有同名关卡待确认，执行时仍可用画面区分。单独的预检命令不会开始推图。
+
+### 开始连推并查进度
+
 ```powershell
 python -m maa_agent advance-chain data/plans/main.json
 ```
+
+保留执行窗口，在另一个终端查进度。第一行会列出连推任务号，用它替换第二行的 `RUN_ID`。
+
+```powershell
+python -m maa_agent runs --kind advance-chain --active
+python -m maa_agent poll RUN_ID
+```
+
+`progress.current` 给出原清单中的序号、关卡、难度和当前阶段。例如 `practice_result` 为 `full_clear`、`phase` 为 `settlement`，说明演习已三星，正在等实战结算。用该关的 `run_id` [复盘战斗](battle-analysis.md#低频战斗帧复盘)，导航详情另看 `navigation_run_id`。
+
+`poll` 会保留 `progress.stages` 中的各关结果。查询成功仍可能看到任务失败。超时为 `timed_out`，取消为 `cancelled`，后续未执行的关卡为 `skipped`。需要接手时用 `cancel RUN_ID` 取消整条连推，等执行器停止后再操作。游戏里的战斗可能仍在继续。
+
+修好作业后，在执行命令后加 `--from DS-TR-1` 即可从这一关继续。`skipped_stages` 列出前面略过的关卡，`completed` 只表示所选部分是否完成。
 
 文件路径相对于清单目录解析。整条链复用同一识别实例与设备锁；某关结果待确认时停在该关，Agent 可修改对应作业，再从剩余清单继续。
 每项可独立设置 `zero_ap`、`practice_first`、`difficulty`、`formation`、`skip_story`、`timeout`、`activity`、`stage_id` 和 `reuse_practice_formation`，覆盖整条链的默认值。
