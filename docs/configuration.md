@@ -1,6 +1,41 @@
 # Configure once, reuse the same installation
 
-If you already have `config/agent.toml`, keep using it. For a new setup, create
+## First run
+
+Keep existing working settings. For a new installation, install maa-cli and run
+`maa-agent setup --detect`. It checks local Windows installation paths, running
+ADB processes and supported MuMu instance metadata. It can list devices on a
+running ADB service. It sends no game input and writes no configuration.
+
+Check `selected`, `missing`, `ambiguous` and `warnings` even when the command
+succeeds. Verify the target address in the emulator. If `can_write` is true,
+`maa-agent setup --write` repeats discovery and creates `config/agent.toml` and
+`config/profiles/default.json`. Pass the same explicit choices to both commands
+to pin a specific instance. Replace these example paths and the address first.
+
+```powershell
+maa-agent setup --detect --cli "C:\Tools\maa.exe" --adb "D:\MuMu\adb.exe" --address 127.0.0.1:16384 --maa-dir "D:\MAA"
+maa-agent setup --write --cli "C:\Tools\maa.exe" --adb "D:\MuMu\adb.exe" --address 127.0.0.1:16384 --maa-dir "D:\MAA"
+maa-agent doctor
+```
+
+`--maa-dir` is optional. It points the adapter at an existing `MaaCore.dll`
+and `resource/`. The desktop application and maa-cli are separate programs.
+Check that maa-cli can resolve its own resources. A missing tool, an ambiguous
+choice, an existing target or an active profile override blocks creation.
+Use `doctor` to check an existing setup. See [Profiles and ADB](#profiles-and-adb)
+to edit a connection manually.
+
+For Bilibili, add `--client-type Bilibili` to `setup --write` or set
+`client_type = "Bilibili"` in the TOML file. For a fresh Roguelike login,
+`roguelike` and `daemon start` accept `--startup --client-type Bilibili`.
+An explicit flag takes priority over the task's StartUp client, followed by
+the configured default and finally `Official`. Use `--resume` alone for an
+existing exploration.
+
+## Manual configuration and storage
+
+To configure a new installation manually, create
 `config/` at the repository root and save [the example](./examples/agent.example.toml)
 as `config/agent.toml`. Git ignores this local file. Point `cli`,
 `data_dir`, and optionally `core_dir` at your existing installations. Keep the
@@ -46,6 +81,8 @@ Agent config/data overrides reach child processes as native `MAA_CONFIG_DIR` and
 | Environment variable | Meaning |
 | --- | --- |
 | MAA_AGENT_CLI | Installed maa / maa.exe |
+| MAA_AGENT_CLIENT_TYPE | Default client for startup tasks, such as Official or Bilibili |
+| MAA_AGENT_FULL_OUTPUT | Set to 1 to restore detailed output including `intel stage` and `copilot search` |
 | MAA_AGENT_CONFIG_DIR | Directory containing profiles/PROFILE.json or .toml |
 | MAA_AGENT_PROFILE | Profile name; default default |
 | MAA_AGENT_DATA_DIR | MAA data directory containing resource/ |

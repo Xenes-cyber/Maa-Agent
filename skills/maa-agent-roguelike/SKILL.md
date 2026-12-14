@@ -37,3 +37,5 @@ Boss 覆盖是默认关闭的单局候选。输入当前探索的精英和所选
 领奖目标优先将 `monthly_squad_check_comms` 设为 `false`；明确补访谈时再选择 `true`。续局保留当前游戏条目，原生开局优化在新局初始化；接管时先核对该条目的角色与技能。具体模式参数和结果字段见 `docs/long-run-and-ui.md`。
 
 新开局先确认大厅，已有探索返回 `resume_required` 时沿用原模式加 `--resume`。战中接管先等待战后交接。已结束探索用 `recover --goal settlement` 完成最终收录对勾；跨日可用 `--from-run RUN_ID` 绑定已保存的终局上下文。`settlement_committed:true` 表示已回到新开局大厅或首页，收录数量以 `collection_observation` 为准。
+
+新登录才用 `--startup`。可在配置写 `client_type = "Bilibili"`，或为本次启动传 `--client-type Bilibili`。已有探索用 `--resume`。跨会话用 `daemon list --active` 查任务，结算交接用 `daemon stop RUN_ID --after-current`，战后交接用 `--after-battle` 并核对 `battle_pause.verified`。接管前确认原生控制器已退出，`game_pass` 和控制器完成状态分别报告。

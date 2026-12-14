@@ -43,7 +43,8 @@
 请在我的 Windows 电脑上安装 Maa-Agent。
 项目地址是 https://github.com/Xenes-cyber/Maa-Agent
 
-请按仓库说明安装依赖和配套技能，连接我已经打开的模拟器。
+请按仓库说明安装依赖和配套技能，用 setup --detect 检查本机环境。
+已有配置请保留。首次安装时确认目标模拟器后再用 setup --write 创建配置。
 先检查能否识别游戏首页，再同步当前账号的干员和仓库。
 如果需要我下载文件、打开程序或确认权限，请告诉我具体怎么做。
 完成后告诉我识别和同步的结果，等我下一步指令。
@@ -85,7 +86,7 @@
 <details>
 <summary>手动安装与检查（熟悉 PowerShell 的用户可展开）</summary>
 
-先在 Windows 上准备 Git、Python 3.11 或更高版本、ADB、[maa-cli](https://github.com/MaaAssistantArknights/maa-cli) 和 MAA Core 资源。ADB 用来连接模拟器。请先配置好名为 `default` 的[连接文件](./docs/configuration.md#profiles-and-adb)。
+先在 Windows 上准备 Git、Python 3.11 或更高版本、ADB、[maa-cli](https://github.com/MaaAssistantArknights/maa-cli) 和 MAA Core 资源。可以复用桌面版 MAA 的资源，但仍要单独安装 maa-cli。
 
 打开 PowerShell，下载项目并检查环境。
 
@@ -94,6 +95,14 @@ git clone https://github.com/Xenes-cyber/Maa-Agent.git
 cd Maa-Agent
 python -m venv .venv
 .venv\Scripts\python.exe -m pip install -e .
+.venv\Scripts\python.exe -m maa_agent setup --detect
+```
+
+`setup --detect` 只列出候选项。已有可用配置就跳过写入。首次安装时，核对 `selected` 里的模拟器地址和工具路径。若 `can_write` 为 `true`，运行 `.venv\Scripts\python.exe -m maa_agent setup --write`。有多个模拟器或缺少路径时，按[配置说明](./docs/configuration.md#first-run)指定目标。B 服用户可在写入时加 `--client-type Bilibili`。
+
+配置好后检查连接和画面。
+
+```powershell
 .venv\Scripts\python.exe -m maa_agent doctor
 .venv\Scripts\python.exe -m maa_agent observe --full
 ```
