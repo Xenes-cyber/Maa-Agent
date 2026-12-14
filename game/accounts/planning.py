@@ -84,9 +84,10 @@ def _report(needs, stock, source, items, building):
 
 
 def plan_training(source, key='current', directory=None):
-    plans, _ = read_plans(source)
+    plans, _ = read_plans(source, planning=True)
     roster, depot, stock, lmd_source = _snapshots(key)
-    need_modules = any(step['kind'] == 'module' for plan in plans for step in plan.get('steps', []))
+    need_modules = any('modules' in plan or any(step['kind'] == 'module' for step in plan.get('steps', []))
+                       for plan in plans)
     try:
         modules = table('uniequip_table', directory)['equipDict'] if need_modules else {}
         needs = _project(plans, roster['operators'], table('character_table', directory),

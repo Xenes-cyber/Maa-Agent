@@ -132,6 +132,11 @@ def worker_directory():
     return str(ROOT)
 
 
+def desktop_data_dir():
+    """Persistent local links for a desktop installation, separate from the cache."""
+    return ROOT / 'data/maa-desktop'
+
+
 def child_environment():
     env = os.environ.copy()
     env.update(MAA_AGENT_ROOT=str(ROOT), MAA_AGENT_RUNTIME_DIR=str(RUNTIME), MAA_AGENT_RUNS_DIR=str(RUNS),
@@ -257,6 +262,9 @@ class Settings:
         if self.config is not None:
             env['MAA_CONFIG_DIR'] = str(self.config)
         env['MAA_DATA_DIR'] = str(self.data)
+        if self.data == desktop_data_dir() and not env.get('MAA_STATE_DIR'):
+            # maa-cli keeps logs in its state directory independently of its data.
+            env['MAA_STATE_DIR'] = str(self.data)
         return env
 
     @classmethod

@@ -5,6 +5,7 @@ from uuid import uuid4
 from .. import config
 from ..artifacts import retention
 from ..device.recognition.operator import (
+    ModulePageNotVerified,
     management_button,
     module_inventory,
     operator_details,
@@ -58,6 +59,30 @@ def _confirmed(first, second, conflicts):
     return facts
 
 
+def _module_frames(vision, folder, cancellations):
+    """Allow a short transition, then require two consecutive verified frames."""
+    deadline = time.monotonic() + 2.5
+    pair = []
+    for attempt in range(1, 12):
+        check_cancel(cancellations)
+        time.sleep(.25)
+        check_cancel(cancellations)
+        obs = vision.observe(evidence_dir=folder, name=f'modules-{attempt}', detail='state')
+        check_cancel(cancellations)
+        try:
+            modules = module_inventory(obs, vision.last_image, getattr(vision, 'identity_words', None))
+        except ModulePageNotVerified:
+            pair.clear()
+            if time.monotonic() >= deadline:
+                raise
+            continue
+        pair.append({'facts': {'modules': modules}, 'screenshot': obs.get('screenshot'),
+                     'observed_at': obs.get('observed_at')})
+        if len(pair) == 2:
+            return pair
+    raise ModulePageNotVerified('module_page_not_verified: no stable pair of module frames')
+
+
 def _read_cards(vision, known, folder, frames, cancellations):
     from ..device.vision import wait
     a, b = (row['manage'] for row in frames)
@@ -65,13 +90,7 @@ def _read_cards(vision, known, folder, frames, cancellations):
         raise ValueError('module_entry_not_verified: expected a stable management button')
     check_cancel(cancellations)
     vision.click_match(b)
-    for index, delay in enumerate((.8, .25), 1):
-        time.sleep(delay)
-        check_cancel(cancellations)
-        obs = vision.observe(evidence_dir=folder, name=f'modules-{index}', detail='state')
-        modules = module_inventory(obs, vision.last_image, getattr(vision, 'identity_words', None))
-        frames.append({'facts': {'modules': modules}, 'screenshot': obs.get('screenshot'),
-                       'observed_at': obs.get('observed_at')})
+    frames.extend(_module_frames(vision, folder, cancellations))
     check_cancel(cancellations)
     wait(vision.controller.post_click_key(4))  # Android Back, only on two verified module screens.
     time.sleep(.7)

@@ -28,7 +28,7 @@
 | `advance-chain FILE` | `progress.current`、`progress.stages`、`completed` | 从中途开始时仅指选中后缀。复盘要使用关卡子任务号 |
 | `fight CODE --times N` | `progress.goal_status`、`progress.completed_times`、`progress.drops` | `reached` 代表达到次数或任一掉落目标，逐项检查实际掉落 |
 | `daemon status RUN_ID` | `process_alive`、`progress`、`settlements.completed_runs` | 分开看进程、推进和结算次数。肉鸽通关还要查结算的 `game_pass` |
-| `plan-training PLAN --account KEY` | `status`、`shortages`、`crafts`、`experience`、`lmd` | 离线估算。`unresolved` 有待核对项，`precision_limited` 提示精度限制 |
+| `plan-training PLAN --account KEY` | `status`、`shortages`、`crafts`、`experience`、`lmd` | [离线估算](./training.md#先在本地算材料)可用顶层 `modules`。`unresolved` 有待核对项，`precision_limited` 提示精度限制 |
 | `raise-operator PLAN` | `training_status`、`pending`、`verified` | `waiting_for_training` 仍在训练，批量读取 `operators[]` |
 | `why RUN_ID`、`review-battle-frames RUN_ID` | `totals`、`facts`、`truncated` 或 `frames`、`timelines` | 对照日志时间和采样区间，旧图可能已清理 |
 | `support-bundle RUN_ID` | `file`、`members`、`uploaded` | 本地诊断摘要，解压检查后再自行分享 |
@@ -37,7 +37,7 @@
 
 - `intel stage CODE --full` 恢复逐格数据、路线、预设和刷怪波次。默认摘要的 `file` 指向完整地图文件。
 - `copilot search CODE --full` 恢复完整备注、候选编队和练度评估。默认摘要的 `file` 会在下次摘要搜索时被替换。若缓存写入失败，`file` 为 `null`，请重试 `--full`。
-- 两个命令也可以设置 `MAA_AGENT_FULL_OUTPUT=1`。显式 `--compact` 切回摘要。摘要里的文本可能缩短，`truncated` 主要表示列表省略，完整数据以文件或 `--full` 为准。
+- 两个命令都按命令行选项、进程环境、`agent.toml`、`.env` 的顺序读取偏好。环境变量和 `.env` 使用 `MAA_AGENT_FULL_OUTPUT=1`，TOML 使用 `full_output = true`。显式 `--compact` 切回摘要。摘要里的文本可能缩短，`truncated` 主要表示列表省略，完整数据以文件或 `--full` 为准。
 - `copilot adapt --replace "甲=乙"` 默认重置换下干员的技能和练度要求。需要旧行为的脚本加 `--keep-operator-settings`。指定二技能用 `甲=乙:2`，详见[换人和微调动作](./workflows.md#换人和微调动作)。
 
 ## 退出码

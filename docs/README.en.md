@@ -101,6 +101,8 @@ python -m venv .venv
 
 Keep an existing working profile. For a new installation, check the emulator address and tool paths in `selected`. If `can_write` is `true`, run `.venv\Scripts\python.exe -m maa_agent setup --write`. For multiple instances or missing paths, [select the tools explicitly](./configuration.md#first-run). Add `--client-type Bilibili` for the Bilibili client.
 
+Use `--maa-dir DIR` to [share desktop Core and resources](./configuration.md#share-desktop-resources), or `--no-maa-dir` to use an existing maa-cli installation. Select the emulator with `--adb PATH` and `--address SERIAL`. Repeat these choices when writing.
+
 Check the connection and screen.
 
 ```powershell

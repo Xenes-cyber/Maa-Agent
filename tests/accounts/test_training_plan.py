@@ -171,6 +171,95 @@ class TrainingPlanTests(CliTest):
         self.owned['modules'] = None
         self.assertEqual(self.calculate(plan)[1]['status'], 'incomplete')
 
+    def test_locked_mastery_and_module_are_priced_from_initial_state_once(self):
+        self.owned.update(level=1, masteries=None, modules=None)
+        self.operator['skills'][1] = {'levelUpCostCond': [
+            {'unlockCond': {'phase': 'PHASE_2', 'level': 1}, 'levelUpCost': [cost('a', n)]}
+            for n in (1, 2, 3)]}
+        module = self.modules['equipDict']['mod']
+        module['unlockLevel'] = 2
+        module['itemCost'].update({'2': [cost('a', 4)], '3': [cost('a', 5)]})
+        plan = {'operator': '甲', 'native': {'elite': 2, 'skill_level': 7, 'skill_mastery': [0, 3, 0]},
+                'level': 2, 'modules': {'MAR-X': 3}}
+        status, report = self.calculate(plan)
+        self.assertEqual(status, 0, report)
+        self.assertEqual(report['unresolved'], [])
+        self.assertEqual(report['status'], 'shortage')
+        self.assertEqual(report['materials']['a']['direct'], 15)
+        self.assertEqual(report['materials']['top']['direct'], 4)
+        self.assertEqual(report['materials']['4001']['direct'], 180800)
+        self.assertEqual(report['experience']['required'], 1300)
+        first = {'operator': '甲', 'native': {'elite': 2, 'skill_level': 7}, 'level': 2}
+        next_rank = {'operator': '甲', 'native': {'skill_mastery': [0, 1, 0]}, 'modules': {'X': 2}}
+        status, batch = self.calculate([first, next_rank, plan, plan])
+        self.assertEqual(status, 0, batch)
+        self.assertFalse(batch['unresolved'])
+        self.assertEqual(batch['materials'], report['materials'])
+
+    def test_only_known_mastery_prerequisites_justify_inference(self):
+        self.operator['skills'][0] = {'levelUpCostCond': [{'levelUpCost': [cost('a', 1)]}]}
+        self.owned.update(masteries=[None, None, None])
+        plan = {'operator': '甲', 'native': {'elite': 2, 'skill_level': 7, 'skill_mastery': [1, 0, 0]}}
+        for elite, skill in [(1, 7), (2, 6)]:
+            with self.subTest(elite=elite, skill=skill):
+                self.owned.update(elite=elite, skill_level=skill)
+                status, report = self.calculate(plan)
+                self.assertEqual(status, 0, report)
+                self.assertFalse(report['unresolved'])
+                self.assertEqual(report['materials']['a']['direct'], 1)
+        self.owned.update(skill_level=7)
+        report = self.calculate(plan)[1]
+        self.assertEqual(report['unresolved'][0]['field'], 'masteries.1')
+        self.owned.update(elite=1, skill_level=None)
+        report = self.calculate(plan)[1]
+        self.assertEqual(report['status'], 'incomplete')
+        self.assertEqual(report['materials']['a']['direct'], 1)
+        self.assertIn('skill_level', {x['field'] for x in report['unresolved']})
+
+    def test_module_unlock_boundary_uses_initial_level_and_preserves_unknowns(self):
+        self.owned.update(elite=2, level=1, modules=None)
+        self.modules['equipDict']['mod']['unlockLevel'] = 2
+        plan = {'operator': '甲', 'modules': {'X': 1}}
+        status, report = self.calculate(plan)
+        self.assertEqual(status, 0, report)
+        self.assertEqual(report['unresolved'][0]['reason'], 'requires_elite_2_level_2')
+        report = self.calculate({**plan, 'level': 2})[1]
+        self.assertFalse(report['unresolved'])
+        self.assertEqual(report['materials']['top']['direct'], 2)
+        self.owned.update(level=2)
+        self.assertEqual(self.calculate(plan)[1]['unresolved'][0]['reason'], 'inspection_needed')
+        self.owned.update(modules={'MAR-X': 1})
+        self.assertEqual(self.calculate(plan)[1]['materials'], {})
+        self.owned.update(modules={'MAR-X': 1, 'X': 0})
+        self.assertEqual(self.calculate(plan)[1]['status'], 'incomplete')
+        self.assertEqual(self.calculate({**plan, 'modules': {'Y': 1}})[1]['unresolved'][0]['reason'],
+                         'module_selection')
+
+    def test_shared_module_suffix_does_not_share_progress_across_branches(self):
+        self.owned.update(elite=1, modules=None)
+        equipment = self.modules['equipDict']
+        equipment['other'] = {**equipment['mod'], 'typeName1': 'ALT'}
+        plan = {'operator': '甲', 'native': {'elite': 2}, 'modules': {'MAR-X': 1, 'ALT-X': 1}}
+        status, report = self.calculate(plan)
+        self.assertEqual(status, 0, report)
+        self.assertFalse(report['unresolved'])
+        self.assertEqual(report['materials']['top']['direct'], 6)
+        self.owned.update(elite=2, modules={'X': 1})
+        self.assertEqual(len(self.calculate(plan)[1]['unresolved']), 2)
+        report = self.calculate({**plan, 'modules': {'X': 1}})[1]
+        self.assertEqual(report['unresolved'][0]['reason'], 'module_selection')
+
+    def test_declarative_modules_are_strict_and_cannot_start_even_a_partial_batch(self):
+        for modules in ({}, None, [], {'': 1}, {'X': True}, {'X': 0}, {'X': 4}, {'X': '3'}):
+            with self.subTest(modules=modules):
+                self.assertEqual(self.calculate({'operator': '甲', 'level': 2, 'modules': modules})[0], 2)
+        self.save(self.plan, [{'operator': '甲', 'level': 2},
+                              {'operator': '甲', 'native': {'elite': 2}, 'modules': {'MAR-X': 1}}])
+        with patch.object(Settings, 'load', side_effect=AssertionError('no device setup')):
+            status, report = self.invoke('raise-operator', self.plan)
+        self.assertEqual(status, 2, report)
+        self.assertIn('plan-training', report['error'])
+
     def test_repeated_steps_reuse_confirmed_simulated_progress(self):
         first = {'operator': '甲', 'native': {'elite': 2}}
         status, report = self.calculate([first, first, {'operator': '甲', 'level': 2}])

@@ -41,6 +41,17 @@ class TimelineTests(CliTest):
     def review(self, *options):
         return self.invoke('review-battle-frames', self.run_id, *options)
 
+    def test_root_and_nested_frames_share_portable_timeline_keys(self):
+        self.capture('', [3])
+        self.capture('chain/real', [2])
+        status, result = self.review()
+        self.assertEqual(status, 0, result)
+        self.assertEqual(set(result['timelines']), {'root', 'chain/real'})
+        self.assertEqual({row['phase'] for row in result['frames']}, set(result['timelines']))
+        status, root = self.review('--phase', 'root')
+        self.assertEqual(status, 0, root)
+        self.assertEqual([row['phase'] for row in root['frames']], ['root'])
+
     def test_leak_window_uses_its_phase_and_nearest_observed_callback(self):
         self.capture('practice', [None, 3, 3, 3, 2, 2, 2],
                      actions=[(3, 'Deploy', '甲'), (7.5, 'Skill', '乙'), (10, 'Retreat', '甲')])
@@ -119,7 +130,7 @@ class TimelineTests(CliTest):
         status, result = self.review('--limit', 1)
         self.assertEqual((status, result['time_base'], result['frames_total']), (0, 'executor_wall_seconds', 4))
         frame = result['frames'][0]
-        self.assertEqual((frame['phase'], frame['elapsed_seconds'], frame['screenshot_available']), ('.', 6, False))
+        self.assertEqual((frame['phase'], frame['elapsed_seconds'], frame['screenshot_available']), ('root', 6, False))
         for key in ('nearest_action', 'battle_seconds', 'leak_seconds'):
             self.assertIsNone(frame[key])
 

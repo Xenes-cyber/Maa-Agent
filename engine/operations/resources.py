@@ -57,7 +57,7 @@ def _offline_overview():
         except ValueError:
             if data is None:
                 raise
-            return data / 'MaaResource/resource/Arknights-Tile-Pos/overview.json'
+            primary = data / 'resource/Arknights-Tile-Pos/overview.json'
     if not primary.is_file() and data is None:
         data = cli_directory(cli_executable(local), 'data', env)
     return _preferred_index(primary, data)

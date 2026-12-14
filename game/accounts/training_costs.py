@@ -13,6 +13,22 @@ def _rank(value, prefix):
     return amount(value)
 
 
+def _minimum(condition):
+    return _rank(condition.get('phase', 0), 'PHASE_'), amount(condition.get('level', 1))
+
+
+def _module_index(equipment, operator_id):
+    index = {}
+    for uid, row in equipment.items():
+        if row.get('charId') != operator_id or not row.get('itemCost'):
+            continue
+        labels = {uid, row['typeName2'], f"{row['typeName1']}-{row['typeName2']}"}
+        for label in labels:
+            # Different branches of one operator can both have an X module.
+            index[label] = None if label in index else (row, labels)
+    return index
+
+
 @dataclass
 class Requirements:
     materials: Counter[str] = field(default_factory=Counter)
@@ -33,10 +49,9 @@ class OperatorCosts:
 
     def __init__(self, observed, character, constants, modules, needs):
         self.name = observed['name']
-        self.id = observed['id']
         self.character = character
         self.constants = constants
-        self.equipment = modules
+        self.equipment = _module_index(modules, observed['id'])
         self.needs = needs
         self.phase = observed['elite']
         self.level = observed['level']
@@ -47,6 +62,10 @@ class OperatorCosts:
         if (type(self.phase) is not int or not 0 <= self.phase < len(character['phases'])
                 or type(self.level) is not int or not 1 <= self.level <= self.cap):
             raise ValueError(f'Check the observed promotion and level of {self.name}')
+        # Unlock evidence comes from the snapshot, before any target in the batch.
+        self.initial = self.phase, self.level
+        if self.phase < 2 or (self.skill is not None and self.skill < 7):
+            self.masteries = [0 if rank is None else rank for rank in self.masteries]
 
     @property
     def cap(self):
@@ -91,7 +110,7 @@ class OperatorCosts:
         return True
 
     def _require(self, condition, key):
-        minimum = (_rank(condition.get('phase', 0), 'PHASE_'), amount(condition.get('level', 1)))
+        minimum = _minimum(condition)
         if (self.phase, self.level) < minimum:
             self.needs.unknown(self.name, key, f'requires_elite_{minimum[0]}_level_{minimum[1]}')
 
@@ -129,25 +148,25 @@ class OperatorCosts:
     def _module(self, code, target):
         if target == 0:
             return
-        matches = []
-        for uid, row in self.equipment.items():
-            if row.get('charId') == self.id and row.get('itemCost'):
-                labels = {uid, row['typeName2'], f"{row['typeName1']}-{row['typeName2']}"}
-                if code in labels:
-                    matches.append((row, labels))
         key = f'modules.{code}'
-        if len(matches) != 1:
+        match = self.equipment.get(code)
+        if not match:
             self.needs.unknown(self.name, key, 'module_selection')
             return
-        row, labels = matches[0]
+        row, aliases = match
+        labels = {label for label in aliases if self.equipment[label] is not None}
+        unlock = {'phase': row['unlockEvolvePhase'], 'level': row['unlockLevel']}
         observed = {self.modules[label] for label in labels if label in self.modules}
-        if len(observed) != 1:
+        if not observed and self.initial < _minimum(unlock):
+            current = 0
+        elif len(observed) == 1:
+            current = observed.pop()
+        else:
             self.needs.unknown(self.name, key)
             return
-        current = observed.pop()
         if current >= target:
             return
-        self._require({'phase': row['unlockEvolvePhase'], 'level': row['unlockLevel']}, key)
+        self._require(unlock, key)
         for rank in range(current + 1, target + 1):
             self.needs.materials.update(cost_list(row['itemCost'][str(rank)]))
         self.modules.update(dict.fromkeys(labels, target))
@@ -170,3 +189,5 @@ class OperatorCosts:
                 self._skill(step['target'])
             else:
                 self._module(step['module'], step['target'])
+        for code, target in plan.get('modules', {}).items():
+            self._module(code, target)

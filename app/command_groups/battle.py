@@ -6,11 +6,10 @@ from ..config import Settings, read_json
 
 
 def _output_mode(parser):
-    import os
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--full', action='store_true', help='Print the complete JSON record')
     mode.add_argument('--compact', action='store_false', dest='full', help='Print a bounded summary')
-    parser.set_defaults(full=os.environ.get('MAA_AGENT_FULL_OUTPUT') == '1')
+    parser.set_defaults(full=None)
 
 
 def add_save_auto_deploy(sub):
@@ -154,7 +153,7 @@ def dispatch(args):
     if args.command == 'copilot':
         from ..battle import copilot
         if args.operation == 'search':
-            result = copilot.search(Settings.load(), args.stage, args.page, args.limit,
+            result = copilot.search(None, args.stage, args.page, args.limit,
                                     activity=args.activity, stage_id=args.stage_id,
                                     account=args.account, owned_only=args.owned_only, difficulty=args.difficulty, keyword=args.keyword)
         elif args.operation == 'fetch':

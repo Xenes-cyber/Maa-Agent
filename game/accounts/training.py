@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from ..artifacts.evidence import copy_evidence
 from ..artifacts.retention import retain_observation, retention_scope
-from ..config import RUNS, read_json, write_json
+from ..config import RUNS, Settings, read_json, write_json
 from ..device.actions import screen_action, validate_screen_action
 from ..device.labels import assertions, matching
 from ..execution import record_task_exception
@@ -82,7 +82,7 @@ def _exact_label(label, value):
             and all(str(choice) == str(value) for choice in choices))
 
 
-def validate_plan(plan):
+def validate_plan(plan, *, planning=False):
     if not isinstance(plan, dict) or not isinstance(plan.get('native', {}), dict):
         raise ValueError('Training plans and native targets must be JSON objects')
     if not isinstance(plan.get('operator'), str) or not plan['operator'].strip():
@@ -101,7 +101,15 @@ def validate_plan(plan):
     if 'level' in plan:
         from .leveling import target_level
         target_level(plan['level'])
-    if not (set(native) - {'role'}) and not plan.get('steps') and 'level' not in plan:
+    if 'modules' in plan:
+        if not planning:
+            raise ValueError('Top-level modules are for plan-training only. Use verified module steps to execute')
+        modules = plan['modules']
+        if not isinstance(modules, dict) or not modules or any(
+                not isinstance(code, str) or not code.strip() or type(rank) is not int or not 1 <= rank <= 3
+                for code, rank in modules.items()):
+            raise ValueError('modules must map exact module codes to integer targets in 1..3')
+    if not (set(native) - {'role'}) and not plan.get('steps') and not {'level', 'modules'}.intersection(plan):
         raise ValueError('Supply a native training target or explicit screen steps')
     validate_screen_action({'type': 'Click', 'rect': plan.get('identity_roi', [0, 380, 550, 300])})
     for step in plan.get('steps', []):
@@ -287,14 +295,14 @@ def _train_locked(settings, plan, key='current', timeout=1800, parent=None, core
     return result
 
 
-def read_plans(source):
+def read_plans(source, *, planning=False):
     plan = read_json(source)
     plans = plan if isinstance(plan, list) else [plan]
     if not plans:
         raise ValueError('A training batch requires at least one operator plan')
     for entry in plans:
         try:
-            validate_plan(entry)
+            validate_plan(entry, planning=planning)
         except (KeyError, AttributeError, TypeError) as error:
             raise ValueError('Incomplete screen steps in training plan') from error
     return plans, isinstance(plan, list)
@@ -302,6 +310,8 @@ def read_plans(source):
 
 def train(settings, source, key='current', timeout=1800):
     plans, is_batch = read_plans(source)
+    if settings is None:
+        settings = Settings.load()
     with device_lock(), retention_scope(settings.data / 'debug'):
         batch_folder = RUNS / uuid4().hex if is_batch else None
         if batch_folder is not None:

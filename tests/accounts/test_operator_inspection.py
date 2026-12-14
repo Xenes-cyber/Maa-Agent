@@ -85,13 +85,73 @@ class InspectionTests(CliTest):
         self.assertTrue(result['returned_to_operator'])
 
     def test_unknown_page_after_manage_is_never_clicked_and_keeps_confirmed_details(self):
-        self.camera.observe.side_effect = [detail(), detail(), {'words': []}]
+        self.camera.observe.side_effect = [detail(), detail()] + [{'words': []}] * 12
         self.camera.click_match = Mock()
+        self.camera.controller = Mock()
         status, result = self.invoke('inspect-operator', '干员甲', '--full', '--from-current')
         self.assertNotEqual(status, 0)
         self.assertIn('module_page_not_verified', result['error'])
         self.assertEqual(self.camera.click_match.call_count, 1)
+        self.assertGreater(self.camera.observe.call_count, 3)
+        self.assertLessEqual(self.camera.observe.call_count, 13)
+        self.camera.controller.post_click_key.assert_not_called()
         self.assertEqual(read_json(self.roster)['operators'][0]['modules']['ABC-X'], 3)
+
+    def test_slow_or_flickering_page_needs_two_consecutive_verified_card_frames(self):
+        header = word('基础数值', (20, 90, 100, 32))
+        cards = {'words': [header, word('ABC X', (853, 200, 50, 25)), word('MAX', (857, 245, 47, 22))]}
+        self.camera.observe.side_effect = [detail(), detail(), detail(), {'words': [header]}, cards,
+                                           {'words': []}, {**cards, 'screenshot': 'first'},
+                                           {**cards, 'screenshot': 'second'}, detail()]
+        self.camera.click_match = Mock()
+        self.camera.controller = Mock()
+        self.camera.controller.post_click_key.return_value = SimpleNamespace(done=True, succeeded=True)
+        status, result = self.invoke('inspect-operator', '干员甲', '--full', '--from-current')
+        self.assertEqual(status, 0, result)
+        self.camera.click_match.assert_called_once()
+        self.camera.controller.post_click_key.assert_called_once_with(4)
+        evidence = read_json(self.runs / result['run_id'] / 'inspection.json')
+        self.assertEqual([f['screenshot'] for f in evidence['frames'][2:]], ['first', 'second'])
+        self.assertTrue(result['returned_to_operator'])
+
+    def test_cancel_during_module_wait_stops_before_another_capture_or_back(self):
+        before = self.roster.read_bytes()
+        self.camera.click_match = Mock()
+        self.camera.controller = Mock()
+
+        def observe(**kwargs):
+            if kwargs['name'].startswith('modules-'):
+                (kwargs['evidence_dir'] / 'cancel').touch()
+                return {'words': []}
+            return detail()
+
+        self.camera.observe.side_effect = observe
+        status, result = self.invoke('inspect-operator', '干员甲', '--full', '--from-current')
+        self.assertEqual(status, 1, result)
+        self.assertEqual(result['executor'], 'cancelled')
+        self.assertEqual(self.camera.observe.call_count, 3)
+        self.camera.controller.post_click_key.assert_not_called()
+        self.assertEqual(self.roster.read_bytes(), before)
+
+    def test_slow_unverified_capture_consumes_the_wait_budget(self):
+        self.camera.click_match = Mock()
+        self.camera.controller = Mock()
+        now = 0
+
+        def observe(**kwargs):
+            nonlocal now
+            if kwargs['name'].startswith('modules-'):
+                now += 3
+                return {'words': []}
+            return detail()
+
+        self.camera.observe.side_effect = observe
+        with patch('maa_agent.accounts.inspection.time.monotonic', side_effect=lambda: now):
+            status, result = self.invoke('inspect-operator', '干员甲', '--full', '--from-current')
+        self.assertNotEqual(status, 0)
+        self.assertIn('module_page_not_verified', result['error'])
+        self.assertEqual(self.camera.observe.call_count, 3)
+        self.camera.controller.post_click_key.assert_not_called()
 
     def test_prior_higher_levels_survive_and_short_module_keys_stay_in_sync(self):
         data = read_json(self.roster)
