@@ -222,7 +222,7 @@ def decode_content(row):
                not isinstance(o.get('requirements', {}), dict) for o in specs):
             raise ValueError('operator names and requirements need review')
         if any(type(required) is not int for spec in specs for field, required in spec.get('requirements', {}).items()
-               if field in ('elite', 'level', 'skill_level', 'module', 'potentiality')):
+               if field in ('elite', 'level', 'skill_level', 'module', 'module_level', 'potentiality')):
             raise ValueError('training requirements require integer values')
         if any(type(spec.get('skill', 1)) is not int for spec in specs):
             raise ValueError('skill indices require integers')
@@ -236,6 +236,13 @@ def assess_roster(content, roster, characters=None):
     from .requirements import assess, index_roster
     characters = character_index() if characters is None else characters
     return assess(content, index_roster(roster), characters)
+
+
+def check_account(content, key, directory=None):
+    from ..accounts.account import account_folder
+    from .intel import character_index
+    plan = decode_content({'content': validate(content)})
+    return assess_roster(plan, read_json(account_folder(key) / 'roster.json'), character_index(directory))
 
 
 def fetch(copilot_id, output=None):

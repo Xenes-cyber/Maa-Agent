@@ -1,6 +1,8 @@
 """Evaluate operator requirements against one account snapshot per search."""
 from .intel import system_entity
 
+MODULE_BRANCHES = {1: 'X', 2: 'Y', 3: 'A', 4: 'D', 5: 'B'}
+
 
 def index_roster(roster):
     """Keep detailed observations when the same name is also marked as owned."""
@@ -11,6 +13,28 @@ def index_roster(roster):
     return owned
 
 
+def _module_difference(requirements, actual):
+    number = requirements.get('module', -1)
+    level = requirements.get('module_level', 0)
+    if number <= 0 and level <= 0:
+        return None
+    branch = MODULE_BRANCHES.get(number)
+    modules = (actual or {}).get('modules') or {}
+    observed = {value for code, value in modules.items()
+                if branch and code.upper().split('-')[-1] == branch
+                and type(value) is int and 0 <= value <= 3}
+    # An absent branch, or conflicting short and full codes, needs a new observation.
+    if len(observed) != 1:
+        return {'field': 'module', 'required': number, 'branch': branch,
+                'actual': modules, 'status': 'review_branch'}
+    value = observed.pop()
+    if level > 3 or value < max(level, 1):
+        return {'field': 'module_level' if level > 0 else 'module', 'branch': branch,
+                'required': level if level > 0 else number, 'actual': value if level > 0 else modules,
+                'status': 'unknown' if level > 3 else 'below_requirement'}
+    return None
+
+
 def _inspect(spec, owned, characters):
     name = spec.get('name')
     char = characters.get(name)
@@ -18,7 +42,7 @@ def _inspect(spec, owned, characters):
         return {'name': spec['name'], 'owned': None, 'summon': True, 'differences': [], 'requirements_checked': True}
     actual = owned.get(name)
     requirements = spec.get('requirements', {})
-    index = spec.get('skill', 1) - 1
+    index = spec.get('skill', 0) - 1
     differences = []
     for field, required in requirements.items():
         if field in ('elite', 'level', 'skill_level') or (field == 'potentiality' and required > 1):
@@ -33,16 +57,13 @@ def _inspect(spec, owned, characters):
             if value is None or value < required:
                 differences.append({'field': field, 'required': required, 'actual': value,
                                     'status': 'unknown' if value is None else 'below_requirement'})
-        elif field == 'module' and required > 0:
-            branch = {1: 'X', 2: 'Y', 3: 'A', 4: 'D'}.get(required)
-            modules = actual.get('modules') if actual else None
-            observed = [value for code, value in (modules or {}).items()
-                        if branch and (code == branch or code.endswith('-' + branch))]
-            if not observed or max(observed) < 1:
-                differences.append({'field': field, 'required': required, 'branch': branch,
-                                    'actual': modules, 'status': 'below_requirement' if observed else 'review_branch'})
-        elif field not in ('module', 'potentiality'):
+                if field == 'skill_level' and required > 7:
+                    differences[-1]['skill'] = index + 1 if 0 <= index < 3 else None
+        elif field not in ('module', 'module_level', 'potentiality'):
             differences.append({'field': field, 'required': required, 'actual': None, 'status': 'unknown'})
+    module = _module_difference(requirements, actual)
+    if module:
+        differences.append(module)
     if char and 0 <= index < len(char.get('skills') or []):
         phase = char['skills'][index].get('unlockCond', {}).get('phase')
         required_elite = int(phase[-1]) if isinstance(phase, str) and phase.startswith('PHASE_') else None
@@ -68,6 +89,26 @@ def _counts(operator):
 def _rank(operator):
     unavailable = not (operator['summon'] or operator['owned'])
     return unavailable, *_counts(operator)
+
+
+def _inspection_needed(operators):
+    missing = {}
+    for operator in operators:
+        if not operator.get('owned'):
+            continue
+        for diff in operator['differences']:
+            if diff['status'] == 'below_requirement':
+                continue
+            if diff.get('branch'):
+                field = 'modules.' + diff['branch']
+            elif diff['field'] == 'skill_level':
+                if 'skill' in diff and not diff['skill']:
+                    continue
+                field = f"masteries.{diff['skill']}" if diff.get('skill') else 'skill_level'
+            else:
+                continue
+            missing.setdefault(operator['name'], set()).add(field)
+    return [{'name': name, 'fields': sorted(fields)} for name, fields in missing.items()]
 
 
 def assess(content, owned, characters):
@@ -99,6 +140,7 @@ def assess(content, owned, characters):
     else:
         meets, band = True, 'ready'
     return {'all_owned': not missing, 'operators': operators, 'groups': groups,
+            'inspection_needed': _inspection_needed(real),
             'missing': missing, 'gap_count': gap_count, 'unknown_count': unknown_count,
             'meets_requirements': meets, 'band': band, 'support_candidate': support,
             'support_requires_authorization': support, 'system_entities': [o['name'] for o in selected if o.get('summon')]}

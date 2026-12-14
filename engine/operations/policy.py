@@ -11,7 +11,7 @@ COMMANDS = {
               ('guard', 'record'), ('ui', 'shot'), ('intel', 'stage'), ('daemon', 'status'),
                ('intel', 'sync'), ('fight',), ('farm',), ('sync-account',), ('home',), ('stage',)],
     'prompt': [('daily',), ('reclamation',), ('save-auto-deploy',), ('runs', 'archive'), ('ui', 'click'), ('ui', 'clickword'), ('ui', 'swipe'), ('ui', 'batch'),
-               ('raise-operator',), ('record-operator',), ('navigate',), ('resume',),
+               ('raise-operator',), ('record-operator',), ('inspect-operator',), ('navigate',), ('resume',),
                ('exit-battle',), ('cancel',), ('gc',), ('sync-resources',),
                ('guard', 'acknowledge'), ('guard', 'check'), ('advance-stage',), ('advance-chain',), ('run-copilot',),
                 ('annihilation',), ('roguelike',), ('daemon', 'start'), ('daemon', 'stop'), ('level-operator',), ('recover',), ('boss-override',), ('ui', 'session'),

@@ -332,13 +332,13 @@ class Vision(ReadOnlyCapture):
         enlarged = ImageOps.autocontrast(crop).resize((width * 2, height * 2))
         views = (ImageOps.invert(enlarged), enlarged.filter(ImageFilter.MinFilter(3)))
         words = []
-        for view in views:
+        for index, view in enumerate(views):
             pixels = np.repeat(np.asarray(view)[:, :, None], 3, axis=2)
             detail = self.recognize('OCR', JOCR(roi=(0, 0, width * 2, height * 2), threshold=.6), pixels)
             for word in detail.raw_detail.get('all', []):
                 bx, by, bw, bh = word['box']
                 words.append({**word, 'box': [x + bx // 2, y + by // 2, max(1, bw // 2), max(1, bh // 2)],
-                              'source': 'operator_identity_preprocessed'})
+                              'source': 'operator_identity_preprocessed', 'view': index})
         return words
 
     def story_step(self, cancel_paths=()):

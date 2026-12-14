@@ -28,6 +28,7 @@ def add_strategies(sub):
     lint.add_argument('file', type=Path)
     lint.add_argument('--intel', type=Path, help='Local stage intelligence JSON for tile and range checks')
     lint.add_argument('--game-data', type=Path)
+    lint.add_argument('--account', help='Compare requirements with a local account, without opening the game')
     strip = operations.add_parser('strip', help='Create a new local strategy with author training requirements removed')
     strip.add_argument('file', type=Path)
     strip.add_argument('--output', required=True, type=Path)
@@ -143,6 +144,8 @@ def dispatch(args):
         elif args.operation == 'lint':
             document = read_json(args.file)
             result = copilot.lint(document, intel=args.intel, game_data=args.game_data)
+            if args.account is not None:
+                result['account'] = copilot.check_account(document, args.account, args.game_data)
         elif args.operation == 'strip':
             result = copilot.strip(args.file, args.output, args.note)
         else:
