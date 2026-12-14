@@ -36,7 +36,7 @@ Skill 是操作指引；客户端的终端权限与游戏设备连接负责实�
 python -m maa_agent policy export --output .runtime/harness-policy
 ```
 
-输出目录包含 `.claude/settings.json` 和 `.codex/rules/maa-agent.rules`。规则由 [operations/policy.py](../operations/policy.py) 的单一命令分类生成：观察、查询、作业编辑和受资源参数约束的常规任务归入放行类；原始 UI、含路线或原始动作的执行任务、货币额度检查、养成、托管启停、取消/撤退与环境变更归入询问类。
+输出目录包含 `.claude/settings.json` 和 `.codex/rules/maa-agent.rules`。规则由 [engine/operations/policy.py](../engine/operations/policy.py) 的单一命令分类生成：观察、查询、作业编辑和受资源参数约束的常规任务归入放行类；原始 UI、含路线或原始动作的执行任务、货币额度检查、养成、托管启停、取消/撤退与环境变更归入询问类。
 
 先查看生成内容，再合并到客户端现有设置。导出仅创建模板，安装由使用者完成；现有客户端配置继续保留。规则针对列出的可执行前缀，Windows PowerShell 与客户端的解析方式决定实际匹配结果。项目路径含空格或使用其他 Python 启动形式时，按客户端展示的命令前缀补充规则。
 

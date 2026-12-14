@@ -12,9 +12,9 @@
 
 ## 使用源码包更新
 
-先备份本地源码修改，再将新版本解压到干净的项目目录。核对 [app/](../app/)、[battle/](../battle/)、[device/](../device/) 等目录与 [pyproject.toml](../pyproject.toml) 同级。旧版的流程、识别和作业代码分别对应 [battle/workflow.py](../battle/workflow.py)、[device/vision.py](../device/vision.py) 和 [battle/copilot.py](../battle/copilot.py)。本地补丁按新路径核对后再迁移。
+先备份本地源码修改，再将新版本解压到干净的项目目录。核对 [app/](../app/)、[game/](../game/)、[engine/](../engine/) 三个源码目录与 [pyproject.toml](../pyproject.toml) 同级。旧版的流程、识别和作业代码分别对应 [game/battle/workflow.py](../game/battle/workflow.py)、[engine/device/vision.py](../engine/device/vision.py) 和 [game/battle/copilot.py](../game/battle/copilot.py)。本地补丁按新路径核对后再迁移。
 
-继续使用原目录时，先把旧 `maa_agent/` 目录备份到项目外。若它与新版 `maa_agent.py` 同时存在，Python 会优先加载旧包。完整更新源码、脚本和通用模板，保留本机的 `.venv/`、`config/`、`data/` 与运行记录。重新执行可编辑安装后，可用 `python -c "import maa_agent; print(maa_agent.__file__)"` 核对当前项目路径。使用旧导入的脚本请参照[导入迁移表](architecture.md#python-导入迁移)更新。
+手动覆盖旧目录时，先把旧版单独放在根目录的业务包（如 `battle/`、`device/`）备份到项目外。如果还有旧 `maa_agent/` 目录，一并移出，避免 Python 优先加载旧包。完整更新源码、脚本和通用模板，保留本机的 `.venv/`、`config/`、`data/` 与运行记录。重新执行可编辑安装后，可用 `python -c "import maa_agent; print(maa_agent.__file__)"` 核对当前项目路径。使用旧导入的脚本请参照[导入迁移表](architecture.md#python-导入迁移)更新。
 
 本次活动的 `data/copilots/act56side/` 和 `data/plans/act56side-*.json` 继续保留原文件。
 
@@ -30,4 +30,4 @@ python -m maa_agent observe --full
 
 ## 回退代码
 
-目录迁移前的提交为 `6733a3f`，业务重构前的提交为 `9056839`。若需要撤回某次变更，先停止控制器，从最新 `main` 创建修复分支，核对 PR 的合并提交及第一父提交，再用 `git revert -m 1 <合并提交>` 生成反向提交。离线测试通过后，提交 PR 合回主分支。账号数据、历史任务和机器配置保留在原位置。
+归并为三个源码目录之前的提交是 `809e590`。更早的两次变更分别以 `6733a3f`（移除旧包目录前）和 `9056839`（业务重构前）为基准。若需要撤回某次变更，先停止控制器，从最新 `main` 创建修复分支，核对 PR 的合并提交及第一父提交，再用 `git revert -m 1 <合并提交>` 生成反向提交。离线测试通过后，提交 PR 合回主分支。账号数据、历史任务和机器配置保留在原位置。

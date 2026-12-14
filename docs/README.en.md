@@ -120,13 +120,13 @@ This command installs the five bundled skills for Codex. For Claude Code, change
 
 ## Source Map
 
-| Area | Start here |
+| Source directory | Jump to |
 | --- | --- |
-| Entry points and command arguments | [app](../app/) · [command_groups](../command_groups/) |
-| Battles, operator training and managed runs | [battle](../battle/) · [accounts](../accounts/) · [managed](../managed/) |
-| Screen recognition, input and task execution | [device](../device/) · [execution](../execution/) |
-| Logs, evidence and environment checks | [artifacts](../artifacts/) · [operations](../operations/) |
-| Offline tests and tools | [tests](../tests/) · [scripts](../scripts/) |
+| [app/](../app/) | [Entry point](../app/cli.py) · [Commands](../app/command_groups/) · [Settings](../app/config.py) |
+| [game/](../game/) | [Accounts and training](../game/accounts/) · [Battles and stages](../game/battle/) · [Managed runs](../game/managed/) |
+| [engine/](../engine/) | [Recognition and device input](../engine/device/) · [Task execution](../engine/execution/) · [Logs and screenshots](../engine/artifacts/) · [Environment checks](../engine/operations/) |
+
+You can also browse [scripts](../scripts/), [skills](../skills/), [task templates](../tasks/) and [offline tests](../tests/).
 
 ## Docs
 
@@ -135,7 +135,7 @@ The [Chinese README](../README.md) is the primary guide. Most detailed guides ar
 | I want to… | Read |
 | --- | --- |
 | Install or update | [Emulator connection](./configuration.md) · [Account sync](./onboarding.md) · [Skills and permissions](./agent-integration.md) · [Local updates](./local-update.md) |
-| Start from a template | [All examples](./examples/) · [Connection profile](./examples/profile.json) · [Training plan](./examples/raising-plan.json) · [Roguelike run](./examples/roguelike-jiegarden.json) |
+| Start from a template | [All examples](./examples/) · [Local settings](./examples/agent.example.toml) · [Connection profile](./examples/profile.json) · [Training plan](./examples/raising-plan.json) · [Roguelike run](./examples/roguelike-jiegarden.json) |
 | Clear stages or train operators | [Strategies and stage chains](./workflows.md) · [Farming and inspection](./farming-and-inspection.md) · [Training](./training.md) |
 | Manage a running task | [Hosting and stopping at settlement](./field-workflows.md) · [Task history and recovery](./long-run-and-ui.md) · [Exiting a battle](./battle-exit.md) |
 | Understand a failure | [Logs and battle frames](./battle-analysis.md) · [Screen recognition](./lessons.md) |

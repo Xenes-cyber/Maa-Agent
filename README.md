@@ -118,20 +118,20 @@ python -m venv .venv
 
 ## 源码导航
 
-| 想看什么 | 从哪里开始 |
+| 源码目录 | 直接打开 |
 | --- | --- |
-| 程序入口与命令参数 | [app](./app/) · [command_groups](./command_groups/) |
-| 战斗、养成与托管 | [battle](./battle/) · [accounts](./accounts/) · [managed](./managed/) |
-| 画面识别、设备输入与任务执行 | [device](./device/) · [execution](./execution/) |
-| 日志、证据与环境检查 | [artifacts](./artifacts/) · [operations](./operations/) |
-| 离线测试与工具脚本 | [tests](./tests/) · [scripts](./scripts/) |
+| [app/](./app/) | [程序入口](./app/cli.py) · [命令参数](./app/command_groups/) · [配置读取](./app/config.py) |
+| [game/](./game/) | [账号与养成](./game/accounts/) · [战斗与推图](./game/battle/) · [后台托管](./game/managed/) |
+| [engine/](./engine/) | [识图与设备输入](./engine/device/) · [执行任务](./engine/execution/) · [日志与截图](./engine/artifacts/) · [环境检查](./engine/operations/) |
+
+其他常用入口有[工具脚本](./scripts/)、[配套技能](./skills/)、[任务模板](./tasks/)和[离线测试](./tests/)。
 
 ## 更多文档
 
 | 我想了解 | 对应说明 |
 | --- | --- |
 | 第一次安装或更新 | [连接模拟器](./docs/configuration.md) · [同步账号](./docs/onboarding.md) · [安装或更新技能](./docs/agent-integration.md) · [保留本地数据更新](./docs/local-update.md) |
-| 找一份能直接改的模板 | [示例目录](./docs/examples/) · [连接配置](./docs/examples/profile.json) · [养成计划](./docs/examples/raising-plan.json) · [肉鸽托管](./docs/examples/roguelike-jiegarden.json) |
+| 找一份能直接改的模板 | [示例目录](./docs/examples/) · [本机设置](./docs/examples/agent.example.toml) · [连接配置](./docs/examples/profile.json) · [养成计划](./docs/examples/raising-plan.json) · [肉鸽托管](./docs/examples/roguelike-jiegarden.json) |
 | 推图、刷材料和练干员 | [找作业和连续推图](./docs/workflows.md) · [代理刷本和干员检查](./docs/farming-and-inspection.md) · [养成计划](./docs/training.md) |
 | 挂肉鸽或接手任务 | [托管和结算后停止](./docs/field-workflows.md) · [查找任务和跨日恢复](./docs/long-run-and-ui.md) · [退出战斗](./docs/battle-exit.md) |
 | 排查失败原因 | [看日志和战斗截图](./docs/battle-analysis.md) · [画面识别经验](./docs/lessons.md) |
