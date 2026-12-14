@@ -118,8 +118,7 @@ def batch(settings, source, *, fast_clicks=False):
                 result['steps'].append({'index': index, 'action': action, 'observation': after,
                                         'assertions': {'before': before_assertions, 'after': after_assertions}})
                 write_json(folder / 'result.json', result)
-            else:
-                result['executor'] = 'completed'
+            result['executor'] = 'completed'
         except InterruptedError:
             result.update(executor='cancelled', last_observation=latest or result.get('last_observation'))
         except Exception as error:

@@ -8,6 +8,25 @@ import subprocess
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
+def check_regions():
+    import numpy as np
+    from maa_agent.device.state import home_sanity_extended_roi
+    from maa_agent.device.ui_session import color_targets
+
+    image = np.full((720, 1280, 3), 140, dtype=np.uint8)
+    # Two diagonally touching areas at opposite ROI edges must stay separate.
+    image[10:12, 20:24] = image[12:14, 24:28] = [255, 128, 0]
+    targets = color_targets(image, {'roi': [20, 10, 8, 4], 'color': 'blue'})
+    if [(t['box'], t['area']) for t in targets] != [([20, 10, 4, 2], 8), ([24, 12, 4, 2], 8)]:
+        raise RuntimeError(f'Unexpected color regions: {targets}')
+    words = [{'text': '理智/210', 'box': [778, 230, 103, 33], 'score': .99}]
+    for brightness in (0, 255):
+        image[150:200, 745:754] = brightness
+        roi = home_sanity_extended_roi(words, image)
+        if not roi or roi[0] != 742:
+            raise RuntimeError(f'Unexpected extended sanity ROI: {roi}')
+
+
 def run(root):
     import numpy as np
     from PIL import Image
@@ -21,6 +40,7 @@ def run(root):
     from maa_agent.config import write_json
     from maa_agent.vision import Vision, wait
 
+    check_regions()
     template = np.random.default_rng(7).integers(0, 256, (24, 32, 3), dtype=np.uint8)
     frame = np.zeros((720, 1280, 3), dtype=np.uint8)
     frame[200:224, 300:332] = template

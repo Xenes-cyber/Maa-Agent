@@ -9,6 +9,7 @@ from ..execution.runner import device_lock
 from ..artifacts.retention import retention_scope
 from ..execution.cancellation import check_cancel
 from .labels import assertions, LabelMismatch, matching
+from .regions import connected_regions
 
 
 def color_targets(image, condition):
@@ -30,26 +31,11 @@ def color_targets(image, condition):
     minimum, maximum = condition.get('min_area', 6), condition.get('max_area', 15000 if condition.get('color') == 'blue' else 300)
     if type(minimum) is not int or type(maximum) is not int or not 1 <= minimum <= maximum:
         raise ValueError('Color area bounds require positive integers')
-    seen, result = set(), []
-    for cy, cx in zip(*np.nonzero(mask)):
-        point = (int(cx), int(cy))
-        if point in seen:
+    result = []
+    for left, top, w, h, area in connected_regions(mask):
+        if not minimum <= area <= maximum:
             continue
-        stack, component = [point], []
-        seen.add(point)
-        while stack:
-            px, py = stack.pop()
-            component.append((px, py))
-            for nx, ny in ((px - 1, py), (px + 1, py), (px, py - 1), (px, py + 1)):
-                if 0 <= nx < width and 0 <= ny < height and mask[ny, nx] and (nx, ny) not in seen:
-                    seen.add((nx, ny))
-                    stack.append((nx, ny))
-        if not minimum <= len(component) <= maximum:
-            continue
-        left, right = min(p[0] for p in component), max(p[0] for p in component)
-        top, bottom = min(p[1] for p in component), max(p[1] for p in component)
-        w, h = right - left + 1, bottom - top + 1
-        ratio = len(component) / (w * h)
+        ratio = area / (w * h)
         shape = condition.get('shape', 'rectangle' if condition.get('color') == 'blue' else 'diamond')
         if shape not in ('diamond', 'rectangle', 'any'):
             raise ValueError('Color shape uses diamond, rectangle or any')
@@ -57,7 +43,7 @@ def color_targets(image, condition):
             continue
         if shape == 'rectangle' and not (w / h >= 1.5 and ratio >= .6):
             continue
-        result.append({'box': [x + left, y + top, w, h], 'area': len(component), 'fill_ratio': round(ratio, 3), 'color': condition['color']})
+        result.append({'box': [x + left, y + top, w, h], 'area': area, 'fill_ratio': round(ratio, 3), 'color': condition['color']})
     return sorted(result, key=lambda value: (value['box'][1], value['box'][0]))
 
 

@@ -75,16 +75,19 @@ def stage_header_evidence(words, metadata):
             code = start + '-' + suffix.translate(str.maketrans({'|':'1','I':'1','l':'1'}))
             direct_codes.add(code)
             evidence.append({**word, 'text':code, 'source_text':word['text'], 'source':'stage_header_ocr'})
-    titles = [w for w in header if w['score'] >= .8]
+    titles = {}
+    for word in header:
+        if word['score'] >= .8:
+            titles.setdefault(word['text'], word)
     candidates = {(m.get('code'), m.get('name')) for m in metadata
                   if isinstance(m.get('code'), str) and m['code'].rpartition('-')[0] in prefixes
-                  and any(w['text'] == m.get('name') for w in titles)}
+                  and m.get('name') in titles}
     codes = {code for code, _ in candidates}
     if len(direct_codes) > 1 or len(codes) > 1 or (codes and direct_codes and codes != direct_codes):
         return []
     if len(candidates) == 1:
         code, title = next(iter(candidates))
-        word = next(w for w in titles if w['text'] == title)
+        word = titles[title]
         evidence.append({**word, 'text':code, 'source_text':word['text'], 'source':'stage_title_metadata'})
     return evidence
 
@@ -241,55 +244,9 @@ class Vision(ReadOnlyCapture):
         match_flags = {key: bool(value) for key, value in matches.items()}
         result = interpret(words, match_flags)
         if detail == 'full' and result['state'] in ('stage_ready', 'story_ready'):
-            if result.get('ap_cost') is None or result.get('sanity') is None:
-                for roi, source in (((900,580,380,140), 'stage_ap_ocr'), ((850,0,430,100), 'stage_sanity_ocr')):
-                    regional = self.recognize('OCR', JOCR(roi=roi, threshold=.6), image)
-                    words.extend({**w, 'source': source} for w in regional.raw_detail.get('all', []))
-            header = self.recognize('OCR',JOCR(roi=(750,65,500,100),threshold=.8),image)
-            if not hasattr(self, '_stage_metadata'):
-                self._stage_metadata = metadata(self.settings)
-            words.extend(stage_header_evidence(words + header.raw_detail.get('all', []), self._stage_metadata))
-            result = interpret(words, match_flags)
-            if result['state'] == 'stage_ready' and result.get('ap_cost') is None:
-                words.extend(self.cost_words(image))
-                result = interpret(words, match_flags)
+            result = self._stage_details(image, words, match_flags, result)
         if detail == 'full' and result['state'] == 'home':
-            if result.get('sanity') is None and home_sanity_roi(words) is None:
-                for contrast in (False, True):
-                    words.extend(self.read_words((600, 0, 680, 350), contrast=contrast, image=image))
-                    result = interpret(words, match_flags)
-                    if result.get('sanity') is not None or home_sanity_roi(words) is not None:
-                        break
-            numeric_roi = home_sanity_roi(words)
-            if numeric_roi is not None:
-                flags = {**match_flags, 'home_sanity_checked': True}
-                for contrast in (False, True):
-                    words.extend({**word, 'source': 'home_sanity_value_ocr',
-                                  'read_pass': 'contrast' if contrast else 'normal'} for word in
-                                 self.read_words(numeric_roi, contrast=contrast, image=image))
-                    result = interpret(words, flags)
-                    if result.get('sanity') is not None:
-                        break
-                result['sanity_roi'] = numeric_roi
-                extended = home_sanity_extended_roi(words, image)
-                if extended is not None:
-                    for contrast in (False, True):
-                        words.extend({**word, 'source': 'home_sanity_wide_ocr',
-                                      'read_pass': 'contrast' if contrast else 'normal'} for word in
-                                     self.read_words(extended, contrast=contrast, image=image))
-                    result = interpret(words, flags)
-                    result.update(sanity_roi=numeric_roi, sanity_extended_roi=extended)
-            from ..accounts.currency import observations, FIELDS
-            currency = observations(words, observed_at)
-            for field, value in currency.items():
-                if value['value'] is None and (value['has_numeric_hint'] or getattr(self, 'currency_retry_missing', False)):
-                    roi = FIELDS[field]['roi']
-                    for contrast in (False, True):
-                        extra = self.read_words(roi, contrast=contrast, image=image)
-                        words.extend({**word, 'source': 'home_currency_ocr', 'read_pass': 'contrast' if contrast else 'normal'} for word in extra)
-                    currency[field] = observations(words, observed_at)[field]
-            result['currency_observations'] = currency
-            result['currencies'] = {key: value['value'] for key, value in currency.items()}
+            result = self._home_details(image, words, match_flags, result, observed_at)
         if detail == 'full' and result['state'] == 'formation':
             evidence, names = self.formation_evidence(image)
             words.extend(names)
@@ -321,6 +278,61 @@ class Vision(ReadOnlyCapture):
             return result
         return save_observation(image, result, evidence_dir or RUNTIME / 'observations',
                                 self.settings.data / 'debug', name=name)
+
+    def _stage_details(self, image, words, match_flags, result):
+        from maa.pipeline import JOCR
+        if result.get('ap_cost') is None or result.get('sanity') is None:
+            for roi, source in (((900,580,380,140), 'stage_ap_ocr'), ((850,0,430,100), 'stage_sanity_ocr')):
+                regional = self.recognize('OCR', JOCR(roi=roi, threshold=.6), image)
+                words.extend({**w, 'source': source} for w in regional.raw_detail.get('all', []))
+        header = self.recognize('OCR',JOCR(roi=(750,65,500,100),threshold=.8),image)
+        if not hasattr(self, '_stage_metadata'):
+            self._stage_metadata = metadata(self.settings)
+        words.extend(stage_header_evidence(words + header.raw_detail.get('all', []), self._stage_metadata))
+        result = interpret(words, match_flags)
+        if result['state'] == 'stage_ready' and result.get('ap_cost') is None:
+            words.extend(self.cost_words(image))
+            result = interpret(words, match_flags)
+        return result
+
+    def _home_details(self, image, words, match_flags, result, observed_at):
+        if result.get('sanity') is None and home_sanity_roi(words) is None:
+            for contrast in (False, True):
+                words.extend(self.read_words((600, 0, 680, 350), contrast=contrast, image=image))
+                result = interpret(words, match_flags)
+                if result.get('sanity') is not None or home_sanity_roi(words) is not None:
+                    break
+        numeric_roi = home_sanity_roi(words)
+        if numeric_roi is not None:
+            flags = {**match_flags, 'home_sanity_checked': True}
+            for contrast in (False, True):
+                words.extend({**word, 'source': 'home_sanity_value_ocr',
+                              'read_pass': 'contrast' if contrast else 'normal'} for word in
+                             self.read_words(numeric_roi, contrast=contrast, image=image))
+                result = interpret(words, flags)
+                if result.get('sanity') is not None:
+                    break
+            result['sanity_roi'] = numeric_roi
+            extended = home_sanity_extended_roi(words, image)
+            if extended is not None:
+                for contrast in (False, True):
+                    words.extend({**word, 'source': 'home_sanity_wide_ocr',
+                                  'read_pass': 'contrast' if contrast else 'normal'} for word in
+                                 self.read_words(extended, contrast=contrast, image=image))
+                result = interpret(words, flags)
+                result.update(sanity_roi=numeric_roi, sanity_extended_roi=extended)
+        from ..accounts.currency import observations, FIELDS
+        currency = observations(words, observed_at)
+        for field, value in currency.items():
+            if value['value'] is None and (value['has_numeric_hint'] or getattr(self, 'currency_retry_missing', False)):
+                roi = FIELDS[field]['roi']
+                for contrast in (False, True):
+                    extra = self.read_words(roi, contrast=contrast, image=image)
+                    words.extend({**word, 'source': 'home_currency_ocr', 'read_pass': 'contrast' if contrast else 'normal'} for word in extra)
+                currency[field] = observations(words, observed_at)[field]
+        result['currency_observations'] = currency
+        result['currencies'] = {key: value['value'] for key, value in currency.items()}
+        return result
 
     def click_match(self, match):
         from ..accounts.guard import assert_clear

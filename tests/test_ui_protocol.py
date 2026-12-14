@@ -107,6 +107,19 @@ class UiProtocolRegressions(IsolatedTest):
         observation = {'words': [word('Pro', (100, 100, 30, 20)), word('duct', (132, 101, 40, 20))]}
         self.assertEqual(labels.assertions(observation, [{'text': 'Product'}])[0]['matched'], 'Product')
 
+    def test_exact_aliases_respect_alternative_order_and_ambiguity(self):
+        self.save(roster.CATALOG, {'operators': {
+            'a': {'name': '甲', 'english_name': 'First'}, 'b': {'name': '乙', 'english_name': 'Second'},
+            'c': {'name': '丙', 'english_name': 'Shared'}, 'd': {'name': '丁', 'english_name': 'SHARED'}}})
+        frame = {'words': [word('甲', score=.93), word('乙'), word('丙')]}
+        checks = [{'any_of': ['Shared', 'FIRST', 'second']}, {'text': 'Second'}]
+        with patch.object(labels, 'read_json', wraps=labels.read_json) as load:
+            result = labels.assertions(frame, checks)
+        load.assert_called_once()
+        self.assertEqual([row['matched'] for row in result], ['甲', '乙'])
+        with self.assertRaises(labels.LabelMismatch):
+            labels.assertions(frame, [{'text': 'shared'}])
+
     def test_diagnostic_candidates_prioritize_complete_labels_over_single_character_noise(self):
         noise = [word('1', (30, 20 + index * 20, 10, 10)) for index in range(30)]
         observation = {'words': noise + [word('Reset1', (900, 600, 140, 30), score=.91)]}

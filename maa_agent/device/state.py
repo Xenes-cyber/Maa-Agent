@@ -1,6 +1,7 @@
 """Pure interpretation of OCR evidence; absence of evidence stays unknown."""
 import re
 from .labels import joined_words, matching, normalized
+from .regions import connected_regions
 
 
 STAGE_CODE = r'(?:[A-Z]+\d*|\d+)(?:-[A-Z]+)*-\d+'
@@ -211,26 +212,14 @@ def home_sanity_extended_roi(words, image=None):
     if not hinted and image is not None and getattr(image, 'ndim', None) == 3 and hasattr(image, 'dtype'):
         import numpy as np
         if isinstance(image, np.ndarray):
-            crop = image[y:y + height, max(0, x - 85):x + 12]
-            masks = ((crop.min(axis=2) > 175) & (crop.max(axis=2).astype(int) - crop.min(axis=2) < 65),
-                     crop.max(axis=2) < 110)
+            origin = max(0, x - 85)
+            crop = image[y:y + height, origin:x + 12]
+            darkest, brightest = crop.min(axis=2), crop.max(axis=2)
+            masks = ((darkest > 175) & (brightest.astype(int) - darkest < 65), brightest < 110)
             for mask in masks:
-                seen = set()
-                for cy, cx in zip(*np.nonzero(mask)):
-                    if (int(cx), int(cy)) in seen:
-                        continue
-                    stack, component = [(int(cx), int(cy))], []
-                    seen.add(stack[0])
-                    while stack:
-                        px, py = stack.pop()
-                        component.append((px, py))
-                        for nx, ny in ((px - 1, py), (px + 1, py), (px, py - 1), (px, py + 1)):
-                            if 0 <= ny < mask.shape[0] and 0 <= nx < mask.shape[1] and mask[ny, nx] and (nx, ny) not in seen:
-                                seen.add((nx, ny)); stack.append((nx, ny))
-                    cw = max(p[0] for p in component) - min(p[0] for p in component) + 1
-                    ch = max(p[1] for p in component) - min(p[1] for p in component) + 1
-                    if ch >= 40 and 5 <= cw <= ch * .42 and len(component) >= cw * ch * .35:
-                        candidate = max(0, x - 85) + min(p[0] for p in component)
+                for dx, _, cw, ch, area in connected_regions(mask):
+                    if ch >= 40 and 5 <= cw <= ch * .42 and area >= cw * ch * .35:
+                        candidate = origin + dx
                         if candidate < x - 5:
                             left, hinted = min(left, candidate - 3), True
     return [max(0, left), y, x + width - max(0, left), height] if hinted else None

@@ -14,15 +14,14 @@ def exact_number(text):
 
 
 def observations(words, observed_at):
+    numbers = [(word, value) for word in words
+               if (value := exact_number(word.get('text', ''))) is not None]
     result = {}
     for name, spec in FIELDS.items():
         x, y, width, height = spec['roi']
         candidates, hints, corroborated, regional, excluded = [], False, {}, [], []
-        for word in words:
+        for word, value in numbers:
             box = word.get('box', [0, 0, 0, 0])
-            value = exact_number(word.get('text', ''))
-            if value is None:
-                continue
             if x <= box[0] + box[2] / 2 < x + width and y <= box[1] + box[3] / 2 < y + height:
                 hints = True
                 if name == 'orundum' and not (x <= box[0] and y <= box[1]

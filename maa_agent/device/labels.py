@@ -15,10 +15,11 @@ def normalized(text):
 
 def joined_words(words, roi, threshold=.9):
     x, y, width, height = roi
-    inside = [w for w in words if w.get('score', 0) >= threshold and w.get('text')
-              and x <= w['box'][0] < x + width and y <= w['box'][1] < y + height]
     unique = {}
-    for word in inside:
+    for word in words:
+        if not (word.get('score', 0) >= threshold and word.get('text')
+                and x <= word['box'][0] < x + width and y <= word['box'][1] < y + height):
+            continue
         key = (normalized(word['text']), tuple(word['box']))
         if key not in unique or unique[key]['score'] < word['score']:
             unique[key] = word
@@ -83,38 +84,55 @@ def matching(observation, alternatives, roi, threshold=.9, mode='exact'):
     return unique
 
 
+def _english_aliases():
+    from ..accounts.roster import CATALOG
+    aliases = {}
+    if CATALOG.is_file():
+        for operator in read_json(CATALOG).get('operators', {}).values():
+            if operator.get('english_name'):
+                key = normalized(operator['english_name'])
+                aliases.setdefault(key, set()).add(operator['name'])
+    return aliases
+
+
+def _nearby_candidates(observation, choices, roi):
+    targets = {normalized(choice) for choice in choices}
+    x, y, width, height = roi
+    nearby = []
+    for word in joined_words(observation.get('words', []), [0, 0, 1280, 720], .6):
+        text = normalized(word['text'])
+        inside = x <= word['box'][0] < x + width and y <= word['box'][1] < y + height
+        exact = text in targets
+        if (exact or len(text) >= 2 or inside) and any(t in text or text in t for t in targets):
+            rank = (not exact, not inside, -len(text), -word.get('score', 0))
+            nearby.append((rank, word))
+    nearby.sort(key=lambda item: item[0])
+    return [{key: word[key] for key in ('text', 'box', 'score')} for _, word in nearby[:20]]
+
+
 def assertions(observation, labels):
     result = []
+    aliases = None
     for label in labels:
         choices = label.get('any_of', [label['text']] if 'text' in label else [])
         if not isinstance(choices, list):
             raise ValueError('any_of requires an array of complete labels')
         roi = label.get('roi', [0, 0, 1280, 720])
-        found = matching(observation, choices, roi, label.get('min_score', .9), label.get('match', 'exact'))
-        if not found and label.get('match', 'exact') == 'exact':
-            from ..accounts.roster import CATALOG
-            if CATALOG.is_file():
-                catalog = read_json(CATALOG)
-                for choice in list(choices):
-                    aliases = {operator['name'] for operator in catalog.get('operators', {}).values()
-                               if operator.get('english_name') and normalized(operator['english_name']) == normalized(choice)}
-                    if len(aliases) == 1:
-                        found.extend(matching(observation, list(aliases), roi, label.get('min_score', .9)))
+        mode, threshold = label.get('match', 'exact'), label.get('min_score', .9)
+        found = matching(observation, choices, roi, threshold, mode)
+        if not found and mode == 'exact':
+            if aliases is None:
+                aliases = _english_aliases()
+            for choice in choices:
+                names = aliases.get(normalized(choice), ())
+                if len(names) == 1:
+                    found = matching(observation, names, roi, threshold)
+                    if found:
+                        break
         if not found:
-            targets = [normalized(choice) for choice in choices]
-            x, y, width, height = roi
-            def relevance(word):
-                text = normalized(word['text'])
-                inside = x <= word['box'][0] < x + width and y <= word['box'][1] < y + height
-                return (text not in targets, not inside, -len(text), -word.get('score', 0))
-            nearby = [word for word in joined_words(observation.get('words', []), [0, 0, 1280, 720], .6)
-                      if any(target in normalized(word['text']) or normalized(word['text']) in target for target in targets)
-                      and (normalized(word['text']) in targets or len(normalized(word['text'])) >= 2
-                           or x <= word['box'][0] < x + width and y <= word['box'][1] < y + height)]
-            nearby.sort(key=relevance)
-            evidence = {'expected': choices, 'roi': roi, 'match': label.get('match', 'exact'),
-                        'candidates': [{key: word[key] for key in ('text', 'box', 'score')} for word in nearby[:20]]}
+            evidence = {'expected': choices, 'roi': roi, 'match': mode,
+                        'candidates': _nearby_candidates(observation, choices, roi)}
             raise LabelMismatch(f'Label assertion failed: expected {choices} in {roi}', evidence)
         result.append({'status': 'passed', 'expected': choices, 'matched': found[0]['text'],
-                       'roi': roi, 'match': label.get('match', 'exact')})
+                       'roi': roi, 'match': mode})
     return result
