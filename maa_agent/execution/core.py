@@ -319,9 +319,8 @@ class _NativeSession:
             self.roguelike_settlements.append(event)
             self.settlements_dirty.set()
         self.at_settlement = True
-        if self.boundary_marker is not None and self.boundary_marker.is_file():
-            self.boundary_stop.set()
-        elif enforce_limit and self.max_runs and len(self.roguelike_settlements) >= self.max_runs:
+        if ((self.boundary_marker is not None and self.boundary_marker.is_file())
+                or (enforce_limit and self.max_runs and len(self.roguelike_settlements) >= self.max_runs)):
             self.boundary_stop.set()
 
     def _observe_boundaries(self, event):
@@ -542,12 +541,9 @@ class _NativeSession:
         from ..artifacts.diagnostics import failure_evidence, now
         result = failure_evidence(self.settings, folder, since, self._cached_frame)
         if folder != self.folder:
-            from ..artifacts.diagnostics import maa_shots
+            from ..artifacts.diagnostics import maa_shots, write_failure_evidence
             result['maa_shots'].extend(maa_shots(self.folder / 'debug', since, now()))
-            try:
-                write_json(folder / 'failure-evidence.json', result)
-            except OSError as error:
-                result['evidence_write_error'] = str(error)
+            write_failure_evidence(folder, result)
         return result
 
     def _destroy(self):

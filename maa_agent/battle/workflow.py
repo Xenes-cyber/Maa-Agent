@@ -4,7 +4,7 @@ import time
 from uuid import uuid4
 from ..config import RUNS, write_json, read_json
 from .copilot import copilot_request, stage_ids, metadata
-from ..execution.runner import device_lock, execute
+from ..execution.runner import device_lock, execute, validate_frame_interval
 from ..device.state import stage_matches, verdict, button_matches
 from ..artifacts.retention import retain_observation, retention_scope
 from ..execution.cancellation import check_cancel
@@ -203,15 +203,13 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
                   vision=None, owns_lock=False, activity=None, stage_id=None, reuse_practice_formation=False,
                   frame_interval=0, navigation=None, startup=False, event=None, *, borrow_missing=False, save_auto_deploy=False):
     from ..device.vision import Vision
-    import math
     if type(borrow_missing) is not bool or type(save_auto_deploy) is not bool:
         raise ValueError('Support and proxy-save permissions require explicit booleans')
     if borrow_missing and save_auto_deploy:
         raise ValueError('Choose support-assisted clearing or auto-deploy recording as separate goals')
     if borrow_missing and not formation:
         raise ValueError('Borrowing missing operators requires native automatic formation')
-    if not math.isfinite(frame_interval) or (frame_interval != 0 and frame_interval < 2):
-        raise ValueError('record-frames uses zero (disabled) or an interval of at least two seconds')
+    validate_frame_interval(frame_interval)
     if not owns_lock:
         with device_lock(), retention_scope(settings.data / 'debug'):
             return advance_stage(settings, code, path, practice_first, zero_ap, difficulty,
@@ -264,13 +262,13 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
             raise ValueError('sanity_not_verified: inspect the stage cost and current sanity')
         elif before['sanity'] < before['ap_cost']:
             raise ValueError('low_sanity: task stopped with medicine and stones disabled')
+        phase_options = {'frame_interval': frame_interval} if frame_interval else {}
+        if borrow_missing:
+            phase_options['borrow_missing'] = True
         if practice_first and not zero_ap:
             check_cancel((folder / 'cancel',))
             tap_text(vision, before, '演习')
             prepared_page(vision, folder, skip_story, detail='state')
-            phase_options = {'frame_interval': frame_interval} if frame_interval else {}
-            if borrow_missing:
-                phase_options['borrow_missing'] = True
             practice = run_phase(settings, vision, task.document, folder / 'practice', timeout, formation, skip_story, **phase_options)
             result['practice'] = practice
             write_json(folder / 'result.json', result)
@@ -297,9 +295,6 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
         if reuse_practice_formation and result.get('practice', {}).get('game_result') == 'full_clear' and formation and not borrow_missing:
             result['formation_reuse'] = formation_reusable(task.document, prepared)
             real_formation = not result['formation_reuse']['verified']
-        phase_options = {'frame_interval': frame_interval} if frame_interval else {}
-        if borrow_missing:
-            phase_options['borrow_missing'] = True
         if save_auto_deploy:
             phase_options['save_auto_deploy'] = True
         real = run_phase(settings, vision, task.document, folder / 'real', timeout, real_formation, skip_story, **phase_options)

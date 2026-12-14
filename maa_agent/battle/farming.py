@@ -4,6 +4,7 @@ from uuid import uuid4
 from ..config import RUNS, write_json
 from ..execution.events import completion_events
 from ..artifacts.evidence import copy_evidence
+from ..execution import record_task_exception
 from ..execution.core import execute_core
 from ..execution.runner import device_lock
 from ..device.state import STAGE_CODE, stage_matches
@@ -96,12 +97,8 @@ def fight(settings, stage, times, series=0, drops=None, timeout=7200, *, from_cu
             elif native['executor'] != 'completed':
                 result['error'] = f'Fight executor {native["executor"]}; inspect native-result.json'
             result['after'] = retain_observation(vision.observe(evidence_dir=folder, name='after'), folder, 'after')
-        except InterruptedError:
-            result.update(executor='cancelled', game_stopped=False)
         except Exception as error:
-            if result['executor'] == 'running':
-                result['executor'] = 'error'
-            result['error'] = str(error)
+            record_task_exception(result, error)
         finally:
             write_json(folder / 'result.json', result)
     return result

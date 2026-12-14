@@ -3,7 +3,7 @@ import json
 import sys
 from uuid import uuid4
 from .config import RUNS, Settings, read_json
-from .execution.runner import device_lock, execute, poll, run_folder, start_job, worker
+from .execution.runner import device_lock, execute, poll, request_cancel, run_folder, start_job, worker
 from .device.state import verdict, stage_matches
 from .battle.copilot import copilot_request
 
@@ -80,10 +80,7 @@ def main():
                 current['outcome'] = verdict(current, result['handoff']['context'].get('expected_kills', 400))
                 result['current_observation'] = current
         elif args.command == 'cancel':
-            folder = run_folder(args.run_id)
-            if not (folder / 'request.json').exists():
-                raise ValueError('Unknown run')
-            (folder / 'cancel').touch()
+            request_cancel(run_folder(args.run_id))
             result = {'executor':'cancellation_requested','game_stopped':False,'next':'poll_then_observe'}
         elif args.command == 'exit-battle':
             from .battle.battle_exit import exit_battle

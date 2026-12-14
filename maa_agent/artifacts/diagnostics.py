@@ -58,11 +58,16 @@ def failure_evidence(settings, folder, since, capture=None):
             result['maa_shots'].extend(maa_shots(root, since, now()))
         except OSError as error:
             result.setdefault('native_capture_errors', []).append(str(error))
+    write_failure_evidence(folder, result)
+    return result
+
+
+def write_failure_evidence(folder, result):
+    """Keep the original failure visible even when the evidence cannot be saved."""
     try:
         write_json(folder / 'failure-evidence.json', result)
     except OSError as error:
         result['evidence_write_error'] = str(error)
-    return result
 
 
 def _event(message, body, at, source):

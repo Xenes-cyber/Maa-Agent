@@ -106,13 +106,17 @@ def device_lock():
             msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
 
 
+def validate_frame_interval(interval, message='record-frames uses zero (disabled) or an interval of at least two seconds'):
+    if not math.isfinite(interval) or (interval != 0 and interval < 2):
+        raise ValueError(message)
+
+
 def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, capture=None, frame_interval=0, cancel_paths=()):
     """Caller owns device_lock. No shell interpolation and bounded cancellation."""
     folder.mkdir(parents=True, exist_ok=True)
     write_json(folder / 'task.json', task)
     from ..artifacts.diagnostics import now, failure_evidence
-    if not math.isfinite(frame_interval) or (frame_interval != 0 and frame_interval < 2):
-        raise ValueError('frame_interval requires at least two seconds')
+    validate_frame_interval(frame_interval, 'frame_interval requires at least two seconds')
     evidence, frames = None, []
     cancellations = (folder / 'cancel', *(Path(path) for path in cancel_paths))
     check_cancel(cancellations)
@@ -155,7 +159,7 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
                 cancelled = any(path.exists() for path in cancellations)
                 if cancelled or time.monotonic() > deadline:
                     reason = 'cancelled' if cancelled else 'timed_out'
-                    if reason == 'timed_out' and evidence is None:
+                    if reason == 'timed_out':
                         evidence = failure_evidence(settings, folder, window['started_at'], capture)
                     break
                 if frame_interval and capture is not None and time.monotonic() >= next_frame:
@@ -199,9 +203,7 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
 
 
 def start_job(task, context, timeout, sync=False):
-    interval = context.get('frame_interval', 0)
-    if not math.isfinite(interval) or (interval != 0 and interval < 2):
-        raise ValueError('record-frames uses zero (disabled) or an interval of at least two seconds')
+    validate_frame_interval(context.get('frame_interval', 0))
     run_id = uuid4().hex
     folder = run_folder(run_id)
     if context['kind'] == 'copilot':
@@ -398,12 +400,16 @@ def handoff_summary(folder, result):
     }
 
 
-def cancel_and_wait(run_id, timeout=30):
-    """Wait for the worker's terminal result before another device operation."""
-    folder = run_folder(run_id)
+def request_cancel(folder):
+    """Signal an existing run without claiming the game has stopped."""
     if not (folder / 'request.json').exists():
         raise ValueError('Unknown run')
     (folder / 'cancel').touch()
+
+
+def cancel_and_wait(run_id, timeout=30):
+    """Wait for the worker's terminal result before another device operation."""
+    request_cancel(run_folder(run_id))
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         result = poll(run_id)

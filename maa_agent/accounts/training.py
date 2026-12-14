@@ -3,6 +3,7 @@ import time
 from uuid import uuid4
 from .account import account_folder, update_operator_facts
 from ..config import RUNS, write_json, read_json
+from ..execution import record_task_exception
 from ..execution.events import completion_events
 from ..artifacts.evidence import copy_evidence
 from ..execution.core import execute_core, CoreSession
@@ -287,12 +288,8 @@ def _train_locked(settings, plan, key='current', timeout=1800, parent=None, core
                 write_json(folder / 'result.json', result)
         result['executor'] = 'completed'
         result['training_status'] = 'waiting_for_training' if result['pending'] else 'verified'
-    except InterruptedError:
-        result.update(executor='cancelled', game_stopped=False)
     except Exception as error:
-        if result['executor'] == 'running':
-            result['executor'] = 'error'
-        result['error'] = str(error)
+        record_task_exception(result, error)
     finally:
         result.setdefault('training_status', 'waiting_for_training' if result['pending'] else
                           'partial' if result['verified'] or result['steps'] else 'unverified')
