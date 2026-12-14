@@ -25,6 +25,9 @@ maa-agent doctor
   detected desktop installation, setup selects it automatically. Use
   `--maa-dir DIR` to choose one, or `--no-maa-dir` to keep using maa-cli's
   own installation. Both paths still require the separate maa-cli executable.
+- If Windows finds the desktop application first on PATH, setup still checks
+  known maa-cli installation folders. When selecting a CLI with `--cli`, make
+  sure `MAA_AGENT_CLI` is unset or identifies the same program.
 - An explicit `--adb PATH` wins. Otherwise setup prefers an active ADB service.
   Within one MuMu installation it prefers `shell`, then `nx_main`, a versioned
   `nx_device` shell, and `EmulatorShell`. Separate installations and emulator

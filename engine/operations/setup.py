@@ -131,12 +131,19 @@ def _discover(args, warnings):
     running = running_paths()
     roots = {p.parent for p in running} | set(installed_roots())
     roots.update(_adb_installation(path)[0] for path in running)
+    cli = args.cli or os.environ.get('MAA_AGENT_CLI')
+    if not cli and (on_path := shutil.which('maa')):
+        folder = Path(on_path).resolve().parent
+        if _desktop(folder):
+            # Windows resolves MAA.exe and maa.exe to the same command name.
+            roots.add(folder)
+        else:
+            cli = on_path
     directories = {d / part for d in roots for part in ('', *_ADB_FOLDERS)}
     desktop = [args.maa_dir] if args.maa_dir else ([] if args.no_maa_dir else directories)
     desktop = sorted({p.expanduser().resolve() for p in desktop if _desktop(p.expanduser())})
     if args.maa_dir and not desktop:
         raise ValueError('--maa-dir must contain MaaCore.dll and resource/')
-    cli = args.cli or os.environ.get('MAA_AGENT_CLI') or shutil.which('maa')
     cli_paths = _paths([cli] if cli else [d / 'maa.exe' for d in roots])
     cli_paths = [p for p in cli_paths if not _desktop(p.parent)]
     active = _paths(p for p in running if p.name.lower() == 'adb.exe')
@@ -178,9 +185,13 @@ def _remove_link(path):
         path.rmdir()
 
 
+def _separate_data(data, desktop):
+    return data.resolve() == data and not data.is_relative_to(desktop)
+
+
 def _bridge(desktop, rollback):
     data = config.desktop_data_dir()
-    if data.resolve() != data or data.is_relative_to(desktop):
+    if not _separate_data(data, desktop):
         raise ValueError('Choose separate local project and desktop directories or use --no-maa-dir')
     data.mkdir(parents=True, exist_ok=False)
     rollback.callback(data.rmdir)
@@ -210,6 +221,27 @@ def _write_files(settings, profile, selected, client, rollback):
     return [str(profile), str(settings)]
 
 
+def _conflicting_overrides(cli, desktop):
+    overrides = [k for k in ('MAA_CONFIG_DIR', 'MAA_AGENT_CONFIG_DIR', 'MAA_AGENT_SETTINGS', 'MAA_AGENT_PROFILE')
+                 if os.environ.get(k)]
+    if cli and os.environ.get('MAA_AGENT_CLI'):
+        try:
+            same_cli = config.cli_executable({}) == cli.expanduser().resolve()
+        except ValueError:
+            same_cli = False
+        if not same_cli:
+            overrides.append('MAA_AGENT_CLI')
+    if desktop:
+        data = config.desktop_data_dir()
+        for key in ('MAA_DATA_DIR', 'MAA_AGENT_DATA_DIR', 'MAA_STATE_DIR'):
+            if os.environ.get(key) and Path(os.environ[key]).expanduser().resolve() != data:
+                overrides.append(key)
+        for key, path in (('MAA_AGENT_CORE_DIR', desktop), ('MAA_AGENT_RESOURCE_DIR', desktop / 'resource')):
+            if os.environ.get(key) and config.project_path(os.environ[key]) != path:
+                overrides.append(key)
+    return overrides
+
+
 def setup(args):
     warnings = []
     candidates = _discover(args, warnings)
@@ -230,21 +262,20 @@ def setup(args):
         warnings.append('Choose --maa-dir DIR or use --no-maa-dir for a separate maa-cli installation.')
     if 'address' in missing or 'address' in ambiguous:
         warnings.append('Select --address using the ADB serial in the intended emulator.')
-    overrides = [k for k in ('MAA_CONFIG_DIR', 'MAA_AGENT_CONFIG_DIR', 'MAA_AGENT_SETTINGS', 'MAA_AGENT_PROFILE')
-                 if os.environ.get(k)]
-    if selected['desktop']:
+    desktop = Path(selected['desktop']) if selected['desktop'] else None
+    overrides = _conflicting_overrides(args.cli, desktop)
+    separate = True
+    if desktop:
         data = config.desktop_data_dir()
-        desktop = Path(selected['desktop'])
         if os.path.lexists(data):
             existing.append(str(data))
             warnings.append('Desktop data already exists. Check the existing setup or use --no-maa-dir.')
-        expected = {'MAA_DATA_DIR': data, 'MAA_AGENT_DATA_DIR': data, 'MAA_STATE_DIR': data,
-                    'MAA_AGENT_CORE_DIR': desktop, 'MAA_AGENT_RESOURCE_DIR': desktop / 'resource'}
-        overrides.extend(key for key, path in expected.items()
-                         if os.environ.get(key) and Path(os.environ[key]).expanduser().resolve() != path)
+        elif not _separate_data(data, desktop):
+            separate = False
+            warnings.append('Choose separate local project and desktop directories or use --no-maa-dir.')
     if overrides:
         warnings.append('Review conflicting environment variables before writing: ' + ', '.join(overrides))
-    ready = not (missing or ambiguous or existing or overrides)
+    ready = separate and not (missing or ambiguous or existing or overrides)
     result = {'candidates': candidates, 'selected': selected, 'missing': missing, 'ambiguous': ambiguous,
               'existing': existing, 'overrides': overrides, 'warnings': warnings, 'can_write': ready,
               'targets': [str(settings), str(profile)], 'written': [], 'game_input': False}

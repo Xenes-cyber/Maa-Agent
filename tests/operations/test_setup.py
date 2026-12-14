@@ -56,6 +56,44 @@ class SetupTests(CliTest):
         self.assertEqual(result['written'], [])
         self.assertFalse(self.bridge.exists())
 
+    def test_gui_first_on_path_does_not_hide_a_separate_cli_installation(self):
+        self.paths.remove(self.desktop / 'MAA.exe')
+        gui = str(self.desktop / 'MAA.exe')
+        with patch('shutil.which', side_effect=lambda command: gui if command == 'maa' else None), \
+                patch('maa_agent.operations.setup.installed_roots', return_value=[self.cli.parent]):
+            status, result = self.invoke('setup', '--detect')
+            self.assertEqual(status, 0, result)
+            self.assertEqual(result['selected']['cli'], str(self.cli))
+            self.assertEqual(result['selected']['desktop'], str(self.desktop))
+            self.assertTrue(result['can_write'])
+            _, result = self.invoke('setup', '--detect', '--cli', gui)
+            self.assertIn('cli', result['missing'])
+
+    def test_detect_and_write_both_reject_a_circular_desktop_link(self):
+        root = self.desktop / 'nested'
+        self.replace(config, 'ROOT', root)
+        for action, status in (('--detect', 0), ('--write', 2)):
+            code, result = self.invoke('setup', action, '--cli', self.cli)
+            self.assertEqual(code, status, result)
+            self.assertFalse(result['can_write'])
+            self.assertIn('--no-maa-dir', ' '.join(result['warnings']))
+            self.assertFalse(root.exists())
+
+    def test_explicit_cli_cannot_silently_lose_to_an_environment_override(self):
+        other = self.root / 'other-cli.exe'
+        other.touch()
+        with patch.dict(os.environ, {'MAA_AGENT_CLI': str(other)}):
+            status, result = self.invoke('setup', '--write', '--cli', self.cli, '--no-maa-dir')
+            self.assertEqual(status, 2, result)
+            self.assertIn('MAA_AGENT_CLI', result['overrides'])
+            self.assertFalse(self.toml.exists())
+        with patch.dict(os.environ, {'MAA_AGENT_CLI': str(self.cli), 'MAA_AGENT_CORE_DIR': self.desktop.name,
+                                     'MAA_AGENT_RESOURCE_DIR': f'{self.desktop.name}/resource'}):
+            status, result = self.invoke('setup', '--detect', '--cli', self.cli)
+            self.assertEqual(status, 0, result)
+            self.assertTrue(result['can_write'], result)
+            self.assertEqual(result['overrides'], [])
+
     def test_fresh_configuration_round_trips_with_absolute_paths_and_address(self):
         status, result = self.invoke('setup', '--write', '--cli', self.cli, '--client-type', 'Bilibili')
         self.assertEqual(status, 0, result)
