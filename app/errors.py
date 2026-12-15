@@ -43,6 +43,28 @@ def error_code(error):
     return 'execution_failed', 1
 
 
+def saved_error_code(result):
+    """Recover a task's failure category without changing its query or game outcome."""
+    native = result.get('native')
+    code = result.get('error_code') or (native.get('error_code') if isinstance(native, dict) else None)
+    if code:
+        return code if isinstance(code, str) else None
+    if result.get('executor') == 'timed_out':
+        return 'timeout'
+    message = result.get('error')
+    if not isinstance(message, str) or not message.strip():
+        return None
+    # Older workers saved only str(exception). Match the task's own prefixes,
+    # never arbitrary occurrences of "timeout" in a filename or OCR text.
+    prefix = message.strip().lower().partition(':')[0]
+    if prefix.startswith('framework operation timed out') or prefix in ('daemon_stop_pending', 'executor_stop_not_verified'):
+        return 'intervention_required'
+    if (prefix in ('timeout', 'timed_out', 'timed out', 'ra-1 navigation timeout', 'ra-1 task timeout')
+            or prefix.startswith('file lock wait exceeded ') or (prefix.endswith('_timeout') and prefix.isidentifier())):
+        return 'timeout'
+    return error_code(RuntimeError(message))[0]
+
+
 def result_exit(result, command, operation=None):
     if command in ('poll', 'why', 'review-battle-frames', 'observe', 'verify', 'runs') \
             or command == 'daemon' and operation in ('status', 'list'):

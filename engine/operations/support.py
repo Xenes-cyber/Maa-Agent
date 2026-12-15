@@ -8,7 +8,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from .. import __version__, config
 from ..artifacts.diagnostics import explain
-from ..errors import NotFound
+from ..errors import NotFound, saved_error_code
 from ..execution.runner import run_folder
 from .doctor import diagnose
 
@@ -88,7 +88,7 @@ def _task(run_id):
     recorded = isinstance(version, str) and _CORE_VERSION.fullmatch(version)
     return {'kind': _kind(result, folder), 'executor': _choice(result.get('executor'), _EXECUTORS),
             'game_result': _choice(result.get('game_result'), _OUTCOMES),
-            'error_code': _choice(result.get('error_code') or native.get('error_code'), _ERRORS),
+            'error_code': _choice(saved_error_code(result), _ERRORS),
             'core_version': version if recorded else 'unknown',
             'core_version_source': 'task' if recorded else 'unknown',
             'totals': {key: facts['totals'][key] for key in _COUNTS},

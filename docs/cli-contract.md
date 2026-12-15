@@ -14,6 +14,8 @@
 {"executor":"completed","game_result":"failed"}
 ```
 
+`poll` 中的 `error_code` 描述所查询的任务。`poll` 和 `support-bundle` 优先使用任务或原生执行记录中已有的错误码。旧记录缺少错误码时，两者会根据 `timed_out` 或保存的错误文本推断类别，不改写 `result.json`。只有游戏失败、没有执行错误时，`poll` 不补错误码。排障包只输出已知类别，缺少依据时显示 `unknown`。遇到输入结果未确认的 `intervention_required` 时先重新观察现场。
+
 | 命令与输入 | 重点字段 | 如何判断 |
 | --- | --- | --- |
 | `setup --detect` | `selected`、`missing`、`ambiguous`、`can_write` | 确认目标和路径后才用 `setup --write`，看 `written` |
