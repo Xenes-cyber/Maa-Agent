@@ -4,40 +4,52 @@ description: 使用 Maa-Agent 同步明日方舟干员与仓库、代理刷材�
 license: AGPL-3.0-only
 ---
 
-# 让账号事实跟上实机
+# 按账号核对、算料和执行
 
-先通过同目录 `project.json` 定位项目，或从仓库 `skills/` 定位根目录。使用项目虚拟环境；通用执行约定见 `maa-agent/SKILL.md`。
+用同目录 `project.json` 的 `project_root` 和 `python_executable` 定位环境。下文 `maa-agent` 可换成该解释器加 `-m maa_agent`。把 `current` 换成已核对的本地账号名。账号名不能证明当前登录身份。
 
-- `sync-account --account KEY` 同步干员和仓库。完整扫描按已有干员 ID 核对覆盖，保留既有已确认技能、专精和模组；已拥有而练度待核对的条目继续计为持有。
-- `copilot lint FILE --account KEY` 只读本地档案。按 `account.inspection_needed` 选择要补查的干员，核对游戏账号后用 `inspect-operator NAME --account KEY`。已在详情页可加 `--from-current`，只在需要查看其他可见模组卡片时加 `--full`。检查 `confirmed_facts` 和 `conflicts`，再重新核对作业。详情检查不包含养成或切换装备。
-- 日常收菜用 `daily [FILE]`：公招、基建、信用商店和奖励共用一个设备锁，保存首页前后摘要。默认优先读取 `config/tasks/daily-no-fight.json`，也可传入具体原生任务配置；信用作战与训练室由其他入口管理。首页归位失败时先看 `completed_taskchains` 与 `native_result_file`，再选择后续步骤。
-- 代理刷本使用 `fight STAGE --times N`。读取 `progress.completed_times` 与 `goal_status`；多掉落目标按原生 Core 任一目标达成即停。药物与源石参数均为零。
-- 活动关先打开已录代理的目标准备页，再用 `fight CODE --from-current-stage`；保留显示代号与掉落归属核对，连战交给原生处理。
-- 先用 `plan-training PLAN --account KEY` 离线抵扣成品和材料，核对 `shortages`、`experience`、`lmd` 和 `crafts`。有 `unresolved` 时只按已知部分解释，`precision_limited` 提醒补查当前经验或货币。补充数据用 `intel sync` 或从指定目录导入，详见 `docs/training.md`。
-- 离线算模组可用顶层 `"modules": {"UMD-X": 3}`，按干员选用完整代号。未解锁时推算出的零级只供算料，不补写档案。执行计划删除该字段，按现场编写模组 `steps`。
-- `raise-operator PLAN --account KEY` 执行明确目标。屏幕计划的目标数值与模组代号必须使用精确标签条件。原生 `Completed` 或 `PrerequisiteTraining` 可能表示专精训练刚开始；以详细回调和实际训练结束证据确认等级。批次中的每位结果分别保留。
-- 精确升级使用 `level-operator NAME --to max|N`，或在养成计划顶层提供 `level`。原生晋升链自行完成当前阶段升满；特勤角色按 `special_training` 提醒核对专属页面。
-- 批量巡检用 `ui batch --compact` 复用一次初始化。先核对干员列表排序、职业栏和浮层，再选择卡片。`record-operator` 仅回写当前截图确认的技能、专精和模组。
-- 同页坐标组可显式选 `ui batch --fast-clicks`，提供组前断言和所需组后断言；跨页和弹窗选择使用逐步路径。补录可用 `--facts-json`，PowerShell 用 `--facts-json -` 接收标准输入。
-- 模组等级与实际装备分别核对；解锁后按本次目标检查 `ORIG` 与目标模块的上场状态。
-- 芯片需求按合成关系计算：四个双芯片需要八个对应芯片组及四个芯片助剂。库存与实机晋升条件共同决定材料计划。
+## 先选操作
 
-## 启用货币对账
+| 目标 | 命令 | 如何判断 |
+| --- | --- | --- |
+| 同步账号 | `sync-account --account current` | 会翻动设备页面，确认用户要扫描。保留技能、专精和模组的未知值 |
+| 查练度 | `inspect-operator 巫恋 --account current --full` | 读 `confirmed_facts` 与 `conflicts`。已打开详情时可加 `--from-current`，冲突先人工看图 |
+| 刷材料 | `fight PR-D-1 --times 4` | 看 `progress.completed_times`、`drops` 和 `goal_status`。次数或任一掉落目标达成即停，药与石均为零 |
+| 已录代理的活动关 | `fight DS-8 --times 1 --from-current-stage` | 核实准备页关卡和代理状态，结算复核掉落归属 |
+| 收日常 | `daily --skip-infrast` | 保留基建排班。回首页失败先看 `completed_taskchains`，避免重复领取 |
 
-完成一次新鲜账号扫描后，`guard record --account KEY` 记录当前源石和合成玉。后续完整 `sync-account` 会自动核对；也可对更新后的 Depot 文件运行 `guard check`。
+## 先离线算，再按需执行
 
-出现超出明确额度的减少时，后续设备输入停止。先核对实机顶栏和读数精度，再向用户呈现事实；取得认可后使用 `guard acknowledge --reason ...`。批准的花费可在手动 `guard check` 中提供一次性额度。货币缺项或观察时间相同会要求补充证据。
+`plan.json` 可以是一个对象或数组。示例包含仅用于预算的模组目标。
 
-对账发生在完整库存观察边界。连续任务期间仍由原生零药零石参数约束消耗；需要逐段核对时，把账号扫描安排在段间。
+```json
+{"operator":"巫恋","level":60,"native":{"elite":2,"skill_level":7,"skill_mastery":[0,3,0]},"modules":{"HEX-X":3}}
+```
 
-主页精确货币与库存取整值分开保留。对账读取 `currency_observations`，精度较低的扫描报告 `precision_limited` 并保留此前精确记录；更晚的精确主页读数用于确认细微变化。
+```powershell
+maa-agent plan-training plan.json --account current
+```
 
-合成玉采用排除加号和日期的数字区域。历史对账记录若含旧误读，先核对新实机证据，按现有 `guard check` 与用户认可后的 `guard acknowledge` 流程处理。
+看 `crafts`、`shortages`、`experience` 和 `lmd`。`unresolved` 表示仍缺证据，`precision_limited` 表示只能估算范围。缺公开游戏表先用 `intel sync`。先扣库存再拆配方，预算不更新档案。
 
-动态清红点可用 `ui session` 复用同一连接，先按文字确定页面，再在页签/按钮 ROI 内识别颜色目标。像素请求省去 OCR，状态保持 unknown；涉及姓名、等级和消耗时采用完整文字证据。通过 JSONL 返回结果自行分支，结束时 close 或结束标准输入。
+执行前确认用户同意具体目标与消耗，删除顶层 `modules`。需要屏幕操作时，按当前画面编写 `steps`。以下仅示范结构，所有区域和操作点必须重新观测并替换，禁止直接运行。
 
-## 核对养成和日常任务
+```json
+{
+  "operator":"巫恋",
+  "steps":[{
+    "kind":"module","module":"HEX-X","target":2,
+    "before":[{"text":"HEX-X","roi":[100,100,120,40]}],
+    "action":{"type":"Click","rect":[300,200,40,40]},
+    "selected":[{"text":"HEX-X","roi":[100,100,120,40]},{"text":"2","roi":[300,200,40,40]}],
+    "confirm":{"type":"Click","rect":[800,600,100,50]},
+    "after":[{"text":"2","roi":[300,200,40,40]}]
+  }]
+}
+```
 
-先抵扣成品库存，剩余需求再按配方逐级拆解，详见 `docs/lessons.md`。晋升后等级从 1 开始。专精 `AlreadySatisfied` 可以确认等级，刚进入训练的目标保留待确认。记录时保留证据路径和完整干员名，归档失败时用确认过的事实补录，避免重复执行养成。手写 `raising-plan.md` 与 `last-training-plan.json`、任务 `plan.json` 分开维护。
+`raise-operator verified.json --account current` 逐人检查 `training_status`、`verified` 和 `pending`。`waiting_for_training` 表示刚开始训练，不能把目标写成已完成。只升级时可用 `level-operator 巫恋 --to 60`。补录使用 `record-operator 巫恋 --facts facts.json --evidence shot.png`，UTF-8 文件可避免 PowerShell 管道乱码。仅记录截图能证明的事实。
 
-`daily --skip-infrast` 保留基建排班。自定义轮班用 `--infrast-file FILE --plan-index N`，序号从 0 开始，保留原文件和设施顺序。用 `runs --active` 找回同步和养成任务号，取消后确认原生任务退出。
+## 货币异常就停
+
+新鲜且完整的库存扫描后，首次用 `guard record --account current` 建基线。后续完整同步会复核。`guard status` 报 `stopped` 时，核对顶栏精确数字与库存取整差异，报告证据。只有用户确认原因后才可 `guard acknowledge --reason "已确认原因"`，禁止自行增加额度或解除熔断。
