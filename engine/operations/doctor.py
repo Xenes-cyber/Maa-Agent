@@ -44,8 +44,10 @@ def _resolution(settings):
         result['detail']['reason'] = 'wm size unavailable'
         return result
     width, height = sizes[source]
-    compatible = width > height > 0 and width * 9 == height * 16
-    result['detail'] = {'width': width, 'height': height, 'source': source, 'landscape_16_9': compatible}
+    short, long = sorted((width, height))
+    compatible = short > 0 and long * 9 == short * 16
+    result['detail'] = {'width': width, 'height': height, 'source': source,
+                        'aspect_16_9': compatible, 'landscape_16_9': compatible and width > height}
     if compatible:
         result['status'] = 'passed'
         result.pop('fix')
@@ -89,6 +91,15 @@ def _observe(settings, checks):
     if status == 'failed':
         quality['error'] = 'Two consecutive near-black captures. Screen recognition is unreliable.'
     checks.append(quality)
+    if status != 'failed' and observer.last_image.shape[:2] == (720, 1280):
+        # Preserve Android's raw measurement for diagnosis, including a missing wm size.
+        resolution = next((item for item in checks if item['name'] == 'resolution'), None)
+        if resolution is not None:
+            resolution.update(status='passed', detail={
+                'source': 'capture', 'width': 1280, 'height': 720,
+                'aspect_16_9': True, 'landscape_16_9': True, 'reported': resolution['detail'],
+            })
+            resolution.pop('fix', None)
     return observation
 
 

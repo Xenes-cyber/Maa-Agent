@@ -59,7 +59,8 @@ def check_doctor_frames(root):
     dark[20:40, 20:80] = 48
     settings = Settings(root / 'offline.exe', root, root / 'disabled.exe', 'offline', resources=root)
     with patch.object(Settings, 'load', return_value=settings), \
-            patch.object(doctor, '_command', return_value='device'), patch.object(doctor, 'summary', return_value={}), \
+            patch.object(doctor, '_command', side_effect=lambda args, *a: 'Physical size: 1280x800' if args[-1] == 'size' else 'device'), \
+            patch.object(doctor, 'summary', return_value={}), \
             patch.object(doctor, 'missing_assets', return_value=[]), \
             patch('maa_agent.execution.ownership.adb_paths', return_value={'status': 'aligned'}), \
             patch('maa_agent.device.vision.Vision', OfflineObserver):
@@ -69,6 +70,13 @@ def check_doctor_frames(root):
             quality = next(row for row in report['checks'] if row['name'] == 'capture_quality')
             assert quality['status'] == status and report['ok'] == (status != 'failed'), report
             assert quality['detail']['frames'] == len(frames) and next(images, None) is None
+            resolution = next(row for row in report['checks'] if row['name'] == 'resolution')
+            if status == 'failed':
+                assert resolution['status'] == 'warning' and resolution['detail']['source'] == 'physical'
+            else:
+                assert resolution['status'] == 'passed' and 'fix' not in resolution
+                assert resolution['detail']['source'] == 'capture' and resolution['detail']['landscape_16_9']
+                assert resolution['detail']['height'] == 720 and resolution['detail']['reported']['height'] == 800
             if status != 'passed':
                 assert quality['fix']
 
