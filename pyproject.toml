@@ -12,6 +12,9 @@ license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 requires-python = ">=3.11"
 dependencies = ["maafw==5.14.3", "Pillow>=11,<14", "numpy>=1.26,<3"]
 
+[project.optional-dependencies]
+mcp = ["mcp>=1.28,<2"]
+
 [project.scripts]
 maa-agent = "maa_agent.cli:main"
 

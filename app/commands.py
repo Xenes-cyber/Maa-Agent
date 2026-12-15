@@ -4,6 +4,7 @@ from .config import Settings as Settings
 
 
 def add_entry_commands(sub):
+    sub.add_parser('mcp', help='Serve read-only tools over stdio (requires the mcp extra)')
     operations.add_doctor(sub)
     ui.add_observation(sub)
     battle.add_jobs(sub)

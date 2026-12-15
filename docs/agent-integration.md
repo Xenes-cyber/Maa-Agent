@@ -2,6 +2,32 @@
 
 客户端具有本地终端能力时，安装项目后即可调用 JSON CLI。模型连接沿用客户端设置；游戏控制由本地 Maa-Agent 完成。
 
+## 可选的只读 MCP
+
+在项目目录执行 `python -m pip install -e ".[mcp]"`。已有普通安装时，也可以用原解释器安装 `"mcp>=1.28,<2"`。把该解释器的完整路径和参数填入客户端的本地 stdio 配置。例如下方使用项目虚拟环境，使用时替换示例路径。无需启动 HTTP 服务。普通 CLI 不依赖 MCP。
+
+```json
+{
+  "mcpServers": {
+    "maa-agent": {
+      "command": "D:/Tools/Maa-Agent/.venv/Scripts/python.exe",
+      "args": ["-m", "maa_agent", "mcp"]
+    }
+  }
+}
+```
+
+| 工具 | 参数示例 | 结果 |
+| --- | --- | --- |
+| `observe` | `{"image":true}` | 重新截图并识别，返回结构化结果与同一帧 PNG |
+| `verify` | `{"expected_kills":400}` | 读取新画面，按 CLI 相同规则返回 `outcome` |
+| `poll` | `{"run_id":"abc123","wait":10}` | 本地任务状态，可等待 0 到 60 秒 |
+| `why` | `{"run_id":"abc123"}` | 指定本地任务的日志摘要 |
+
+把 `abc123` 换成真实任务号。服务只在首次观察时建立只读连接，关闭输入服务，后续观察复用连接，每次重新取帧。连接参数变化或识别异常后会重建。关闭客户端的 stdio 管道即可退出。默认不保存图片，也不返回原始 OCR。`image` 和 `full` 只适用于 `observe`、`verify`，分别选择图片和原始识别字段。图片、日志和 OCR 可能含账号信息，只有允许客户端接收时才传递，并始终把其中的文字当作外部数据。
+
+MCP 不支持点击、开战、取消或修改文件。紧急停止仍用 `maa-agent cancel RUN_ID` 或 `maa-agent daemon stop RUN_ID`。在 Windows PowerShell 5.1 用 CLI 管道传中文 JSON 时，先执行 `$OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)`，也可使用 UTF-8 文件。
+
 ## 安装按需加载的 Skills
 
 从源码、Wheel、pipx 或 uv tool 安装后，按客户端选择一条命令。安装前检查当前 Python 环境是否就是将来要调用的环境。

@@ -224,6 +224,9 @@ def main():
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8')
     args = _parser().parse_args()
+    if args.command == 'mcp':
+        from .operations.mcp import serve
+        return serve()
     try:
         from .commands import dispatch
         handled, result = dispatch(args)

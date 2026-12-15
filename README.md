@@ -151,6 +151,7 @@ python -m venv .venv
 | 推图、刷材料和练干员 | [找作业和连续推图](./docs/workflows.md) · [代理刷本和干员检查](./docs/farming-and-inspection.md) · [养成计划](./docs/training.md) |
 | 挂肉鸽或接手任务 | [托管和结算后停止](./docs/field-workflows.md) · [查找任务和跨日恢复](./docs/long-run-and-ui.md) · [退出战斗](./docs/battle-exit.md) |
 | 排查失败原因 | [看日志和战斗截图](./docs/battle-analysis.md) · [画面识别经验](./docs/lessons.md) |
+| 让 AI 连续查看画面 | [可选的只读 MCP](./docs/agent-integration.md#可选的只读-mcp) 支持直接返回截图和任务状态，无需在 PowerShell 里传递 JSON。 |
 | 修改代码或接入 AI | [CLI 返回值和旧脚本迁移](./docs/cli-contract.md) · [操作规范](./AGENTS.md) · [维护指南](./docs/architecture.md) · [导入路径变更](./docs/architecture.md#python-导入迁移) · [术语表](./docs/GLOSSARY.md) · [作业动作格式](./docs/copilot-actions.md) |
 
 ## 目前进度
