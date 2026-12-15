@@ -81,7 +81,7 @@ class ReadOnlyTools:
                 self.close()
                 self._vision = Vision(settings, readonly=True)
                 self._key = key
-            result = self._vision.observe(save=False)
+            result = self._vision.observe(save=False, maintain_cache=False)
             if name == 'verify':
                 result['outcome'] = verdict(result, args.get('expected_kills', 400))
             image = png_bytes(self._vision.last_image) if args.get('image') else None

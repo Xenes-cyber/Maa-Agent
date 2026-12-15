@@ -40,7 +40,7 @@ class McpTests(CliTest):
         self.vision.assert_called_once_with(self.load.return_value, readonly=True)
         self.assertEqual(self.current.observe.call_count, 2)
         for capture in self.current.observe.call_args_list:
-            self.assertEqual(capture.kwargs, {'save': False})
+            self.assertEqual(capture.kwargs, {'save': False, 'maintain_cache': False})
         self.tools.close()
         self.current.tasker.post_stop.assert_called_once()
 
@@ -82,5 +82,5 @@ class McpTests(CliTest):
         with patch.object(mcp, 'png_bytes', return_value=b'png') as encode:
             _, actual = self.tools.call('observe', {'image': True})
         encode.assert_called_once_with(image)
-        self.current.observe.assert_called_once_with(save=False)
+        self.current.observe.assert_called_once_with(save=False, maintain_cache=False)
         self.assertEqual(actual, b'png')

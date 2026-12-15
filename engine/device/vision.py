@@ -172,7 +172,7 @@ class Vision(ReadOnlyCapture):
         result = self.recognize('TemplateMatch', JTemplateMatch(template=templates, threshold=[.9] * len(templates), roi=region), image)
         return result.raw_detail.get('best') if result.hit else None
 
-    def observe(self, save=True, evidence_dir=None, *, detail='full', name=None):
+    def observe(self, save=True, evidence_dir=None, *, detail='full', name=None, maintain_cache=True):
         from maa.pipeline import JOCR
         if detail not in ('full', 'state', 'story'):
             raise ValueError('Observation detail uses full, state or story')
@@ -217,8 +217,9 @@ class Vision(ReadOnlyCapture):
             save = False
         if not save:
             result['screenshot'] = None
-            from ..artifacts.retention import retention_checkpoint
-            retention_checkpoint(maa_debug_dir=self.settings.data / 'debug')
+            if maintain_cache:
+                from ..artifacts.retention import retention_checkpoint
+                retention_checkpoint(maa_debug_dir=self.settings.data / 'debug')
             return result
         return save_observation(image, result, evidence_dir or RUNTIME / 'observations',
                                 self.settings.data / 'debug', name=name)

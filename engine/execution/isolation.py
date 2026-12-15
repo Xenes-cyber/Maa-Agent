@@ -110,7 +110,7 @@ def verify(settings, binding):
         _check_serial(settings, binding)
         vision = Vision(settings, readonly=True)
         for _ in range(2):
-            if vision.observe(save=False, detail='state').get('state') != 'home' or not _matches(
+            if vision.observe(save=False, detail='state', maintain_cache=False).get('state') != 'home' or not _matches(
                     vision.read_words(binding.roi, image=vision.last_image), binding):
                 _reject('two matching live home UID observations are required')
         _check_serial(settings, binding)

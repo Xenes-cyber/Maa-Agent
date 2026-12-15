@@ -23,8 +23,8 @@ def synthetic_server():
             assert readonly
             self.count = 0
 
-        def observe(self, save=True):
-            assert not save
+        def observe(self, save=True, *, maintain_cache=True):
+            assert not save and not maintain_cache
             self.count += 1
             self.last_image = np.zeros((720, 1280, 3), dtype=np.uint8)
             self.last_image[0, 0] = (20, 30, self.count)
