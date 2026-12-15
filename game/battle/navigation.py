@@ -8,6 +8,7 @@ from ..artifacts.retention import retention_scope
 from ..config import RUNS, read_json, startup_client, write_json
 from ..device.actions import coordinate_action, screen_action, tap_text
 from ..device.labels import assertions
+from ..errors import InterventionRequired
 from ..execution.cancellation import check_cancel
 from ..execution.ownership import device_lock
 
@@ -24,7 +25,7 @@ def _label(vision, label, folder, timeout=20, cancel_paths=()):
         if observation['state'] in ('story', 'story_confirm', 'story_dialogue', 'video_resource_prompt'):
             vision.story_step(cancel_paths=(folder / 'cancel', *cancel_paths))
         time.sleep(.5)
-    raise ValueError(f'navigation_label_not_verified: {label}; inspect current page or provide --route')
+    raise InterventionRequired(f'navigation_label_not_verified: {label}; inspect current page or provide --route')
 
 
 def _select_event(vision, event, cancellations):
@@ -43,7 +44,7 @@ def _select_event(vision, event, cancellations):
             begin, end = (570, 220) if attempt < 20 else (220, 570)
             wait(vision.controller.post_swipe(640, begin, 640, end, 500))
         time.sleep(.5)
-    raise ValueError('event_card_not_verified: supply an inspected --route for this event layout')
+    raise InterventionRequired('event_card_not_verified: supply an inspected --route for this event layout')
 
 
 def _open_event(settings, vision, event, folder, cancellations):

@@ -4,6 +4,7 @@ from pathlib import Path
 
 from ..artifacts.log_reader import timestamp
 from ..config import file_lock, read_json, write_json
+from ..errors import InterventionRequired
 from .currency import inventory_reading
 
 ITEMS = {'originite': '4002', 'orundum': '4003'}
@@ -25,7 +26,7 @@ def stop_path():
 def assert_clear():
     path = stop_path()
     if path.is_file():
-        raise ValueError(f'currency_guard_stopped: inspect {path}; acknowledge the discrepancy before further game input')
+        raise InterventionRequired(f'currency_guard_stopped: inspect {path}; acknowledge the discrepancy before further game input')
 
 
 def inventory(key, source=None, home=None):
@@ -33,13 +34,13 @@ def inventory(key, source=None, home=None):
     path = Path(source) if source else account_folder(key) / 'depot.json'
     value = read_json(path)
     if value.get('account') != key or value.get('scan_complete') is not True or not value.get('observed_at'):
-        raise ValueError('currency_evidence_required: use a complete depot observation for this account')
+        raise InterventionRequired('currency_evidence_required: use a complete depot observation for this account')
     items = value.get('items', {})
     observations = value.get('currency_observations', {})
     if home:
         frame = read_json(home)
         if frame.get('state') != 'home':
-            raise ValueError('currency_evidence_required: select a saved home observation')
+            raise InterventionRequired('currency_evidence_required: select a saved home observation')
         observations = {**observations, 'after': frame.get('currency_observations', {})}
     counts, precision, details = {}, {}, {}
     for name, item in ITEMS.items():
@@ -47,7 +48,7 @@ def inventory(key, source=None, home=None):
         if selected:
             details[name] = selected
         if type(count) is not int or count < 0:
-            raise ValueError(f'currency_evidence_required: exact integer quantity for {name} ({item})')
+            raise InterventionRequired(f'currency_evidence_required: exact integer quantity for {name} ({item})')
         counts[name] = count
     stamp = max([value['observed_at'], *(row['observed_at'] for row in details.values() if row.get('observed_at'))], key=timestamp)
     return {'account': key, 'observed_at': stamp, 'counts': counts, 'precision': precision, 'currency_details': details,
@@ -74,7 +75,7 @@ def check(key='current', source=None, originite=0, orundum=0, home=None):
     previous = read_json(path)
     current = inventory(key, source, home)
     if timestamp(current['observed_at']) <= timestamp(previous.get('last_checked_at', previous['observed_at'])):
-        raise ValueError('currency_evidence_required: obtain a newer depot observation before checking')
+        raise InterventionRequired('currency_evidence_required: obtain a newer depot observation before checking')
     allowances = {'originite': originite, 'orundum': orundum}
     def bounds(row, name):
         count = row['counts'][name]

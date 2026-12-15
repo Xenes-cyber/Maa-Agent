@@ -7,6 +7,7 @@ from ..artifacts.retention import retain_observation, retention_scope
 from ..config import RUNS, write_json
 from ..device.actions import tap_text
 from ..device.state import button_matches, stage_matches, verdict
+from ..errors import InterventionRequired
 from ..execution.cancellation import check_cancel
 from ..execution.ownership import device_lock
 from ..execution.runner import execute, validate_frame_interval
@@ -15,7 +16,7 @@ from .preflight import prepare_chain
 from .progress import ChainProgress
 
 
-class ProxySaveWaiting(ValueError):
+class ProxySaveWaiting(InterventionRequired):
     def __init__(self, observation):
         super().__init__('auto_deploy_save_waiting_for_user: explicitly confirm the proxy overwrite')
         self.observation = observation
@@ -24,7 +25,7 @@ class ProxySaveWaiting(ValueError):
 def confirm_proxy_save(vision, observation, approved, cancel_paths=()):
     from ..device.recognition.prompts import auto_deploy_save_prompt
     if not auto_deploy_save_prompt(observation.get('words', [])):
-        raise ValueError('auto_deploy_save_not_verified: inspect the current save confirmation')
+        raise InterventionRequired('auto_deploy_save_not_verified: inspect the current save confirmation')
     if approved is not True:
         raise ProxySaveWaiting(observation)
     check_cancel(cancel_paths)
@@ -36,7 +37,7 @@ def confirm_proxy_save(vision, observation, approved, cancel_paths=()):
         check_cancel(cancel_paths)
         if not auto_deploy_save_prompt(current.get('words', [])) and current['state'] != 'unknown':
             return {**current, 'auto_deploy_save': 'confirmed'}
-    raise ValueError('auto_deploy_save_not_verified: confirmation remains pending; inspect before another input')
+    raise InterventionRequired('auto_deploy_save_not_verified: confirmation remains pending; inspect before another input')
 
 
 def save_auto_deploy(settings):
@@ -77,7 +78,7 @@ def prepared_page(vision, folder, skip_story, allow_battle=False, detail='full',
         if skip_story and observation['state'] in ('story', 'story_confirm', 'story_dialogue', 'video_resource_prompt'):
             vision.story_step(cancel_paths=cancellations)
         time.sleep(1)
-    raise ValueError('formation_not_verified: inspect the game before starting a Copilot')
+    raise InterventionRequired('formation_not_verified: inspect the game before starting a Copilot')
 
 
 def dismiss_settlement(vision, folder, skip_story, timeout=60, require_transition=False, *, save_auto_deploy=False, cancel_paths=()):
@@ -109,7 +110,7 @@ def dismiss_settlement(vision, folder, skip_story, timeout=60, require_transitio
             return observation
         if state in ('story', 'story_confirm', 'story_dialogue', 'video_resource_prompt'):
             if not skip_story:
-                raise ValueError('story_waiting_for_user: finish the story before continuing the chain')
+                raise InterventionRequired('story_waiting_for_user: finish the story before continuing the chain')
             vision.story_step(cancel_paths=cancellations)
         elif state in ('settlement', 'battle_report', 'reward'):
             if clicks.get(state, 0) < 3 and time.monotonic() - last_click >= 3:
@@ -118,7 +119,7 @@ def dismiss_settlement(vision, folder, skip_story, timeout=60, require_transitio
                 clicks[state] = clicks.get(state, 0) + 1
                 last_click = time.monotonic()
         elif state in ('in_battle', 'formation', 'sanity_prompt', 'failure'):
-            raise ValueError(f'return_page_not_verified: observed {state}')
+            raise InterventionRequired(f'return_page_not_verified: observed {state}')
         time.sleep(.5)
     write_json(folder / 'return.json', {'states': trace, 'error': 'return_timeout'})
     raise TimeoutError('return_timeout: inspect the game loading, story or reward page')
@@ -190,7 +191,7 @@ def run_phase(settings, vision, document, folder, timeout, formation, skip_story
 
 def verify_stage(observation, code, difficulty):
     if observation['state'] != 'stage_ready' or not stage_matches(code, observation.get('stage_text', [])):
-        raise ValueError(f'stage_not_verified: expected {code}')
+        raise InterventionRequired(f'stage_not_verified: expected {code}')
     actual = observation.get('difficulty')
     if actual is not None and actual != difficulty:
         raise ValueError(f'difficulty_mismatch: expected {difficulty}, observed {actual}')
@@ -212,9 +213,9 @@ def _check_stage_cost(settings, before, result):
         result['context']['zero_ap'] = zero_ap
     if zero_ap:
         if before.get('ap_cost') != 0:
-            raise ValueError('zero_ap_not_verified: explicitly confirmed zero cost is required')
+            raise InterventionRequired('zero_ap_not_verified: explicitly confirmed zero cost is required')
     elif before.get('ap_cost') is None or before.get('sanity') is None:
-        raise ValueError('sanity_not_verified: inspect the stage cost and current sanity')
+        raise InterventionRequired('sanity_not_verified: inspect the stage cost and current sanity')
     elif before['sanity'] < before['ap_cost']:
         raise ValueError('low_sanity: task stopped with medicine and stones disabled')
     return before, zero_ap
@@ -225,7 +226,7 @@ def _reopen_after_practice(vision, folder, code, difficulty, skip_story, practic
         raise ValueError('practice_not_three_stars: inspect or adapt the strategy before spending sanity')
     after = practice['after']
     if after['state'] != 'settlement':
-        raise ValueError('practice_settlement_not_verified')
+        raise InterventionRequired('practice_settlement_not_verified')
     dismiss_settlement(vision, folder / 'practice', skip_story, cancel_paths=cancel_paths)
     before = vision.open_stage(code, cancel_paths=(folder / 'cancel', *cancel_paths))
     verify_stage(before, code, difficulty)
@@ -375,7 +376,7 @@ def advance_story(settings, code, vision, skip_story=True, timeout=120, *, progr
         check_cancel(cancellations)
         before = vision.open_stage(code, cancel_paths=cancellations)
         if before['state'] != 'story_ready' or not stage_matches(code, before.get('stage_text', [])):
-            raise ValueError('story_stage_not_verified')
+            raise InterventionRequired('story_stage_not_verified')
         check_cancel(cancellations)
         tap_text(vision, before, '开始剧情', min_x=900)
         result['after'] = dismiss_settlement(vision, folder, skip_story, timeout, require_transition=True,

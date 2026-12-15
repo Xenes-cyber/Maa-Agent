@@ -7,11 +7,14 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from ..config import RUNTIME, file_lock
+from ..errors import CommandError
 
 LOCK_DIRECTORY = Path(os.environ.get('LOCALAPPDATA', Path.home() / 'AppData/Local')) / 'Maa-Agent/locks'
 
 
-class DeviceBusy(ValueError):
+class DeviceBusy(CommandError):
+    code, exit_status = 'device_busy', 4
+
     def __init__(self, message, owners=None):
         super().__init__(message)
         self.owners = owners or []

@@ -21,7 +21,7 @@ from ..config import (
     write_json,
 )
 from ..device.state import stage_matches, verdict
-from ..errors import saved_error_code
+from ..errors import InterventionRequired, saved_error_code
 from . import TERMINAL_EXECUTORS
 from .cancellation import check_cancel
 from .logio import ProcessLog, worker_log
@@ -182,14 +182,14 @@ def _preflight(settings, request, result):
         confirmed_formation = (context.get('from_formation') and before['state'] == 'formation'
                                and bool(context.get('expected_stage', '').strip()))
         if not confirmed_formation and (before['state'] != 'stage_ready' or not stage_matches(context['expected_stage'], before['stage_text'])):
-            raise ValueError('precondition_failed: expected stage must be visible on stage-ready page')
+            raise InterventionRequired('precondition_failed: expected stage must be visible on stage-ready page')
         from ..battle.copilot import copilot_request, verify_stage_id
         _, internal = copilot_request(request['task']['tasks'][0]['params']['filename'])
         if context.get('stage_id') and context['stage_id'] != internal:
-            raise ValueError('precondition_failed: stored stage ID differs from the executable Copilot')
+            raise InterventionRequired('precondition_failed: stored stage ID differs from the executable Copilot')
         difficulty = context.get('difficulty')
         if difficulty and before.get('difficulty') and before['difficulty'] != difficulty:
-            raise ValueError('precondition_failed: stage difficulty differs from the requested mode')
+            raise InterventionRequired('precondition_failed: stage difficulty differs from the requested mode')
         result['stage_binding'] = verify_stage_id(
             settings, context['expected_stage'], internal, before,
             activity=context.get('activity'), stage_id=context.get('selected_stage_id'), difficulty=difficulty)
@@ -198,9 +198,9 @@ def _preflight(settings, request, result):
         parent = read_json(run_folder(context['parent']) / 'request.json')
         parent_result = poll(context['parent'])
         if not parent_result.get('preflight_passed') or parent_result['executor'] not in ('completed', 'failed', 'cancelled', 'timed_out'):
-            raise ValueError('precondition_failed: parent must have passed preflight and stopped its executor')
+            raise InterventionRequired('precondition_failed: parent must have passed preflight and stopped its executor')
         if parent['context'].get('stage_id') != context['stage_id'] or before['state'] != 'in_battle':
-            raise ValueError('precondition_failed: resume requires active battle and matching parent stage')
+            raise InterventionRequired('precondition_failed: resume requires active battle and matching parent stage')
 
 
 def _observe_after_execution(vision, folder, result, context):

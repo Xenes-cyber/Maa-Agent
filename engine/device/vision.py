@@ -7,7 +7,7 @@ from pathlib import Path
 from ..artifacts.observations import save_observation
 from ..battle.formation import cells, empty_card, tab_evidence
 from ..config import RUNTIME, file_lock, option
-from ..errors import PendingOperation
+from ..errors import InterventionRequired, PendingOperation
 from ..execution.cancellation import check_cancel
 from ..operations.resources import metadata
 from .recognition.prompts import defer_video_download, modal_target, story_skip_matches
@@ -428,7 +428,7 @@ class Vision(ReadOnlyCapture):
             observation = self.observe()
             check_cancel(cancel_paths)
             if observation['state'] == 'home':
-                raise ValueError('chapter_map_not_verified: stage searches the current chapter map; use navigate CODE --route FILE or inspect the activity entrance first')
+                raise InterventionRequired('chapter_map_not_verified: stage searches the current chapter map; use navigate CODE --route FILE or inspect the activity entrance first')
             if observation['state'] in ('stage_ready', 'story_ready'):
                 if stage_matches(code, observation['stage_text']):
                     return {**observation, 'stage_verified':True}
@@ -472,7 +472,7 @@ class Vision(ReadOnlyCapture):
                 start,end = (1050,300) if direction == -1 else (300,1050)
                 wait(self.controller.post_swipe(start,360,end,360,500))
             else:
-                raise ValueError(f'chapter_map_not_verified: evidence={observation["screenshot"]}')
+                raise InterventionRequired(f'chapter_map_not_verified: evidence={observation["screenshot"]}')
             time.sleep(1)
         raise ValueError('stage_navigation_limit: target not verified')
 
@@ -501,7 +501,7 @@ class Vision(ReadOnlyCapture):
                 return observation
             home_since = None
             if state == 'in_battle':
-                raise ValueError('battle_active: home recovery does not abandon combat')
+                raise InterventionRequired('battle_active: home recovery does not abandon combat')
             if actions >= 5:
                 raise ValueError('recovery_limit: homepage not verified after 5 actions')
             if state == 'base_exit_confirm' or '离开罗德岛基建' in observation.get('recognized_text', ''):
@@ -519,7 +519,7 @@ class Vision(ReadOnlyCapture):
                     continue
                 target = modal_target(observation)
                 if target is None:
-                    raise ValueError('recovery_target_not_verified: inspect the current modal before home navigation')
+                    raise InterventionRequired('recovery_target_not_verified: inspect the current modal before home navigation')
                 self.click_match(target)
                 closed_modals.add(state)
                 if state in ('data_sync_prompt', 'monthly_sign_in', 'announcement'):
@@ -537,7 +537,7 @@ class Vision(ReadOnlyCapture):
                 if state == 'unknown':
                     time.sleep(.5)
                     continue
-                raise ValueError(f'unknown_page: no safe home target; evidence={observation["screenshot"]}')
+                raise InterventionRequired(f'unknown_page: no safe home target; evidence={observation["screenshot"]}')
             actions += 1
             time.sleep(1)
         raise ValueError(f'home_transition_timeout: state={observation.get("state", "unknown")}; evidence={observation.get("screenshot")}')

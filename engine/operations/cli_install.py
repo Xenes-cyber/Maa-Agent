@@ -8,6 +8,7 @@ from urllib.request import urlopen
 from zipfile import ZipFile
 
 from .. import config
+from ..errors import UpstreamFormat
 
 VERSION = '0.7.8'
 ARCHIVE_SHA256 = '46031656d7455f92a77396fe6119483c45d1f2472443b29f7cff89b29a720ceb'
@@ -28,7 +29,7 @@ def install_cli(archive=None):
     with archive.open('rb') if archive else urlopen(URL, timeout=45) as source:
         content = source.read(16 * 1024 * 1024)
     if hashlib.sha256(content).hexdigest() != ARCHIVE_SHA256:
-        raise ValueError('upstream_format: maa-cli archive SHA-256 mismatch. No files installed')
+        raise UpstreamFormat('upstream_format: maa-cli archive SHA-256 mismatch. No files installed')
     with ZipFile(io.BytesIO(content)) as package, ExitStack() as rollback:
         target.mkdir(parents=True, exist_ok=False)
         rollback.callback(target.rmdir)

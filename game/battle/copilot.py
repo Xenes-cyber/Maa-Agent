@@ -10,7 +10,7 @@ from urllib.request import Request, urlopen
 from .. import __version__
 from ..config import DATA, read_json, write_json
 from ..device.actions import validate_screen_action
-from ..errors import InterventionRequired, NotFound
+from ..errors import InterventionRequired, NotFound, UpstreamFormat
 from ..operations.resources import metadata
 
 ALLOWED = {'Deploy', 'Retreat', 'Skill', 'SkillUsage', 'SpeedUp', 'SwitchSpeed',
@@ -141,15 +141,15 @@ def request(endpoint, params=None):
         try:
             result = json.load(response)
         except (ValueError, UnicodeError) as error:
-            raise ValueError(f'upstream_format: PRTS response JSON failed: {error}') from error
+            raise UpstreamFormat(f'upstream_format: PRTS response JSON failed: {error}') from error
     if not isinstance(result, dict) or 'status_code' not in result:
-        raise ValueError('upstream_format: PRTS response requires status_code and data')
+        raise UpstreamFormat('upstream_format: PRTS response requires status_code and data')
     if result.get('status_code') == 404:
-        raise ValueError('not_found: PRTS item is absent')
+        raise NotFound('not_found: PRTS item is absent')
     if result.get('status_code') != 200:
         raise ValueError(f'PRTS request failed: {result.get("status_code")}')
     if 'data' not in result:
-        raise ValueError('upstream_format: PRTS response has no data field')
+        raise UpstreamFormat('upstream_format: PRTS response has no data field')
     return result['data']
 
 
@@ -181,7 +181,7 @@ def search(settings, code, page=1, limit=20, activity=None, stage_id=None, accou
             params['document'] = keyword
         result = request('query', params)
         if not isinstance(result, dict) or not isinstance(result.get('data'), list):
-            raise ValueError('upstream_format: PRTS query.data requires an array')
+            raise UpstreamFormat('upstream_format: PRTS query.data requires an array')
         for row in result['data']:
             try:
                 content = decode_content(row)
@@ -201,7 +201,7 @@ def search(settings, code, page=1, limit=20, activity=None, stage_id=None, accou
                         continue
                 candidates.append(candidate)
     if rejected and not candidates:
-        raise ValueError(f'upstream_format: PRTS returned unreadable strategies: {rejected}')
+        raise UpstreamFormat(f'upstream_format: PRTS returned unreadable strategies: {rejected}')
     if roster is not None:
         order = {'ready': 0, 'unchecked': 1, 'train': 2, 'borrow_candidate': 3, 'missing': 4}
         candidates.sort(key=lambda row: (order[row['account']['band']], row['account']['gap_count'], row['account']['unknown_count']))
@@ -230,7 +230,7 @@ def decode_content(row):
             raise ValueError('skill indices require integers')
         return content
     except (KeyError, TypeError, ValueError) as error:
-        raise ValueError(f'upstream_format: invalid Copilot content: {error}') from error
+        raise UpstreamFormat(f'upstream_format: invalid Copilot content: {error}') from error
 
 
 def assess_roster(content, roster, characters=None):

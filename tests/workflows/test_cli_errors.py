@@ -35,6 +35,21 @@ class ErrorContractTests(CliTest):
         self.assertEqual(errors.result_exit(result, 'advance-stage'), 3)
         self.assertEqual(errors.result_exit(result, 'poll'), 0)
 
+    def test_domain_exceptions_retain_their_category_without_the_message(self):
+        from maa_agent.accounts.materials import cost_list
+        from maa_agent.battle.intel import table
+        from maa_agent.config import executable
+        from maa_agent.execution.ownership import DeviceBusy
+        for expected, action in [
+                (errors.UpstreamFormat, lambda: cost_list({})),
+                (errors.ConfigurationError, lambda: table('stage_table', self.root)),
+                (errors.ConfigurationError, lambda: executable(self.root / 'missing.exe', 'ADB'))]:
+            with self.assertRaises(expected) as caught:
+                action()
+            caught.exception.args = ('unknown_page: user-supplied text',)
+            self.assertEqual(errors.error_code(caught.exception), (expected.code, expected.exit_status))
+        self.assertEqual(errors.error_code(DeviceBusy('other owner')), ('device_busy', 4))
+
     def test_timeouts_and_pending_input_have_different_next_steps(self):
         for error in (TimeoutError('File lock wait exceeded'), TimeoutExpired('worker', 5)):
             self.assertEqual(errors.error_code(error), ('timeout', 1))

@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from ..config import RUNS, read_json, write_json
+from ..errors import NotFound
 from .log_reader import decode_callback, read_records, timestamp
 
 
@@ -92,7 +93,7 @@ def _diagnostic_sources(run_id, log_dir, since, until):
     if log_dir:
         log_dir = Path(log_dir).expanduser().resolve()
         if not log_dir.is_dir():
-            raise ValueError(f'not_found: log directory {log_dir}')
+            raise NotFound(f'not_found: log directory {log_dir}')
         roots.append(log_dir)
     start = timestamp(since) if since else min((timestamp(w['started_at']) for w in windows), default=None)
     end = timestamp(until) if until else max((timestamp(w.get('ended_at') or now()) for w in windows), default=None)

@@ -8,6 +8,7 @@ from ..artifacts.retention import retention_scope
 from ..config import RUNS, option, write_json
 from ..device.labels import matching, normalized
 from ..device.vision import Vision, wait
+from ..errors import InterventionRequired
 from ..execution.cancellation import check_cancel
 from ..execution.core import execute_core
 from ..execution.ownership import device_lock
@@ -106,7 +107,7 @@ def _entry_target(frame, attempts):
 
 def _recover_sync(settings, current, folder, paths, deadline, record):
     if 'sync' in record['actions']:
-        raise ValueError('ra1_sync_not_verified: inspect remaining popup')
+        raise InterventionRequired('ra1_sync_not_verified: inspect remaining popup')
     sync = recover(settings, 'home', vision=current, owns_lock=True, folder=folder / 'sync',
                    cancel_paths=paths, timeout=min(90, deadline - time.monotonic()))
     record['sync'] = sync['actions']
@@ -141,14 +142,14 @@ def prepare_entry(settings, folder, paths, deadline, record, *, settling=False):
             record['screenshot'] = frame.get('screenshot')
             state = frame['state']
             if state in ('sanity_prompt', 'in_battle'):
-                raise ValueError('ra1_entry_not_verified: inspect current game before resuming')
+                raise InterventionRequired('ra1_entry_not_verified: inspect current game before resuming')
             if state in ('data_sync_prompt', 'daily_supplies', 'monthly_sign_in', 'announcement'):
                 _recover_sync(settings, current, folder, paths, deadline, record)
                 attempts.clear()
                 continue
             if retry_prompt(frame):
                 if retries >= 3:
-                    raise ValueError('ra1_retry_not_verified: error 10000 persists after three retries')
+                    raise InterventionRequired('ra1_retry_not_verified: error 10000 persists after three retries')
                 retries += 1
                 tap('retry_10000', {'box': [825, 480, 30, 30]}, 4)
                 continue
@@ -169,7 +170,7 @@ def prepare_entry(settings, folder, paths, deadline, record, *, settling=False):
                 if label(frame, '开启建设', BUTTON) and not pending and not settling:
                     record['ready'] = True
                     return
-                raise ValueError('ra1_panel_not_verified: inspect RA-1 construction progress')
+                raise InterventionRequired('ra1_panel_not_verified: inspect RA-1 construction progress')
             advance = label(frame, '点击继续', BOTTOM)
             if advance and label(frame, 'RA-1', [920, 540, 340, 130]) and label(frame, '10/10', [120, 465, 430, 205]):
                 if 'continue' not in attempts:
@@ -191,7 +192,7 @@ def prepare_entry(settings, folder, paths, deadline, record, *, settling=False):
                         return
                 tap(*target, 2)
                 continue
-            raise ValueError('ra1_entry_not_verified: inspect the saved screen; open the RA-1 panel to continue')
+            raise InterventionRequired('ra1_entry_not_verified: inspect the saved screen; open the RA-1 panel to continue')
         raise TimeoutError('RA-1 navigation timeout')
     finally:
         wait(current.tasker.post_stop(), seconds=3)

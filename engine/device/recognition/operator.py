@@ -2,6 +2,7 @@
 import re
 from statistics import median
 
+from ...errors import InterventionRequired
 from ..labels import joined_words, normalized
 
 
@@ -111,7 +112,7 @@ def _reread_badge(word, image, reread):
     return None
 
 
-class ModulePageNotVerified(ValueError):
+class ModulePageNotVerified(InterventionRequired):
     """The captured frame cannot yet establish that the module page is open."""
 
 

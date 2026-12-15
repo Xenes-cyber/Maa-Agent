@@ -6,6 +6,7 @@ from ..artifacts.evidence import copy_evidence
 from ..artifacts.retention import retain_observation, retention_scope
 from ..config import RUNS, write_json
 from ..device.state import STAGE_CODE, stage_matches
+from ..errors import InterventionRequired
 from ..execution import record_task_exception
 from ..execution.core import execute_core
 from ..execution.events import completion_events
@@ -77,9 +78,9 @@ def fight(settings, stage, times, series=0, drops=None, timeout=7200, *, from_cu
                 result['before'] = retain_observation(before, folder, 'before')
                 check_cancel((folder / 'cancel',))
                 if before['state'] != 'stage_ready' or not stage_matches(stage, before.get('stage_text', [])):
-                    raise ValueError('current_stage_not_verified: open the expected stage-ready page before farming')
+                    raise InterventionRequired('current_stage_not_verified: open the expected stage-ready page before farming')
                 if before.get('auto_deploy_unlocked') is False:
-                    raise ValueError('auto_deploy_not_verified: record an eligible auto-deploy team first')
+                    raise InterventionRequired('auto_deploy_not_verified: record an eligible auto-deploy team first')
             else:
                 result['before'] = retain_observation(vision.home(evidence_dir=folder, name='before',
                                                               cancel_paths=(folder / 'cancel',)), folder, 'before')

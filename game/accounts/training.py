@@ -7,6 +7,7 @@ from ..artifacts.retention import retain_observation, retention_scope
 from ..config import RUNS, Settings, read_json, write_json
 from ..device.actions import screen_action, validate_screen_action
 from ..device.labels import assertions, matching
+from ..errors import InterventionRequired
 from ..execution import record_task_exception
 from ..execution.cancellation import check_cancel as ensure_active
 from ..execution.core import CoreSession, execute_core
@@ -229,7 +230,7 @@ def _train_locked(settings, plan, key='current', timeout=1800, parent=None, core
             if roster_file.is_file():
                 roster = read_json(roster_file)
                 if any(operator.get('special_training') for operator in roster.get('operators', []) if operator['name'] == plan['operator']):
-                    raise ValueError('special_training_required: use the JieGarden special-operator training page and record observed facts')
+                    raise InterventionRequired('special_training_required: use the JieGarden special-operator training page and record observed facts')
             core = (core_executor or execute_core)(settings, [{'type': 'OperProgress', 'params': {
                 'plans': [{'name': plan['operator'], **native}]}}], folder / 'native', timeout,
                 cancel_paths=cancellations)

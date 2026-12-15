@@ -7,6 +7,7 @@ from uuid import uuid4
 from ..artifacts.retention import retention_scope
 from ..config import RUNS, read_json, write_json
 from ..device.labels import joined_words, matching
+from ..errors import InterventionRequired
 from ..execution.cancellation import check_cancel
 from ..execution.core import execute_core
 from ..execution.ownership import device_lock
@@ -74,7 +75,7 @@ def read_selection(vision, observation):
         value = selected_level({'words': outside + words})
         if value is not None:
             return value
-    raise ValueError('level_selection_not_verified: inspect the target-level field before confirming')
+    raise InterventionRequired('level_selection_not_verified: inspect the target-level field before confirming')
 
 
 def settled_selection(vision, observation, cancellations):
@@ -93,7 +94,7 @@ def settled_selection(vision, observation, cancellations):
         previous = value
         time.sleep(.25)
         observation = vision.observe(save=False, detail='state')
-    raise ValueError('level_selection_not_verified: wait for matching target and wheel readings to settle')
+    raise InterventionRequired('level_selection_not_verified: wait for matching target and wheel readings to settle')
 
 
 def adjacent_level(vision, observation, value, step):
@@ -104,7 +105,7 @@ def adjacent_level(vision, observation, value, step):
         words = vision.read_words(roi, **options)
         choices = matching({'words': words}, [str(value + step)], roi, .75)
     if len(choices) != 1:
-        raise ValueError('level_wheel_target_not_verified: inspect the adjacent level before input')
+        raise InterventionRequired('level_wheel_target_not_verified: inspect the adjacent level before input')
     return choices[0]
 
 
@@ -156,7 +157,7 @@ def _already_satisfied(result, before, known, target, elite):
     caps = known.get('level_caps', [])
     actual = initial or (caps[elite] if elite is not None and elite < len(caps) else None)
     if actual is None:
-        raise ValueError('level_max_value_not_verified: inspect current level and phase')
+        raise InterventionRequired('level_max_value_not_verified: inspect current level and phase')
     if target == 'max' or actual >= target:
         _confirmed_level(result, actual, elite, 'already_satisfied')
         return True
@@ -170,13 +171,13 @@ def _open_level_panel(vision, before):
         if label:
             enter = {'box': [label['box'][0] + 10, label['box'][1] + 50, 20, 20]}
     if not enter:
-        raise ValueError('level_entry_not_verified: inspect the operator level button')
+        raise InterventionRequired('level_entry_not_verified: inspect the operator level button')
     vision.click_match(enter)
     time.sleep(.5)
     panel = vision.observe(save=False, detail='state')
     maximum = maximum_level(panel)
     if maximum is None or not text_target(panel, '目标等级', [300, 360, 240, 110]):
-        raise ValueError('level_panel_not_verified: target label and phase maximum are required')
+        raise InterventionRequired('level_panel_not_verified: target label and phase maximum are required')
     return panel, maximum
 
 
@@ -192,14 +193,14 @@ def _confirm_selection(vision, folder, desired, cancellations):
         time.sleep(.8)
         selected = vision.observe(save=False, detail='state')
     elif not (text_target(selected, '提升等级', [1040, 530, 240, 170]) or selected.get('matches', {}).get('level_confirm')):
-        raise ValueError('level_book_confirm_not_verified: inspect the level-selection confirm button')
+        raise InterventionRequired('level_book_confirm_not_verified: inspect the level-selection confirm button')
     settled_selection(vision, selected, cancellations)
     selected = vision.observe(evidence_dir=folder, name='before-spend', detail='state')
     if read_selection(vision, selected) != desired:
         raise ValueError('level_changed_before_confirmation: inspect selection before spending')
     confirm = text_target(selected, '提升等级', [1040, 530, 240, 170]) or selected.get('matches', {}).get('level_confirm')
     if not confirm:
-        raise ValueError('level_confirm_not_verified: inspect selected experience records')
+        raise InterventionRequired('level_confirm_not_verified: inspect selected experience records')
     check_cancel(cancellations)
     vision.click_match(confirm)
 
@@ -215,7 +216,7 @@ def _verify_level(vision, folder, result, desired, target, cancellations):
             return actual
         if target == 'max' and after.get('matches', {}).get('level_max'):
             return desired
-    raise ValueError('level_result_not_verified: retain the submitted action and inspect current level before retrying')
+    raise InterventionRequired('level_result_not_verified: retain the submitted action and inspect current level before retrying')
 
 
 def _record_level(result, key, name, folder):
@@ -256,12 +257,12 @@ def level_operator(settings, name, to, key='current', role=None, from_current=Fa
         roster = read_json(roster_file) if roster_file.is_file() else {}
         known = next((operator for operator in roster.get('operators', []) if operator['name'] == name), {})
         if known.get('special_training'):
-            raise ValueError('special_training_required: inspect the JieGarden special-operator training page')
+            raise InterventionRequired('special_training_required: inspect the JieGarden special-operator training page')
         if not from_current:
             located = locate_operator(settings, name, role, folder, timeout, cancellations)
             result['locate'] = located
             if located['executor'] != 'completed':
-                raise ValueError('operator_page_not_verified: native operator selection failed')
+                raise InterventionRequired('operator_page_not_verified: native operator selection failed')
         vision = vision or Vision(settings, operator_level=True)
         before = vision.observe(evidence_dir=folder, name='before')
         result['identity'] = confirm_identity(vision, before, name, NAME_ROI,

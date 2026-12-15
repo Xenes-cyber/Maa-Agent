@@ -13,6 +13,8 @@ from functools import cached_property
 from pathlib import Path
 from uuid import uuid4
 
+from .errors import ConfigurationError
+
 
 def project_root(package):
     """Resolve the data home without creating files during a read-only import."""
@@ -153,7 +155,7 @@ def executable(value, label):
     expanded = os.path.expanduser(str(value))
     path = Path(shutil.which(expanded) or expanded)
     if not path.is_file():
-        raise ValueError(f'{label} not found: {value}')
+        raise ConfigurationError(f'{label} not found: {value}')
     return path.resolve()
 
 
@@ -178,7 +180,7 @@ def cli_executable(local):
     if not path and os.name == 'nt':
         path = Path(os.environ.get('LOCALAPPDATA', Path.home() / 'AppData/Local')) / 'Programs/maa-cli/maa.exe'
     if not path:
-        raise ValueError('MAA CLI not found; install maa-cli or set MAA_AGENT_CLI')
+        raise ConfigurationError('MAA CLI not found; install maa-cli or set MAA_AGENT_CLI')
     return executable(path, 'MAA CLI')
 
 
@@ -196,7 +198,7 @@ def cli_directory(cli, name, env):
 
 def profile_name(value):
     if not value or Path(value).name != value or '/' in value or '\\' in value or value in ('.', '..'):
-        raise ValueError('MAA_AGENT_PROFILE must be a profile name, not a path')
+        raise ConfigurationError('MAA_AGENT_PROFILE must be a profile name, not a path')
     return value
 
 
@@ -286,7 +288,7 @@ class Settings:
         candidates = [config / 'profiles' / f'{profile}.{ext}' for ext in ('json', 'yaml', 'yml', 'toml')]
         source = next((path for path in candidates if path.is_file()), None)
         if source is None:
-            raise ValueError(f'MAA profile not found: {config / "profiles" / profile}; create a JSON or TOML profile')
+            raise ConfigurationError(f'MAA profile not found: {config / "profiles" / profile}; create a JSON or TOML profile')
         if source.suffix in ('.yaml', '.yml'):
             raise ValueError(f'YAML profiles are not supported by Maa-Agent; convert {source} to JSON or TOML')
         content = _read_profile(source)

@@ -4,6 +4,7 @@ from uuid import uuid4
 from ..artifacts.observations import compact
 from ..artifacts.retention import retention_scope
 from ..config import RUNS, read_json, write_json
+from ..errors import InterventionRequired
 from ..execution.cancellation import check_cancel
 from ..execution.ownership import device_lock
 from .actions import coordinate_action, screen_action, tap_text, validate_screen_action
@@ -21,9 +22,9 @@ def fast_click_group(vision, steps, folder, result):
     result['last_observation'] = before
     check_cancel(paths)
     if before['state'] in ('sanity_prompt', 'auto_deploy_save_prompt'):
-        raise ValueError('fast_click_page_not_verified: resolve this modal through its explicit workflow')
+        raise InterventionRequired('fast_click_page_not_verified: resolve this modal through its explicit workflow')
     if steps[0].get('expect_state') and before['state'] != steps[0]['expect_state']:
-        raise ValueError('fast_click_page_not_verified: inspect the group starting page')
+        raise InterventionRequired('fast_click_page_not_verified: inspect the group starting page')
     result['before_assertions'] = assertions(before, steps[0].get('before', []))
     for index, step in enumerate(steps):
         check_cancel(paths)

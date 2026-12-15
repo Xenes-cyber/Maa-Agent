@@ -8,7 +8,7 @@ from urllib.request import urlopen
 
 from ..config import DATA, option, project_path, write_json
 from ..config import read_json as read
-from ..errors import InterventionRequired, NotFound
+from ..errors import ConfigurationError, InterventionRequired, NotFound, UpstreamFormat
 from ..operations.downloads import fetch_bytes, public_url
 
 BASE = 'https://raw.githubusercontent.com/Kengxxiao/ArknightsGameData/master/zh_CN/gamedata/'
@@ -29,10 +29,10 @@ def table(name, directory=None, required=True):
         if path.is_file():
             value = read(path)
             if not isinstance(value, dict):
-                raise ValueError(f'upstream_format: {path} requires a JSON object')
+                raise UpstreamFormat(f'upstream_format: {path} requires a JSON object')
             return value
     if required:
-        raise ValueError(f'game_data_missing: run intel sync or set MAA_AGENT_GAME_DATA_DIR; table={name}')
+        raise ConfigurationError(f'game_data_missing: run intel sync or set MAA_AGENT_GAME_DATA_DIR; table={name}')
     return {}
 
 
@@ -69,13 +69,13 @@ def download(relative, target, *, resume=False, report=None):
     if data is None:
         data = target.read_bytes()
         if hashlib.sha256(data).hexdigest() != cache['sha256']:
-            raise ValueError('upstream_format: cached table changed during synchronization, retry sync')
+            raise UpstreamFormat('upstream_format: cached table changed during synchronization, retry sync')
     try:
         value = json.loads(data)
     except (ValueError, UnicodeError) as error:
-        raise ValueError(f'upstream_format: game table JSON failed: {relative}: {error}') from error
+        raise UpstreamFormat(f'upstream_format: game table JSON failed: {relative}: {error}') from error
     if not isinstance(value, dict):
-        raise ValueError(f'upstream_format: game table {relative} requires a JSON object')
+        raise UpstreamFormat(f'upstream_format: game table {relative} requires a JSON object')
     if method == 'downloaded':
         write_json(target, value)
         write_json(metadata, {'url': url, 'sha256': _digest(target), 'etag': etag})
@@ -102,7 +102,7 @@ def sync(source=None, directory=None, *, resume=False):
                 continue  # Older offline stage bundles do not contain training tables.
             value = read(candidate)
             if not isinstance(value, dict):
-                raise ValueError(f'upstream_format: {candidate} requires a JSON object')
+                raise UpstreamFormat(f'upstream_format: {candidate} requires a JSON object')
             write_json(path, value)
             report.update(source=str(candidate), retrieval='local')
         else:
@@ -129,7 +129,7 @@ def system_entity(char):
 def stage(code, *, activity=None, stage_id=None, directory=None, refresh=False):
     rows = table('stage_table', directory).get('stages')
     if not isinstance(rows, dict):
-        raise ValueError('upstream_format: stage_table.stages requires an object')
+        raise UpstreamFormat('upstream_format: stage_table.stages requires an object')
     found = [dict(value, stageId=key) for key, value in rows.items()
              if (value.get('code') or '').upper() == code.upper() or key == code]
     if activity:
@@ -142,10 +142,10 @@ def stage(code, *, activity=None, stage_id=None, directory=None, refresh=False):
         raise InterventionRequired(f'stage_selection: select one --stage-id; candidates={[(s["stageId"], s.get("name")) for s in found]}')
     selected = found[0]
     if not re.fullmatch(r'[A-Za-z0-9_#-]+', selected['stageId']):
-        raise ValueError('upstream_format: stageId requires a game stage identifier')
+        raise UpstreamFormat('upstream_format: stageId requires a game stage identifier')
     level_id = selected.get('levelId')
     if not isinstance(level_id, str) or any(part in ('.', '..') for part in level_id.replace('\\', '/').split('/')) or level_id.startswith(('/', '\\')):
-        raise ValueError('upstream_format: stage levelId requires a relative game-data path')
+        raise UpstreamFormat('upstream_format: stage levelId requires a relative game-data path')
     relative = 'levels/' + level_id.lower() + '.json'
     path = root(directory) / relative
     level = download(relative, path) if refresh or not path.is_file() else read(path)

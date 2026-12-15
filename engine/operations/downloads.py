@@ -10,6 +10,7 @@ from urllib.request import Request
 
 from .. import __version__
 from ..config import option
+from ..errors import UpstreamFormat
 
 _MAX_BYTES = 128 * 1024 * 1024
 _TRANSIENT = (408, 429, 500, 502, 503, 504)
@@ -29,7 +30,7 @@ def public_url(source):
 def _read(stream):
     data = stream.read(_MAX_BYTES + 1)
     if len(data) > _MAX_BYTES:
-        raise ValueError('upstream_format: game data exceeds the per-file size limit')
+        raise UpstreamFormat('upstream_format: game data exceeds the per-file size limit')
     return data
 
 
