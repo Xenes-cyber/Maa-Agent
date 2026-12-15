@@ -31,7 +31,8 @@ def theme_entry_limit(execution):
     return None
 
 
-def task_plan(source=None, theme='JieGarden', times=None, startup=False, resume=False, *, mode=None, client_type=None):
+def task_plan(source=None, theme='JieGarden', times=None, startup=False, resume=False, *, mode=None, client_type=None,
+              deep_warn_after=None):
     if client_type is not None and (not startup or resume):
         raise ValueError('--client-type requires --startup without --resume')
     if source is not None:
@@ -71,11 +72,22 @@ def task_plan(source=None, theme='JieGarden', times=None, startup=False, resume=
                 raise ValueError('StartUp params must be an object')
             if client_type is not None or 'client_type' not in start:
                 start['client_type'] = startup_client(client_type) or 'Official'
-    return {'params': params, 'startup': [] if resume else starts if startup else [],
+    plan = {'params': params, 'startup': [] if resume else starts if startup else [],
             'resume': resume, 'requested_runs': count,
             'watchdog': {'repeats': int(option('MAA_AGENT_WATCHDOG_REPEATS', 30)),
                          'seconds': float(option('MAA_AGENT_WATCHDOG_SECONDS', 90))},
             'recovery_attempts': int(option('MAA_AGENT_RECOVERY_ATTEMPTS', 8))}
+    if params['mode'] == 7:
+        if deep_warn_after is None:
+            deep_warn_after = option('MAA_AGENT_DEEP_EXPLORATION_WARN_AFTER', 3)
+        if isinstance(deep_warn_after, str) and deep_warn_after.isdecimal():
+            deep_warn_after = int(deep_warn_after)
+        if type(deep_warn_after) is not int or deep_warn_after < 1:
+            raise ValueError('--deep-warn-after requires a positive integer')
+        plan['deep_warn_after'] = deep_warn_after
+    elif deep_warn_after is not None:
+        raise ValueError('--deep-warn-after requires mode 7')
+    return plan
 
 
 def stop_after_current(run_id):
@@ -165,6 +177,8 @@ class _Explorations:
                                  cancel_paths=self.cancellations, control=control)
         self.result['phases'].append({'phase': phase, 'directory': str(directory), 'execution': execution})
         self.result.update(executor=execution['executor'], stopped_after_current=execution.get('stopped_after_current', False))
+        if deep := execution.get('deep_exploration'):
+            self.result['deep_exploration'] = deep
         if completion := execution.get('mode_completion'):
             self.result.update(mode_completion=completion, goal_status='native_objectives_completed')
         facts = execution.get('roguelike_settlements', [])
@@ -221,7 +235,11 @@ class _Explorations:
                 'watchdog': self.plan.get('watchdog', {'repeats': 30, 'seconds': 90}),
                 'stop_after_battle': str(self.battle_marker),
             }
-            if self.plan['params'].get('mode', 0) in (6, 7):
+            mode = self.plan['params'].get('mode', 0)
+            if mode == 7:
+                control.update(deep_warn_after=self.plan.get('deep_warn_after', 3),
+                               deep_exploration=self.result.get('deep_exploration'))
+            if mode in (6, 7):
                 control.update(max_runs=remaining, at_exploration_boundary=at_boundary)
                 if at_boundary and self.marker.is_file():
                     self.result.update(executor='completed', stopped_after_current=True)

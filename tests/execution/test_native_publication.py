@@ -129,6 +129,17 @@ class NativePublicationTests(IsolatedTest):
         self.assertLessEqual(len(self.session.events), 4096)
         self.assertEqual(len(self.session.completion_events), 1)
 
+    def test_interrupted_worker_keeps_last_advisory_without_changing_executor(self):
+        warning = {'threshold': 3, 'consecutive_passes': 4, 'max_skipped_rewards': 0,
+                   'warning': 'deep_exploration_progress_unconfirmed'}
+        self.save(self.root / 'settlements.json', {'completed_runs': 4, 'deep_exploration': warning})
+        result = core._read_execution(self.root, reason='timed_out')
+        self.assertEqual(result['executor'], 'timed_out')
+        self.assertEqual(result['deep_exploration'], warning)
+        latest = {**warning, 'consecutive_passes': 0, 'warning': None}
+        self.save(self.root / 'native-result.json', {'executor': 'completed', 'deep_exploration': latest})
+        self.assertEqual(core._read_execution(self.root)['deep_exploration'], latest)
+
     def test_rotated_log_and_live_callback_keep_the_same_diagnostic_tail(self):
         self.receive_settlement()
         for index in range(4096):

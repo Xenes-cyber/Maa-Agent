@@ -16,7 +16,7 @@ def _signal(result):
         progress = {k: v for k, v in progress.items() if k not in _CLOCK_FIELDS}
     return (progress, *(result.get(k) for k in (
         'executor', 'game_result', 'process_alive', 'state', 'settlements', 'error',
-        'next', 'stopped_after_battle', 'battle_pause', 'active_phase', 'completed')))
+        'next', 'stopped_after_battle', 'battle_pause', 'active_phase', 'completed', 'deep_exploration')))
 
 
 def wait_for_change(read: Callable[[], _Snapshot], seconds: float) -> _Snapshot:

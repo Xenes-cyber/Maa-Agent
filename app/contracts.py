@@ -67,6 +67,13 @@ class Progress(TypedDict, total=False):
     completed_runs: int
 
 
+class DeepExplorationStatus(TypedDict):
+    threshold: Positive
+    consecutive_passes: Annotated[int, ('minimum', 0)]
+    max_skipped_rewards: Annotated[int, ('minimum', 0)]
+    warning: Literal['deep_exploration_progress_unconfirmed'] | None
+
+
 class TaskResult(TypedDict, total=False):
     executor: Required[Executor]
     run_id: str
@@ -77,6 +84,7 @@ class TaskResult(TypedDict, total=False):
     goal_status: str
     progress: Progress
     settlements: list[Object]
+    deep_exploration: DeepExplorationStatus
     next: str
 
 
@@ -97,6 +105,7 @@ class CoreExecution(TypedDict, total=False):
     stopped_after_battle: bool
     at_exploration_boundary: bool
     mode_completion: Object
+    deep_exploration: DeepExplorationStatus
     roguelike_settlements: list[Object]
     settlement_images: list[Object]
 
@@ -120,6 +129,7 @@ class DaemonSnapshot(TypedDict):
     process_alive: bool
     progress: Progress | None
     settlements: SettlementSummary
+    deep_exploration: NotRequired[DeepExplorationStatus]
     logs: Object
     evidence_dir: str
     stopped_after_battle: NotRequired[bool]

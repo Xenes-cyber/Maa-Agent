@@ -131,7 +131,14 @@ def check_schemas(root):
     from maa_agent.managed import daemon
     write_json(root / 'data/runs/abc/host.json', {'task_name': 'Maa-Agent-abc'})
     with patch.object(runner, 'RUNS', root / 'data/runs'), patch.object(daemon, 'scheduler', return_value={}):
-        validators['daemon-status'].validate(daemon.status('abc'))
+        status = daemon.status('abc')
+        validators['daemon-status'].validate(status)
+    advisory = {'threshold': 3, 'consecutive_passes': 3, 'max_skipped_rewards': 0,
+                'warning': 'deep_exploration_progress_unconfirmed'}
+    for key, data in [('daemon-status', status), ('poll', result), ('result', result)]:
+        validators[key].validate({**data, 'deep_exploration': advisory})
+        for invalid in ({'threshold': 0}, {'consecutive_passes': -1}, {'warning': 'stalled'}):
+            assert not validators[key].is_valid({**data, 'deep_exploration': {**advisory, **invalid}})
     assert not validators['poll'].is_valid({**result, 'executor': 'made_up'})
     assert not validators['poll'].is_valid({**result, 'handoff': {'next': 'poll'}})
 
