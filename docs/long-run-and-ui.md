@@ -247,7 +247,7 @@ python -m maa_agent recover --goal home --timeout 90
 
 首行返回会话任务号。随后每行输入一个 JSON 对象，每个请求返回一行 JSON；客户端可以读取结果后自行分支，始终复用同一个 Vision 和设备锁。例如：
 
-```json
+```jsonl
 {"request_id":"view","action":"observe","full":true}
 {"request_id":"find","action":"targets","text":"解锁","roi":[700,250,500,400]}
 {"request_id":"open","action":"clickword","text":"解锁","roi":[700,250,500,400],"index":0,"before":[{"text":"解锁","roi":[700,250,500,400]}],"wait":0.4}
@@ -266,7 +266,7 @@ python -m maa_agent recover --goal home --timeout 90
 
 文字目标优先用于蓝色解锁按钮。颜色识别明确提供页签或按钮栏 ROI，结合连通面积和形状，避开干员立绘：
 
-```json
+```jsonl
 {"action":"targets","color":"orange","roi":[1060,80,200,350],"shape":"diamond","min_area":6,"max_area":180}
 {"action":"targets","color":"blue","roi":[700,250,500,400],"shape":"rectangle","min_area":600,"max_area":12000}
 ```
