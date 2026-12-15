@@ -8,18 +8,23 @@ from ..config import write_json
 
 # Each prefix is scoped to its actual effects; shell and raw UI retain approval.
 COMMANDS = {
-    'allow': [('observe',), ('verify',), ('poll',), ('runs',), ('daemon', 'list'), ('why',), ('review-battle-frames',),
-              ('doctor',), ('copilot', 'search'), ('copilot', 'lint'), ('copilot', 'fetch'),
-              ('copilot', 'adapt'), ('copilot', 'strip'), ('guard', 'status'),
-              ('guard', 'record'), ('ui', 'shot'), ('intel', 'stage'), ('daemon', 'status'),
-               ('intel', 'sync'), ('fight',), ('farm',), ('sync-account',), ('plan-training',), ('home',), ('stage',)],
-    'prompt': [('setup',), ('support-bundle',), ('daily',), ('reclamation',), ('save-auto-deploy',), ('runs', 'archive'),
-               ('ui', 'click'), ('ui', 'clickword'), ('ui', 'swipe'), ('ui', 'batch'),
-               ('raise-operator',), ('record-operator',), ('inspect-operator',), ('navigate',), ('resume',),
-               ('exit-battle',), ('cancel',), ('gc',), ('sync-resources',),
-               ('guard', 'acknowledge'), ('guard', 'check'), ('advance-stage',), ('advance-chain',), ('run-copilot',),
-                ('annihilation',), ('roguelike',), ('daemon', 'start'), ('daemon', 'stop'), ('level-operator',), ('recover',), ('boss-override',), ('ui', 'session'),
-               ('_worker',), ('_core-worker',), ('_core-session',), ('_daemon-worker',), ('_ui-worker',)]}
+    'allow': [
+        ('observe',), ('verify',), ('poll',), ('runs',), ('why',), ('review-battle-frames',),
+        ('cancel',), ('daemon', 'stop'), ('daemon', 'list'), ('daemon', 'status'), ('support-bundle',),
+        ('doctor',), ('copilot', 'search'), ('copilot', 'lint'), ('copilot', 'fetch'),
+        ('copilot', 'adapt'), ('copilot', 'strip'), ('guard', 'status'), ('ui', 'shot'),
+        ('intel', 'stage'), ('intel', 'sync'), ('plan-training',),
+    ],
+    'prompt': [
+        ('setup',), ('daily',), ('fight',), ('farm',), ('sync-account',), ('home',), ('stage',),
+        ('reclamation',), ('save-auto-deploy',), ('runs', 'archive'), ('ui', 'click'), ('ui', 'clickword'),
+        ('ui', 'swipe'), ('ui', 'batch'), ('ui', 'session'), ('raise-operator',), ('record-operator',),
+        ('inspect-operator',), ('navigate',), ('resume',), ('exit-battle',), ('gc',), ('sync-resources',),
+        ('guard', 'record'), ('guard', 'acknowledge'), ('guard', 'check'), ('advance-stage',),
+        ('advance-chain',), ('run-copilot',), ('annihilation',), ('roguelike',), ('daemon', 'start'),
+        ('level-operator',), ('recover',), ('boss-override',),
+    ],
+}
 
 
 def export(directory):

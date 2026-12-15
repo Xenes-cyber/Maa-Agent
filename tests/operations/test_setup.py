@@ -270,6 +270,28 @@ class SetupTests(CliTest):
         self.assertFalse(self.profile.exists())
         self.assertEqual(self.toml.read_text(encoding='utf8'), '# keep me')
 
+    def test_both_policies_allow_stop_and_local_diagnostics_but_ask_before_input(self):
+        out = self.root / 'policy'
+        status, result = self.invoke('policy', 'export', '--output', out)
+        self.assertEqual(status, 0, result)
+        rules = (out / '.codex/rules/maa-agent.rules').read_text(encoding='utf8')
+        permissions = config.read_json(out / '.claude/settings.json')['permissions']
+        for decision, commands in (
+                ('allow', ['cancel', 'daemon stop', 'support-bundle', 'poll', 'daemon status']),
+                ('prompt', ['fight', 'farm', 'home', 'stage', 'sync-account', 'guard record',
+                            'daemon start', 'exit-battle', 'guard acknowledge'])):
+            group = 'allow' if decision == 'allow' else 'ask'
+            for command in commands:
+                prefix = json.dumps(['maa-agent', *command.split()])
+                self.assertIn(f'prefix_rule(pattern={prefix}, decision="{decision}")', rules)
+                for shell in ('Bash', 'PowerShell'):
+                    entry = f'{shell}(maa-agent {command} *)'
+                    self.assertIn(entry, permissions[group])
+                    self.assertNotIn(entry, permissions['ask' if group == 'allow' else 'allow'])
+        for internal in ('_worker', '_core-worker', '_ui-worker', '_core-session', '_daemon-worker'):
+            self.assertNotIn(internal, rules)
+            self.assertNotIn(internal, str(permissions))
+
     def test_policy_includes_the_running_interpreter_and_deduplicates_project_python(self):
         for i, exe in enumerate((self.root / 'other venv/python.exe', self.root / '.venv/Scripts/python.exe')):
             out = self.root / f'policy-{i}'
