@@ -91,6 +91,7 @@ class DiagnosticsTests(unittest.TestCase):
             run.return_value.returncode = 0
             run.return_value.stdout = 'device'
             vision.return_value.observe.return_value = observation
+            vision.return_value.last_image.max.return_value = 192
             result = doctor.diagnose(observe=True)
         self.assertTrue(result['ok'])
         self.assertEqual(result['checks'][-1]['detail'], observation)

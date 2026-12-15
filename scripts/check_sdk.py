@@ -39,6 +39,40 @@ def check_regions():
         raise RuntimeError('Missed a single-stem life counter')
 
 
+def check_doctor_frames(root):
+    from unittest.mock import patch
+
+    import numpy as np
+    from maa_agent.config import Settings
+    from maa_agent.operations import doctor
+
+    class OfflineObserver:
+        def __init__(self, settings, *, readonly):
+            assert readonly
+
+        def observe(self):
+            self.last_image = next(images)
+            return {'state': 'unknown', 'screenshot': None}
+
+    black = np.zeros((720, 1280, 3), dtype=np.uint8)
+    dark = black.copy()
+    dark[20:40, 20:80] = 48
+    settings = Settings(root / 'offline.exe', root, root / 'disabled.exe', 'offline', resources=root)
+    with patch.object(Settings, 'load', return_value=settings), \
+            patch.object(doctor, '_command', return_value='device'), patch.object(doctor, 'summary', return_value={}), \
+            patch.object(doctor, 'missing_assets', return_value=[]), \
+            patch('maa_agent.execution.ownership.adb_paths', return_value={'status': 'aligned'}), \
+            patch('maa_agent.device.vision.Vision', OfflineObserver):
+        for frames, status in [([dark], 'passed'), ([black, dark], 'warning'), ([black, black + 4], 'failed')]:
+            images = iter(frames)
+            report = doctor.diagnose(observe=True)
+            quality = next(row for row in report['checks'] if row['name'] == 'capture_quality')
+            assert quality['status'] == status and report['ok'] == (status != 'failed'), report
+            assert quality['detail']['frames'] == len(frames) and next(images, None) is None
+            if status != 'passed':
+                assert quality['fix']
+
+
 def run(root):
     from types import SimpleNamespace
     from unittest.mock import patch
@@ -56,6 +90,7 @@ def run(root):
     from PIL import Image
 
     check_regions()
+    check_doctor_frames(root)
     template = np.random.default_rng(7).integers(0, 256, (24, 32, 3), dtype=np.uint8)
     frame = np.zeros((720, 1280, 3), dtype=np.uint8)
     frame[200:224, 300:332] = template
@@ -104,7 +139,7 @@ def run(root):
         raise RuntimeError(f'Offline battle capture failed: {shot}')
     print(json.dumps({'sdk_version': Library.version(), 'capture_shape': list(captured.shape),
                       'template_box': match.raw_detail['best']['box'], 'recovery_variants_checked': True,
-                      'battle_hud_checked': True, 'offline': True}))
+                      'battle_hud_checked': True, 'doctor_frames_checked': True, 'offline': True}))
     tasker.post_stop().wait()
     del observer, tasker, controller, resource
 
