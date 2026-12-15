@@ -58,6 +58,15 @@ connection options and `--maa-dir`, then restore any custom options. Leave
 `configuration`, `maa_core` and `resources` checks. See [Profiles and ADB](#profiles-and-adb)
 to edit a connection manually.
 
+When ADB is connected, `doctor` reads `wm size` and prefers Android's override
+size. A portrait, non-16:9 or unknown display produces a warning. Rotation
+may change the actual frame. Use `doctor --observe` to check the normalized
+capture. The local support bundle skips both device checks.
+
+`setup --client-type` accepts `Official`, `Bilibili`, `YoStarEN`, `YoStarJP`,
+`YoStarKR` and `txwy`. This selects a startup client. OCR and stage data
+remain oriented toward the mainland Chinese game.
+
 For Bilibili, add `--client-type Bilibili` to `setup --write` or set
 `client_type = "Bilibili"` in the TOML file. For a fresh Roguelike login,
 `roguelike` and `daemon start` accept `--startup --client-type Bilibili`.

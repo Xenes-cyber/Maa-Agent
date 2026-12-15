@@ -108,9 +108,12 @@ def option(name, default=None):
     return os.environ[name] if name in os.environ else local_options().get(name, default)
 
 
+CLIENT_TYPES = ('Official', 'Bilibili', 'YoStarEN', 'YoStarJP', 'YoStarKR', 'txwy')
+
+
 def startup_client(explicit=None):
     value = explicit if explicit is not None else option('MAA_AGENT_CLIENT_TYPE')
-    if value is not None and value not in ('Official', 'Bilibili', 'YoStarEN', 'YoStarJP', 'YoStarKR', 'txwy'):
+    if value is not None and value not in CLIENT_TYPES:
         raise ValueError('Unsupported client_type. For mainland China select Official or Bilibili')
     return value
 

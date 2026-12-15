@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 import tomllib
 from pathlib import Path
 from unittest.mock import patch
@@ -55,6 +56,42 @@ class SetupTests(CliTest):
         self.assertFalse(self.profile.exists())
         self.assertEqual(result['written'], [])
         self.assertFalse(self.bridge.exists())
+
+    def test_doctor_previews_override_size_without_reading_the_screen(self):
+        def adb(args, **kwargs):
+            if args[-1] == 'get-state':
+                return subprocess.CompletedProcess(args, 0, 'device', '')
+            if args[0] == str(self.settings.adb):
+                self.assertEqual(args[1:], ['-s', self.settings.device, 'shell', 'wm', 'size'])
+                return subprocess.CompletedProcess(args, 0, size, '')
+            return subprocess.CompletedProcess(args, 0, '', '')
+
+        with patch.object(config.Settings, 'load', return_value=self.settings), \
+                patch('subprocess.run', side_effect=adb):
+            for size, status, width in (
+                    ('Physical size: 1920x1080', 'passed', 1920),
+                    ('Physical size: 1280x720\nOverride size: 1280x800', 'warning', 1280),
+                    ('Physical size: 720x1280', 'warning', 720),
+                    ('wm size unavailable', 'warning', None)):
+                with self.subTest(size=size):
+                    _, result = self.invoke('doctor')
+                    checks = {row['name']: row for row in result['checks']}
+                    self.assertNotIn('observation', checks)
+                    resolution = checks['resolution']
+                    self.assertTrue(resolution['ok'])
+                    self.assertEqual(resolution['status'], status)
+                    self.assertEqual(resolution['detail'].get('width'), width)
+
+    def test_setup_accepts_all_clients_supported_by_startup(self):
+        for client in ('Official', 'Bilibili', 'YoStarEN', 'YoStarJP', 'YoStarKR', 'txwy'):
+            with self.subTest(client=client):
+                status, result = self.invoke('setup', '--write', '--cli', self.cli, '--no-maa-dir',
+                                             '--client-type', client)
+                self.assertEqual(status, 0, result)
+                saved = tomllib.loads(self.toml.read_text(encoding='utf8'))
+                self.assertEqual(config.startup_client(saved['client_type']), client)
+                self.profile.unlink()
+                self.toml.unlink()
 
     def test_gui_first_on_path_does_not_hide_a_separate_cli_installation(self):
         self.paths.remove(self.desktop / 'MAA.exe')

@@ -1,7 +1,7 @@
 """CLI options and handlers for operations commands."""
 from pathlib import Path
 
-from ..config import Settings
+from ..config import CLIENT_TYPES, Settings
 
 
 def add_runs(sub):
@@ -68,7 +68,7 @@ def add_doctor(sub):
     desktop = setup.add_mutually_exclusive_group()
     desktop.add_argument('--maa-dir', type=Path, help='Reuse a desktop installation with MaaCore.dll and resource/')
     desktop.add_argument('--no-maa-dir', action='store_true', help='Use the existing maa-cli data without desktop links')
-    setup.add_argument('--client-type', choices=['Official', 'Bilibili'], default='Official')
+    setup.add_argument('--client-type', choices=CLIENT_TYPES, default='Official')
     doctor = sub.add_parser('doctor', help='Check deployment, resources and ADB without game inputs')
     doctor.add_argument('--observe', action='store_true', help='Also capture the game and check OCR')
     doctor.add_argument('--activity', help='Check whether map metadata contains this activity ID')
