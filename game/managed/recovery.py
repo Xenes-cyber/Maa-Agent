@@ -259,9 +259,8 @@ class _Recovery:
         if state == 'exploration_notes' and self.theme != 'BlackFlow':
             raise InterventionRequired('recovery_target_not_verified: exploration notes require the BlackFlow context')
         target = modal_target(frame)
-        if state in ('roguelike_notes_update', 'roguelike_tutorial'):
-            if target is None or target['theme'] != self.theme:
-                raise InterventionRequired('recovery_target_not_verified: inspect the selected theme and modal')
+        if state in ('roguelike_notes_update', 'roguelike_tutorial') and (target is None or target['theme'] != self.theme):
+            raise InterventionRequired('recovery_target_not_verified: inspect the selected theme and modal')
         if waiting_for_dismissal(state, self.actions):
             return
         if target is None:

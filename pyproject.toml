@@ -49,4 +49,16 @@ typeCheckingMode = "basic"
 target-version = "py311"
 
 [tool.ruff.lint]
-select = ["E9", "F", "B", "UP", "I"]
+select = [
+    "E9", "F", "B", "UP", "I", "SIM",
+    # Dangerous execution, temporary files, archives, deserialization and TLS.
+    "S1", "S2", "S30", "S32", "S5", "S601", "S602", "S604", "S605", "S606", "S608", "S609", "S612",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Assertions are test expectations. Nested contexts isolate mock lifetimes.
+"scripts/check_protocols.py" = ["S101"]
+"scripts/check_sdk.py" = ["S101"]
+"tests/**" = ["SIM117"]
+# read_pass labels an OCR pass, not a credential.
+"tests/workflows/test_daily_and_recovery.py" = ["S106"]

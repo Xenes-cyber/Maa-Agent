@@ -6,7 +6,7 @@ import sys
 import threading
 import time
 from collections import deque
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from pathlib import Path
 from uuid import uuid4
 
@@ -124,11 +124,10 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
     if frames:
         # Rotation may remove the original callbacks before the next review.
         from ..artifacts.timeline import action_evidence
-        try:
+        # Keep the incrementally saved frames and the actual executor status if this write fails.
+        with suppress(OSError):
             write_json(folder / 'frames.json', {'time_base': 'executor_wall_seconds', 'frames': frames,
                                                 'action_evidence': action_evidence(folder)})
-        except OSError:
-            pass  # Keep the incrementally saved frames and the actual executor status.
     if asynchronous:
         evidence = asynchronous[0]
     elif log.failure_seen.is_set():
@@ -311,9 +310,8 @@ def _poll_snapshot(folder):
     result = read_json(folder / 'result.json')
     context = result.get('context') or {}
     if (isinstance(context, dict) and context.get('kind') == 'roguelike' and context.get('mode') == 7
-            and result.get('executor') == 'running'):
-        if deep := active_settlements(result).get('deep_exploration'):
-            result['deep_exploration'] = deep
+            and result.get('executor') == 'running' and (deep := active_settlements(result).get('deep_exploration'))):
+        result['deep_exploration'] = deep
     return result
 
 

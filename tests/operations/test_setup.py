@@ -76,7 +76,7 @@ class SetupTests(CliTest):
         adb = folder / 'HD-Adb.exe'
         adb.touch()
         conf = folder / 'bluestacks.conf'
-        with patch.dict(os.environ, {'ProgramData': str(self.root)}):
+        with patch.dict(os.environ, {'PROGRAMDATA': str(self.root)}):
             conf.write_text('bst.enable_adb_access="1"\n'
                             'bst.instance.Pie64.adb_port="5555"\n'
                             'bst.instance.Pie64.status.adb_port="5587"\n'
