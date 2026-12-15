@@ -10,6 +10,25 @@
 
 示例文件及[配置模板](./examples/agent.example.toml)已移入 [docs/examples/](./examples/)。本地脚本若直接引用旧示例路径，请更新文件参数。本机的 `config/agent.toml`、`config/profiles/` 和个人计划继续使用原路径。
 
+## 刷新可编辑安装
+
+在项目根目录打开 PowerShell。只更新代码且原环境已装齐运行依赖时，保留 pip 的默认构建隔离即可。pip 会在临时环境准备构建工具。首次安装或依赖发生变化时去掉 `--no-deps`，使用只读 MCP 时将 `.` 换成 `".[mcp]"`。
+
+```powershell
+$py = (Resolve-Path .\.venv\Scripts\python.exe).Path
+& $py -m pip install -e . --no-deps
+& $py -I -c "import maa_agent, importlib.metadata as m; print(maa_agent.__version__, m.version('maa-agent'), maa_agent.__file__)"
+```
+
+如果更新脚本使用 `--no-build-isolation`，当前虚拟环境需要自己提供 [构建工具](../pyproject.toml)。遇到 `setuptools.build_meta` 缺失时，改用上面的命令，或在该环境里依次运行以下命令。
+
+```powershell
+& $py -m pip install "setuptools>=77"
+& $py -m pip install -e . --no-deps --no-build-isolation
+```
+
+版本检查使用 `-I` 排除当前目录的影响。更新到 v0.2.0 后，两个版本号都应为 `0.2.0`，路径应指向本次安装的源码。版本不同就先检查解释器和安装路径。
+
 ## 使用源码包更新
 
 先备份本地源码修改，再将新版本解压到干净的项目目录。核对 [app/](../app/)、[game/](../game/)、[engine/](../engine/) 三个源码目录与 [pyproject.toml](../pyproject.toml) 同级。旧版的流程、识别和作业代码分别对应 [game/battle/workflow.py](../game/battle/workflow.py)、[engine/device/vision.py](../engine/device/vision.py) 和 [game/battle/copilot.py](../game/battle/copilot.py)。本地补丁按新路径核对后再迁移。
@@ -24,6 +43,8 @@
 
 ## 更新后先检查路径与资源
 
+只验证安装时，到版本检查和[离线测试](./architecture.md#在-windows-上离线验证)即可。下面的检查会连接设备并读取画面，请先取得授权，将活动代码替换为当前目标。
+
 ```powershell
 python -m maa_agent doctor --activity act56side
 python -m maa_agent observe --full
@@ -33,6 +54,8 @@ python -m maa_agent observe --full
 仓库回归测试覆盖控制流程和已报告的页面文字样例；真实画面中的模板、放大 OCR 和编队识别以当前设备观察为准。
 
 ## 回退代码
+
+用 `git rev-parse "v0.2.0^{commit}"` 核对本轮标签对应的提交。对照历史版本时，先确保本地已获取对应标签。
 
 首个试用锚点是 `v0.1.0-alpha.1`（`1de286c`）。可用 `git rev-parse "v0.1.0-alpha.1^{}"` 核对提交。若要对照旧代码，先停止控制器，在单独目录检出该标签，隔离安装环境和运行数据。旧版本无法识别新的分账号熔断记录，切勿带着待核对的差额回退后继续操作。详细改动见[变更记录](./CHANGELOG.md)。
 

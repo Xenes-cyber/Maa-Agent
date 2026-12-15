@@ -13,8 +13,8 @@
 
 ## 连接正常，画面不对
 
-1. 运行 `maa-agent doctor`。`resolution` 读取 Android 的 `wm size`，优先使用 Override。竖屏、非横向 16∶9 或尺寸未知会给出警告。旋转设备后，系统报告的自然方向可能与当前截图不同。
-2. 获得查看屏幕的许可后，运行 `maa-agent doctor --observe`。它使用只读连接，可能在本机保存截图。实际归一化画面应为 1280×720。比例不符时先切到横屏 16∶9，再检查实际宽高。
+1. 运行 `maa-agent doctor`。`resolution` 读取 Android 的 `wm size`，优先使用 Override。系统可能报告旋转前的自然尺寸。MuMu 的 720×1280 和 1280×720 均通过比例预检。`aspect_16_9` 表示长短边比例，`landscape_16_9` 保留报告方向。比例不匹配或尺寸未知时给出警告。
+2. 获得查看屏幕的许可后，运行 `maa-agent doctor --observe`。它使用只读连接，可能在本机保存截图。取得有效的 1280×720 归一化截图后，`resolution.detail.source` 为 `capture`，原始尺寸保留在 `detail.reported`。比例不符时先切到横屏 16∶9，再检查实际宽高。
 3. 查看 `checks` 里名称为 `capture_quality` 的项。正常画面只采一帧。若所有通道的最大值不超过 8，约 0.4 秒后重新观察。读 `detail.peak_values` 和 `detail.frames` 可区分加载过渡和持续近黑。
 
 | 结果 | 如何处理 |

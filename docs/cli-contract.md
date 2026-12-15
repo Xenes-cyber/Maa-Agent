@@ -92,6 +92,15 @@ Draft202012Validator(schema).validate(result)
 
 `poll RUN_ID --wait 30` 和 `daemon status RUN_ID --wait 30` 最多等待约 30 秒的状态变化。执行器进入终态、任务推进或结算变化会提前返回。纯时间计数变化不触发返回。省略 `--wait` 或传 `0` 则立即查询，负数和非有限值被拒绝。等待结束只返回当时的快照，查询成功仍为 `0`，不会取消任务或把它标为超时。设备观察和系统调度器查询各自在等待结束后按需执行一次，时间另计。
 
+## 肉鸽战后交接与深入调查
+
+- `stopped_after_battle` 说明停止原因。`battle_pause.verified` 表示画面已核实。若 `battle_pause.requires_map_return=true`，`battle_pause.next` 为 `return_to_map_before_resume`。先核实原控制器已退出，再按[交接步骤](./long-run-and-ui.md#换班前暂停当前战斗后的窗口)显式恢复。
+- 模式 7 的 `poll` 和 `daemon status` 可返回以下字段。计数或提醒变化会唤醒 `--wait`。`max_skipped_rewards` 是单次选择跳过已领奖条目的最高数。`warning` 平时为 `null`。提醒只要求核对调查条件，不会停止任务或改变通关结论。旧记录缺少本字段时无法判断。
+
+```json
+{"deep_exploration":{"threshold":3,"consecutive_passes":3,"max_skipped_rewards":4,"warning":"deep_exploration_progress_unconfirmed"}}
+```
+
 ## 旧脚本迁移
 
 - `intel stage CODE --full` 恢复逐格数据、路线、预设和刷怪波次。默认摘要的 `file` 指向完整地图文件。

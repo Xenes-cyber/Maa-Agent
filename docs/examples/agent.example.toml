@@ -19,3 +19,5 @@ metadata_max_age_days = 7
 watchdog_repeats = 30
 watchdog_seconds = 90
 recovery_attempts = 8
+# Advisory only, for Roguelike mode 7.
+deep_exploration_warn_after = 3

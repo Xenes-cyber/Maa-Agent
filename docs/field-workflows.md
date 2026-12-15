@@ -38,7 +38,7 @@ python -m maa_agent roguelike --run-id RUN_ID --stop-after-current
 
 原生 `RoguelikeSettlement` 与 `RoguelikeSettlementTask` 完成回调触发结算边界停止，控制循环按约 50 毫秒检查，避开日志轮询与剧情 OCR 延迟。`stopped_after_current` 表示执行器按该请求结束；是否通关另看结算的 `game_pass`。`daemon stop --after-current` 与普通 `roguelike --run-id` 均可给运行中的受管任务追加请求。
 
-新开局先核对画面，已有探索用同一目标文件加 `--resume`；战中接管先安排战后暂停。`--after-battle` 以单场战斗结束回调与只读画面核对交接点，`--after-current` 等整局探索结束。`armed` 为待执行请求，结合 `daemon status` 的进程与 `battle_pause.verified` 确认交接。结算与访谈收录收尾使用 `recover --goal settlement --theme THEME`；跨日待收尾可提供 `--from-run RUN_ID`。详情见 [长挂与交接](long-run-and-ui.md)。
+新开局先核对画面，已有探索用同一目标文件加 `--resume`；战中接管先安排战后暂停。`--after-battle` 以单场战斗结束回调与只读画面核对交接点，`--after-current` 等整局探索结束。`armed` 为待执行请求，结合 `daemon status` 的进程与 `battle_pause.verified` 确认交接。若 `battle_pause.requires_map_return` 为真，先按[编队页交接步骤](long-run-and-ui.md#换班前暂停当前战斗后的窗口)核实返回地图。结算与访谈收录收尾使用 `recover --goal settlement --theme THEME`；跨日待收尾可提供 `--from-run RUN_ID`。详情见 [长挂与交接](long-run-and-ui.md)。
 
 ## 用目标等级代替坐标计划
 

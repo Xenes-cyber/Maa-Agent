@@ -8,14 +8,22 @@ import sysconfig
 import tempfile
 import tomllib
 import unittest
+from importlib.metadata import version
 from importlib.util import find_spec
 from pathlib import Path
 from unittest.mock import patch
 
-from maa_agent import cli, config
+from maa_agent import __version__, cli, config
 
 
 class PackageTests(unittest.TestCase):
+    def test_version_matches_changelog_and_isolated_install(self):
+        root = Path(__file__).resolve().parents[2]
+        notes = (root / 'docs/CHANGELOG.md').read_text(encoding='utf-8').splitlines()
+        self.assertEqual(next((line for line in notes if line.startswith('## v')), None), f'## v{__version__}')
+        if sys.flags.isolated:
+            self.assertEqual(version('maa-agent'), __version__)
+
     def test_checkout_ignores_unrelated_app_packages_and_keeps_their_namespace_free(self):
         source = Path(__file__).resolve().parents[2]
         code = """

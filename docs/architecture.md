@@ -85,7 +85,7 @@
 
 ## 协议与控制权
 
-- [契约类型](../app/contracts.py) 与 [Schema 导出](../app/schema.py) 共享字段定义。运行时校验仍由各业务模块负责。[完整类型检查](../scripts/check_types.py)按打包配置将 Python 文件投影到临时目录，覆盖契约、生成器、摘要、错误分类、全部 `game/` 和 `engine/execution/`。诊断会指回仓库里的源码。直接运行 `python -m pyright` 只检查五个不需要跨目录映射的文件。
+- [契约类型](../app/contracts.py) 与 [Schema 导出](../app/schema.py) 共享字段定义。运行时校验仍由各业务模块负责。[完整类型检查](../scripts/check_types.py)按打包配置将 Python 文件投影到临时目录，覆盖启动入口、`app/`、`game/`、`engine/` 及其余打包的 Python 模块。诊断会指回仓库里的源码。直接运行 `python -m pyright` 只检查配置中列出的六个入口文件。
 - [只读 MCP](../engine/operations/mcp.py) 用同一条工作线程顺序取帧，查询历史记录走独立线程。MCP 入口专用 stdio，不经过普通 CLI 的 JSON 输出。截图来自识别时的像素缓冲区。
 - [控制权](../engine/execution/ownership.py) 默认跨副本独占。明确配置[并行模式](./configuration.md#verified-parallel-control)时，[身份核验](../engine/execution/isolation.py) 使用 [Windows 共享字节锁](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-lockfileex) 与旧版独占设备锁互斥，再独占地址、序列号、账号名和 UID。未核实的本机进程仍然阻止控制。后台运行前重新核对绑定，[原生子进程](../engine/execution/leases.py) 只继承存活的已验证控制器。
 - 重配和同步资源仍要求取得全局独占锁。配置、数据目录和运行记录都只留在本机，不能把账号明文或本机路径写入仓库。
@@ -104,7 +104,7 @@ python -m scripts.check_protocols
 python scripts/check_sdk.py
 ```
 
-单测使用标准库和模拟输入。静态检查需要 Ruff，SDK 检查需要安装项目依赖。[Windows CI](../.github/workflows/tests.yml) 会在可编辑安装和普通安装后分别隔离源码搜索路径，核对模块内容和后台入口，还会加载官方 Core 资源并用 CLI 做离线演练。合成画面能核对识别逻辑与操作顺序，真实设备的 OCR 效果、加载时长和触控位置需要另行验证。
+单测使用标准库和模拟输入。Ruff 启用 `SIM` 和部分 `S` 规则，检查动态执行、临时文件、反序列化和网络请求等风险。发行包检查会验证 SHA256，解压前逐项排除越界路径和符号链接。SDK 检查需要安装项目依赖。[Windows CI](../.github/workflows/tests.yml) 会在可编辑安装和普通安装后分别隔离源码搜索路径，核对模块内容和后台入口，还会加载官方 Core 资源并用 CLI 做离线演练。合成画面能核对识别逻辑与操作顺序，真实设备的 OCR 效果、加载时长和触控位置需要另行验证。
 
 ## Python 导入迁移
 
