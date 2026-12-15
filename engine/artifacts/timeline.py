@@ -3,9 +3,10 @@ import math
 import re
 from bisect import bisect_left
 from pathlib import Path
+from typing import Literal, NotRequired, TypedDict
 
 from ..config import read_json
-from .log_reader import decode_callback, read_records, timestamp
+from .log_reader import decode_callback, read_records, required_timestamp, timestamp
 
 _TIME_BASES = {'executor': 'executor_wall_seconds', 'battle': 'battle_seconds', 'leak': 'leak_seconds'}
 _MAX_ACTIONS = 512
@@ -15,7 +16,7 @@ def timed_frame(frame, started_at, elapsed):
     """Use screen capture time, excluding PNG encoding, retention and HUD OCR."""
     if frame.get('observed_at'):
         try:
-            offset = (timestamp(frame['observed_at']) - timestamp(started_at)).total_seconds()
+            offset = (required_timestamp(frame['observed_at']) - required_timestamp(started_at)).total_seconds()
             if 0 <= offset <= elapsed + .05:
                 elapsed = offset
         except (ValueError, OverflowError, OSError):
@@ -69,10 +70,20 @@ def action_evidence(folder):
     return result
 
 
-def _observations(rows):
+class _Anchors(TypedDict):
+    battle_start: float | None
+    battle_source: Literal['observed_hud', 'manual'] | None
+    leak_time: float | None
+    leak_source: Literal['observed_life_drop', 'manual'] | None
+    leak_window: list[float] | None
+    actions_total: NotRequired[int]
+    actions_truncated: NotRequired[bool]
+
+
+def _observations(rows) -> _Anchors:
     """Require two consecutive HUD frames and two matching readings per life value."""
-    anchors = {'battle_start': None, 'battle_source': None, 'leak_time': None, 'leak_source': None,
-               'leak_window': None}
+    anchors: _Anchors = {'battle_start': None, 'battle_source': None, 'leak_time': None,
+                         'leak_source': None, 'leak_window': None}
     previous_time = previous_life = stable_life = last_good = None
     for row in rows:
         hud = row.get('battle_hud')
@@ -87,7 +98,7 @@ def _observations(rows):
             if anchors['battle_start'] is None:
                 anchors.update(battle_start=previous_time, battle_source='observed_hud')
             if life is not None and life == previous_life:
-                if stable_life is not None and life < stable_life:
+                if stable_life is not None and last_good is not None and life < stable_life:
                     anchors.update(leak_time=previous_time, leak_source='observed_life_drop',
                                    leak_window=[last_good, previous_time])
                     break
@@ -119,9 +130,9 @@ def _phase_data(path, battle_start, leak_at):
         anchors.update(battle_start=battle_start, battle_source='manual')
     if leak_at is not None:
         anchors.update(leak_time=leak_at, leak_source='manual', leak_window=None)
-    if anchors['leak_time'] is not None and anchors['battle_start'] is not None:
-        if anchors['leak_time'] < anchors['battle_start']:
-            raise ValueError('Leak cannot precede battle start. Check --battle-start and --leak-at')
+    start, leak = anchors['battle_start'], anchors['leak_time']
+    if leak is not None and start is not None and leak < start:
+        raise ValueError('Leak cannot precede battle start. Check --battle-start and --leak-at')
     evidence = document.get('action_evidence')
     if evidence is None:
         evidence = action_evidence(path.parent)

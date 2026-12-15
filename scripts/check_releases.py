@@ -4,11 +4,12 @@ import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
 from contextlib import ExitStack
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from urllib.request import urlopen
 from zipfile import ZipFile
 
@@ -52,6 +53,12 @@ def extract(destination, url, expected_digest, executable):
             raise ValueError(f'SHA-256 mismatch for {url}')
         archive.seek(0)
         with ZipFile(archive) as package:
+            # Validate every Windows path before extracting even the first file.
+            for entry in package.infolist():
+                path = PureWindowsPath(entry.filename)
+                if (path.anchor or ':' in entry.filename or any(part.endswith(('.', ' ')) for part in path.parts)
+                        or stat.S_ISLNK(entry.external_attr >> 16)):
+                    raise ValueError(f'Unsafe archive member: {entry.filename!r}')
             package.extractall(destination)
     paths = [path for path in destination.rglob(executable) if path.is_file()]
     if len(paths) != 1:

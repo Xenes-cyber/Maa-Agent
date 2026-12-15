@@ -9,10 +9,12 @@ import re
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout, suppress
+from dataclasses import dataclass
 from functools import partial
 
 from ..artifacts.observations import compact
 from ..config import Settings
+from ..contracts import ImageInfo
 from ..device.state import verdict
 from ..errors import error_code
 
@@ -20,6 +22,8 @@ _FRAME = {'image': {'type': 'boolean', 'default': False, 'description': 'Include
           'full': {'type': 'boolean', 'default': False, 'description': 'Include raw, untrusted OCR and matches'},
           'deduplicate': {'type': 'boolean', 'default': False,
                           'description': 'With image=true, omit consecutive identical images, still recheck the screen.'},
+          'approximate': {'type': 'boolean', 'default': False,
+                          'description': 'With image and deduplicate, also omit nearly identical frames. Avoid for small text.'},
           'roi': {'type': 'array', 'items': {'type': 'integer', 'minimum': 0}, 'minItems': 4, 'maxItems': 4,
                   'description': 'With image=true, crop [x,y,width,height] in original 1280x720 pixels.'},
           'max_width': {'type': 'integer', 'minimum': 1, 'maximum': 1280,
@@ -46,8 +50,10 @@ def _validate(name, args):
         if type(seconds) not in (int, float) or not 0 <= seconds <= 60 or not math.isfinite(seconds):
             raise ValueError('wait must be between 0 and 60 seconds')
     else:
-        if any(type(args.get(k, False)) is not bool for k in ('image', 'full', 'deduplicate')):
-            raise ValueError('image, full and deduplicate require booleans')
+        if any(type(args.get(k, False)) is not bool for k in ('image', 'full', 'deduplicate', 'approximate')):
+            raise ValueError('image, full, deduplicate and approximate require booleans')
+        if args.get('approximate') and not args.get('deduplicate'):
+            raise ValueError('approximate requires deduplicate=true and image=true')
         if not args.get('image') and ('roi' in args or 'max_width' in args or args.get('deduplicate')):
             raise ValueError('Image options require image=true')
         roi = args.get('roi', [0, 0, 1280, 720])
@@ -74,10 +80,33 @@ def png_bytes(frame, size=None):
     return output.getvalue()
 
 
+@dataclass(frozen=True)
+class _ImageReference:
+    key: tuple
+    digest: str
+    sample: bytes | None
+
+    def similar_to(self, other: '_ImageReference') -> bool:
+        if self.sample is None or other.sample is None:
+            return False
+        differences = [abs(x - y) for x, y in zip(self.sample, other.sample, strict=True)]
+        # Limit local changes too: a new icon can be small relative to the entire screen.
+        return max(differences) <= 12 and sum(differences) <= len(differences)
+
+
+def _sample(region) -> bytes:
+    from PIL import Image
+
+    image = Image.fromarray(region)
+    size = (min(32, image.width), min(18, image.height))
+    return image.resize(size, Image.Resampling.BOX).tobytes()
+
+
 class ReadOnlyTools:
     """One thread owns the cached Vision. Local queries never need that thread."""
     def __init__(self):
-        self._vision = self._key = self._previous_image = None
+        self._vision = self._key = None
+        self._previous_image: _ImageReference | None = None
 
     def close(self):
         self._previous_image = None
@@ -96,17 +125,25 @@ class ReadOnlyTools:
         x, y, width, height = roi
         w = min(width, args.get('max_width', width))
         h = max(1, round(height * w / width))
-        info = {'roi': roi, 'size': [w, h], 'source_size': [1280, 720]}
+        info: ImageInfo = {'roi': roi, 'size': [w, h], 'source_size': [1280, 720]}
         result['image_info'] = info
         region = frame[y:y + height, x:x + width]
         if args.get('deduplicate'):
-            # Compare every source pixel before shrinking, including small counters.
-            digest = hashlib.sha256(region.tobytes()).hexdigest()
-            key = (tuple(roi), w, h, digest)
-            info.update(sha256=digest, omitted=key == self._previous_image)
-            if key == self._previous_image:
-                return None
-            self._previous_image = key
+            # Retain only a digest and, on request, a small sample of the last *sent* region.
+            approximate = args.get('approximate', False)
+            facts = ('state', 'outcome', 'stars', 'kills', 'leaks', 'remaining_life', 'sanity', 'ap_cost')
+            key = (tuple(roi), w, h, tuple(result.get(k) for k in facts) if approximate else None)
+            current = _ImageReference(key, hashlib.sha256(region.tobytes()).hexdigest(),
+                                      _sample(region) if approximate else None)
+            info.update(sha256=current.digest, omitted=False)
+            previous = self._previous_image
+            if previous and current.key == previous.key:
+                exact = current.digest == previous.digest
+                if exact or current.similar_to(previous):
+                    info['omitted'] = True
+                    info['omission_reason'] = 'identical' if exact else 'similar'
+                    return None
+            self._previous_image = current
         return png_bytes(region, (w, h))
 
     def call(self, name, args):
@@ -121,7 +158,7 @@ class ReadOnlyTools:
         try:
             settings = Settings.load()
             key = (settings, settings.resource_root())
-            if self._key != key:
+            if self._vision is None or self._key != key:
                 self.close()
                 self._vision = Vision(settings, readonly=True)
                 self._key = key
@@ -129,7 +166,7 @@ class ReadOnlyTools:
             if name == 'verify':
                 result['outcome'] = verdict(result, args.get('expected_kills', 400))
             image = self._image(self._vision.last_image, args, result) if args.get('image') else None
-            return result if args.get('full') else compact(result), image
+            return dict(result) if args.get('full') else compact(result), image
         except Exception:
             self.close()
             raise
@@ -157,7 +194,7 @@ async def _serve():
         try:
             pool = frames if name in ('observe', 'verify') else None
             data, image = await loop.run_in_executor(pool, partial(tools.call, name, arguments))
-            content = [types.TextContent(type='text', text=json.dumps(data, ensure_ascii=False))]
+            content: list[types.ContentBlock] = [types.TextContent(type='text', text=json.dumps(data, ensure_ascii=False))]
             if image is not None:
                 content.append(types.ImageContent(type='image', mimeType='image/png',
                                                   data=base64.b64encode(image).decode('ascii')))

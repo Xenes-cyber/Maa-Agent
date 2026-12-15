@@ -3,7 +3,7 @@ import json
 import subprocess
 import sys
 import time
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from pathlib import Path
 
 from ..artifacts.evidence import restore_evidence
@@ -93,6 +93,12 @@ def _read_execution(folder, reason: Executor | None = None, returncode=None,
             result['error'] = f'MaaCore worker exited {returncode}; inspect {folder / "core.log"}'
     if reason:
         result['executor'] = reason
+    if 'deep_exploration' not in result and result.get('executor') != 'completed':
+        # A terminated worker can have published a warning before writing its final receipt.
+        with suppress(OSError, ValueError):
+            saved = read_json(folder / 'settlements.json')
+            if isinstance(saved, dict) and isinstance(saved.get('deep_exploration'), dict):
+                result['deep_exploration'] = saved['deep_exploration']
     result['log_capture_complete'] = log_capture_complete
     restore_evidence(result, folder)
     restore_events(result, folder, partial=not result_path.is_file())

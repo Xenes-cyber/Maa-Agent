@@ -98,8 +98,15 @@ python -m maa_agent daemon stop RUN_ID --after-current
 深入调查使用现有原生文件中的 `mode:7`、`deep_exploration_auto_iterate`、分队及干员参数：
 
 ```powershell
-python -m maa_agent daemon start config/tasks/jiegarden-deep.json --mode 7
+python -m maa_agent daemon start config/tasks/jiegarden-deep.json --mode 7 --deep-warn-after 3
+python -m maa_agent daemon status RUN_ID --wait 30
 ```
+
+单局通关后，先看 `deep_exploration.warning`。连续 3 次 `GamePass` 还没有看到条目推进证据时，`poll` 和 `daemon status` 会返回 `deep_exploration_progress_unconfirmed`。这时核对条目原文和特殊条件，例如累计消耗骰子的数量。任务继续运行，由用户决定是否停止。
+
+仅模式 7 接受 `--deep-warn-after N`，可在 `roguelike` 或 `daemon start` 启动时传入正整数。默认值可通过 `agent.toml` 的 `deep_exploration_warn_after` 或环境变量 `MAA_AGENT_DEEP_EXPLORATION_WARN_AFTER` 设置。重新接管同一任务的恢复阶段沿用计数。
+
+[上游条目选择逻辑](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.3/src/MaaCore/Task/Roguelike/RoguelikeIterateDeepExplorationPlugin.cpp)可能多次跳过同一批已领奖条目。单次选择跳过的数量超过此前最高值、单局失败或收到 `DeepExplorationCompleted` 时，连续通关计数清零。仅凭重复的 `DeepExplorationRewardMiss` 无法确认条目已经切换。
 
 这些模式共同使用设备锁、独立计划任务、`runs` / `poll`、看门狗和已识别弹窗恢复。`mode` 与游戏难度分别保留。
 
@@ -143,7 +150,16 @@ python -m maa_agent roguelike --run-id RUN_ID --stop-after-battle
 python -m maa_agent daemon status RUN_ID
 ```
 
-返回 `stop_after_battle:armed` 表示请求已登记。原生 `RoguelikeCombatEnd` 到达后，主控制循环停止 Core，再用只读观察核对战报、掉落、地图或终局页。`stopped_after_battle` 与 `battle_pause.verified` 分别说明停止来源和画面确认；确认控制器退出后再执行基建或其他任务。战报、掉落和地图页返回首页时仅使用已匹配的返回控件，继续保留当前探索；若已到整局终局页，先用 `recover --goal home --from-run RUN_ID` 完成收录确认再换班。画面待确认时返回干预提示，输入继续保持停止。
+返回 `stop_after_battle:armed` 表示请求已登记。原生 `RoguelikeCombatEnd` 到达后，主控制循环停止 Core，再用只读观察核对战报、掉落、地图、编队或终局页。`stopped_after_battle` 与 `battle_pause.verified` 分别说明停止来源和画面确认；确认控制器退出后再执行基建或其他任务。战报、掉落和地图页返回首页时仅使用已匹配的返回控件，继续保留当前探索；若已到整局终局页，先用 `recover --goal home --from-run RUN_ID` 完成收录确认再换班。画面待确认时返回干预提示，输入继续保持停止。
+
+如果战后已进入下一战，先读 `battle_pause`。
+
+| 观察结果 | 交接方式 |
+| --- | --- |
+| `verified=true` 且 `requires_map_return=true` | 已停在编队，须先退回地图。暂停核验不会点击任何控件。 |
+| `verified=false` | 画面证据不足。保留现场，先请用户核对，避免将普通关卡的“快捷编队”误当成肉鸽。 |
+
+需要返回地图时，确认原控制器已退出。以水月为例，`maa-agent recover --goal resume --theme Mizuki` 可以只退回地图。要直接续跑，可用原任务文件和原模式执行 `maa-agent daemon start FILE --resume` 或 `maa-agent roguelike FILE --resume`。每页须连续两帧确认肉鸽专有控件和左上返回键，最多返回两次。页面未按预期变化就停，核实地图后才能续跑。自动恢复、回首页和终局收尾都不会代替用户执行这段返回操作。
 
 新任务也可带 `--stop-after-battle`。单场战后暂停与整局暂停选项分别使用；新登记的边界替换尚未触发的旧请求。直接 `execute_core` 调用继续保留原生能力，受管暂停请求通过正式 `roguelike` / `daemon` 入口使用。
 
@@ -174,13 +190,16 @@ python -m maa_agent why RUN_ID --since 2026-12-05T03:55:00+08:00 --until 2026-12
 watchdog_repeats = 30
 watchdog_seconds = 90
 recovery_attempts = 8
+deep_exploration_warn_after = 3
 ```
 
 看门狗阈值设为零可显式关闭。已有托管进程保留加载时的代码和配置；新启动的受管任务采用这些设置。
 
 ## 跨日弹窗按明确页面恢复
 
-原生控制器退出后，包装层检查“数据已更新，即将进行同步”及公告页。确认消息与已知布局后清理同步确认、活动公告和随后的奖励层，再以零新开局的恢复资源接回当前探索。默认最多处理八次恢复事件；未知页面、战中上下文或控件待确认时保留现场并报告。
+原生控制器退出后，包装层检查“数据已更新，即将进行同步”及公告页。确认消息与已知布局后清理同步确认、活动公告和随后的奖励层，再以零新开局的恢复资源接回当前探索。默认最多处理八次恢复事件。每次内置恢复最多 90 秒，任务剩余时间更短时以剩余时间为准。未知页面、战中上下文或控件待确认时保留现场并报告。
+
+遇到签到和月卡配给叠在一起时，配给层优先。只在已关闭过签到页、确认“今日配给”出现又消失、再次识别到已签到页面时，才允许再关一次签到。动画期间重复看到同一页不会连点。
 
 原控制器停止后可手动恢复。三个目标均接受 `--timeout`，默认 40 秒。跨日加载较慢时，可给回首页流程 90 秒：
 
@@ -189,7 +208,7 @@ python -m maa_agent recover --goal resume
 python -m maa_agent recover --goal home --timeout 90
 ```
 
-`resume` 仅处理已确认弹窗并保留探索。`home` 可从确认完成的肉鸽结算页收尾，再回首页。新任务的 `--startup` 先做此类页面核对；游戏仍运行而当前页面待确认时要求检查或使用 `--resume`，游戏进程尚未启动时继续交给原生启动链。
+`resume` 保留当前探索，处理已确认的弹窗和战后页面。显式执行恢复时还可从[已核实的肉鸽编队页](#换班前暂停当前战斗后的窗口)逐页返回地图。`home` 可从确认完成的肉鸽结算页收尾，再回首页。新任务的 `--startup` 先做此类页面核对；游戏仍运行而当前页面待确认时要求检查或使用 `--resume`，游戏进程尚未启动时继续交给原生启动链。
 
 放弃守卫仅覆盖动作与停止后继，原生模板、OCR、ROI 等识别条件继续生效。无关过渡帧会继续等待原生匹配，已确认的“今日配给”按上游识别区域和关闭位置处理。
 
@@ -241,8 +260,10 @@ python -m maa_agent recover --goal home --timeout 90
 
 ## 动态 UI 使用 JSONL 会话
 
+单次 `ui click` 每次都要启动 SDK 和连接设备。固定多步操作选 `ui batch FILE --compact`。需要边看边决定下一步时选 `ui session --stop-on-error`，复用同一连接，首个请求出错就结束会话。每个输入仍需核对当前页面。只想看一眼可用 `observe` 或[只读 MCP](./agent-integration.md#可选的只读-mcp)。
+
 ```powershell
-.\.venv\Scripts\python.exe -u -m maa_agent ui session
+.\.venv\Scripts\python.exe -u -m maa_agent ui session --stop-on-error
 ```
 
 首行返回会话任务号。随后每行输入一个 JSON 对象，每个请求返回一行 JSON；客户端可以读取结果后自行分支，始终复用同一个 Vision 和设备锁。例如：
@@ -254,7 +275,7 @@ python -m maa_agent recover --goal home --timeout 90
 {"request_id":"done","action":"close"}
 ```
 
-坐标点击使用 `{"action":"click","values":[640,360],"expect_state":"navigable_page"}`，坐标放在 `values` 数组内。输入动作提供 `before`、`expect_state` 或 `when` 视觉条件。`when` 条件为假时返回 `skipped`；格式错误单独报告。错误响应携带最近观察，客户端可先重新观察再决定动作。`close` 或标准输入结束时释放设备锁。
+坐标点击使用 `{"action":"click","values":[640,360],"expect_state":"navigable_page"}`，坐标放在 `values` 数组内。输入动作提供 `before`、`expect_state` 或 `when` 视觉条件。`when` 条件为假时返回 `skipped`；格式错误单独报告。错误响应携带最近观察。未加 `--stop-on-error` 时，客户端可在原会话里重新观察再决定动作。`close` 或标准输入结束时释放设备锁。
 
 一次预先输入多行操作时，使用 `ui session --stop-on-error`，首个请求失败后即关闭会话并释放设备锁，后续行保持未执行。交互客户端沿用默认的逐行错误恢复；单个请求也可显式设置 `"stop_on_error":true`。失败响应的 `assertion.candidates` 提供同一帧相关文字的 `text`、`box` 和 `score`，包括目标 ROI 外的候选，便于直接调整区域。
 

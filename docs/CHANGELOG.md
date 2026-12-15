@@ -1,14 +1,27 @@
 # 变更记录
 
-## 主分支 · 尚未发布
+## v0.2.0
 
 本轮从 [`v0.1.0-alpha.1`](https://github.com/Xenes-cyber/Maa-Agent/tree/v0.1.0-alpha.1) 继续开发。保留原目录和已有本地档案，前台与后台的默认选择保持不变。
 
-### 本次更新
+### 长时间托管
+
+- [跨日恢复](./long-run-and-ui.md#跨日弹窗按明确页面恢复)每次最多 90 秒，受任务剩余时间限制。已签到页被今日配给遮住时，等配给消失并重新核实签到页后，允许再关一次。
+- [战后暂停](./long-run-and-ui.md#换班前暂停当前战斗后的窗口)只读核实下一战的干员列表或编队页。看到 `battle_pause.requires_map_return` 时，显式恢复或续跑才会逐页返回，最多两次。证据不足就停。
+- 深入调查默认连续通关 3 次仍未看到条目推进时，`poll` 和 `daemon status` 会[提醒核对条件](./cli-contract.md#肉鸽战后交接与深入调查)。用 `--deep-warn-after N` 调整。提醒不会停止任务。
+
+### 观察与维护
+
+- MuMu 报告 `720×1280` 自然尺寸时，`doctor` 接受旋转后的比例。`doctor --observe` 优先采用有效截图，保留系统报告供排查。
+- [只读 MCP](./agent-integration.md#只看关心的区域) 新增可选的 `approximate` 图片去重，默认关闭。细小文字和计数变化建议保留原图。
+- [本地更新](./local-update.md#刷新可编辑安装)补充可编辑安装缺少 setuptools 时的处理方法。[多步 UI](./long-run-and-ui.md#动态-ui-使用-jsonl-会话) 可复用同一连接。
+- [离线检查](./architecture.md#在-windows-上离线验证)覆盖全部运行时模块，增加 Ruff 简化和安全规则，验证压缩包路径及水月主题的 Core 资源。仅做离线验收，未操作游戏。
+
+### 从首个标签升级
 
 - **需要迁移**。养成、单独升级和高风险自定义公招先 [`--dry-run` 预览](./cli-contract.md#消耗预览与旧脚本迁移)，用户同意后用五分钟内有效的单次令牌提交。普通日常继续使用原命令。已安装的 Skill 请加 `--update` 刷新。
 - [只读 MCP](./agent-integration.md#只看关心的区域) 支持裁剪、等比缩小和相同图片去重。`doctor --observe` 会复查近黑画面。详见[兼容性矩阵](./compatibility.md)。
-- CI 扩展 Pyright 到全部游戏与执行模块。常规检查保留固定版本，维护者可手动检查上游稳定版。新增[贡献指南](../.github/CONTRIBUTING.md)和[安全说明](../.github/SECURITY.md)。
+- 常规检查保留固定版本，维护者可手动检查上游稳定版。新增[贡献指南](../.github/CONTRIBUTING.md)和[安全说明](../.github/SECURITY.md)。
 
 ### 初次使用与更新
 

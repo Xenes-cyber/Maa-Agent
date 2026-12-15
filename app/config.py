@@ -118,7 +118,7 @@ def option(name: str) -> str | None: ...
 def option(name: str, default: _Default) -> str | _Default: ...
 
 
-def option(name, default=None):
+def option(name: str, default: _Default | None = None) -> str | _Default | None:
     return os.environ[name] if name in os.environ else local_options().get(name, default)
 
 
@@ -238,7 +238,7 @@ def worker_fields(settings, *, resolve_resources=True):
     """Keep Core resource discovery lazy, but pin resolved paths for detached workers."""
     from .execution.isolation import configured
     binding = configured()
-    fields = {'_binding': binding.fingerprint} if binding else {}
+    fields: dict[str, str | None] = {'_binding': binding.fingerprint} if binding else {}
     for key in ('cli', 'data', 'adb', 'device', 'profile', 'config'):
         value = getattr(settings, key)
         fields[key] = str(value) if value is not None else None

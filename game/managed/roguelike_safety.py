@@ -2,6 +2,7 @@
 import math
 import time
 
+from ..device.recognition.roguelike import formation_return_target, possible_formation
 from ..errors import InterventionRequired
 from ..execution.cancellation import check_cancel
 from ..execution.core import execute_core
@@ -22,7 +23,7 @@ def capture(settings, folder, theme, timeout):
     return result
 
 
-def prepare_entry(settings, plan, folder, *, finished_exploration=False, cancel_paths=(), timeout: float = 120):
+def prepare_entry(settings, plan, folder, *, finished_exploration=False, automatic=False, cancel_paths=(), timeout: float = 120):
     theme = plan['params']['theme']
     result = {'theme': theme, 'mode': plan['params'].get('mode', 0)}
     deadline = time.monotonic() + timeout
@@ -64,6 +65,23 @@ def prepare_entry(settings, plan, folder, *, finished_exploration=False, cancel_
         if frame['state'] == 'roguelike_theme_blocked':
             raise InterventionRequired('theme_entry_blocked: resume or finish the active theme before changing themes')
     result['before'] = frame
+    if possible_formation(frame):
+        if not plan['resume'] or automatic or finished_exploration:
+            raise InterventionRequired('formation_resume_required: inspect the preserved exploration before explicit --resume')
+        if not formation_return_target(frame):
+            raise InterventionRequired('formation_not_verified: inspect the formation and return arrow before resuming')
+        returned = recover(settings, 'resume', theme, owns_lock=True, folder=folder / 'formation',
+                           cancel_paths=cancel_paths, timeout=remaining_time(),
+                           allow_formation_return=True, expected_formation=frame['state'])
+        result['formation_return'] = returned
+        check_cancel(cancel_paths)
+        if returned.get('executor') == 'cancelled':
+            raise InterruptedError('cancelled')
+        remaining_time()
+        if (returned.get('executor') != 'completed' or not returned.get('recovered')
+                or returned.get('after', {}).get('state') != 'roguelike_map'):
+            raise InterventionRequired('formation_not_verified: inspect the current page before resuming')
+        frame = returned['after']
     if frame['state'] in FINAL_PAGES or finished_exploration and frame['state'] == 'roguelike_hall_active':
         completion = {'source': 'observed_final_page', 'observed_at': frame.get('observed_at'),
                       'body': {'details': {'game_pass': False if frame.get('matches', {}).get('roguelike_failed') else
@@ -97,6 +115,7 @@ def prepare_entry(settings, plan, folder, *, finished_exploration=False, cancel_
 def verify_battle_pause(settings, folder, theme, *, cancel_paths=(), timeout=60):
     deadline = time.monotonic() + timeout
     frame, attempt, reason = {}, 0, 'inspect the retained game before further input'
+    previous_formation = None
     while time.monotonic() < deadline:
         check_cancel(cancel_paths)
         attempt += 1
@@ -105,8 +124,13 @@ def verify_battle_pause(settings, folder, theme, *, cancel_paths=(), timeout=60)
             frame = capture(settings, directory, theme, min(30, deadline - time.monotonic()))
             reason = f"observed {frame['state']}; inspect the retained game before further input"
         except (PermissionError, ValueError) as error:
-            reason = str(error)
+            frame, reason = {}, str(error)
         check_cancel(cancel_paths)
+        formation = frame['state'] if frame and formation_return_target(frame) else None
+        if formation and formation == previous_formation:
+            return {'verified': True, 'observation': frame, 'requires_map_return': True,
+                    'next': 'return_to_map_before_resume', 'message': '已停在编队，须先退回地图'}
+        previous_formation = formation
         if frame.get('state') in FINAL_PAGES | {'roguelike_battle_report', 'roguelike_rewards', 'roguelike_map',
                                                 'roguelike_hall_fresh', 'roguelike_hall_active'}:
             return {'verified': True, 'observation': frame}

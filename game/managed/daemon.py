@@ -25,7 +25,7 @@ from ..contracts import DaemonSnapshot, DaemonStatus, Object, SettlementSummary
 from ..errors import task_error
 from ..execution import TERMINAL_EXECUTORS
 from ..execution.leases import creation_time
-from ..execution.runner import run_folder
+from ..execution.runner import active_settlements, run_folder
 from ..execution.waiting import wait_for_change
 
 BATTLE_JOBS = ('fight', 'advance-stage', 'advance-chain')
@@ -165,19 +165,11 @@ def _snapshot(folder, run_id, host) -> DaemonSnapshot:
         logs['native_files'] = [{'path': str(path), 'bytes': path.stat().st_size} for path in sorted(directory.glob('asst*.log')) if path.is_file()]
     completed = result.get('settlements', [])
     summary: SettlementSummary = {'completed_runs': len(completed), 'last_settlement': completed[-1] if completed else None}
-    finished_dirs = {Path(directory).resolve() for item in result.get('phases', [])
-                     for directory in [item.get('directory') or item.get('execution', {}).get('evidence_dir')]
-                     if directory}
-    active_dir = result.get('active_phase_dir') or (str(Path(logs['events']).parent) if logs.get('events') else None)
-    if active_dir and Path(active_dir).resolve() not in finished_dirs:
-        settlement_file = Path(active_dir) / 'settlements.json'
-        if settlement_file.is_file():
-            active = read_json(settlement_file)
-            already_archived = active.get('last_settlement') in completed
-            if not already_archived:
-                summary['completed_runs'] += active['completed_runs']
-            if active.get('last_settlement') and not already_archived:
-                summary['last_settlement'] = active['last_settlement']
+    active = active_settlements(result)
+    if active and active.get('last_settlement') not in completed:
+        summary['completed_runs'] += active['completed_runs']
+        if active.get('last_settlement'):
+            summary['last_settlement'] = active['last_settlement']
     if result.get('context', {}).get('kind') == 'reclamation':
         summary['completed_runs'] = result['completed_runs']
         if progress and result.get('active_phase') == 'native' and result['executor'] == 'running':
@@ -188,12 +180,19 @@ def _snapshot(folder, run_id, host) -> DaemonSnapshot:
         summary['last_settlement'] = {
             'observed_at': last.get('observed_at'), 'details': last.get('body', {}).get('details', {}),
             **{key: last[key] for key in ('boundary', 'source') if last.get(key)}}
-    return {'run_id': run_id, 'task': host['task_name'], 'state': state, 'executor': result.get('executor'),
-            'process_alive': current is not None and current == state.get('process_creation_time'),
-            'progress': progress, 'settlements': summary, 'logs': logs,
-            'stopped_after_battle': result.get('stopped_after_battle', False),
-            'battle_pause': result.get('battle_pause'),
-            'evidence_dir': str(folder)}
+    snapshot: DaemonSnapshot = {
+        'run_id': run_id, 'task': host['task_name'], 'state': state, 'executor': result.get('executor'),
+        'process_alive': current is not None and current == state.get('process_creation_time'),
+        'progress': progress, 'settlements': summary, 'logs': logs,
+        'stopped_after_battle': result.get('stopped_after_battle', False),
+        'battle_pause': result.get('battle_pause'), 'evidence_dir': str(folder),
+    }
+    deep = result.get('deep_exploration')
+    if result.get('executor') == 'running':
+        deep = active.get('deep_exploration', deep)
+    if deep:
+        snapshot['deep_exploration'] = deep
+    return snapshot
 
 
 def stop(run_id, after_current=False, timeout=30, *, after_battle=False):

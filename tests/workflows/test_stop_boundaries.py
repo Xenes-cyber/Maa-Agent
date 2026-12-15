@@ -125,7 +125,7 @@ class ExplorationDeadlineTests(IsolatedTest):
                 self.assertRaises(InterruptedError):
             roguelike_safety.prepare_entry(self.settings, self.plan, self.root / 'entry')
 
-    def run_with_recovery(self, recover_result, elapsed=10):
+    def run_with_recovery(self, recover_result, elapsed=10, timeout=30):
         def native(*args, **kwargs):
             self.clock[0] = elapsed
             return {'executor': 'failed', 'error': 'native stopped'}
@@ -134,13 +134,17 @@ class ExplorationDeadlineTests(IsolatedTest):
                 patch.object(roguelike, 'resume_overlay'), \
                 patch.object(roguelike, 'execute_core', side_effect=native), \
                 patch.object(recovery, 'recover', return_value=recover_result) as recover_entry:
-            result = roguelike.run(self.settings, self.plan, timeout=30, folder=self.root / 'run', owns_lock=True)
+            result = roguelike.run(self.settings, self.plan, timeout=timeout, folder=self.root / 'run', owns_lock=True)
         return result, recover_entry
 
     def test_automatic_recovery_uses_only_the_remaining_run_budget(self):
         result, recover_entry = self.run_with_recovery({'executor': 'error', 'recovered': False})
         self.assertEqual(result['executor'], 'failed')
         self.assertEqual(recover_entry.call_args.kwargs['timeout'], 20)
+
+    def test_automatic_recovery_allows_ninety_seconds_for_stacked_daily_prompts(self):
+        _, recover_entry = self.run_with_recovery({'executor': 'error', 'recovered': False}, timeout=600)
+        self.assertEqual(recover_entry.call_args.kwargs['timeout'], 90)
 
     def test_expired_run_never_starts_automatic_recovery(self):
         result, recover_entry = self.run_with_recovery({'executor': 'error'}, elapsed=31)

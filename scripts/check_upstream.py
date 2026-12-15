@@ -100,7 +100,7 @@ def validate(args):
             overlay = loop_overlay(root / 'ra1', ra['requested_runs'])
             if not native.lib.AsstLoadResource(str(overlay).encode()):
                 raise RuntimeError('Core rejected the RA-1 loop overlay')
-            resume_themes = ['JieGarden', 'BlackFlow']
+            resume_themes = ['JieGarden', 'BlackFlow', 'Mizuki']
             for theme in resume_themes:
                 overlay = resume_overlay(settings, root / theme, theme)
                 if not native.lib.AsstLoadResource(str(overlay).encode()):
@@ -118,7 +118,7 @@ def validate(args):
                      {'type': 'StartUp', 'params': {'client_type': 'Official', 'start_game_enabled': True}}]
             managed_modes = [{'type': 'Roguelike', 'params': {'theme': theme, 'mode': mode, 'starts_count': 0,
                                                             'investment_enabled': False}}
-                             for theme in ('JieGarden', 'Sarkaz', 'Sami') for mode in (0, 6, 7)]
+                             for theme in ('JieGarden', 'Sarkaz', 'Sami', 'Mizuki') for mode in (0, 6, 7)]
             extra.extend(managed_modes)
             extra.append({'type': 'Reclamation', 'params': ra['params']})
             for task in extra:

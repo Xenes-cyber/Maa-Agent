@@ -92,7 +92,8 @@ class McpTests(CliTest):
                         {'image': True, 'roi': [True, 1, 2, 3]}, {'image': True, 'roi': [0, 0, 1]},
                         {'image': True, 'max_width': 1.5}, {'image': True, 'max_width': True},
                         {'image': True, 'max_width': 1281}, {'image': True, 'max_width': 0},
-                        {'image': True, 'deduplicate': 1}):
+                        {'image': True, 'deduplicate': 1}, {'image': True, 'approximate': True},
+                        {'deduplicate': True, 'approximate': True}, {'image': True, 'deduplicate': True, 'approximate': 1}):
             with self.subTest(options=options), self.assertRaises(ValueError):
                 self.tools.call('observe', options)
         self.load.assert_not_called()

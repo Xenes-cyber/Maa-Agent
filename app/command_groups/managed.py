@@ -5,6 +5,8 @@ from ..config import Settings, read_json
 
 
 def _stop_options(parser):
+    parser.add_argument('--deep-warn-after', type=int, metavar='N',
+                        help='Mode 7 only: advise after N consecutive clears without new objective evidence (default: 3)')
     stopping = parser.add_mutually_exclusive_group()
     stopping.add_argument('--stop-after-current', action='store_true')
     stopping.add_argument('--stop-after-battle', action='store_true')
@@ -42,7 +44,7 @@ def add_commands(sub):
     daemon_start.add_argument('--boss-override', type=Path)
     daemon_start.add_argument('--experimental-boss', action='store_true')
     daemon_start.add_argument('--times', type=int)
-    recovery = sub.add_parser('recover', help='Handle verified daily-sync/announcement pages after the controller stops')
+    recovery = sub.add_parser('recover', help='Recover verified prompts after the controller stops. The resume goal may return from formation to the map.')
     recovery.add_argument('--goal', choices=['resume', 'home', 'settlement'], default='resume')
     recovery.add_argument('--theme')
     recovery.add_argument('--timeout', type=int, default=40, help='Recovery budget in seconds (default: 40)')
@@ -72,6 +74,8 @@ def _start_roguelike(args, source, start):
     options = {'theme': args.theme} if args.command == 'roguelike' else {}
     if args.client_type is not None:
         options['client_type'] = args.client_type
+    if getattr(args, 'deep_warn_after', None) is not None:
+        options['deep_warn_after'] = args.deep_warn_after
     plan = task_plan(source, times=args.times, startup=args.startup, resume=args.resume,
                      mode=getattr(args, 'mode', None), **options)
     if args.boss_override:
@@ -85,6 +89,8 @@ def dispatch(args):
     if args.command == 'roguelike':
         from ..managed.roguelike import run, stop_after_battle, stop_after_current
         if args.run_id:
+            if getattr(args, 'deep_warn_after', None) is not None:
+                raise ValueError('--deep-warn-after is set when starting a mode 7 run')
             if not args.stop_after_current and not getattr(args, 'stop_after_battle', False):
                 raise ValueError('--run-id requires --stop-after-current or --stop-after-battle')
             return True, stop_after_battle(args.run_id) if getattr(args, 'stop_after_battle', False) else stop_after_current(args.run_id)
@@ -105,7 +111,8 @@ def dispatch(args):
             if any(isinstance(t, dict) and t.get('type') == 'Reclamation' for t in document['tasks']):
                 from ..managed import reclamation
                 if (args.mode is not None or args.startup or args.resume or args.client_type is not None or args.stop_after_current
-                        or args.stop_after_battle or args.boss_override or args.experimental_boss):
+                        or args.stop_after_battle or args.boss_override or args.experimental_boss
+                        or args.deep_warn_after is not None):
                     raise ValueError('Reclamation uses the RA-1 task file, --times and --timeout')
                 plan = reclamation.task_plan(document, args.times)
                 return True, daemon.start(Settings.load(), plan, timeout=args.timeout)
@@ -125,6 +132,8 @@ def dispatch(args):
             if args.theme and retained_theme != args.theme:
                 raise ValueError('Settlement context must match the selected theme')
             theme, options['finished_exploration'] = retained_theme, True
+        elif args.goal == 'resume':
+            options['allow_formation_return'] = True
         return True, recover(Settings.load(), args.goal, theme, **options)
     if args.command == 'boss-override':
         from ..managed.boss_override import prepare

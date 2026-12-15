@@ -13,9 +13,9 @@ def validate_screen_action(action):
         x, y, width, height = rect
         if not (x >= 0 and y >= 0 and width > 0 and height > 0 and x + width <= 1280 and y + height <= 720):
             raise ValueError(f'{field} must stay within the normalized 1280x720 game capture')
-    if action.get('type') == 'Swipe' and 'duration' in action:
-        if type(action['duration']) is not int or action['duration'] <= 0:
-            raise ValueError('Swipe duration must be a positive integer in milliseconds')
+    if (action.get('type') == 'Swipe' and 'duration' in action
+            and (type(action['duration']) is not int or action['duration'] <= 0)):
+        raise ValueError('Swipe duration must be a positive integer in milliseconds')
 
 
 def coordinate_action(action, values):

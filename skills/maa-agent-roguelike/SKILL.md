@@ -15,6 +15,7 @@ maa-agent daemon status RUN_ID --wait 30
 
 - 列表按已保存状态筛选。对照 `process_alive`、`executor` 和 `progress`。有活跃控制器时只查进度或按用户要求停下。
 - `settlements.completed_runs` 是已结算次数。通关要看到 `game_pass`。委托、领奖、访谈收录各查对应证据。
+- 深入调查模式 7 默认连续通关 3 次仍未确认条目推进时，`deep_exploration.warning` 为 `deep_exploration_progress_unconfirmed`。向用户报告 `consecutive_passes` 并核对特殊条件，任务继续运行。启动时可加 `--deep-warn-after N` 调整次数。
 - 长期无推进、遇到未知页面或登录异常时保留对局，先看 `why RUN_ID`，核实原控制器已退出。
 
 ## 启动前选择一种情形
@@ -41,5 +42,7 @@ maa-agent daemon status RUN_ID --wait 30
 | 立即停 | `daemon stop RUN_ID`，等待控制器退出，保留游戏对局 |
 | 本局结束停 | `daemon stop RUN_ID --after-current`，等本局结算 |
 | 当前战斗结束交还 | `daemon stop RUN_ID --after-battle`，还要确认 `battle_pause.verified` 为真 |
+
+若 `battle_pause.requires_map_return=true`，报告“已停在编队，须先退回地图”。暂停期间只读。用户要求恢复且原控制器已退出时，使用 `recover --goal resume --theme THEME` 单独退回地图，或用原任务加 `--resume` 续跑。工具逐页核实，最多返回两次。核实失败时保留现场，禁止按固定坐标补点。
 
 只收到停止请求回执时继续查状态。前台任务可用 `roguelike --run-id RUN_ID --stop-after-current` 或 `--stop-after-battle`。跨日恢复要先核实页面，终局用 `recover --goal settlement --from-run RUN_ID`。`settlement_committed` 确认回到大厅或首页，实际收录仍查 `collection_observation`。

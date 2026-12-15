@@ -51,6 +51,7 @@ def _constraints(shape: Any, obj: c.Object) -> None:
         obj['anyOf'] = goals
     elif shape is c.ImageInfo:
         obj['dependentRequired'] = {'sha256': ['omitted'], 'omitted': ['sha256']}
+        obj['dependentSchemas'] = {'omission_reason': {'required': ['omitted'], 'properties': {'omitted': {'const': True}}}}
         fields['roi']['prefixItems'] = [{'minimum': 0}, {'minimum': 0}, {'minimum': 1}, {'minimum': 1}]
     elif shape is c.SpendingPreview:
         obj['allOf'] = [

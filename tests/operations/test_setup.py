@@ -76,7 +76,7 @@ class SetupTests(CliTest):
         adb = folder / 'HD-Adb.exe'
         adb.touch()
         conf = folder / 'bluestacks.conf'
-        with patch.dict(os.environ, {'ProgramData': str(self.root)}):
+        with patch.dict(os.environ, {'PROGRAMDATA': str(self.root)}):
             conf.write_text('bst.enable_adb_access="1"\n'
                             'bst.instance.Pie64.adb_port="5555"\n'
                             'bst.instance.Pie64.status.adb_port="5587"\n'
@@ -155,7 +155,10 @@ class SetupTests(CliTest):
             for size, status, width in (
                     ('Physical size: 1920x1080', 'passed', 1920),
                     ('Physical size: 1280x720\nOverride size: 1280x800', 'warning', 1280),
-                    ('Physical size: 720x1280', 'warning', 720),
+                    ('Physical size: 720x1280', 'passed', 720),
+                    ('Physical size: 1600x900\nOverride size: 1080x1920', 'passed', 1080),
+                    ('Physical size: 900x1440', 'warning', 900),
+                    ('Physical size: 0x0', 'warning', 0),
                     ('wm size unavailable', 'warning', None)):
                 with self.subTest(size=size):
                     _, result = self.invoke('doctor')
@@ -165,6 +168,12 @@ class SetupTests(CliTest):
                     self.assertTrue(resolution['ok'])
                     self.assertEqual(resolution['status'], status)
                     self.assertEqual(resolution['detail'].get('width'), width)
+                    if width is not None:
+                        self.assertEqual(resolution['detail']['aspect_16_9'], status == 'passed')
+                    if width == 720:
+                        self.assertEqual(resolution['detail']['source'], 'physical')
+                        self.assertFalse(resolution['detail']['landscape_16_9'])
+                        self.assertNotIn('fix', resolution)
 
     def test_setup_accepts_all_clients_supported_by_startup(self):
         for client in ('Official', 'Bilibili', 'YoStarEN', 'YoStarJP', 'YoStarKR', 'txwy'):

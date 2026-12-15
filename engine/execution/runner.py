@@ -6,7 +6,7 @@ import sys
 import threading
 import time
 from collections import deque
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from pathlib import Path
 from uuid import uuid4
 
@@ -124,11 +124,10 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
     if frames:
         # Rotation may remove the original callbacks before the next review.
         from ..artifacts.timeline import action_evidence
-        try:
+        # Keep the incrementally saved frames and the actual executor status if this write fails.
+        with suppress(OSError):
             write_json(folder / 'frames.json', {'time_base': 'executor_wall_seconds', 'frames': frames,
                                                 'action_evidence': action_evidence(folder)})
-        except OSError:
-            pass  # Keep the incrementally saved frames and the actual executor status.
     if asynchronous:
         evidence = asynchronous[0]
     elif log.failure_seen.is_set():
@@ -290,9 +289,35 @@ def worker(run_id):
         write_json(folder / 'result.json', result)
 
 
+def active_settlements(result: dict) -> dict:
+    """Use the active directory, not a repeated phase name or an archived snapshot."""
+    events = result.get('logs', {}).get('events')
+    active_dir = result.get('active_phase_dir') or (Path(events).parent if events else None)
+    if not active_dir:
+        return {}
+    active = Path(active_dir).resolve()
+    for item in result.get('phases', []):
+        directory = item.get('directory') or item.get('execution', {}).get('evidence_dir')
+        if directory and Path(directory).resolve() == active:
+            return {}
+    try:
+        return read_json(active / 'settlements.json')
+    except FileNotFoundError:
+        return {}
+
+
+def _poll_snapshot(folder):
+    result = read_json(folder / 'result.json')
+    context = result.get('context') or {}
+    if (isinstance(context, dict) and context.get('kind') == 'roguelike' and context.get('mode') == 7
+            and result.get('executor') == 'running' and (deep := active_settlements(result).get('deep_exploration'))):
+        result['deep_exploration'] = deep
+    return result
+
+
 def poll(run_id: str, *, wait: float = 0) -> Poll:
     folder = run_folder(run_id)
-    result = wait_for_change(lambda: read_json(folder / 'result.json'), wait)
+    result = wait_for_change(lambda: _poll_snapshot(folder), wait)
     if code := saved_error_code(result):
         result['error_code'] = code
     restore_evidence(result, folder)

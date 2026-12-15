@@ -1,6 +1,7 @@
 """Interpret a single frame in page and prompt priority order."""
 import re
 
+from ..contracts import PageFacts
 from .recognition import roguelike
 from .recognition.prompts import (
     auto_deploy_save_prompt,
@@ -201,7 +202,7 @@ def _read_stage(result, raw_words, compact):
         result['difficulty'] = 'standard'
 
 
-def interpret(words, flags=None):
+def interpret(words, flags=None) -> PageFacts:
     flags = flags or {}
     raw_words = list(words)
     words = [w for w in raw_words if w.get('score', 0) >= .75 and w.get('text')]
@@ -217,7 +218,7 @@ def interpret(words, flags=None):
         stars = 3
     elif flags.get('stars_2') and not flags.get('stars_3'):
         stars = 2
-    result = {
+    result: PageFacts = {
         'state': state, 'outcome': 'unknown', 'kills': None, 'leaks': None, 'stars': stars,
         'remaining_life': None, 'auto_deploy_unlocked': True if '可以使用代理指挥了' in compact else None,
         'stage_text': [w['text'] for w in words if w['box'][0] > 750 and w['box'][1] < 180],

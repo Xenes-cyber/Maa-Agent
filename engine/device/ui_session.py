@@ -217,8 +217,8 @@ def session(settings, *, vision=None, input_stream=None, output_stream=None, sto
     from .vision import Vision
     source, output = input_stream or sys.stdin, output_stream or sys.stdout
     _stop_policy(stop_on_error)
-    if input_stream is None and hasattr(source, 'reconfigure'):
-        source.reconfigure(encoding='utf-8')
+    if input_stream is None and (reconfigure := getattr(source, 'reconfigure', None)):
+        reconfigure(encoding='utf-8')
     folder = RUNS / uuid4().hex
     result = {'run_id': folder.name, 'executor': 'running', 'requests': 0, 'evidence_dir': str(folder)}
 

@@ -78,9 +78,9 @@ class UpstreamValidationTests(unittest.TestCase):
             self.assertTrue(result['borrow_missing_copilot_accepted'])
             self.assertTrue(result['custom_infrast_accepted'])
             self.assertEqual(result['entry_themes_loaded'], ['Phantom', 'Mizuki', 'Sami', 'Sarkaz', 'JieGarden', 'BlackFlow'])
-            self.assertEqual(result['resume_themes_loaded'], ['JieGarden', 'BlackFlow'])
+            self.assertEqual(result['resume_themes_loaded'], ['JieGarden', 'BlackFlow', 'Mizuki'])
             self.assertEqual({(item['theme'], item['mode']) for item in result['managed_modes_accepted']},
-                             {(theme, mode) for theme in ('JieGarden', 'Sarkaz', 'Sami') for mode in (0, 6, 7)})
+                             {(theme, mode) for theme in ('JieGarden', 'Sarkaz', 'Sami', 'Mizuki') for mode in (0, 6, 7)})
             loaded = [Path(call.args[0].decode()).resolve() for call in native.lib.AsstLoadResource.call_args_list]
             self.assertIn((args.work_dir / 'JieGarden/resume-resources').resolve(), loaded)
             self.assertIn((args.work_dir / 'BlackFlow/resume-resources').resolve(), loaded)
@@ -129,6 +129,29 @@ class ReleaseTests(unittest.TestCase):
                         {'assets': [{**asset, 'browser_download_url': 'https://example.org/x.zip'}]}):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 release_asset(project, {**release, **changes})
+
+    def test_unsafe_zip_paths_or_links_abort_before_any_member_is_written(self):
+        import hashlib
+        import stat
+        import zipfile
+
+        from scripts import check_releases
+        for name in ('../outside', r'folder\..\outside', '/rooted', 'D:/drive', 'folder/file:stream', 'link'):
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, 'w') as archive:
+                archive.writestr('safe/MaaCore.dll', b'synthetic')
+                entry = zipfile.ZipInfo(name)
+                if name == 'link':
+                    entry.external_attr = (stat.S_IFLNK | 0o777) << 16
+                archive.writestr(entry, b'../outside')
+            payload = buf.getvalue()
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as folder, \
+                    patch.object(check_releases, 'urlopen', return_value=io.BytesIO(payload)):
+                root = Path(folder)
+                with self.assertRaisesRegex(ValueError, 'Unsafe archive member'):
+                    check_releases.extract(root, 'https://github.com/example.zip',
+                                           hashlib.sha256(payload).hexdigest(), 'MaaCore.dll')
+                self.assertFalse(list(root.iterdir()))
 
     def test_runtime_archives_are_verified_before_extraction_or_execution(self):
         import hashlib

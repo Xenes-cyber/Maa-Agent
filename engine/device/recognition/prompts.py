@@ -10,7 +10,7 @@ def daily_supplies_prompt(words):
 
 
 def monthly_sign_in_prompt(words):
-    if not any('签' in w.get('text', '') for w in words):
+    if not any('签' in w.get('text', '') for w in words) or daily_supplies_prompt(words):
         return False
     titles = joined_words(words, [0, 0, 1200, 260], .8)
     if not any(re.fullmatch(r'(?:十[一二]?|[一二三四五六七八九]|0?[1-9]|1[0-2])月签到', normalized(w['text']))
@@ -54,6 +54,13 @@ def defer_video_download(words):
                and w.get('text', '').replace(' ', '').startswith(('暂', '稍后', '以后'))
                and '下载' in w['text'] and 250 <= w['box'][0] <= 600 and 420 <= w['box'][1] <= 580]
     return choices[0] if len(choices) == 1 else None
+
+
+def waiting_for_dismissal(state: str, actions: list[str]) -> bool:
+    """A supply overlay can reveal the signed calendar once more after its first close."""
+    if state == 'monthly_sign_in' and state in actions:
+        return actions.count(state) >= 2 or 'daily_supplies' not in actions[actions.index(state) + 1:]
+    return state in ('daily_supplies', 'exploration_notes', 'roguelike_notes_update', 'roguelike_tutorial') and state in actions
 
 
 def modal_target(observation):

@@ -172,11 +172,11 @@ def prepare_entry(settings, folder, paths, deadline, record, *, settling=False):
                     return
                 raise InterventionRequired('ra1_panel_not_verified: inspect RA-1 construction progress')
             advance = label(frame, '点击继续', BOTTOM)
-            if advance and label(frame, 'RA-1', [920, 540, 340, 130]) and label(frame, '10/10', [120, 465, 430, 205]):
-                if 'continue' not in attempts:
-                    pending = True
-                    tap('continue', advance, 2.5)
-                    continue
+            if (advance and 'continue' not in attempts and label(frame, 'RA-1', [920, 540, 340, 130])
+                    and label(frame, '10/10', [120, 465, 430, 205])):
+                pending = True
+                tap('continue', advance, 2.5)
+                continue
             finish = label(frame, '完成建设', BOTTOM)
             if finish and (settling or 'continue' in actions) and not finished:
                 tap('finish', finish, 2.5)

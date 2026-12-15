@@ -3,6 +3,8 @@ import math
 import time
 from datetime import UTC, datetime
 
+from ..contracts import DeepExplorationStatus
+
 
 def phase_files(directory):
     """Locations published for daemon status while the native worker owns a phase."""
@@ -15,6 +17,41 @@ def phase_files(directory):
             'output': str(directory / 'core.log'),
         },
     }
+
+
+class DeepExplorationProgress:
+    """Mode 7 advisory only. A clear does not prove an investigation objective was met."""
+
+    def __init__(self, threshold: int = 3, previous: DeepExplorationStatus | None = None):
+        self.threshold = threshold
+        self.passes = previous['consecutive_passes'] if previous else 0
+        self.max_skipped = previous['max_skipped_rewards'] if previous else 0
+        self.skipped = 0
+
+    def selection(self, task: str) -> bool:
+        # Core can replay the same completed rewards before each StartExplore.
+        # Only a larger number skipped in one selection is new evidence.
+        if task == 'DeepExploration':
+            self.skipped = 0
+        elif task == 'DeepExplorationRewardMiss':
+            self.skipped += 1
+            if self.skipped > self.max_skipped:
+                self.max_skipped = self.skipped
+                self.passes = 0
+                return True
+        return False
+
+    def finish(self, passed: bool) -> None:
+        self.skipped = 0
+        self.passes = self.passes + 1 if passed else 0
+
+    def complete(self) -> None:
+        self.passes = 0
+
+    def state(self) -> DeepExplorationStatus:
+        return {'threshold': self.threshold, 'consecutive_passes': self.passes,
+                'max_skipped_rewards': self.max_skipped,
+                'warning': 'deep_exploration_progress_unconfirmed' if self.passes >= self.threshold else None}
 
 
 class ReclamationProgress:

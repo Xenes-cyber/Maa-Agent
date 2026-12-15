@@ -16,6 +16,7 @@ from ..config import (
     worker_fields,
     write_json,
 )
+from ..contracts import Object
 from ..execution import leases
 from ..execution.logio import ProcessLog
 from ..execution.ownership import device_lock
@@ -44,7 +45,7 @@ def _read_result(path, previous, *, final=False, terminated=False):
                 raise ValueError('UI worker result requires a JSON object')
             return result
         except (FileNotFoundError, PermissionError, ValueError) as error:
-            if not final or (terminated and isinstance(error, FileNotFoundError) and not previous):
+            if deadline is None or (terminated and isinstance(error, FileNotFoundError) and not previous):
                 return previous
             if time.monotonic() >= deadline:
                 return {**previous, 'result_read_error': str(error)}
@@ -117,7 +118,7 @@ def worker(folder):
     folder = Path(folder)
     request = read_json(folder / 'request.json')
     lease = ExitStack()
-    result = {'executor': 'running', 'phase': 'initializing', 'input_status': 'not_sent'}
+    result: Object = {'executor': 'running', 'phase': 'initializing', 'input_status': 'not_sent'}
     current = None
     def publish():
         write_json(folder / 'result.json', result)

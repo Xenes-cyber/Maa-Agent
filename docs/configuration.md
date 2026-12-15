@@ -84,9 +84,11 @@ both files from `backup` to the same relative paths under `config/` and
 run `maa-agent doctor`. Check `configuration`, `maa_core` and `resources`.
 
 When ADB is connected, `doctor` reads `wm size` and prefers Android's override
-size. A portrait, non-16:9 or unknown display produces a warning. Rotation
-may change the actual frame. Use `doctor --observe` to check the normalized
-capture with permission to view the screen. A screenshot may be saved locally.
+size. Android may report dimensions before rotation. Both 720×1280 and
+1280×720 pass the aspect check. Other ratios and unknown sizes produce a
+warning. With permission to view the screen, use `doctor --observe`. A valid
+1280×720 capture takes precedence and `resolution` keeps the original values
+in `detail.reported`. A screenshot may be saved locally.
 The `capture_quality` check retries a near-black frame once after 0.4 seconds.
 A recovered frame raises a warning. Two near-black frames fail the check.
 See the [compatibility matrix](compatibility.md) for troubleshooting.

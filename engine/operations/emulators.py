@@ -40,7 +40,7 @@ def _ldplayer(path):
 
 def _sources(player):
     if player.name.lower() == 'hd-player.exe':
-        if base := os.environ.get('ProgramData'):
+        if base := os.environ.get('PROGRAMDATA'):
             for name in ('BlueStacks_nxt', 'BlueStacks', 'BlueStacks_nxt_cn'):
                 conf = Path(base) / name / 'bluestacks.conf'
                 if conf.is_file():

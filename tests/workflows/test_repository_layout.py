@@ -1,6 +1,7 @@
 """The repository layout is part of the maintenance contract."""
 import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path, PurePosixPath
 
@@ -8,6 +9,19 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class RepositoryLayoutTests(unittest.TestCase):
+    def test_typecheck_covers_every_runtime_module_in_the_packaged_namespace(self):
+        from scripts.check_types import project
+        expected = {Path('maa_agent.py')}
+        for source in ('app', 'engine', 'game', 'skills', 'tasks'):
+            expected.update(path.relative_to(ROOT) for path in (ROOT / source).rglob('*.py'))
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            sources, count = project(directory)
+            self.assertEqual(set(sources.values()), expected)
+            self.assertEqual(count, len(expected))
+            self.assertEqual(sources[directory / 'maa_agent/operations/mcp.py'], Path('engine/operations/mcp.py'))
+            self.assertEqual(sources[directory / 'maa_agent/cli.py'], Path('app/cli.py'))
+
     def test_agent_guide_stays_short_and_routes_to_packaged_skills(self):
         guide = (ROOT / 'AGENTS.md').read_text(encoding='utf-8')
         self.assertLessEqual(len(guide.splitlines()), 60)

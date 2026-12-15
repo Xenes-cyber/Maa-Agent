@@ -1,13 +1,28 @@
 """Store full observations and prepare their public, compact form."""
+from collections.abc import Mapping
+from typing import Any, overload
 from uuid import uuid4
 
 from ..config import write_json
+from ..contracts import Object
 from . import retention
 
 
-def compact(value):
+@overload
+def compact(value: Mapping[str, Any]) -> Object: ...
+
+
+@overload
+def compact(value: list[Any]) -> list[Any]: ...
+
+
+@overload
+def compact(value: object) -> object: ...
+
+
+def compact(value: object) -> object:
     """Omit raw OCR and matches without changing retained task evidence."""
-    if isinstance(value, dict):
+    if isinstance(value, Mapping):
         return {k: compact(v) for k, v in value.items() if k not in ('words', 'matches', 'recognized_text')}
     if isinstance(value, list):
         return [compact(v) for v in value]

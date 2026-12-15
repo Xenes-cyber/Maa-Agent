@@ -36,6 +36,7 @@ class NativeSession:
         self.at_battle_boundary = False
         self.last_combat_end = None
         self.at_settlement = False
+        self.deep_exploration = None
         self.roguelike_mode, self.max_runs, self.mode_completion = 0, None, None
         self.roguelike_settlements = []
         self.progress = None
@@ -157,13 +158,21 @@ class NativeSession:
         elif what in ('StageInfo', 'RoguelikeBattleStart') or (message == 20001 and task == 'StartAction'):
             self.at_battle_boundary = False
 
+        deep = self.deep_exploration
+        if deep is not None and message == 20001 and deep.selection(task):
+            self.settlements_dirty.set()
+
         # Modes 6/7 can reach the terminal page without a normal settlement callback.
         if (self.roguelike_mode in (6, 7) and message == 20001
                 and task in ('GamePass', 'MissionFailedFlag2') and not self.at_settlement):
+            if deep is not None and not self.mode_completion:
+                deep.finish(task == 'GamePass')
             boundary = {'game_pass': task == 'GamePass', 'mode': self.roguelike_mode}
             self._reach_settlement({**event, 'source': 'native_process_boundary', 'boundary': boundary},
                                    enforce_limit=True)
         if what == 'RoguelikeSettlement':
+            if deep is not None and not self.at_settlement and body.get('details', {}).get('game_pass') is False:
+                deep.finish(False)
             self._reach_settlement(event)
         elif message == 20002 and body.get('subtask') == 'RoguelikeSettlementTask':
             self._reach_settlement()
@@ -173,6 +182,9 @@ class NativeSession:
         completed = {6: 'MonthlySquadCompleted', 7: 'DeepExplorationCompleted'}.get(self.roguelike_mode)
         if completed and what == completed:
             self.mode_completion = event
+            if deep is not None:
+                deep.complete()
+                self.settlements_dirty.set()
 
     def _publish_settlements(self, folder):
         with self.lock:
@@ -180,6 +192,8 @@ class NativeSession:
                 return
             pending = {'completed_runs': len(self.roguelike_settlements),
                        'last_settlement': self.roguelike_settlements[-1] if self.roguelike_settlements else None}
+            if self.deep_exploration is not None:
+                pending['deep_exploration'] = self.deep_exploration.state()
             self.settlements_dirty.clear()
         try:
             write_json(folder / 'settlements.json', pending)
@@ -191,7 +205,11 @@ class NativeSession:
     def _configure_run(self, tasks, control):
         self.failure_requested.clear()
         self.failure_capture = None
-        from ..managed.progress import Progress, ReclamationProgress
+        from ..managed.progress import (
+            DeepExplorationProgress,
+            Progress,
+            ReclamationProgress,
+        )
         if control.get('reclamation'):
             self.progress = ReclamationProgress()
         else:
@@ -203,6 +221,9 @@ class NativeSession:
         self.boundary_stop.clear()
         self.at_settlement = bool(control.get('at_exploration_boundary'))
         self.roguelike_mode = next((task.get('params', {}).get('mode', 0) for task in tasks if task['type'] == 'Roguelike'), 0)
+        self.deep_exploration = None
+        if self.roguelike_mode == 7:
+            self.deep_exploration = DeepExplorationProgress(control.get('deep_warn_after', 3), control.get('deep_exploration'))
         self.max_runs, self.mode_completion = control.get('max_runs'), None
         self.roguelike_settlements = []
         self.settlement_images = []
@@ -342,6 +363,8 @@ class NativeSession:
                           stopped_after_current=self.boundary_stop.is_set(), settlement_images=self.settlement_images)
             result.update(stopped_after_battle=self.battle_stop.is_set(), last_combat_end=self.last_combat_end)
             result['at_exploration_boundary'] = self.at_settlement
+        if self.deep_exploration is not None:
+            result['deep_exploration'] = self.deep_exploration.state()
         if self.mode_completion:
             result['mode_completion'] = self.mode_completion
         return result

@@ -24,6 +24,81 @@ def final_words(archive=False):
     return words
 
 
+def formation_frame(*, squad=False, missing=(), extra=(), labels=()):
+    matches = {'roguelike_return': {'box': [19, 13, 142, 45]}}
+    if squad:
+        matches.update(roguelike_quick_formation={'box': [850, 40, 290, 46]},
+                       roguelike_start_action={'box': [927, 625, 325, 77]})
+        words = [word('快捷编队', (932, 40, 115, 40)), word('开始行动', (943, 631, 177, 60))]
+    else:
+        matches.update(roguelike_formation_confirm={'box': [1040, 630, 190, 48]},
+                       roguelike_formation_clear={'box': [856, 640, 39, 38]})
+        words = [word('快捷编队', (890, 31, 123, 38)), word('确认', (1110, 643, 72, 32))]
+    words.extend(word(label) for label in labels)
+    matches.update({key: {'box': [111, 111, 48, 48]} for key in extra})
+    for key in missing:
+        matches.pop(key)
+    return {**interpret(words, {key: True for key in matches}), 'words': words, 'matches': matches}
+
+
+class FormationHandoffTests(IsolatedTest):
+    def test_recovery_assets_use_the_return_arrow_and_the_native_formation_regions(self):
+        resource = self.root / 'resource'
+        self.save(resource / 'tasks/Roguelike/base.json', {'Roguelike@ReturnToMap': {'template': 'Return.png'}})
+        assets = recovery_assets(resource, 'Mizuki')
+        self.assertEqual(assets['roguelike_return'], ('Return.png', [0, 0, 180, 80]))
+        self.assertEqual(assets['roguelike_formation_clear'], ('RoguelikeQuickFormationClearAndReselect.png', [821, 608, 139, 112]))
+        self.assertEqual(assets['roguelike_formation_confirm'][0], 'Roguelike@FormationConfirm.png')
+        self.assertEqual(assets['roguelike_quick_formation'][0], 'Roguelike@QuickFormation.png')
+        self.assertEqual(assets['roguelike_start_action'][0], 'Roguelike@StartAction.png')
+
+    def test_each_page_needs_its_own_controls_and_no_conflicting_evidence(self):
+        self.assertEqual(formation_frame()['state'], 'roguelike_operator_list')
+        self.assertEqual(formation_frame(squad=True)['state'], 'roguelike_formation')
+        for squad in (False, True):
+            for control in formation_frame(squad=squad)['matches']:
+                weak = formation_frame(squad=squad, missing=[control], extra=['menu'], labels=['干员'])
+                self.assertNotIn(weak['state'], ('roguelike_operator_list', 'roguelike_formation', 'roguelike_map'))
+            for extra in ('battle', 'battle_support', 'battle_formation_clear'):
+                conflict = formation_frame(squad=squad, extra=[extra])
+                self.assertNotIn(conflict['state'], ('roguelike_operator_list', 'roguelike_formation'))
+            normal = formation_frame(squad=squad, labels=['助战干员', '编队1'])
+            self.assertEqual(normal['state'], 'formation')
+        self.assertNotEqual(formation_frame(extra=['roguelike_start_action'])['state'], 'roguelike_operator_list')
+
+    def test_pause_requires_two_consecutive_matching_screens_and_never_sends_input(self):
+        page = formation_frame()
+        shots = [page, PermissionError('busy'), page, formation_frame(squad=True), page, page]
+        with patch('maa_agent.device.ui_worker.single', side_effect=shots) as single, patch.object(safety.time, 'sleep'):
+            pause = safety.verify_battle_pause(self.settings, self.root, 'Mizuki')
+        self.assertTrue(pause['verified'])
+        self.assertTrue(pause['requires_map_return'])
+        self.assertEqual(pause['next'], 'return_to_map_before_resume')
+        self.assertEqual(pause['observation']['state'], 'roguelike_operator_list')
+        self.assertEqual(single.call_count, len(shots))
+        self.assertTrue(all(call.args[1:3] == ('shot', []) and call.kwargs['recovery'] for call in single.call_args_list))
+
+    def test_pause_rejects_an_ordinary_or_partially_visible_formation(self):
+        clock = [0.]
+        def shot(*args, **kwargs):
+            clock[0] += 1
+            return formation_frame(squad=True, labels=['助战干员']) if clock[0] == 1 else formation_frame(
+                missing=['roguelike_formation_clear'], extra=['menu'], labels=['干员'])
+        with patch('maa_agent.device.ui_worker.single', side_effect=shot), patch.object(safety.time, 'sleep'), \
+                patch.object(safety.time, 'monotonic', side_effect=lambda: clock[0]):
+            result = safety.verify_battle_pause(self.settings, self.root, 'Mizuki', timeout=3)
+        self.assertFalse(result['verified'])
+
+    def test_generic_home_navigation_never_uses_a_menu_behind_roguelike_formation(self):
+        from maa_agent.device.vision import Vision
+        observer = Vision.__new__(Vision)
+        observer.observe = Mock(side_effect=[formation_frame(extra=['menu']), frame('home')])
+        observer.click_match = Mock()
+        with patch.object(safety.time, 'sleep'), self.assertRaisesRegex(ValueError, 'formation'):
+            observer.home()
+        observer.click_match.assert_not_called()
+
+
 class EntrySafetyTests(IsolatedTest):
     def setUp(self):
         super().setUp()
@@ -110,6 +185,31 @@ class EntrySafetyTests(IsolatedTest):
             self.prepare(frame('roguelike_theme_blocked'))
         self.native.assert_not_called()
 
+    def test_explicit_resume_requires_fresh_map_after_return_from_formation(self):
+        self.plan['resume'] = True
+        self.finalize.return_value = {'executor': 'completed', 'recovered': True, 'after': frame('roguelike_map')}
+        result = self.prepare(formation_frame())
+        self.assertEqual(result['route'], 'preserved_exploration')
+        self.assertEqual(result['after']['state'], 'roguelike_map')
+        self.assertEqual(self.finalize.call_args.kwargs['expected_formation'], 'roguelike_operator_list')
+        self.assertTrue(self.finalize.call_args.kwargs['allow_formation_return'])
+        self.finalize.return_value['after'] = frame('unknown')
+        with self.assertRaisesRegex(ValueError, 'formation_not_verified'):
+            self.prepare(formation_frame())
+        self.native.assert_not_called()
+
+    def test_fresh_automatic_and_ordinary_formation_entries_never_go_back(self):
+        with self.assertRaisesRegex(ValueError, 'resume_required'):
+            self.prepare(formation_frame())
+        self.plan['resume'] = True
+        with self.assertRaisesRegex(ValueError, 'formation'):
+            self.prepare(formation_frame(), automatic=True)
+        for page in (formation_frame(squad=True, labels=['助战干员']), formation_frame(missing=['roguelike_return'])):
+            with self.assertRaisesRegex(ValueError, 'formation'):
+                self.prepare(page)
+        self.finalize.assert_not_called()
+        self.native.assert_not_called()
+
     def test_preserved_map_uses_the_original_mode(self):
         self.plan['resume'] = True
         result = self.prepare(frame('roguelike_map'))
@@ -148,6 +248,43 @@ class SettlementRecoveryTests(IsolatedTest):
         self.current.observe.side_effect = frames
         return recovery.recover(self.settings, options.pop('goal', 'settlement'), 'Sami', vision=self.current,
                                 owns_lock=True, folder=self.root / 'recover', **options)
+
+    def test_explicit_resume_recovery_returns_once_per_verified_page(self):
+        operators, squad = formation_frame(), formation_frame(squad=True)
+        squad['matches']['roguelike_return'] = {'box': [12, 12, 142, 45]}
+        result = self.recover(operators, operators, operators, squad, squad, squad, frame('roguelike_map'),
+                              goal='resume', allow_formation_return=True)
+        self.assertTrue(result['recovered'], result)
+        self.assertEqual(result['after']['state'], 'roguelike_map')
+        self.assertEqual(result['actions'], ['back_from_operator_list', 'back_from_formation'])
+        self.assertEqual([call.args[0]['box'] for call in self.current.click_match.call_args_list],
+                         [[19, 13, 142, 45], [12, 12, 142, 45]])
+        self.current.controller.post_click.assert_not_called()
+
+    def test_formation_return_never_acts_automatically_or_on_weak_evidence(self):
+        offscreen = formation_frame()
+        offscreen['matches']['roguelike_return']['box'] = [920, 640, 145, 45]
+        for initial, options in [(formation_frame(), {}), (formation_frame(), {'goal': 'home'}),
+                                 (formation_frame(), {'goal': 'settlement'}),
+                                 (offscreen, {'allow_formation_return': True}),
+                                 (formation_frame(squad=True, labels=['助战干员']), {'allow_formation_return': True}),
+                                 (formation_frame(missing=['roguelike_formation_clear']), {'allow_formation_return': True})]:
+            result = self.recover(initial, initial, **{'goal': 'resume', **options})
+            self.assertEqual(result['executor'], 'error')
+            self.assertIn('formation', result['error'])
+            self.assertFalse(result['recovered'])
+        self.current.click_match.assert_not_called()
+
+    def test_formation_return_stops_on_unexpected_page_or_reversed_sequence(self):
+        operators, squad = formation_frame(), formation_frame(squad=True)
+        for unexpected in (frame('unknown'), frame('roguelike_battle_report'), frame('in_battle'),
+                           frame('daily_supplies'), operators):
+            self.current.reset_mock()
+            result = self.recover(operators, operators, squad, squad, unexpected, goal='resume', allow_formation_return=True)
+            self.assertFalse(result['recovered'])
+            self.assertIn('formation', result['error'])
+            self.assertEqual(self.current.click_match.call_count, 2)
+            self.current.controller.post_click.assert_not_called()
 
     def test_recorded_overview_and_archive_are_distinct_pages(self):
         self.assertEqual(interpret(final_words())['state'], 'roguelike_settlement_overview')

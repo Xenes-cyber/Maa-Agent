@@ -56,3 +56,27 @@ class LongPollTests(CliTest):
         self.assertEqual(code, 0, result)
         self.assertEqual(result['progress']['last_signal'], 'next')
         self.scheduler.assert_called_once()
+
+    def test_both_queries_wake_for_live_investigation_warnings_and_prefer_archived_results(self):
+        prior = {'threshold': 3, 'consecutive_passes': 2, 'max_skipped_rewards': 1, 'warning': None}
+        warning = {**prior, 'consecutive_passes': 3, 'warning': 'deep_exploration_progress_unconfirmed'}
+        active = self.folder / 'resume-1'
+        record = {'executor': 'running', 'context': {'kind': 'roguelike', 'mode': 7},
+                  'active_phase_dir': str(active), 'deep_exploration': prior}
+        def publish(snapshot):
+            self.save(active / 'settlements.json', {'completed_runs': 1, 'last_settlement': None, 'deep_exploration': snapshot})
+        def update(_):
+            publish(next(changes))
+        for command in (('poll',), ('daemon', 'status')):
+            self.save(self.record, record)
+            publish(prior)
+            changes = iter([warning])
+            with patch('time.sleep', side_effect=update):
+                code, result = self.invoke(*command, 'abc', '--wait', '30')
+            self.assertEqual(code, 0, result)
+            self.assertEqual(result['deep_exploration'], warning)
+            self.assertEqual(result['executor'], 'running')
+            self.save(self.record, {**record, 'executor': 'completed', 'phases': [{'directory': str(active)}]})
+            code, result = self.invoke(*command, 'abc')
+            self.assertEqual((code, result['deep_exploration']), (0, prior))
+            self.assertFalse((self.folder / 'cancel').exists())

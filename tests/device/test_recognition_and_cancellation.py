@@ -1,7 +1,7 @@
 import io
 import json
 from contextlib import nullcontext
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from maa_agent.device import state, ui, ui_session
 from maa_agent.device.recognition import roguelike
@@ -10,6 +10,21 @@ from tests.regression_helpers import IsolatedTest, word
 
 
 class PageRecognitionTests(IsolatedTest):
+    def test_missing_framework_details_stop_recognition_but_a_normal_miss_is_valid(self):
+        from maa_agent.device.vision import Vision
+        observer = Vision.__new__(Vision)
+        observer.tasker = Mock()
+        job = observer.tasker.post_recognition.return_value
+        node = Mock(node_id_list=[11])
+        for task, detail in ((None, None), (Mock(node_id_list=[]), None), (node, None), (node, Mock(recognition=None))):
+            job.get.return_value = task
+            observer.tasker.get_node_detail.return_value = detail
+            with self.subTest(task=task, detail=detail), self.assertRaisesRegex(RuntimeError, 'OCR recognition'):
+                observer.recognize('OCR', None, None)
+        job.get.return_value = node
+        observer.tasker.get_node_detail.return_value = Mock(recognition=Mock(hit=False))
+        self.assertFalse(observer.recognize('OCR', None, None).hit)
+
     def test_ocr_iterator_preserves_the_same_state_and_facts_as_a_list(self):
         cases = [
             [word('开始行动', (1080, 630, 150, 50)), word('地图'), word('DS-8', (900, 100, 120, 25))],

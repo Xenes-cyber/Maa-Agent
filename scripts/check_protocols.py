@@ -31,8 +31,12 @@ def synthetic_server():
             self.last_image = np.zeros((720, 1280, 3), dtype=np.uint8)
             self.last_image[0, 0] = (20, 30, self.count)
             self.last_image[100:460, 200:840] = (10, 50, 90)
+            if self.count >= 11:
+                self.last_image += min(self.count - 10, 2)
+            if self.count >= 13:
+                self.last_image[500:525, 401:426] = 255
             return {'observed_at': '2026-12-13T00:00:00Z', 'screenshot': None,
-                    'state': 'settlement', 'stars': 3, 'words': [{'text': '中文测试'}], 'count': self.count}
+                    'state': 'settlement', 'stars': 3 if self.count < 14 else 2, 'words': [{'text': '中文测试'}], 'count': self.count}
 
     settings = Settings(Path('missing'), Path('.'), Path('missing'), 'offline', resources=Path('.'))
     with patch.object(Settings, 'load', return_value=settings), patch('maa_agent.device.vision.Vision', Capture):
@@ -70,7 +74,8 @@ async def check_server(root, *, synthetic):
             info = crop.structuredContent['image_info']
             assert info['roi'] == request['roi'] and info['size'] == [320, 180] and info['source_size'] == [1280, 720]
             for invalid in ({'roi': [1, 2]}, {'size': [0, 180]}, {'source_size': [1280]}, {'omitted': True},
-                            {'sha256': '0' * 64}, {'sha256': 'not-a-digest', 'omitted': False}):
+                            {'sha256': '0' * 64}, {'sha256': 'not-a-digest', 'omitted': False},
+                            {'sha256': 'a' * 64, 'omitted': False, 'omission_reason': 'similar'}):
                 assert not frame_schema.is_valid({**crop.structuredContent, 'image_info': {**info, **invalid}}), invalid
             with Image.open(io.BytesIO(base64.b64decode(crop.content[1].data))) as decoded:
                 assert decoded.size == (320, 180) and decoded.getpixel((0, 0)) == (90, 50, 10)
@@ -82,7 +87,7 @@ async def check_server(root, *, synthetic):
             repeat = again.structuredContent
             frame_schema.validate(repeat)
             assert repeat['outcome'] == 'full_clear' and repeat['count'] == 5
-            assert repeat['image_info']['omitted'] is True
+            assert repeat['image_info']['omitted'] is True and repeat['image_info']['omission_reason'] == 'identical'
             assert repeat['image_info']['sha256'] == first.structuredContent['image_info']['sha256']
             resized = await client.call_tool('observe', {**request, 'max_width': 160})
             assert len(resized.content) == 2
@@ -90,6 +95,21 @@ async def check_server(root, *, synthetic):
                 changed = await client.call_tool('observe', {'image': True, 'deduplicate': True})
                 assert changed.structuredContent['count'] == count and len(changed.content) == 2
                 assert changed.structuredContent['image_info']['omitted'] is False
+            approximate = {'image': True, 'deduplicate': True, 'approximate': True}
+            # Tiny noise, slow cumulative drift, a small new button, then an outcome change.
+            reference = None
+            for count, omit in enumerate((False, True, True, False, False, False), 9):
+                response = await client.call_tool('verify', approximate)
+                assert not response.isError, response.content
+                observed = response.structuredContent
+                frame_schema.validate(observed)
+                assert observed['count'] == count and observed['image_info']['omitted'] is omit, observed
+                assert len(response.content) == (1 if omit else 2)
+                if omit:
+                    assert observed['image_info']['omission_reason'] == 'similar'
+                    assert observed['image_info']['sha256'] != reference
+                else:
+                    reference = observed['image_info']['sha256']
             assert (await client.call_tool('observe', {'image': True, 'roi': [1, 1, 1280, 720]})).isError
         else:
             result = await client.call_tool('poll', {'run_id': 'abc', 'wait': 1})
@@ -131,7 +151,14 @@ def check_schemas(root):
     from maa_agent.managed import daemon
     write_json(root / 'data/runs/abc/host.json', {'task_name': 'Maa-Agent-abc'})
     with patch.object(runner, 'RUNS', root / 'data/runs'), patch.object(daemon, 'scheduler', return_value={}):
-        validators['daemon-status'].validate(daemon.status('abc'))
+        status = daemon.status('abc')
+        validators['daemon-status'].validate(status)
+    advisory = {'threshold': 3, 'consecutive_passes': 3, 'max_skipped_rewards': 0,
+                'warning': 'deep_exploration_progress_unconfirmed'}
+    for key, data in [('daemon-status', status), ('poll', result), ('result', result)]:
+        validators[key].validate({**data, 'deep_exploration': advisory})
+        for invalid in ({'threshold': 0}, {'consecutive_passes': -1}, {'warning': 'stalled'}):
+            assert not validators[key].is_valid({**data, 'deep_exploration': {**advisory, **invalid}})
     assert not validators['poll'].is_valid({**result, 'executor': 'made_up'})
     assert not validators['poll'].is_valid({**result, 'handoff': {'next': 'poll'}})
 
@@ -190,7 +217,7 @@ async def check():
         async with asyncio.timeout(60):
             await check_server(root, synthetic=False)
             await check_server(root, synthetic=True)
-    print('MCP stdio, read-only tools, UTF-8, fresh PNGs and controller reuse passed')
+    print('MCP stdio, read-only tools, UTF-8, exact and approximate PNG deduplication, controller reuse passed')
 
 
 if __name__ == '__main__':

@@ -13,26 +13,20 @@ ROOT = Path(__file__).resolve().parents[1]
 def project(directory):
     tools = tomllib.loads((ROOT / 'pyproject.toml').read_text(encoding='utf-8'))['tool']
     settings = tools['pyright']
-    targets = {Path(path) for path in settings['include'] + tools['maa-agent']['typecheck']}
-    sources = {}
-    include = []
-    matched = set()
+    # The source launcher lives alongside the package only in the checkout.
+    launcher = Path('maa_agent.py')
+    sources = {directory / launcher: launcher}
+    shutil.copyfile(ROOT / launcher, directory / launcher)
     for package, source in tools['setuptools']['package-dir'].items():
         for path in (ROOT / source).rglob('*.py'):
             dest = directory.joinpath(*package.split('.'), path.relative_to(ROOT / source))
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(path, dest)
-            relative = path.relative_to(ROOT)
-            sources[dest] = relative
-            coverage = {target for target in targets if relative.is_relative_to(target)}
-            if coverage:
-                include.append(dest.relative_to(directory).as_posix())
-                matched.update(coverage)
-    if targets != matched:
-        raise ValueError(f'No packaged Python sources found for {targets - matched}')
-    settings['include'] = sorted(include)
+            sources[dest] = path.relative_to(ROOT)
+    # Check every shipped module, including new packages, without a second folder list.
+    settings['include'] = sorted(path.relative_to(directory).as_posix() for path in sources)
     (directory / 'pyrightconfig.json').write_text(json.dumps(settings), encoding='utf-8')
-    return sources, len(include)
+    return sources, len(sources)
 
 
 def main():

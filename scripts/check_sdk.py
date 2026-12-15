@@ -59,7 +59,8 @@ def check_doctor_frames(root):
     dark[20:40, 20:80] = 48
     settings = Settings(root / 'offline.exe', root, root / 'disabled.exe', 'offline', resources=root)
     with patch.object(Settings, 'load', return_value=settings), \
-            patch.object(doctor, '_command', return_value='device'), patch.object(doctor, 'summary', return_value={}), \
+            patch.object(doctor, '_command', side_effect=lambda args, *a: 'Physical size: 1280x800' if args[-1] == 'size' else 'device'), \
+            patch.object(doctor, 'summary', return_value={}), \
             patch.object(doctor, 'missing_assets', return_value=[]), \
             patch('maa_agent.execution.ownership.adb_paths', return_value={'status': 'aligned'}), \
             patch('maa_agent.device.vision.Vision', OfflineObserver):
@@ -69,8 +70,43 @@ def check_doctor_frames(root):
             quality = next(row for row in report['checks'] if row['name'] == 'capture_quality')
             assert quality['status'] == status and report['ok'] == (status != 'failed'), report
             assert quality['detail']['frames'] == len(frames) and next(images, None) is None
+            resolution = next(row for row in report['checks'] if row['name'] == 'resolution')
+            if status == 'failed':
+                assert resolution['status'] == 'warning' and resolution['detail']['source'] == 'physical'
+            else:
+                assert resolution['status'] == 'passed' and 'fix' not in resolution
+                assert resolution['detail']['source'] == 'capture' and resolution['detail']['landscape_16_9']
+                assert resolution['detail']['height'] == 720 and resolution['detail']['reported']['height'] == 800
             if status != 'passed':
                 assert quality['fix']
+
+
+def check_formation_frames(observer, frame, controls_by_file):
+    from maa_agent.device.recognition.roguelike import formation_return_target
+    from maa_agent.device.state import interpret
+    from maa_agent.device.templates import recovery_assets
+
+    assets = recovery_assets(observer.settings.data, 'Mizuki')
+    names = ['roguelike_return', 'roguelike_formation_confirm', 'roguelike_formation_clear',
+             'roguelike_quick_formation', 'roguelike_start_action']
+    observer.templates = dict(zip(names, controls_by_file, strict=True))
+    observer.template_rois = {key: assets[key][1] for key in names}
+    for state, controls in [('roguelike_operator_list', names[1:3]), ('roguelike_formation', names[3:])]:
+        frame.fill(0)
+        for key in controls:
+            x, y, _, _ = observer.template_rois[key]
+            frame[y + 5:y + 29, x + 5:x + 37] = controls_by_file[observer.templates[key]]
+        for visible in (False, True):
+            if visible:
+                frame[20:44, 30:62] = controls_by_file[observer.templates['roguelike_return']]
+            matches = {key: observer.match(key, frame) for key in names}
+            observation = {**interpret([], matches), 'matches': matches}
+            target = formation_return_target(observation)
+            if visible and (observation['state'] != state or not target or target['box'] != [30, 20, 32, 24]):
+                raise RuntimeError(f'Missing verified {state} return arrow')
+            if not visible and (observation['state'] == state or target):
+                raise RuntimeError('Formation recovery accepted an absent arrow')
+    frame.fill(0)
 
 
 def run(root):
@@ -109,6 +145,9 @@ def run(root):
     Tasker.set_stdout_level(LoggingLevelEnum.Off)
     (root / 'bundle/image').mkdir(parents=True)
     Image.fromarray(template[:, :, ::-1]).save(root / 'bundle/image/sdk-template.png')
+    controls = {f'control-{index}.png': np.roll(template, index, axis=1) for index in range(5)}
+    for name, control in controls.items():
+        Image.fromarray(control[:, :, ::-1]).save(root / 'bundle/image' / name)
     write_json(root / 'bundle/pipeline/observe.json', {'Observe': {'recognition': 'DirectHit', 'action': 'DoNothing'}})
     resource = Resource()
     wait(resource.post_bundle(root / 'bundle'))
@@ -131,6 +170,7 @@ def run(root):
         raise RuntimeError('Offline multi-template recovery recognition failed')
     observer.settings = SimpleNamespace(data=root)
     observer.controller = controller
+    check_formation_frames(observer, frame, controls)
     observer.templates = {'battle': 'sdk-template.png'}
     frame[20:44, 1160:1192] = template
     with patch('maa_agent.artifacts.retention.retention_checkpoint'):
@@ -139,7 +179,7 @@ def run(root):
         raise RuntimeError(f'Offline battle capture failed: {shot}')
     print(json.dumps({'sdk_version': Library.version(), 'capture_shape': list(captured.shape),
                       'template_box': match.raw_detail['best']['box'], 'recovery_variants_checked': True,
-                      'battle_hud_checked': True, 'doctor_frames_checked': True, 'offline': True}))
+                      'formation_frames_checked': True, 'battle_hud_checked': True, 'doctor_frames_checked': True, 'offline': True}))
     tasker.post_stop().wait()
     del observer, tasker, controller, resource
 
