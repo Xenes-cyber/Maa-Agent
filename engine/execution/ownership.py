@@ -3,10 +3,10 @@ import csv
 import json
 import os
 import subprocess
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
-from ..config import RUNTIME
+from ..config import RUNTIME, file_lock
 
 LOCK_DIRECTORY = Path(os.environ.get('LOCALAPPDATA', Path.home() / 'AppData/Local')) / 'Maa-Agent/locks'
 
@@ -62,26 +62,18 @@ def device_lock():
     from ..accounts.guard import assert_clear
     assert_clear()
     RUNTIME.mkdir(parents=True, exist_ok=True)
-    LOCK_DIRECTORY.mkdir(parents=True, exist_ok=True)
-    with (LOCK_DIRECTORY / 'device.lock').open('a+b') as file:
-        import msvcrt
-        file.seek(0)
+    with ExitStack() as stack:
         try:
-            if file.read(1) == b'':
-                file.write(b'0')
-                file.flush()
-            file.seek(0)
-            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
-        except OSError as error:
+            stack.enter_context(file_lock(LOCK_DIRECTORY / 'device.lock', timeout=0))
+        except TimeoutError as error:
             raise DeviceBusy('device_busy: another harness operation owns the device') from error
-        try:
-            output = subprocess.check_output(['tasklist','/FI','IMAGENAME eq maa.exe','/FO','CSV','/NH'], encoding='utf-8', errors='replace', creationflags=subprocess.CREATE_NO_WINDOW)
-            owners = [{'image': row[0], 'pid': row[1]} for row in csv.reader(output.splitlines())
-                      if len(row) > 1 and row[0].lower() == 'maa.exe']
-            if owners:
-                owners = process_paths(owners)
-                raise DeviceBusy(f'device_busy: external MAA/maa-cli processes: {owners}; close an idle desktop MAA window or stop the other controller first', owners)
-            yield
-        finally:
-            file.seek(0)
-            msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
+        output = subprocess.check_output(
+            ['tasklist', '/FI', 'IMAGENAME eq maa.exe', '/FO', 'CSV', '/NH'],
+            encoding='utf-8', errors='replace', creationflags=subprocess.CREATE_NO_WINDOW)
+        owners = [{'image': row[0], 'pid': row[1]} for row in csv.reader(output.splitlines())
+                  if len(row) > 1 and row[0].lower() == 'maa.exe']
+        if owners:
+            owners = process_paths(owners)
+            raise DeviceBusy(f'device_busy: external MAA/maa-cli processes: {owners}; close an idle desktop MAA window or stop the other controller first', owners)
+        assert_clear()
+        yield

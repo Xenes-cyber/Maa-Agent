@@ -3,7 +3,7 @@ from functools import wraps
 from pathlib import Path
 
 from ..artifacts.log_reader import timestamp
-from ..config import read_json, write_json
+from ..config import file_lock, read_json, write_json
 from .currency import inventory_reading
 
 ITEMS = {'originite': '4002', 'orundum': '4003'}
@@ -12,21 +12,8 @@ ITEMS = {'originite': '4002', 'orundum': '4003'}
 def serialized(operation):
     @wraps(operation)
     def invoke(*args, **kwargs):
-        import msvcrt
-        path = stop_path().with_name('currency-state.lock')
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open('a+b') as file:
-            file.seek(0)
-            if file.read(1) == b'':
-                file.write(b'0')
-                file.flush()
-            file.seek(0)
-            msvcrt.locking(file.fileno(), msvcrt.LK_LOCK, 1)
-            try:
-                return operation(*args, **kwargs)
-            finally:
-                file.seek(0)
-                msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
+        with file_lock(stop_path().with_name('currency-state.lock')):
+            return operation(*args, **kwargs)
     return invoke
 
 
