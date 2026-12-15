@@ -1,5 +1,7 @@
 """Device ownership, process execution, task records and cancellation."""
 
+from ..errors import error_code
+
 TERMINAL_EXECUTORS = ('completed', 'failed', 'cancelled', 'timed_out', 'error', 'stalled')
 
 
@@ -11,3 +13,4 @@ def record_task_exception(result, error):
     if result['executor'] == 'running':
         result['executor'] = 'error'
     result['error'] = str(error)
+    result.setdefault('error_code', error_code(error)[0])

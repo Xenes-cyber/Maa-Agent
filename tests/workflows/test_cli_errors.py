@@ -16,6 +16,25 @@ class ErrorContractTests(CliTest):
         self.assertEqual(errors.error_code(PermissionError('access denied')), ('environment', 5))
         self.assertEqual(errors.error_code(ValueError('ADB not found: adb.exe')), ('environment', 5))
 
+    def test_only_an_error_identifier_can_select_an_exit_category(self):
+        for text in (r'Invalid path C:\configure\not_verified\file.json', 'stage: no_progress',
+                     'operator: ADB not found: null', 'Choose a setting for --reconfigure',
+                     'upstream name: currency_guard_stopped', 'device_busy.json', 'unknown_page.config'):
+            with self.subTest(text=text):
+                self.assertEqual(errors.error_code(ValueError(text)), ('bad_arguments', 2))
+                self.assertEqual(errors.saved_error_code({'error': text}), 'execution_failed')
+        self.assertEqual(errors.error_code(ValueError('stage_not_verified: configuration')), ('intervention_required', 3))
+        self.assertEqual(errors.error_code(OSError('device_busy: disk')), ('environment', 5))
+        self.assertEqual(errors.error_code(errors.UpstreamFormat('unknown_page')), ('upstream_format', 5))
+
+    def test_persisted_error_category_wins_over_free_text_without_affecting_poll(self):
+        from maa_agent.execution import record_task_exception
+        result = {'executor': 'running'}
+        record_task_exception(result, errors.InterventionRequired('device_busy: copied OCR text'))
+        self.assertEqual(result['error_code'], 'intervention_required')
+        self.assertEqual(errors.result_exit(result, 'advance-stage'), 3)
+        self.assertEqual(errors.result_exit(result, 'poll'), 0)
+
     def test_timeouts_and_pending_input_have_different_next_steps(self):
         for error in (TimeoutError('File lock wait exceeded'), TimeoutExpired('worker', 5)):
             self.assertEqual(errors.error_code(error), ('timeout', 1))

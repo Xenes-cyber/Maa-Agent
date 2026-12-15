@@ -2,12 +2,28 @@
 from subprocess import TimeoutExpired
 
 
-class InterventionRequired(ValueError):
+class CommandError(ValueError):
+    code, exit_status = 'bad_arguments', 2
+
+
+class InterventionRequired(CommandError):
     code, exit_status = 'intervention_required', 3
 
 
-class NotFound(ValueError):
+class NotFound(CommandError):
     code, exit_status = 'not_found', 2
+
+
+class UpstreamFormat(CommandError):
+    code, exit_status = 'upstream_format', 5
+
+
+class ConfigurationError(CommandError):
+    code, exit_status = 'environment', 5
+
+
+class EnvironmentFailure(RuntimeError):
+    code, exit_status = 'environment', 5
 
 
 class PendingOperation(TimeoutError):
@@ -15,29 +31,45 @@ class PendingOperation(TimeoutError):
     code, exit_status = 'intervention_required', 3
 
 
+_INTERVENTIONS = {
+    'currency_guard_stopped', 'currency_evidence_required', 'unknown_page', 'not_verified',
+    'precondition_failed', 'resume_required', 'settlement_context_required', 'story_waiting_for_user',
+    'auto_deploy_save_waiting_for_user', 'battle_active', 'battle_context_required', 'stage_selection',
+    'special_training_required', 'no_progress', 'theme_entry_blocked', 'identity_not_verified',
+}
+_EXIT_CODES = {cls.code: cls.exit_status for cls in (
+    CommandError, InterventionRequired, NotFound, UpstreamFormat, ConfigurationError)}
+_EXIT_CODES.update(device_busy=4, currency_guard_stopped=3, no_progress=3, timeout=1, execution_failed=1)
+
+
+def _legacy_category(message):
+    """Compatibility for records and workers that only carry a message."""
+    prefix = message.strip().lower().partition(':')[0]
+    if prefix in ('device_busy', 'upstream_format', 'not_found'):
+        return prefix
+    if (prefix in _INTERVENTIONS or prefix.isidentifier() and prefix.endswith('_not_verified')
+            or prefix.startswith('ambiguous stage ')):
+        return 'intervention_required'
+    if prefix in ('game_data_missing', 'adb not found', 'maa cli not found', 'maa profile not found',
+                  'maacore resource load failed', 'maacore adb connection failed') or prefix.startswith(
+            ('maa cli not found;', 'set core_dir in ', 'maa_agent_profile must be ')):
+        return 'environment'
+    return None
+
+
 def error_code(error):
-    if isinstance(error, (InterventionRequired, NotFound, PendingOperation)):
+    if isinstance(error, (CommandError, EnvironmentFailure, PendingOperation)):
         return error.code, error.exit_status
     if isinstance(error, FileNotFoundError):
         return 'not_found', 2
-    lowered = str(error).lower()
     if isinstance(error, (TimeoutError, TimeoutExpired)):
-        if lowered.startswith(('daemon_stop_pending', 'executor_stop_not_verified')):
+        if str(error).lower().partition(':')[0] in ('daemon_stop_pending', 'executor_stop_not_verified'):
             return 'intervention_required', 3
         return 'timeout', 1
-    if 'device_busy' in lowered:
-        return 'device_busy', 4
-    if 'upstream_format' in lowered:
-        return 'upstream_format', 5
-    if lowered.startswith('not_found:'):
-        return 'not_found', 2
-    if any(word in lowered for word in ('currency_', 'unknown_page', 'not_verified', 'precondition_failed',
-                                       'resume_required', 'settlement_context_required', 'story_waiting_for_user', 'auto_deploy_save_waiting_for_user', 'battle_active', 'battle_context_required', 'ambiguous stage', 'special_training_required', 'no_progress', 'theme_entry_blocked')):
-        return 'intervention_required', 3
-    if isinstance(error, (OSError, ImportError)) or any(word in lowered for word in
-            ('game_data_missing', 'not found:', 'core_dir', 'resource load failed', 'adb connection failed',
-             'maa_agent_profile', 'profile not', 'configure', 'configuration')):
+    if isinstance(error, (OSError, ImportError)):
         return 'environment', 5
+    if code := _legacy_category(str(error)):
+        return code, _EXIT_CODES[code]
     if isinstance(error, (ValueError, TypeError)):
         return 'bad_arguments', 2
     return 'execution_failed', 1
@@ -97,7 +129,7 @@ def result_exit(result, command, operation=None):
         result.setdefault('error_code', 'execution_failed')
         return 1
     if result.get('error') or result.get('executor') in ('failed', 'cancelled', 'timed_out', 'error', 'stalled'):
-        code, status = error_code(RuntimeError(str(result.get('error', 'execution_failed'))))
+        code = saved_error_code(result) or 'execution_failed'
         result.setdefault('error_code', code)
-        return status
+        return _EXIT_CODES.get(code, 1)
     return 0
