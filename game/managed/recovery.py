@@ -161,7 +161,8 @@ class _Recovery:
             self.result.update(goal_status='theme_entry_blocked', error_code='intervention_required',
                                next='resume_or_finish_existing_theme')
             raise InterventionRequired(f'theme_entry_blocked: another theme has an active exploration; inspect it before entering {self.theme}')
-        if len(self.actions) >= 6:
+        # A sixth dismissal can reveal the home screen. Verify it without another input.
+        if len(self.actions) >= 6 and state != 'home':
             raise ValueError('recovery_limit: inspect the retained exploration and modal evidence')
         if state in _MODAL_PAGES:
             self.handle_modal(frame)

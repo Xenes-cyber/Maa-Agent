@@ -126,12 +126,17 @@ class ResumeAndOcrTests(IsolatedTest):
         self.assertEqual(interpret(words)['state'], 'daily_supplies')
         self.assertIsNone(modal_target({'state': 'monthly_sign_in', 'words': words}))
 
-    def test_signed_calendar_reopens_only_after_verified_supplies(self):
+    @staticmethod
+    def _cross_day_prompts():
         words = [word('十二月签到', (108, 55, 180, 40)), word('月卡配给（已签到）')]
         calendar = {**interpret(words), 'words': words}
         supplies = {'state': 'daily_supplies', 'words': [word('今日配给', (560, 70, 160, 40))]}
         sync = {'state': 'data_sync_prompt', 'words': [word('确认', (760, 480, 80, 30))]}
         announcement = {'state': 'announcement', 'matches': {'announcement_close': {'box': [1175, 40, 58, 58]}}}
+        return sync, calendar, supplies, announcement
+
+    def test_signed_calendar_reopens_only_after_verified_supplies(self):
+        sync, calendar, supplies, announcement = self._cross_day_prompts()
         for direct in (False, True):
             clock = [0.]
             frames = [sync, calendar, calendar, supplies, supplies, calendar, calendar, announcement]
@@ -154,6 +159,23 @@ class ResumeAndOcrTests(IsolatedTest):
                 self.assertEqual([call.args[0]['box'] for call in vision.click_match.call_args_list],
                                  [[760, 480, 80, 30], [1201, 53, 30, 30], [1000, 1, 270, 340],
                                   [1201, 53, 30, 30], [1175, 40, 58, 58]])
+
+    def test_cross_day_last_action_allows_home_verification_but_no_seventh_input(self):
+        sync, calendar, supplies, announcement = self._cross_day_prompts()
+        for goal, last in (('resume', {'state': 'home'}), ('home', {'state': 'home'}), ('resume', announcement)):
+            vision = Mock()
+            frames = [sync, calendar, supplies, calendar, announcement, {'state': 'reward'}]
+            vision.observe.side_effect = lambda last=last, frames=frames, **kw: frames.pop(0) if frames else last
+            with self.subTest(goal=goal, last=last['state']), patch('maa_agent.device.vision.wait'), \
+                    patch.object(recovery.time, 'monotonic', side_effect=range(140)), patch.object(recovery.time, 'sleep'):
+                result = recovery.recover(self.settings, goal, vision=vision, owns_lock=True,
+                                          folder=self.root / 'last-action', timeout=90)
+                self.assertEqual(vision.click_match.call_count, 5)
+                vision.controller.post_click.assert_called_once_with(640, 650)
+                if last['state'] == 'home':
+                    self.assertTrue(result['recovered'], result.get('error'))
+                else:
+                    self.assertIn('recovery_limit', result['error'])
 
     def test_recover_cli_timeout_for_all_goals_and_retained_theme(self):
         import argparse
