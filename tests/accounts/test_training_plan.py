@@ -214,7 +214,24 @@ class TrainingPlanTests(CliTest):
         report = self.calculate(plan)[1]
         self.assertEqual(report['status'], 'incomplete')
         self.assertEqual(report['materials']['a']['direct'], 1)
-        self.assertIn('skill_level', {x['field'] for x in report['unresolved']})
+        self.assertEqual(report['unresolved'], [
+            {'operator': '甲', 'field': 'skill_level', 'reason': 'inspection_needed'}])
+
+    def test_unknown_skill_in_a_batch_can_meet_mastery_gate_without_guessing_upgrade_costs(self):
+        self.owned.update(elite=2, skill_level=None, masteries=[None, 0, None])
+        self.operator['skills'][1] = {'levelUpCostCond': [{'levelUpCost': [cost('a', 2)]}]}
+        six = {'operator': '甲', 'native': {'skill_level': 6}}
+        seven = {'operator': '甲', 'native': {'skill_level': 7}}
+        mastery = {'operator': '甲', 'native': {'skill_mastery': [0, 1, 0]}}
+        status, report = self.calculate([six, seven, mastery, seven, mastery])
+        self.assertEqual(status, 0, report)
+        self.assertEqual(report['status'], 'incomplete')
+        self.assertEqual(report['unresolved'], [
+            {'operator': '甲', 'field': 'skill_level', 'reason': 'inspection_needed'}])
+        self.assertEqual(set(report['materials']), {'a'})
+        self.assertEqual(report['materials']['a']['direct'], 2)
+        partial = self.calculate([six, mastery])[1]
+        self.assertIn('requires_skill_level_7', {row['reason'] for row in partial['unresolved']})
 
     def test_module_unlock_boundary_uses_initial_level_and_preserves_unknowns(self):
         self.owned.update(elite=2, level=1, modules=None)

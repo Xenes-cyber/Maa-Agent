@@ -50,6 +50,66 @@ class SupportTests(CliTest):
         self.assertEqual(why['totals']['errors'], 1)
         self.assertTrue(why['has_evidence'])
 
+    def test_poll_and_bundle_classify_old_failures_without_modifying_the_saved_task(self):
+        for saved, expected in (
+            ({'executor': 'error', 'error': 'operator_page_not_verified: ' + self.private}, 'intervention_required'),
+            ({'executor': 'failed', 'error': 'precondition_failed: ' + self.private}, 'intervention_required'),
+            ({'executor': 'timed_out'}, 'timeout'),
+            ({'executor': 'timed_out', 'error': self.private}, 'timeout'),
+            ({'executor': 'error', 'error': 'device_busy: ' + self.private}, 'device_busy'),
+            ({'executor': 'error', 'error': 'upstream_format: ' + self.private}, 'upstream_format'),
+            ({'executor': 'failed', 'error': self.private}, 'execution_failed'),
+        ):
+            with self.subTest(expected=expected, executor=saved['executor']):
+                path = self.save(self.folder / 'result.json', saved)
+                before = path.read_bytes()
+                status, result = self.invoke('poll', self.folder.name)
+                self.assertEqual(status, 0, result)
+                self.assertEqual(result['executor'], saved['executor'])
+                self.assertEqual(result.get('error_code'), expected)
+                status, bundle = self.invoke('support-bundle', self.folder.name)
+                self.assertEqual(status, 0, bundle)
+                with ZipFile(bundle['file']) as archive:
+                    task = json.loads(archive.read('why.json'))
+                self.assertEqual(task['error_code'], expected)
+                self.assertNotIn('PrivateName', str(task))
+                self.assertNotIn('NOT_FOR_EXPORT', str(task))
+                self.assertEqual(path.read_bytes(), before)
+
+    def test_archived_timeouts_keep_the_distinction_between_a_delay_and_uncertain_input(self):
+        for message, expected in (
+            ('navigation_timeout: inspect startup/navigation phases', 'timeout'),
+            ('File lock wait exceeded 10s: ' + self.private, 'timeout'),
+            ('timeout', 'timeout'),
+            ('Framework operation timed out; do not blindly repeat inputs', 'intervention_required'),
+            ('daemon_stop_pending: cancellation marker retained', 'intervention_required'),
+            ('precondition_failed: timeout', 'intervention_required'),
+            ('Could not read timeout.json', 'execution_failed'),
+        ):
+            with self.subTest(message=message):
+                self.save(self.folder / 'result.json', {'executor': 'error', 'error': message})
+                status, result = self.invoke('poll', self.folder.name)
+                self.assertEqual((status, result.get('error_code')), (0, expected))
+
+    def test_saved_codes_win_and_a_game_outcome_alone_does_not_create_an_error(self):
+        for saved, expected in (
+            ({'executor': 'error', 'error': 'not_verified', 'error_code': 'no_progress',
+              'native': {'error_code': 'timeout'}}, 'no_progress'),
+            ({'executor': 'failed', 'error': 'unclassified',
+              'native': {'error_code': 'currency_guard_stopped'}}, 'currency_guard_stopped'),
+            ({'executor': 'completed', 'game_result': 'failed', 'context': {'kind': 'roguelike'}}, None),
+            ({'executor': 'running', 'error': None}, None),
+            ({'executor': 'error', 'error': {'raw': self.private}}, None),
+        ):
+            with self.subTest(expected=expected, executor=saved['executor']):
+                self.save(self.folder / 'result.json', saved)
+                status, result = self.invoke('poll', self.folder.name)
+                self.assertEqual((status, result.get('error_code')), (0, expected))
+                status, bundle = self.invoke('support-bundle', self.folder.name)
+                self.assertEqual(status, 0, bundle)
+                with ZipFile(bundle['file']) as archive:
+                    self.assertEqual(json.loads(archive.read('why.json'))['error_code'], expected or 'unknown')
+
     def test_task_categories_and_recorded_core_version_survive_without_a_device(self):
         self.save(self.folder / 'request.json', {'context': {'kind': 'story', 'note': self.private}})
         self.save(self.folder / 'result.json', {'executor': 'starting', 'game_result': 'not_applicable',

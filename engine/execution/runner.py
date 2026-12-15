@@ -21,6 +21,7 @@ from ..config import (
     write_json,
 )
 from ..device.state import stage_matches, verdict
+from ..errors import saved_error_code
 from . import TERMINAL_EXECUTORS
 from .cancellation import check_cancel
 from .logio import ProcessLog, worker_log
@@ -281,6 +282,8 @@ def worker(run_id):
 def poll(run_id):
     folder = run_folder(run_id)
     result = read_json(folder / 'result.json')
+    if code := saved_error_code(result):
+        result['error_code'] = code
     restore_evidence(result, folder)
     candidates = [folder / 'cli.log'] + sorted(folder.glob('cli.[0-9]*.log'), reverse=True)
     recent = []
