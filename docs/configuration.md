@@ -129,6 +129,7 @@ where they were, and commands run outside Maa-Agent keep their own settings.
 
 | Environment variable | Meaning |
 | --- | --- |
+| MAA_AGENT_MIRROR_PREFIX | Optional HTTPS prefix for public game tables and the PRTS operator catalog. Appends the entire source URL to the prefix. Leave empty for direct requests. No credentials, query or fragment. |
 | MAA_AGENT_CLI | Installed maa / maa.exe |
 | MAA_AGENT_CLIENT_TYPE | Default client for startup tasks, such as Official or Bilibili |
 | MAA_AGENT_FULL_OUTPUT | Use `1` or `true` in the environment or `.env`, or `full_output = true` in TOML, for complete `intel stage` and `copilot search` results. Explicit `--compact` and `--full` take precedence |

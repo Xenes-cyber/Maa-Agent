@@ -89,6 +89,7 @@ def add_navigation(sub):
     intel_ops = intel.add_subparsers(dest='operation', required=True)
     sync_intel = intel_ops.add_parser('sync')
     sync_intel.add_argument('--from', dest='source', type=Path)
+    sync_intel.add_argument('--resume', action='store_true', help='Reuse verified downloads from the same source')
     sync_intel.add_argument('--game-data', type=Path)
     stage_intel = intel_ops.add_parser('stage')
     _output_mode(stage_intel)
@@ -186,7 +187,7 @@ def dispatch(args):
         return True, result
     if args.command == 'intel':
         from ..battle import intel
-        return True, (intel.sync(args.source, args.game_data) if args.operation == 'sync' else
+        return True, (intel.sync(args.source, args.game_data, resume=args.resume) if args.operation == 'sync' else
                       intel.stage(args.stage, activity=args.activity, stage_id=args.stage_id,
                                   directory=args.game_data, refresh=args.refresh))
     if args.command == 'navigate':

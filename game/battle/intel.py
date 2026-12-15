@@ -1,14 +1,15 @@
 """Explicitly fetched game data, stage facts and conservative static checks."""
+import hashlib
 import json
 import re
 from datetime import UTC, datetime
 from pathlib import Path
-from urllib.request import Request, urlopen
+from urllib.request import urlopen
 
-from .. import __version__
 from ..config import DATA, option, project_path, write_json
 from ..config import read_json as read
 from ..errors import InterventionRequired, NotFound
+from ..operations.downloads import fetch_bytes, public_url
 
 BASE = 'https://raw.githubusercontent.com/Kengxxiao/ArknightsGameData/master/zh_CN/gamedata/'
 TABLES = {name: f'excel/{name}.json' for name in
@@ -35,19 +36,55 @@ def table(name, directory=None, required=True):
     return {}
 
 
-def download(relative, target):
-    with urlopen(Request(BASE + relative, headers={'User-Agent': f'Maa-Agent/{__version__}'}), timeout=45) as response:
-        try:
-            value = json.load(response)
-        except (ValueError, UnicodeError) as error:
-            raise ValueError(f'upstream_format: game table JSON failed: {relative}: {error}') from error
+def _digest(path):
+    with path.open('rb') as source:
+        return hashlib.file_digest(source, 'sha256').hexdigest()
+
+
+def _cached(target, metadata, url):
+    try:
+        info = read(metadata)
+        if (isinstance(info, dict) and info.get('url') == url
+                and info.get('sha256') == _digest(target)):
+            return info
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def download(relative, target, *, resume=False, report=None):
+    url = public_url(BASE + relative)
+    metadata = target.with_suffix(target.suffix + '.http.json')
+    cache = _cached(target, metadata, url)
+    etag = cache.get('etag')
+    if not isinstance(etag, str) or not re.fullmatch(r'(?:W/)?"[!-~]{0,512}"', etag):
+        etag = None
+    if resume and cache:
+        data, method = None, 'resumed'
+    else:
+        data, etag = fetch_bytes(url, urlopen, etag=etag)
+        method = 'not_modified' if data is None else 'downloaded'
+    if report is not None:
+        report.update(retrieval=method, source=url)
+    if data is None:
+        data = target.read_bytes()
+        if hashlib.sha256(data).hexdigest() != cache['sha256']:
+            raise ValueError('upstream_format: cached table changed during synchronization, retry sync')
+    try:
+        value = json.loads(data)
+    except (ValueError, UnicodeError) as error:
+        raise ValueError(f'upstream_format: game table JSON failed: {relative}: {error}') from error
     if not isinstance(value, dict):
         raise ValueError(f'upstream_format: game table {relative} requires a JSON object')
-    write_json(target, value)
+    if method == 'downloaded':
+        write_json(target, value)
+        write_json(metadata, {'url': url, 'sha256': _digest(target), 'etag': etag})
     return value
 
 
-def sync(source=None, directory=None):
+def sync(source=None, directory=None, *, resume=False):
+    if source and resume:
+        raise ValueError('--resume applies to remote sync only')
     target = root(directory)
     rows, skipped = [], []
     if source:
@@ -56,6 +93,7 @@ def sync(source=None, directory=None):
         source = nested if nested.is_dir() else source
     for name, relative in TABLES.items():
         path = target / relative
+        report = {}
         if source:
             candidate = source / relative
             candidate = candidate if candidate.is_file() else source / f'{name}.json'
@@ -66,11 +104,10 @@ def sync(source=None, directory=None):
             if not isinstance(value, dict):
                 raise ValueError(f'upstream_format: {candidate} requires a JSON object')
             write_json(path, value)
-            origin = str(candidate)
+            report.update(source=str(candidate), retrieval='local')
         else:
-            value = download(relative, path)
-            origin = BASE + relative
-        rows.append({'table': name, 'source': origin, 'path': str(path), 'entries': len(value)})
+            value = download(relative, path, resume=resume, report=report)
+        rows.append({'table': name, **report, 'path': str(path), 'entries': len(value)})
     result = {'fetched_at': datetime.now(UTC).isoformat(), 'tables': rows,
               'rights': 'Game data and assets remain with their respective rights holders'}
     if skipped:
