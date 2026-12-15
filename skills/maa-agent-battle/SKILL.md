@@ -34,6 +34,8 @@ maa-agent copilot adapt plan.json --output revised.json --replace "甲=乙:2" --
 
 确认用户要实战并允许消耗理智后，`advance-stage 4-3 plan.json --record-frames 5` 会先演习再尝试实战。看 `practice.game_result` 和 `real.game_result`，实战 `full_clear` 才报告三星。理智药、临期药、源石始终为零。助战、跳过演习和覆盖代理记录需用户明确授权。助战不能录制代理。复用编队须核实四号队伍、人数和完整姓名。
 
+终端有时间限制时给 `advance-stage` 或 `advance-chain` 加 `--background`。保留 `run_id`，用 `poll RUN_ID --wait 30` 查询，`cancel RUN_ID` 停止。`queued` 只代表提交成功。
+
 ## 连推
 
 清单 `chain.json` 的相对路径以清单所在目录为准。纯剧情项可用 `"type":"story"` 并省略作业。仅现场核实的零理智教学关才设置 `zero_ap`。

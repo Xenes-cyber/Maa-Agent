@@ -40,8 +40,7 @@ def fight_summary(events, stage, times, targets):
             'settlement_stars': [s.get('stars') for s in settlements]}
 
 
-def fight(settings, stage, times, series=0, drops=None, timeout=7200, *, from_current_stage=False):
-    from ..device.vision import Vision
+def fight_parameters(stage, times, series, drops, from_current_stage):
     if type(from_current_stage) is not bool:
         raise ValueError('from_current_stage requires an explicit boolean')
     stage = stage.upper().strip()
@@ -53,8 +52,14 @@ def fight(settings, stage, times, series=0, drops=None, timeout=7200, *, from_cu
     params = {'stage': '' if from_current_stage else stage, 'times': times, 'series': series, 'drops': targets,
               'medicine': 0, 'medicine_expire_days': 0, 'expiring_medicine': 0, 'stone': 0,
               'report_to_penguin': False, 'report_to_yituliu': False}
-    run_id = uuid4().hex
-    folder = RUNS / run_id
+    return stage, targets, params
+
+
+def fight(settings, stage, times, series=0, drops=None, timeout=7200, *, from_current_stage=False, folder=None):
+    from ..device.vision import Vision
+    stage, targets, params = fight_parameters(stage, times, series, drops, from_current_stage)
+    folder = folder or RUNS / uuid4().hex
+    run_id = folder.name
     context = {'kind': 'fight', 'expected_stage': stage, 'requested_max_times': times,
                'series': series, 'drop_targets': targets, 'from_current_stage': from_current_stage}
     result = {'run_id': run_id, 'executor': 'running', 'game_result': 'unknown',
@@ -63,9 +68,10 @@ def fight(settings, stage, times, series=0, drops=None, timeout=7200, *, from_cu
         write_json(folder / 'request.json', {'context': context, 'tasks': [{'type': 'Fight', 'params': params}]})
         write_json(folder / 'result.json', result)
         try:
+            from ..execution.cancellation import check_cancel
+            check_cancel((folder / 'cancel',))
             vision = Vision(settings)
             if from_current_stage:
-                from ..execution.cancellation import check_cancel
                 check_cancel((folder / 'cancel',))
                 before = vision.observe(evidence_dir=folder, name='before')
                 result['before'] = retain_observation(before, folder, 'before')

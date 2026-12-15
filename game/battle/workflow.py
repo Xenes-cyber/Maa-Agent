@@ -247,7 +247,7 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
                   difficulty='standard', formation=True, skip_story=True, timeout=2400,
                   vision=None, owns_lock=False, activity=None, stage_id=None, reuse_practice_formation=False,
                   frame_interval=0, navigation=None, startup=False, event=None, *, borrow_missing=False, save_auto_deploy=False,
-                  document=None, progress=None):
+                  document=None, progress=None, folder=None):
     from ..device.vision import Vision
     if type(borrow_missing) is not bool or type(save_auto_deploy) is not bool:
         raise ValueError('Support and proxy-save permissions require explicit booleans')
@@ -262,10 +262,10 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
                                  formation, skip_story, timeout, vision or Vision(settings), True,
                                  activity, stage_id, reuse_practice_formation, frame_interval, navigation, startup, event,
                                  borrow_missing=borrow_missing, save_auto_deploy=save_auto_deploy, document=document,
-                                 progress=progress)
+                                 progress=progress, folder=folder)
     task, internal = copilot_request(path, formation=formation, borrow_missing=borrow_missing, document=document)
-    run_id = uuid4().hex
-    folder = RUNS / run_id
+    folder = folder or RUNS / uuid4().hex
+    run_id = folder.name
     context = {'kind': 'advance-stage', 'expected_stage': code, 'stage_id': internal,
                'difficulty': difficulty, 'practice_first': practice_first, 'zero_ap': zero_ap,
                'borrow_missing': borrow_missing, 'save_auto_deploy': save_auto_deploy}
@@ -428,7 +428,7 @@ def _leave_chain_stage(vision, result, options, cancel_paths):
     return False
 
 
-def advance_chain(settings, manifest, from_stage=None, **options):
+def advance_chain(settings, manifest, from_stage=None, *, folder=None, **options):
     from ..device.vision import Vision
     plan = prepare_chain(settings, manifest, from_stage, options)
     if any(stage.status == 'blocked' for stage in plan.stages):
@@ -437,7 +437,7 @@ def advance_chain(settings, manifest, from_stage=None, **options):
                 'valid': False, 'preflight': plan.report(), 'next': 'review_preflight'}
     results = []
     with device_lock(), retention_scope(settings.data / 'debug'):
-        progress = ChainProgress(RUNS, manifest, plan)
+        progress = ChainProgress(RUNS, manifest, plan, folder=folder)
         stopped = None
         try:
             vision = Vision(settings)

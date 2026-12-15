@@ -18,6 +18,8 @@ license: AGPL-3.0-only
 | 已录代理的活动关 | `fight DS-8 --times 1 --from-current-stage` | 核实准备页关卡和代理状态，结算复核掉落归属 |
 | 收日常 | `daily --skip-infrast` | 保留基建排班。回首页失败先看 `completed_taskchains`，避免重复领取 |
 
+终端有时间限制时用 `fight PR-D-1 --times 4 --background`，收到 `queued` 后记下 `run_id`，用 `poll RUN_ID --wait 30` 看进度，停止用 `cancel RUN_ID`。
+
 ## 先离线算，再按需执行
 
 `plan.json` 可以是一个对象或数组。示例包含仅用于预算的模组目标。

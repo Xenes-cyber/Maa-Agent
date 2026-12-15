@@ -11,8 +11,8 @@ def _now():
 
 
 class ChainProgress:
-    def __init__(self, runs, manifest, plan):
-        self.folder = runs / uuid4().hex
+    def __init__(self, runs, manifest, plan, *, folder=None):
+        self.folder = folder or runs / uuid4().hex
         self.cancel_paths = (self.folder / 'cancel',)
         self.nodes = []
         for stage in plan.stages:

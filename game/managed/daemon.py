@@ -27,6 +27,8 @@ from ..execution import TERMINAL_EXECUTORS
 from ..execution.runner import run_folder
 from ..execution.waiting import wait_for_change
 
+BATTLE_JOBS = ('fight', 'advance-stage', 'advance-chain')
+
 
 def creation_time(pid):
     kernel = ctypes.WinDLL('kernel32', use_last_error=True)
@@ -97,6 +99,8 @@ def start(settings, plan, stop_current=False, timeout=604800, *, stop_battle=Fal
             'arguments': subprocess.list2cmdline([str(folder / 'bootstrap.py')]), 'cwd': worker_directory()}
     environment = {key: value for key, value in child_environment().items() if key in
                    ('MAA_AGENT_ROOT', 'MAA_AGENT_RUNTIME_DIR', 'MAA_AGENT_RUNS_DIR', 'MAA_AGENT_ACCOUNT_DATA_DIR', 'MAA_AGENT_SETTINGS')}
+    if 'MAA_STATE_DIR' in os.environ:
+        environment['MAA_STATE_DIR'] = os.environ['MAA_STATE_DIR']
     environment['MAA_AGENT_CORE_DIR'] = str(project_path(option('MAA_AGENT_CORE_DIR', settings.data / 'lib')))
     with device_lock():
         write_json(folder / 'host.json', host)
@@ -120,8 +124,15 @@ def start(settings, plan, stop_current=False, timeout=604800, *, stop_battle=Fal
             " result['scheduler_cleanup']={'removed':cleanup.returncode==0}\n"
             " (folder/'result.json').write_text(json.dumps(result,ensure_ascii=False),encoding='utf-8')\n"
             " raise SystemExit(1)\n", encoding='utf-8')
-        context = {'kind': plan.get('kind', 'roguelike'), 'theme': plan['params']['theme']}
-        write_json(folder / 'request.json', {'context': context, 'plan': plan})
+        kind = plan.get('kind', 'roguelike')
+        context = {'kind': kind}
+        if kind in BATTLE_JOBS:
+            if 'stage' in plan:
+                context['expected_stage'] = plan['stage']
+            write_json(folder / 'request.json', {'context': context, 'timeout': timeout})
+        else:
+            context['theme'] = plan['params']['theme']
+            write_json(folder / 'request.json', {'context': context, 'plan': plan})
         write_json(folder / 'result.json', {'run_id': run_id, 'executor': 'queued', 'evidence_dir': str(folder)})
     try:
         scheduler('start', folder)
@@ -135,7 +146,7 @@ def start(settings, plan, stop_current=False, timeout=604800, *, stop_battle=Fal
         write_json(folder / 'result.json', failed)
         raise
     return {'run_id': run_id, 'executor': 'queued', 'host': 'windows_task_scheduler',
-            'task_name': host['task_name'], 'next': 'daemon status ' + run_id}
+            'task_name': host['task_name'], 'next': ('poll ' if kind in BATTLE_JOBS else 'daemon status ') + run_id}
 
 
 def status(run_id, *, wait=0):
@@ -164,6 +175,8 @@ def _snapshot(folder, run_id, host):
         progress['last_progress_seconds_ago'] += age
         if age > 10 and result.get('executor') in ('starting', 'running'):
             progress['status'] = 'progress_report_stale'
+    if result.get('context', {}).get('kind') in BATTLE_JOBS:
+        progress = result.get('progress')
     logs = dict(result.get('logs', {}))
     if logs.get('native'):
         directory = Path(logs['native']).parent
@@ -240,21 +253,31 @@ def worker(folder):
         try:
             state['process_creation_time'] = creation_time(os.getpid())
             request = read_json(folder / 'daemon-request.json')
-            is_ra = request['plan'].get('kind') == 'reclamation'
-            state['task'] = {'type': 'Reclamation' if is_ra else 'Roguelike', 'theme': request['plan']['params']['theme'],
-                             'mode': request['plan']['params'].get('mode', 0),
-                             'requested_runs': request['plan']['requested_runs']}
+            plan = request['plan']
+            kind = plan.get('kind', 'roguelike')
+            if kind in BATTLE_JOBS:
+                state['task'] = {'type': kind}
+            else:
+                state['task'] = {'type': 'Reclamation' if kind == 'reclamation' else 'Roguelike',
+                                 'theme': plan['params']['theme'], 'mode': plan['params'].get('mode', 0),
+                                 'requested_runs': plan['requested_runs']}
             write_json(folder / 'daemon-state.json', state)
             fields = restore_worker_paths(request['settings'])
-            if is_ra:
+            if kind in BATTLE_JOBS:
+                from ..battle import background
+                result = background.run(Settings(**fields), plan, request['timeout'], folder)
+            elif kind == 'reclamation':
                 from . import reclamation
                 result = reclamation.run(Settings(**fields), request['plan'], request['timeout'], folder=folder)
             else:
                 stopping = {'stop_battle': True} if request.get('stop_battle') else {}
                 result = run(Settings(**fields), request['plan'], request['stop_current'], request['timeout'], folder=folder, **stopping)
+        except InterruptedError:
+            result.update(executor='cancelled', game_stopped=False)
         except Exception as error:
+            from ..errors import error_code
             traceback.print_exc()
-            result.update(executor='error', error=str(error))
+            result.update(executor='error', error=str(error), error_code=error_code(error)[0])
         finally:
             state['ended_at'] = datetime.now(UTC).isoformat()
             try:

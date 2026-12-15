@@ -35,6 +35,10 @@
 | `why RUN_ID`、`review-battle-frames RUN_ID` | `totals`、`facts`、`truncated` 或 `frames`、`timelines` | 对照日志时间和采样区间，旧图可能已清理 |
 | `support-bundle RUN_ID` | `file`、`members`、`uploaded` | 本地诊断摘要，解压检查后再自行分享 |
 
+## 后台提交
+
+`fight`、`farm`、`advance-stage` 和 `advance-chain` 加 `--background` 可返回 `run_id`、`executor: queued`、`host`、`task_name` 和 `next`。完成后的目标字段与前台相同，用 `poll RUN_ID` 读取。后台连推若在提交时未通过预检，直接返回 `valid: false`，不会创建后台任务。详见[短命令终端中的长任务](./workflows.md#短命令终端中的长任务)。
+
 ## 等待一次更新
 
 `poll RUN_ID --wait 30` 和 `daemon status RUN_ID --wait 30` 最多等待约 30 秒的状态变化。执行器进入终态、任务推进或结算变化会提前返回。纯时间计数变化不触发返回。省略 `--wait` 或传 `0` 则立即查询，负数和非有限值被拒绝。等待结束只返回当时的快照，查询成功仍为 `0`，不会取消任务或把它标为超时。设备观察和系统调度器查询各自在等待结束后按需执行一次，时间另计。

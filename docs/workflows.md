@@ -135,6 +135,21 @@ python -m maa_agent poll RUN_ID
 
 ## Windows 短生命周期终端
 
+### 短命令终端中的长任务
+
+`fight`（含 `farm`）、`advance-stage` 和 `advance-chain` 默认仍在前台执行。如果终端有时间限制，加 `--background`（也可写 `--async`）。例如只选择下面的一项执行，之后把返回的 `run_id` 代入查询命令。
+
+```powershell
+maa-agent fight 1-7 --times 3 --background
+maa-agent advance-stage 4-3 plan.json --background
+maa-agent advance-chain chain.json --background
+maa-agent poll RUN_ID --wait 30
+```
+
+需要 Windows 任务计划程序、同一用户保持登录和当前环境里的 `pythonw.exe`。`queued` 表示已提交。作业、清单和路线在提交时保存，任务启动时重新核对设备锁和货币保护。后台连推要求预检各项都可执行，有歧义时先选定关卡。`--check-only` 始终只读，不能与后台选项合用。
+
+`runs --active` 可以找回任务号。用 `cancel RUN_ID` 取消，等 `poll` 确认执行器退出，再观察画面。`daemon status RUN_ID` 可额外检查宿主进程；刷图、推图的目标结论始终读 `poll`。由 Windows 托管时请保留任务目录和代码环境，执行完毕后自动注销。用户只要求停手时不要撤退。
+
 已有入口继续支持后台 `run_id`。宿主会在命令结束时回收进程的环境，请使用同步模式：
 
 ```powershell
