@@ -112,3 +112,39 @@ class UpstreamValidationTests(unittest.TestCase):
             self.assertEqual(command.call_args.args[0], [str(args.cli.resolve()), 'version'])
             self.assertEqual(command.call_args.kwargs['cwd'], args.work_dir.resolve())
             self.assertEqual(command.call_args.kwargs['env']['MAA_AGENT_CLI'], str(args.cli.resolve()))
+
+class ReleaseTests(unittest.TestCase):
+    def test_only_matching_stable_official_windows_archives_with_a_digest_are_accepted(self):
+        from scripts.check_releases import release_asset
+        project = 'maa-cli'
+        name = 'maa_cli-v0.7.8-x86_64-pc-windows-msvc.zip'
+        url = f'https://github.com/MaaAssistantArknights/{project}/releases/download/v0.7.8/{name}'
+        asset = {'name': name, 'digest': 'sha256:' + 'b' * 64, 'browser_download_url': url}
+        release = {'tag_name': 'v0.7.8', 'draft': False, 'prerelease': False,
+                   'assets': [{'name': 'other.zip'}, asset]}
+        self.assertEqual(release_asset(project, release), ('0.7.8', url, 'b' * 64))
+        for changes in ({'prerelease': True}, {'draft': True}, {'tag_name': 'v0.7.9'},
+                        {'tag_name': 'v0.7.8-rc.1'}, {'assets': [asset, asset]},
+                        {'assets': [{**asset, 'digest': None}]},
+                        {'assets': [{**asset, 'browser_download_url': 'https://example.org/x.zip'}]}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                release_asset(project, {**release, **changes})
+
+    def test_runtime_archives_are_verified_before_extraction_or_execution(self):
+        import hashlib
+        import zipfile
+
+        from scripts import check_releases
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, 'w') as z:
+            z.writestr('nested/MaaCore.dll', b'synthetic')
+        payload = buf.getvalue()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            url = 'https://github.com/MaaAssistantArknights/example.zip'
+            with patch.object(check_releases, 'urlopen', return_value=io.BytesIO(payload)), self.assertRaises(ValueError):
+                check_releases.extract(root, url, 'a' * 64, 'MaaCore.dll')
+            self.assertFalse(list(root.rglob('*.dll')))
+            with patch.object(check_releases, 'urlopen', return_value=io.BytesIO(payload)):
+                path = check_releases.extract(root, url, hashlib.sha256(payload).hexdigest(), 'MaaCore.dll')
+            self.assertEqual(path.read_bytes(), b'synthetic')
