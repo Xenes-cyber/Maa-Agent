@@ -40,6 +40,13 @@ maa-agent doctor
   Within one MuMu installation it prefers `shell`, then `nx_main`, a versioned
   `nx_device` shell, and `EmulatorShell`. Separate installations and emulator
   addresses remain separate choices. Use `--address SERIAL` for multiple devices.
+- LDPlayer 9 and BlueStacks support is based on offline fixtures. Setup
+  recognizes `dnplayer.exe` and `HD-Player.exe`, including `HD-Adb.exe`.
+  If no ADB service is running, explicit local TCP forwarding in a running
+  LDPlayer installation's `leidian*.vbox` or [BlueStacks instance port metadata](https://docs.maa.plus/en-us/manual/connection.html)
+  can supply candidate addresses. These entries can be stale. Check the
+  serial in the emulator and pass `--address`. There is no port scan,
+  guessed default, or automatic connection.
 - A missing tool, ambiguous choice, existing target or conflicting environment
   override blocks creation. Review `warnings`, `overrides` and `existing`.
   `setup --detect` leaves the filesystem untouched.

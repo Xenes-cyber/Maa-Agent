@@ -11,18 +11,17 @@ from pathlib import Path
 from .. import config
 from ..execution.ownership import _process_rows
 from .cli_install import cli_directory, install_cli
+from .emulators import ADB_NAMES, PLAYERS, address_hints
 
 
 def running_paths():
     if os.name != 'nt':
         return []
-    paths = []
-    for image in ('adb.exe', 'MuMuPlayer.exe', 'MuMuNxMain.exe', 'NemuPlayer.exe', 'maa.exe'):
-        try:
-            paths.extend(Path(r['ExecutablePath']) for r in _process_rows(image) if r.get('ExecutablePath'))
-        except (OSError, ValueError, subprocess.SubprocessError):
-            continue
-    return paths
+    try:
+        rows = _process_rows(*ADB_NAMES, *PLAYERS, 'MuMuPlayer.exe', 'MuMuNxMain.exe', 'NemuPlayer.exe', 'maa.exe')
+        return [Path(row['ExecutablePath']) for row in rows if row.get('ExecutablePath')]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return []
 
 
 def installed_roots():
@@ -35,6 +34,8 @@ def installed_roots():
     for name in ('ProgramFiles', 'ProgramFiles(x86)'):
         if base := os.environ.get(name):
             roots.extend(Path(base) / 'Netease' / app for app in ('MuMuPlayer-12.0', 'MuMuPlayer', 'Nemu'))
+            roots.extend(Path(base) / app for app in ('BlueStacks_nxt', 'BlueStacks_nxt_cn', 'BlueStacks',
+                                                       'LDPlayer/LDPlayer9', 'leidian/LDPlayer9'))
     import winreg
     uninstall = r'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
     for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
@@ -45,7 +46,7 @@ def installed_roots():
                         try:
                             with winreg.OpenKey(key, winreg.EnumKey(key, index)) as entry:
                                 name = winreg.QueryValueEx(entry, 'DisplayName')[0].lower()
-                                if name.startswith(('mumu', 'maa', '明日方舟助手')):
+                                if name.startswith(('mumu', 'maa', '明日方舟助手', 'ldplayer', '雷电模拟器', 'bluestacks', '蓝叠')):
                                     location = winreg.QueryValueEx(entry, 'InstallLocation')[0]
                                     if location and Path(location).is_absolute():
                                         roots.append(Path(location))
@@ -147,12 +148,14 @@ def _discover(args, warnings):
         raise ValueError('--maa-dir must contain MaaCore.dll and resource/')
     cli_paths = _paths([cli] if cli else [d / 'maa.exe' for d in roots])
     cli_paths = [p for p in cli_paths if not _desktop(p.parent)]
-    active = _paths(p for p in running if p.name.lower() == 'adb.exe')
+    active = _paths(p for p in running if p.name.lower() in ('adb.exe', 'hd-adb.exe'))
     adb_paths = (_paths([args.adb]) if args.adb else
-                 _distinct_adb(active or [shutil.which('adb'), *(d / 'adb.exe' for d in directories)]))
+                 _distinct_adb(active or [shutil.which('adb'), *(d / name for d in directories for name in ADB_NAMES)]))
     managers = _paths(d / name for d in directories for name in ('MuMuManager.exe', 'mumu-cli.exe'))
     # Ask only a running ADB service. Do not launch a server, connect or send input.
     addresses = _addresses(managers, active, warnings)
+    if not active and not args.address:
+        addresses = sorted(set(addresses).union(address_hints(running, warnings)))
     if args.address:
         if not re.fullmatch(r'[\w.][\w.:-]*', args.address):
             raise ValueError('--address requires an ADB serial or host:port')

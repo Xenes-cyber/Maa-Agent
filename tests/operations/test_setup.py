@@ -8,6 +8,7 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 from maa_agent.config import local_options as real_options
+from maa_agent.operations.setup import running_paths as _discover_processes
 
 from maa_agent import config
 from tests.regression_helpers import CliTest
@@ -58,6 +59,63 @@ class SetupTests(CliTest):
         self.assertFalse(self.profile.exists())
         self.assertEqual(result['written'], [])
         self.assertFalse(self.bridge.exists())
+
+    def test_setup_process_inventory_is_one_query_including_alternative_players(self):
+        with patch('subprocess.run', return_value=subprocess.CompletedProcess([], 0, '[]')) as call:
+            # Exercise the actual discovery implementation instead of the fixture list.
+            self.assertEqual(_discover_processes(), [])
+        call.assert_called_once()
+        script = call.call_args.args[0][-1]
+        for exe in ('HD-Adb.exe', 'dnplayer.exe', 'adb.exe', 'MuMuPlayer.exe'):
+            self.assertIn(exe, script)
+
+    def test_blue_stacks_reads_enabled_instance_ports_without_starting_adb(self):
+        folder = self.root / 'BlueStacks_nxt'
+        folder.mkdir()
+        self.paths[:] = [folder / 'HD-Player.exe']
+        adb = folder / 'HD-Adb.exe'
+        adb.touch()
+        conf = folder / 'bluestacks.conf'
+        with patch.dict(os.environ, {'ProgramData': str(self.root)}):
+            conf.write_text('bst.enable_adb_access="1"\n'
+                            'bst.instance.Pie64.adb_port="5555"\n'
+                            'bst.instance.Pie64.status.adb_port="5587"\n'
+                            'bst.instance.Other.status.adb_port="68888"\n')
+            _, result = self.invoke('setup', '--detect', '--cli', self.cli)
+            self.assertEqual(result['selected']['adb'], str(adb))
+            self.assertEqual(result['selected']['address'], '127.0.0.1:5587')
+            self.assertTrue(result['warnings'])
+            conf.write_text('bst.enable_adb_access="0"\nbst.instance.Pie64.status.adb_port="5555"\n')
+            _, result = self.invoke('setup', '--detect')
+            self.assertIn('address', result['missing'])
+            self.call.assert_not_called()
+
+    def test_ldplayer_uses_only_explicit_local_adb_forwarding_and_reports_ambiguity(self):
+        folder = self.root / 'LDPlayer9'
+        inst = folder / 'vms/leidian0'
+        inst.mkdir(parents=True)
+        self.paths[:] = [folder / 'dnplayer.exe']
+        adb = folder / 'adb.exe'
+        adb.touch()
+        vbox = inst / 'leidian.vbox'
+        vbox.write_text('<Machine xmlns="urn:Test"><NAT>'
+                        '<Forwarding proto="1" hostip="127.0.0.1" hostport="5597" guestport="5555"/>'
+                        '<Forwarding proto="1" hostip="192.168.1.1" hostport="7777" guestport="5555"/>'
+                        '<Forwarding proto="2" hostport="8888" guestport="5555"/>'
+                        '</NAT></Machine>')
+        _, result = self.invoke('setup', '--detect', '--cli', self.cli)
+        self.assertEqual(result['selected']['adb'], str(adb))
+        self.assertEqual(result['selected']['address'], '127.0.0.1:5597')
+        other = folder / 'vms/leidian1'
+        other.mkdir()
+        (other / 'leidian.vbox').write_text(vbox.read_text().replace('5597', '5569'))
+        _, result = self.invoke('setup', '--detect', '--cli', self.cli)
+        self.assertIn('address', result['ambiguous'])
+        self.assertFalse(result['can_write'])
+        self.paths.append(adb)
+        self.call.side_effect = lambda *_: 'emulator-5554\tdevice\n127.0.0.1:5569\toffline\n'
+        _, result = self.invoke('setup', '--detect')
+        self.assertEqual(result['selected']['address'], 'emulator-5554')
 
     def test_pinned_cli_archive_is_verified_before_install_and_never_overwrites(self):
         archive = self.root / 'CLI 安装包.zip'

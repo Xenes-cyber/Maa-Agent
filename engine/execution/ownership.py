@@ -17,9 +17,11 @@ class DeviceBusy(ValueError):
         self.owners = owners or []
 
 
-def _process_rows(image):
+def _process_rows(*images):
+    # Only called with fixed process names, never a configured path.
+    condition = ' OR '.join(f"Name='{image}'" for image in images)
     command = ("[Console]::OutputEncoding=[Text.UTF8Encoding]::new(); "
-               f"Get-CimInstance Win32_Process -Filter \"Name='{image}'\" | "
+               f"Get-CimInstance Win32_Process -Filter \"{condition}\" | "
                "Select-Object ProcessId,ExecutablePath | ConvertTo-Json -Compress")
     result = subprocess.run(['powershell.exe', '-NoProfile', '-Command', command],
                             capture_output=True, text=True, encoding='utf-8-sig', timeout=5,
@@ -45,7 +47,7 @@ def adb_paths(configured):
         detail['reason'] = 'Windows process-path query applies on Windows deployments'
         return detail
     try:
-        rows = _process_rows('adb.exe')
+        rows = _process_rows('adb.exe', 'HD-Adb.exe')
         detail['processes'] = [{'pid': row['ProcessId'], 'path': row.get('ExecutablePath')} for row in rows]
         paths = [row['path'] for row in detail['processes'] if row['path']]
         detail['status'] = 'mismatch' if any(
