@@ -23,6 +23,9 @@ Load only the instructions for the current task.
   currency guard. Investigate discrepancies and get approval before acknowledgement.
 - Default to one controller per OS user. [Verified isolation](docs/configuration.md#verified-parallel-control) requires explicit bindings. Keep observations read-only.
   Stop the owner before handoff. Reobserve after uncertain input before retrying.
+- Preview training, leveling and custom recruitment with `--dry-run`. Show changes,
+  costs and unknowns to the user. Use `--confirm` only after explicit approval of
+  this preview. Never approve on the user's behalf or bypass the gate via raw UI.
 - Practice first. Only use support, direct real runs, zero-AP routes or overwrite
   Auto Deploy when the user goal and verified screen permit the specific action.
   Record Auto Deploy without support. Preserve active explorations with `--resume`.

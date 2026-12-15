@@ -28,6 +28,19 @@
 
 MCP 不支持点击、开战、取消或修改文件。紧急停止仍用 `maa-agent cancel RUN_ID` 或 `maa-agent daemon stop RUN_ID`。在 Windows PowerShell 5.1 用 CLI 管道传中文 JSON 时，先执行 `$OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)`，也可使用 UTF-8 文件。
 
+### 只看关心的区域
+
+默认只返回文字与结构化数据。`image=true` 仍会返回完整 PNG。若只想看右上角一块区域，可以把下列参数传给 `observe` 或 `verify`。
+
+```json
+{"image":true,"roi":[640,0,640,360],"max_width":320,"deduplicate":true}
+```
+
+- `roi` 按原始 1280×720 画面填写左上角横坐标、纵坐标、宽和高。四项均为整数，矩形必须完整落在画面内。省略时使用整帧。
+- `max_width` 可取 1 到 1280。只缩小，不放大。上例输出 320×180。`image_info.roi`、`size` 和 `source_size` 用于还原位置。识别框始终使用原始坐标。
+- `deduplicate=true` 时，对同一连接上相同区域、相同输出尺寸的连续图片比较缩放前的像素。`image_info.omitted=true` 表示与上次相同，这次只发文字和结构化结果。`sha256` 是原区域像素摘要。每次仍会重新截图和识别。需要重新查看时关闭去重。
+- 裁剪只改变返回的 PNG。`full=true` 仍可能包含画面其他区域的原始文字。不要用裁剪代替脱敏。
+
 ## 安装按需加载的 Skills
 
 从源码、Wheel、pipx 或 uv tool 安装后，按客户端选择一条命令。安装前检查当前 Python 环境是否就是将来要调用的环境。
@@ -60,6 +73,8 @@ Set-Location -LiteralPath $p.project_root
 > 使用 maa-agent，按我的账号给 4-3 找作业。需要时换干员和调轴，开启低频战斗留图，先演习三星再进入实战，理智药和源石额度均为零。
 
 Skill 是操作指引；客户端的终端权限与游戏设备连接负责实际执行。项目继续以 JSON CLI 为统一接口。
+
+更新到带消耗确认的版本后，沿用原客户端或 `--target DIR` 加 `--update` 刷新指引。支持本地 Skill 目录的其他客户端可直接指定目录，安装器不会改写其全局设置。`project.json` 绑定本机路径，换电脑应在新环境重新安装。
 
 ## 一份命令分类导出两套权限模板
 

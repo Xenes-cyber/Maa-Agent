@@ -67,9 +67,11 @@
 | 挂肉鸽 | 帮我通关XX肉鸽。 |
 | 练干员 | 把巫恋练到精一 60 级、技能 7 级，练完更新档案。 |
 
+**准备消耗材料时**，让 AI 先列出账号、目标和预计消耗。养成、单独升级和高风险自定义公招都要等你确认后才能提交。清单五分钟内有效，换账号或改计划要[重新预览](./docs/training.md#执行前确认消耗)。普通日常照常运行。
+
 **想自己接手时**，可以说「停止操作」。等 AI 确认已经停止再操作。停止自动操作后，游戏里的战斗可能还在继续。[放弃当前战斗](./docs/battle-exit.md) 需要单独说明，可能消耗理智。
 
-**以后要更新时**，可以说「帮我更新的 Maa-Agent 项目」。已有本地修改时，先看[更新说明](./docs/local-update.md)。
+**以后要更新时**，可以说「帮我更新 Maa-Agent 项目」。已有本地修改时，先看[更新说明](./docs/local-update.md)。
 
 <details>
 <summary>展开查看推图、刷材料、后台托管和养成的具体用法与限制</summary>
@@ -150,8 +152,10 @@ python -m venv .venv
 | 找一份能直接改的模板 | [示例目录](./docs/examples/) · [本机设置](./docs/examples/agent.example.toml) · [连接配置](./docs/examples/profile.json) · [养成计划](./docs/examples/raising-plan.json) · [肉鸽托管](./docs/examples/roguelike-jiegarden.json) |
 | 推图、刷材料和练干员 | [找作业和连续推图](./docs/workflows.md) · [代理刷本和干员检查](./docs/farming-and-inspection.md) · [养成计划](./docs/training.md) |
 | 挂肉鸽或接手任务 | [托管和结算后停止](./docs/field-workflows.md) · [查找任务和跨日恢复](./docs/long-run-and-ui.md) · [退出战斗](./docs/battle-exit.md) |
+| 排查模拟器连接或黑屏 | [兼容性与画面排查](./docs/compatibility.md) |
 | 排查失败原因 | [看日志和战斗截图](./docs/battle-analysis.md) · [画面识别经验](./docs/lessons.md) |
-| 让 AI 连续查看画面 | [可选的只读 MCP](./docs/agent-integration.md#可选的只读-mcp) 支持直接返回截图和任务状态，无需在 PowerShell 里传递 JSON。 |
+| 让 AI 连续查看画面 | [可选的只读 MCP](./docs/agent-integration.md#可选的只读-mcp) 支持[局部截图、缩放和去重](./docs/agent-integration.md#只看关心的区域)，也能查看任务状态。 |
+| 参与开发或反馈问题 | [贡献指南](./.github/CONTRIBUTING.md) · [安全说明](./.github/SECURITY.md) · [PR 模板](./.github/pull_request_template.md) |
 | 修改代码或接入 AI | [CLI 返回值和旧脚本迁移](./docs/cli-contract.md) · [`maa-agent schema`](./docs/cli-contract.md#机器可读契约) · [操作规范](./AGENTS.md) · [维护指南](./docs/architecture.md) · [导入路径变更](./docs/architecture.md#python-导入迁移) · [术语表](./docs/GLOSSARY.md) · [作业动作格式](./docs/copilot-actions.md) |
 
 ## 目前进度

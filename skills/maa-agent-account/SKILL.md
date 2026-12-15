@@ -16,7 +16,7 @@ license: AGPL-3.0-only
 | 查练度 | `inspect-operator 巫恋 --account current --full` | 读 `confirmed_facts` 与 `conflicts`。已打开详情时可加 `--from-current`，冲突先人工看图 |
 | 刷材料 | `fight PR-D-1 --times 4` | 看 `progress.completed_times`、`drops` 和 `goal_status`。次数或任一掉落目标达成即停，药与石均为零 |
 | 已录代理的活动关 | `fight DS-8 --times 1 --from-current-stage` | 核实准备页关卡和代理状态，结算复核掉落归属 |
-| 收日常 | `daily --skip-infrast` | 保留基建排班。回首页失败先看 `completed_taskchains`，避免重复领取 |
+| 收日常 | `daily --skip-infrast --dry-run` | 先看实际启用的公招与采购。确认无需额外授权后移除 `--dry-run`。回首页失败先看 `completed_taskchains`，避免重复领取 |
 
 终端有时间限制时用 `fight PR-D-1 --times 4 --background`，收到 `queued` 后记下 `run_id`，用 `poll RUN_ID --wait 30` 看进度，停止用 `cancel RUN_ID`。
 
@@ -50,7 +50,21 @@ maa-agent plan-training plan.json --account current
 }
 ```
 
-`raise-operator verified.json --account current` 逐人检查 `training_status`、`verified` 和 `pending`。`waiting_for_training` 表示刚开始训练，不能把目标写成已完成。只升级时可用 `level-operator 巫恋 --to 60`。补录使用 `record-operator 巫恋 --facts facts.json --evidence shot.png`，UTF-8 文件可避免 PowerShell 管道乱码。仅记录截图能证明的事实。
+## 有消耗的操作先预览
+
+只运行符合当前目标的一行。
+
+```powershell
+maa-agent raise-operator verified.json --account current --dry-run
+maa-agent level-operator 巫恋 --to 60 --account current --dry-run
+maa-agent daily --dry-run
+```
+
+1. 把本地账号、整批 `changes`、`estimate` 中的预计消耗和未知项、`risks` 中的公招风险告诉用户。当前等级或库存未知时不能报成零消耗。`daily` 预览能看配置规则，无法预测现场词条。
+2. `confirmation_required=true` 时停下等用户对本次清单明确答复。不要展示令牌，也不要把之前的任务目标当作对这份预览的同意。收到同意后，保留原参数，把 `--dry-run` 换成 `--confirm TOKEN`，`TOKEN` 取本次 `confirmation_token`。严禁自动提交、通过原始点击绕过或在计划变化后沿用旧授权。
+3. 令牌有效期五分钟，仅一次。过期、计划或账号变化、执行失败后需要重试时，先看现场和现有结果，再重新预览并询问。`confirmation_required=false` 的普通日常按用户已授权的范围执行。
+
+逐人检查 `training_status`、`verified` 和 `pending`。`waiting_for_training` 表示刚开始训练，不能把目标写成已完成。补录使用 `record-operator 巫恋 --facts facts.json --evidence shot.png`，UTF-8 文件可避免 PowerShell 管道乱码。仅记录截图能证明的事实。
 
 ## 货币异常就停
 

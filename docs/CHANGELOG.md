@@ -2,7 +2,13 @@
 
 ## 主分支 · 尚未发布
 
-本轮从 [`v0.1.0-alpha.1`](https://github.com/Xenes-cyber/Maa-Agent/tree/v0.1.0-alpha.1) 继续开发。保留原目录、已有本地档案和默认前台命令行为。
+本轮从 [`v0.1.0-alpha.1`](https://github.com/Xenes-cyber/Maa-Agent/tree/v0.1.0-alpha.1) 继续开发。保留原目录和已有本地档案，前台与后台的默认选择保持不变。
+
+### 本次更新
+
+- **需要迁移**。养成、单独升级和高风险自定义公招先 [`--dry-run` 预览](./cli-contract.md#消耗预览与旧脚本迁移)，用户同意后用五分钟内有效的单次令牌提交。普通日常继续使用原命令。已安装的 Skill 请加 `--update` 刷新。
+- [只读 MCP](./agent-integration.md#只看关心的区域) 支持裁剪、等比缩小和相同图片去重。`doctor --observe` 会复查近黑画面。详见[兼容性矩阵](./compatibility.md)。
+- CI 扩展 Pyright 到全部游戏与执行模块。常规检查保留固定版本，维护者可手动检查上游稳定版。新增[贡献指南](../.github/CONTRIBUTING.md)和[安全说明](../.github/SECURITY.md)。
 
 ### 初次使用与更新
 

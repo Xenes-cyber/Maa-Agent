@@ -12,4 +12,4 @@
 
 运行 `maa-agent support-bundle RUN_ID`，用本地任务号替换 `RUN_ID`。先解压检查 `doctor.json` 和 `why.json`，再自行决定是否附上。命令不会上传文件。
 
-请勿粘贴访问令牌、设备地址、完整日志、账号资料、未遮盖的截图或个人配置。
+请勿粘贴访问令牌、`--confirm` 的值、完整预览、设备地址、完整日志、账号资料、未遮盖的截图或个人配置。涉及越权操作或隐私泄露时，请先阅读[安全说明](https://github.com/Xenes-cyber/Maa-Agent/security/policy)。
