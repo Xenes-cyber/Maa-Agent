@@ -55,3 +55,5 @@ maa-agent plan-training plan.json --account current
 ## 货币异常就停
 
 新鲜且完整的库存扫描后，首次用 `guard record --account current` 建基线。后续完整同步会复核。`guard status` 报 `stopped` 时，核对顶栏精确数字与库存取整差异，报告证据。只有用户确认原因后才可 `guard acknowledge --reason "已确认原因"`，禁止自行增加额度或解除熔断。
+
+已配置 `control_scope = "verified"` 时，从首页开始，把 `current` 换成绑定的账号名。隔离熔断只接受原绑定和显式 `--account`，身份不清先停下。

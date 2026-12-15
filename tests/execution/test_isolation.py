@@ -152,3 +152,55 @@ with leases.inherit(SimpleNamespace(device=sys.argv[2])):
                 with self.bind('127.0.0.1:16416', 'beta', '87654321', 'MUMU-02') as other, \
                         self.assertRaises(ownership.DeviceBusy), ownership.device_lock(other):
                     self.fail('unregistered process')
+
+    def test_only_two_verified_scans_can_limit_a_stop_to_the_same_uid(self):
+        from maa_agent.accounts import account
+        from maa_agent.execution import isolation
+        self.replace(account, 'DATA', self.root / 'accounts-data')
+        path = account.account_folder('alpha') / 'depot.json'
+        with self.bind() as settings:
+            with ownership.device_lock(settings):
+                pin = isolation.active().fingerprint
+            for index, command in enumerate(('record', 'check')):
+                self.save(path, {'account': 'alpha', 'scan_complete': True, 'verified_binding': pin,
+                                 'observed_at': f'2026-12-13T00:00:0{index}Z',
+                                 'items': {'4002': 50 - index, '4003': 3000}})
+                code, result = self.invoke('guard', command, '--account', 'alpha')
+                self.assertEqual(code, index * 3, result)
+            self.assertEqual(result['status'], 'stopped')
+            self.assertFalse(guard.stop_path().exists())
+            with self.assertRaisesRegex(InterventionRequired, 'currency_guard_stopped'), ownership.device_lock(settings):
+                self.fail('a verified stopped UID must be blocked')
+        with self.assertRaisesRegex(InterventionRequired, 'currency_guard_stopped'), ownership.device_lock():
+            self.fail('an unverified account must be blocked by any stop')
+        self.assertEqual(self.invoke('guard', 'status')[1]['status'], 'stopped')
+        self.assertNotEqual(self.invoke('guard', 'acknowledge', '--reason', 'no account')[0], 0)
+        with self.bind('127.0.0.1:16416', 'beta', '87654321', 'MUMU-02') as other:
+            with ownership.device_lock(other):
+                guard.assert_clear()
+            self.assertEqual(self.invoke('guard', 'status', '--account', 'beta')[1]['status'], 'clear')
+            self.assertNotEqual(self.invoke('guard', 'acknowledge', '--account', 'alpha', '--reason', 'wrong')[0], 0)
+            self.save(guard.stop_path(), {'account': 'legacy'})
+            with self.assertRaisesRegex(InterventionRequired, 'currency_guard_stopped'), ownership.device_lock(other):
+                self.fail('global stop must still block isolated devices')
+            guard.stop_path().unlink()
+        with self.bind(uid='12345678', account='moved') as moved, \
+                self.assertRaisesRegex(InterventionRequired, 'currency_guard_stopped'), ownership.device_lock(moved):
+            self.fail('a new account name cannot avoid a UID stop')
+        with self.bind():
+            code, result = self.invoke('guard', 'acknowledge', '--account', 'alpha', '--reason', 'approved')
+            self.assertEqual(code, 0, result)
+            self.assertEqual(result['status'], 'acknowledged')
+        self.assertEqual(guard.status()['status'], 'clear')
+
+    def test_external_depot_data_never_qualifies_for_scoped_stops(self):
+        from maa_agent.accounts import account
+        from maa_agent.execution import isolation
+        self.replace(account, 'DATA', self.root / 'accounts-data')
+        with self.bind() as settings, ownership.device_lock(settings):
+            for index, operation in enumerate((guard.record, guard.check)):
+                path = self.save(self.root / 'external.json', {
+                    'account': 'alpha', 'scan_complete': True, 'verified_binding': isolation.active().fingerprint,
+                    'observed_at': f'2026-12-13T00:00:0{index}Z', 'items': {'4002': 50 - index, '4003': 3000}})
+                operation('alpha', path)
+            self.assertTrue(guard.stop_path().is_file())

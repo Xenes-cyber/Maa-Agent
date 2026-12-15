@@ -9,7 +9,7 @@ from ..artifacts.evidence import copy_evidence
 from ..artifacts.retention import retain_observation, retention_scope
 from ..config import DATA, RUNS, file_lock, read_json, write_json
 from ..errors import InterventionRequired
-from ..execution import record_task_exception
+from ..execution import isolation, record_task_exception
 from ..execution.cancellation import check_cancel
 from ..execution.core import execute_core
 from ..execution.events import completion_events
@@ -181,11 +181,11 @@ def sync_account(settings, key='current', refresh=False, timeout=1800):
               'evidence_dir': str(folder)}
     write_json(folder / 'result.json', result)
     try:
-        check_cancel(cancellations)
+        check_cancel(cancellations, preparing=True)
         if refresh or not roster.CATALOG.is_file():
             roster.refresh_catalog()
         catalog = read_json(roster.CATALOG)
-        check_cancel(cancellations)
+        check_cancel(cancellations, preparing=True)
         with device_lock(settings, account=key), retention_scope(settings.data / 'debug'):
             vision = Vision(settings)
             result['before'] = retain_observation(vision.home(evidence_dir=folder, name='before',
@@ -224,6 +224,9 @@ def sync_account(settings, key='current', refresh=False, timeout=1800):
             home = retain_observation(vision.home(evidence_dir=folder, name='after',
                                                  cancel_paths=cancellations), folder, 'after')
             inventory['currency_observations']['after'] = home.get('currency_observations', {})
+            if binding := isolation.active():
+                isolation.verify(settings, binding)
+                inventory['verified_binding'] = binding.fingerprint
             with file_lock(target / '.account.lock'):
                 write_json(target / 'depot.json', inventory)
             result['currency_observations'] = inventory['currency_observations']

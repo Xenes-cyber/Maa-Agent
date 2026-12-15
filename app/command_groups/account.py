@@ -25,9 +25,10 @@ def add_guard(sub):
         if operation == 'check':
             child.add_argument('--allow-originite', type=int, default=0)
             child.add_argument('--allow-orundum', type=int, default=0)
-    guard_ops.add_parser('status')
+    guard_ops.add_parser('status').add_argument('--account', help='Inspect the verified binding and global stop')
     acknowledgement = guard_ops.add_parser('acknowledge')
     acknowledgement.add_argument('--reason', required=True)
+    acknowledgement.add_argument('--account', help='Required for a verified account stop')
 
 
 def add_training(sub):
@@ -84,7 +85,7 @@ def dispatch(args):
             return True, guard.record(args.account, args.from_depot, args.home_observation)
         if args.operation == 'check':
             return True, guard.check(args.account, args.from_depot, args.allow_originite, args.allow_orundum, args.home_observation)
-        return True, guard.status() if args.operation == 'status' else guard.acknowledge(args.reason)
+        return True, guard.status(args.account) if args.operation == 'status' else guard.acknowledge(args.reason, args.account)
     if args.command == 'sync-account':
         from ..accounts.account import sync_account
         return True, sync_account(Settings.load(), args.account, args.refresh_catalog, args.timeout)

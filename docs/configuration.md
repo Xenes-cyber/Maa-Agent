@@ -195,8 +195,7 @@ and durable run paths. Native `sync-account` / `raise-operator` also consume the
 resolved profile's connection config and touch mode.
 
 Controller ownership is shared across updated checkouts for the same OS user,
-independently of runtime and account-data paths. The lock lives at `%LOCALAPPDATA%/Maa-Agent/locks/device.lock` on Windows. The no-argument
-`device_lock()` API remains usable; each user runs one controller at a time.
+independently of runtime and account-data paths. The lock lives at `%LOCALAPPDATA%/Maa-Agent/locks/device.lock` on Windows. By default, each user runs one controller at a time. The no-argument `device_lock()` always requests exclusive ownership.
 Stop controllers from earlier versions before updating active copies.
 
 The effective resource directory is resolved once per Settings instance. Vision,
@@ -208,6 +207,46 @@ checks for the requested map prefix. It reports observable resource information
 rather than guessing freshness from an arbitrary age threshold.
 `sync-resources --from DIR` copies a previously updated local resource tree;
 source and destination must be separate. Stop other device controllers first.
+
+## Verified parallel control
+
+**Optional, tested with offline observations only.** Leave `control_scope`
+unset for the usual global protection. To isolate two instances, use
+separate project homes and distinct named account keys. First inspect a
+read-only home frame and identify the bounding rectangle around the entire
+UID label and digits. Confirm the emulator's real `ro.serialno` and ADB
+address. Enter the measurements in each home's local `config/agent.toml`.
+The values below are illustrative. Do not copy them into a live profile.
+
+```toml
+control_scope = "verified"
+verified_address = "127.0.0.1:16384"
+verified_serial = "REPLACE-WITH-DEVICE-SERIAL"
+verified_account = "alpha"
+verified_uid = "12345678"
+verified_uid_roi = [20, 610, 280, 52]
+```
+
+- Start from the game home screen. The controller checks the ADB serial,
+  matches the exact UID in the chosen 1280×720 region on two fresh read-only
+  home frames, then checks the serial again. Use `--account alpha` on account
+  commands. A missing, ambiguous or different identity blocks input. Do
+  not switch accounts mid-task. Flows starting on an operator or battle
+  page cannot prove identity in this mode.
+- Every overlapping controller must have a different address, serial,
+  named account and UID. A global controller, resource sync or unknown
+  `maa.exe` blocks parallel use. A known maa-cli on another binding needs a
+  matching live owner, process start time, executable and lock. No process
+  is killed to free the device. Keep the binding in the local settings
+  file so scheduled workers can recheck it.
+- After a complete `sync-account --account alpha`, use
+  `guard record --account alpha` for the first baseline. Only two matching
+  verified local scans can produce a UID-specific stop. External or legacy
+  evidence retains global protection. A global stop always takes priority.
+  `guard status` reports any stop, `guard status --account alpha` checks
+  this binding and the global stop. A scoped acknowledgement needs the
+  original binding, `--account alpha` and an explicitly approved `--reason`.
+  Stop all old copies before opting in. They cannot see new per-UID stop files.
 
 ## Existing deployments
 

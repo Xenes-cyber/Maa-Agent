@@ -63,7 +63,7 @@ def _materialize(folder, number, saved):
 
 def run(settings, plan, timeout, folder):
     from .workflow import advance_chain, advance_stage
-    check_cancel((folder / 'cancel',))
+    check_cancel((folder / 'cancel',), preparing=True)
     if plan['kind'] == 'fight':
         return fight(settings, plan['stage'], plan['times'], plan['series'], plan['drops'], timeout,
                      from_current_stage=plan['from_current_stage'], folder=folder)

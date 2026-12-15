@@ -100,6 +100,8 @@ python -m venv .venv
 
 `setup --detect` 只列出候选项。已有可用配置就跳过写入。首次安装时，核对 `selected` 里的模拟器地址和工具路径。若 `can_write` 为 `true`，运行 `.venv\Scripts\python.exe -m maa_agent setup --write`。有多个模拟器或缺少路径时，按[配置说明](./docs/configuration.md#first-run)指定目标。B 服用户可在写入时加 `--client-type Bilibili`。
 
+默认每位 Windows 用户一次只控制一台设备。多开用户可以了解[按设备和账号核验的隔离模式](./docs/configuration.md#verified-parallel-control)，当前仅做过离线测试。
+
 已有本地配置要换端口时，可用 `setup --reconfigure --address 127.0.0.1:16416`。[重配前会备份两份配置](./docs/configuration.md#change-a-local-profile)，请先停止任务并换成自己的地址。
 
 想复用桌面版 MAA 时，用 `--maa-dir "D:\MAA"` 指定安装目录。工具会在本地创建目录联接，让识别和战斗共用一套资源。已有独立的 maa-cli 资源时可加 `--no-maa-dir`。有多套模拟器时用 `--adb` 指定程序，用 `--address` 指定实例。探测和写入时请传入相同的选项。

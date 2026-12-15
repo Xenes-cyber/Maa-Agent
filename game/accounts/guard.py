@@ -5,6 +5,7 @@ from pathlib import Path
 from ..artifacts.log_reader import timestamp
 from ..config import file_lock, read_json, write_json
 from ..errors import InterventionRequired
+from ..execution import isolation
 from .currency import inventory_reading
 
 ITEMS = {'originite': '4002', 'orundum': '4003'}
@@ -23,10 +24,39 @@ def stop_path():
     return LOCK_DIRECTORY / 'currency-stop.json'
 
 
-def assert_clear():
+def _account_stop(binding):
+    return stop_path().with_name(f'currency-stop-{binding.account_id}.json')
+
+
+def _stopped(binding):
     path = stop_path()
     if path.is_file():
+        return path
+    if binding:
+        scoped = _account_stop(binding)
+        return scoped if scoped.is_file() else None
+    return next(path.parent.glob('currency-stop-*.json'), None)
+
+
+def assert_clear(*, preparing=False):
+    # Only verified controllers can disregard another UID's stop. Preparation
+    # cannot send input and always runs this check again under device_lock.
+    binding = isolation.active()
+    if preparing and not binding and isolation.configured():
+        path = stop_path() if stop_path().is_file() else None
+    else:
+        path = _stopped(binding)
+    if path:
         raise InterventionRequired(f'currency_guard_stopped: inspect {path}; acknowledge the discrepancy before further game input')
+
+
+def _selection(account):
+    if account is None:
+        return None
+    binding = isolation.configured()
+    if not binding or binding.account != account:
+        raise InterventionRequired('identity_not_verified: select the configured account for a scoped stop')
+    return binding
 
 
 def inventory(key, source=None, home=None):
@@ -51,8 +81,13 @@ def inventory(key, source=None, home=None):
             raise InterventionRequired(f'currency_evidence_required: exact integer quantity for {name} ({item})')
         counts[name] = count
     stamp = max([value['observed_at'], *(row['observed_at'] for row in details.values() if row.get('observed_at'))], key=timestamp)
-    return {'account': key, 'observed_at': stamp, 'counts': counts, 'precision': precision, 'currency_details': details,
-            'source': str(path.resolve()), 'evidence': str(Path(home).resolve()) if home else value.get('evidence')}
+    result = {'account': key, 'observed_at': stamp, 'counts': counts, 'precision': precision, 'currency_details': details,
+              'source': str(path.resolve()), 'evidence': str(Path(home).resolve()) if home else value.get('evidence')}
+    binding = isolation.active() or isolation.configured()
+    if (not source and not home and binding and binding.account == key
+            and value.get('verified_binding') == binding.fingerprint):
+        result['verified_binding'] = binding.fingerprint
+    return result
 
 
 @serialized
@@ -91,7 +126,10 @@ def check(key='current', source=None, originite=0, orundum=0, home=None):
               'unexplained': unexplained, 'basis': 'Exact home OCR takes precedence; rounded Depot values provide bounds rather than exact spending'}
     write_json(account_folder(key) / 'currency-check.json', result)
     if unexplained:
-        write_json(stop_path(), result)
+        binding = isolation.active() or isolation.configured()
+        verified = (binding and key == binding.account and previous.get('account') == key
+                    and current.get('verified_binding') == previous.get('verified_binding') == binding.fingerprint)
+        write_json(_account_stop(binding) if verified else stop_path(), result)
         result.update(error='currency_guard_stopped: observed decrease exceeds the explicit allowance', error_code='currency_guard_stopped')
     else:
         accepted = {**current, 'counts': dict(current['counts']), 'precision': dict(current['precision']),
@@ -107,20 +145,25 @@ def check(key='current', source=None, originite=0, orundum=0, home=None):
     return result
 
 
-def status():
-    path = stop_path()
-    return {'status': 'stopped' if path.is_file() else 'clear',
-            'detail': read_json(path) if path.is_file() else None}
+def status(account=None):
+    path = _stopped(_selection(account))
+    return {'status': 'stopped' if path else 'clear', 'detail': read_json(path) if path else None}
 
 
 @serialized
-def acknowledge(reason):
+def acknowledge(reason, account=None):
     if not reason or not reason.strip():
         raise ValueError('Supply the user-approved reason for acknowledging this discrepancy')
-    path = stop_path()
-    if not path.is_file():
+    binding = _selection(account)
+    path = _stopped(binding)
+    if not path:
         return {'status': 'clear'}
+    if (path == stop_path()) != (binding is None):
+        raise InterventionRequired('currency_guard_stopped: select --account for a scoped stop only')
     value = read_json(path)
+    if binding and (value.get('account') != binding.account
+                    or value.get('after', {}).get('verified_binding') != binding.fingerprint):
+        raise InterventionRequired('identity_not_verified: use the original verified account to acknowledge')
     from .account import account_folder
     write_json(account_folder(value['account']) / 'currency-acknowledgement.json', {**value, 'reason': reason})
     record_file = Path(value.get('record_file', account_folder(value['account']) / 'currency-record.json'))
