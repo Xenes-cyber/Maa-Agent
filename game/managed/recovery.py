@@ -7,7 +7,7 @@ from uuid import uuid4
 from ..artifacts.retention import retention_scope
 from ..config import RUNS, read_json, write_json
 from ..device.labels import matching
-from ..device.recognition.prompts import modal_target
+from ..device.recognition.prompts import modal_target, waiting_for_dismissal
 from ..errors import InterventionRequired, task_error
 from ..execution.cancellation import check_cancel
 from ..execution.ownership import device_lock
@@ -228,14 +228,12 @@ class _Recovery:
         state = frame['state']
         if state == 'exploration_notes' and self.theme != 'BlackFlow':
             raise InterventionRequired('recovery_target_not_verified: exploration notes require the BlackFlow context')
-        if state in ('exploration_notes', 'monthly_sign_in') and state in self.actions:
-            return
         target = modal_target(frame)
         if state in ('roguelike_notes_update', 'roguelike_tutorial'):
             if target is None or target['theme'] != self.theme:
                 raise InterventionRequired('recovery_target_not_verified: inspect the selected theme and modal')
-            if state in self.actions:
-                return
+        if waiting_for_dismissal(state, self.actions):
+            return
         if target is None:
             raise InterventionRequired('recovery_target_not_verified: inspect the exact modal controls')
         self.click_match(target)

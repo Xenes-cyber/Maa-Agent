@@ -15,6 +15,7 @@ from .overlays import resume_overlay
 from .progress import phase_files
 from .roguelike_safety import prepare_entry, verify_battle_pause
 
+_RECOVERY_CAP_SECONDS = 90
 THEMES = {'Phantom', 'Mizuki', 'Sami', 'Sarkaz', 'JieGarden', 'BlackFlow'}
 
 
@@ -125,7 +126,7 @@ class _Explorations:
         from .recovery import game_running, recover
         preflight = recover(self.settings, 'home', self.theme, owns_lock=True,
                             folder=self.folder / 'startup-recovery', cancel_paths=self.cancellations,
-                            timeout=min(40, self.remaining_time()))
+                            timeout=min(_RECOVERY_CAP_SECONDS, self.remaining_time()))
         self.result['startup_recovery'] = preflight
         if preflight['executor'] != 'completed':
             self.result.update(executor=preflight['executor'], error=preflight.get('error'))
@@ -186,7 +187,7 @@ class _Explorations:
         from .recovery import recover
         recovery = recover(self.settings, 'resume', self.theme, owns_lock=True,
                            folder=self.folder / f'recovery-{attempt}', cancel_paths=self.cancellations,
-                           finished_exploration=at_boundary, timeout=min(40, self.remaining_time()))
+                           finished_exploration=at_boundary, timeout=min(_RECOVERY_CAP_SECONDS, self.remaining_time()))
         self.result.setdefault('recoveries', []).append(recovery)
         if recovery.get('executor') == 'cancelled':
             raise InterruptedError('cancelled')

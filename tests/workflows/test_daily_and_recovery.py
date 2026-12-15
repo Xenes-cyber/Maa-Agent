@@ -120,6 +120,41 @@ class ResumeAndOcrTests(IsolatedTest):
             self.assertEqual(vision.click_match.call_count, 4)
             self.assertEqual(vision.click_match.call_args_list[2].args[0]['box'], [1201, 53, 30, 30])
 
+    def test_visible_supply_overlay_takes_precedence_over_calendar_behind_it(self):
+        words = [word('十二月签到', (108, 55, 180, 40)), word('月卡配给（已签到）'),
+                 word('今日配给', (560, 70, 160, 40))]
+        self.assertEqual(interpret(words)['state'], 'daily_supplies')
+        self.assertIsNone(modal_target({'state': 'monthly_sign_in', 'words': words}))
+
+    def test_signed_calendar_reopens_only_after_verified_supplies(self):
+        words = [word('十二月签到', (108, 55, 180, 40)), word('月卡配给（已签到）')]
+        calendar = {**interpret(words), 'words': words}
+        supplies = {'state': 'daily_supplies', 'words': [word('今日配给', (560, 70, 160, 40))]}
+        sync = {'state': 'data_sync_prompt', 'words': [word('确认', (760, 480, 80, 30))]}
+        announcement = {'state': 'announcement', 'matches': {'announcement_close': {'box': [1175, 40, 58, 58]}}}
+        for direct in (False, True):
+            clock = [0.]
+            frames = [sync, calendar, calendar, supplies, supplies, calendar, calendar, announcement]
+            vision = Vision.__new__(Vision)
+            vision.observe = Mock(side_effect=lambda frames=frames, **kw: frames.pop(0) if frames else {'state': 'home'})
+            vision.click_match = Mock()
+            def sleep(seconds, clock=clock):
+                clock[0] += seconds
+
+            with self.subTest(direct=direct), patch.object(recovery.time, 'monotonic', side_effect=lambda clock=clock: clock[0]), \
+                    patch.object(recovery.time, 'sleep', side_effect=sleep):
+                if direct:
+                    self.assertEqual(vision.home()['state'], 'home')
+                else:
+                    result = recovery.recover(self.settings, 'resume', 'Mizuki', vision=vision, owns_lock=True,
+                                              folder=self.root / 'reset', timeout=90)
+                    self.assertTrue(result['recovered'], result)
+                    self.assertEqual(result['actions'], ['data_sync_prompt', 'monthly_sign_in', 'daily_supplies',
+                                                         'monthly_sign_in', 'announcement'])
+                self.assertEqual([call.args[0]['box'] for call in vision.click_match.call_args_list],
+                                 [[760, 480, 80, 30], [1201, 53, 30, 30], [1000, 1, 270, 340],
+                                  [1201, 53, 30, 30], [1175, 40, 58, 58]])
+
     def test_recover_cli_timeout_for_all_goals_and_retained_theme(self):
         import argparse
 

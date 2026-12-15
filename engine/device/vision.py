@@ -11,7 +11,12 @@ from ..contracts import Observation
 from ..errors import InterventionRequired, PendingOperation
 from ..execution.cancellation import check_cancel
 from ..operations.resources import metadata
-from .recognition.prompts import defer_video_download, modal_target, story_skip_matches
+from .recognition.prompts import (
+    defer_video_download,
+    modal_target,
+    story_skip_matches,
+    waiting_for_dismissal,
+)
 from .recognition.sanity import home_sanity_extended_roi, home_sanity_roi
 from .state import STAGE_CODE, interpret, stage_matches
 from .templates import prepare_bundle
@@ -484,7 +489,7 @@ class Vision(ReadOnlyCapture):
         deadline = time.monotonic() + timeout
         actions = 0
         home_since = None
-        closed_modals = set()
+        closed_modals: list[str] = []
         observation = {}
         while time.monotonic() < deadline:
             check_cancel(cancel_paths)
@@ -516,14 +521,14 @@ class Vision(ReadOnlyCapture):
                     wait(self.controller.post_click(843, 495))
             elif state in ('data_sync_prompt', 'announcement', 'daily_supplies', 'monthly_sign_in', 'roguelike_notes_update',
                            'roguelike_tutorial', 'roguelike_interview_subpage'):
-                if state in ('monthly_sign_in', 'roguelike_notes_update', 'roguelike_tutorial') and state in closed_modals:
+                if waiting_for_dismissal(state, closed_modals):
                     time.sleep(.5)
                     continue
                 target = modal_target(observation)
                 if target is None:
                     raise InterventionRequired('recovery_target_not_verified: inspect the current modal before home navigation')
                 self.click_match(target)
-                closed_modals.add(state)
+                closed_modals.append(state)
                 if state in ('data_sync_prompt', 'monthly_sign_in', 'announcement'):
                     settle_seconds = max(2, settle_seconds)
             elif state in ('settlement','battle_report','failure'):
