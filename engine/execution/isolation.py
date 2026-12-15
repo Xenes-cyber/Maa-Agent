@@ -50,7 +50,7 @@ class Binding:
 def configured():
     local = config.local_options()
 
-    def value(name, default=''):
+    def value(name: str, default: str = '') -> str:
         key = 'MAA_AGENT_' + name
         return os.environ.get(key, local.get(key, default)).strip()
 

@@ -245,8 +245,8 @@ def run(settings, plan, timeout=86400, *, folder=None):
                 if execution['executor'] in ('cancelled', 'timed_out', 'error') or (
                         goal is not None and result['completed_runs'] >= goal):
                     result['executor'] = execution['executor']
-                    if execution.get('error'):
-                        result['error'] = execution['error']
+                    if failure := execution.get('error'):
+                        result['error'] = failure
                     break
                 if execution['executor'] not in ('failed', 'stalled') or len(result['phases']) > plan['recovery_attempts']:
                     raise ValueError(execution.get('error') or 'ra1_completion_not_verified: inspect native stop')

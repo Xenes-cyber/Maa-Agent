@@ -45,6 +45,10 @@ include = [
 pythonVersion = "3.11"
 typeCheckingMode = "basic"
 
+# Source trees checked via their installed namespace alongside the direct checks.
+[tool.maa-agent]
+typecheck = ["game", "engine/execution"]
+
 [tool.ruff]
 target-version = "py311"
 

@@ -164,8 +164,8 @@ class _Explorations:
                                  cancel_paths=self.cancellations, control=control)
         self.result['phases'].append({'phase': phase, 'directory': str(directory), 'execution': execution})
         self.result.update(executor=execution['executor'], stopped_after_current=execution.get('stopped_after_current', False))
-        if execution.get('mode_completion'):
-            self.result.update(mode_completion=execution['mode_completion'], goal_status='native_objectives_completed')
+        if completion := execution.get('mode_completion'):
+            self.result.update(mode_completion=completion, goal_status='native_objectives_completed')
         facts = execution.get('roguelike_settlements', [])
         self.result.setdefault('settlements', []).extend(facts)
         self.result.setdefault('settlement_images', []).extend(execution.get('settlement_images', []))

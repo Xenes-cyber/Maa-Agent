@@ -25,7 +25,7 @@ jobs:
           python-version: '3.13'
       - run: python -m pip install ruff==0.17.6 pyright==1.1.414
       - run: ruff check .
-      - run: python -m pyright
+      - run: python scripts/check_types.py
 
   unit:
     name: Unit tests (Windows, Python ${{ matrix.python }})

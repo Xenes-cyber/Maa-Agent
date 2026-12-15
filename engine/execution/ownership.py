@@ -68,7 +68,8 @@ def device_lock(settings=None, *, account=None):
     """Global by default. Only explicitly verified, distinct bindings can share."""
     from ..accounts.guard import assert_clear
     binding = isolation.configured() if settings is not None else None
-    if binding and (settings.device != binding.address or account is not None and account != binding.account):
+    if binding and (settings is None or settings.device != binding.address
+                    or account is not None and account != binding.account):
         raise InterventionRequired('identity_not_verified: device or account differs from the selected binding')
     if not binding:
         assert_clear()

@@ -1,8 +1,10 @@
 """Native completion facts survive truncation of the diagnostic event stream."""
 import json
 
+from ..contracts import CoreExecution, Object
 
-def completion_events(execution):
+
+def completion_events(execution: CoreExecution) -> list[Object]:
     """An empty completion list is authoritative. Only legacy runs need the fallback."""
     return execution.get('completion_events', execution.get('events', []))
 

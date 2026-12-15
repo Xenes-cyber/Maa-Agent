@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
+from typing import TypeVar, overload
 from uuid import uuid4
 
 from .errors import ConfigurationError
@@ -90,7 +91,7 @@ def file_lock(path, timeout=10):
         mutex.release()
 
 
-def local_options():
+def local_options() -> dict[str, str]:
     """Read project settings as data. Environment variables retain precedence."""
     values = {}
     dotenv = ROOT / '.env'
@@ -104,6 +105,17 @@ def local_options():
         values.update({f'MAA_AGENT_{key.upper()}': str(value)
                        for key, value in tomllib.loads(source.read_text(encoding='utf-8-sig')).items()})
     return values
+
+
+_Default = TypeVar('_Default')
+
+
+@overload
+def option(name: str) -> str | None: ...
+
+
+@overload
+def option(name: str, default: _Default) -> str | _Default: ...
 
 
 def option(name, default=None):

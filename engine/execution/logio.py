@@ -35,11 +35,16 @@ class BinaryLog:
         if unprotect:
             protect_log(self.path, False)
 
+    def _stream(self):
+        if self.file is None:
+            raise ValueError('I/O operation on closed log')
+        return self.file
+
     def write(self, data):
         with self.lock:
             if len(data) > self.limit:
                 data = data[-self.limit:]
-            if self.file.tell() + len(data) > self.limit:
+            if self._stream().tell() + len(data) > self.limit:
                 self._close(unprotect=False)
                 segment = self.path.with_name(f'{self.path.stem}.{time.time_ns()}{self.path.suffix}')
                 try:
@@ -50,13 +55,14 @@ class BinaryLog:
                     with self.path.open('wb'):
                         pass
                 self._open()
-            self.file.write(data)
-            self.file.flush()
+            stream = self._stream()
+            stream.write(data)
+            stream.flush()
         return len(data)
 
     def flush(self):
         with self.lock:
-            self.file.flush()
+            self._stream().flush()
 
     def __exit__(self, *args):
         with self.lock:
@@ -108,10 +114,11 @@ class ProcessLog:
         if self.failure_seen.is_set():
             return
         self.failure_seen.set()
-        if self.on_failure is not None:
+        callback = self.on_failure
+        if callback is not None:
             def capture():
                 try:
-                    self.on_failure()
+                    callback()
                 except Exception as error:
                     self.failure_callback_error = str(error)
             thread = threading.Thread(target=capture, name='maa-failure-capture', daemon=True)

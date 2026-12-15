@@ -1,5 +1,6 @@
 """Native promotion/skills and observation-driven level/module operations."""
 from contextlib import ExitStack
+from typing import cast
 from uuid import uuid4
 
 from ..artifacts.evidence import copy_evidence
@@ -136,7 +137,8 @@ def validate_plan(plan, *, planning=False) -> TrainingPlan | BudgetPlan:
             raise ValueError('The exact numeric target must appear among selected labels before confirmation')
         if not any(_exact_label(x, step['target']) for x in step['after']):
             raise ValueError('The final observation must confirm the exact target value')
-    return plan
+    # This is the boundary from untyped user JSON into the validated command schema.
+    return cast(TrainingPlan | BudgetPlan, plan)
 
 
 def collect_native_results(result, plan, execution):
@@ -251,10 +253,10 @@ def _train_locked(settings, plan, key='current', timeout=1800, parent=None, core
                 result['executor'] = level['executor']
                 raise ValueError(level.get('error', 'level_result_not_verified'))
             result['verified']['level'] = level['actual_level']
-        if plan.get('steps'):
+        if steps := plan.get('steps'):
             vision = Vision(settings)
             identity_roi = plan.get('identity_roi', [0, 380, 550, 300])
-            for index, step in enumerate(plan['steps']):
+            for index, step in enumerate(steps):
                 check_cancel()
                 observation = vision.observe(save=False)
                 confirm_identity(vision, observation, plan['operator'], identity_roi)
@@ -332,6 +334,8 @@ def train_plans(settings, plans, is_batch, key, timeout):
             with ExitStack() as native_stack:
                 def execute_batch(settings, tasks, folder, timeout, cancel_paths=()):
                     nonlocal session
+                    if batch_folder is None:
+                        raise RuntimeError('Native session reuse requires a training batch')
                     if session is None:
                         session = native_stack.enter_context(CoreSession(settings, batch_folder / 'native-session'))
                     return session.execute(settings, tasks, folder, timeout, cancel_paths)
@@ -349,7 +353,7 @@ def train_plans(settings, plans, is_batch, key, timeout):
             if batch_folder is None:
                 raise
             session_error = str(error)
-        if is_batch:
+        if batch_folder is not None:
             target = account_folder(key)
             write_json(target / 'last-training-plan.json', plans)
             cancelled = (batch_folder / 'cancel').exists() or any(r['executor'] == 'cancelled' for r in results)

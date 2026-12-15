@@ -97,7 +97,8 @@ def _controller_pid(binding):
                          timeout=5, check=True)
     launcher = json.loads(out.stdout)
     born = creation_time(pid)
-    if (born and record['created'] <= born <= creation_time(os.getpid())
+    child_born = creation_time(os.getpid())
+    if (born and child_born and record['created'] <= born <= child_born
             and Path(launcher['ExecutablePath']).resolve() == Path(sys.executable).resolve()):
         return launcher['ParentProcessId']
     return None

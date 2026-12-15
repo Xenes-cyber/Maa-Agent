@@ -32,6 +32,13 @@ def timestamp(value):
     return value.astimezone(UTC)
 
 
+def required_timestamp(value) -> datetime:
+    parsed = timestamp(value)
+    if parsed is None:
+        raise ValueError('Expected an ISO timestamp')
+    return parsed
+
+
 def _parse_log_line(line):
     match = STAMP.match(line)
     if match:

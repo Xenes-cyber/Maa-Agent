@@ -67,6 +67,27 @@ class TaskResult(TypedDict, total=False):
     next: str
 
 
+class CoreExecution(TypedDict, total=False):
+    """Worker receipt. A reused session reports log completeness only when it closes."""
+    executor: Required[Executor]
+    evidence_dir: str
+    core_version: str
+    error: str
+    error_code: str
+    event_count: int
+    events: list[Object]
+    completion_events: list[Object]
+    log_capture_complete: bool | None
+    progress: Object
+    session_directory: str
+    stopped_after_current: bool
+    stopped_after_battle: bool
+    at_exploration_boundary: bool
+    mode_completion: Object
+    roguelike_settlements: list[Object]
+    settlement_images: list[Object]
+
+
 class Poll(TaskResult):
     evidence_dir: str
     handoff: Handoff
@@ -78,7 +99,7 @@ class SettlementSummary(TypedDict):
     requested_runs: NotRequired[int]
 
 
-class DaemonStatus(TypedDict):
+class DaemonSnapshot(TypedDict):
     run_id: str
     task: str
     state: Object
@@ -88,6 +109,11 @@ class DaemonStatus(TypedDict):
     settlements: SettlementSummary
     logs: Object
     evidence_dir: str
+    stopped_after_battle: NotRequired[bool]
+    battle_pause: NotRequired[Object | None]
+
+
+class DaemonStatus(DaemonSnapshot):
     scheduler: Object
 
 
@@ -134,11 +160,10 @@ class ResourceCost(TypedDict):
     missing: int
     minimum_required: int
     minimum_missing: int
+    source: NotRequired[str]
 
 
-class TrainingEstimate(TypedDict):
-    account: str
-    plan_count: Positive
+class TrainingCosts(TypedDict):
     status: Literal['covered', 'shortage', 'incomplete', 'estimate']
     game_input: Literal[False]
     materials: dict[str, MaterialBalance]
@@ -148,6 +173,13 @@ class TrainingEstimate(TypedDict):
     shortages: dict[str, int]
     unresolved: list[dict[str, str]]
     precision_limited: list[str]
+
+
+class TrainingEstimate(TrainingCosts):
+    account: str
+    plan_count: Positive
+    roster_at: NotRequired[str | None]
+    depot_at: NotRequired[str | None]
 
 
 class SpendingPreview(TypedDict):

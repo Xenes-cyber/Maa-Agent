@@ -124,13 +124,13 @@ def daily(settings, source=None, timeout=1800, *, skip_infrast=False, infrast_fi
             check_cancel(paths)
             native = execute_core(settings, tasks, folder / 'native', timeout, cancel_paths=paths)
             result.update(executor=native['executor'],
-                          native={key: native[key] for key in ('executor', 'core_version', 'event_count', 'evidence_dir', 'log_capture_complete')
-                                  if key in native}, native_result_file=str(folder / 'native/native-result.json'))
+                          native={key: value for key, value in native.items()
+                                  if key in ('executor', 'core_version', 'event_count', 'evidence_dir', 'log_capture_complete')}, native_result_file=str(folder / 'native/native-result.json'))
             result['completed_taskchains'] = [event.get('body', {}).get('taskchain') for event in completion_events(native)
                                              if event.get('message') == 10002]
             copy_evidence(result, native)
-            if native.get('error'):
-                result['error'] = native['error']
+            if failure := native.get('error'):
+                result['error'] = failure
             if native['executor'] == 'completed':
                 check_cancel(paths)
                 result['after'] = retain_observation(vision.home(evidence_dir=folder, name='after', cancel_paths=paths), folder, 'after')

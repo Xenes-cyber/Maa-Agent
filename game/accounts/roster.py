@@ -24,20 +24,23 @@ class OperatorParser(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         fields = dict(attrs)
-        if tag != 'div' or not fields.get('data-char-id') or not fields.get('data-zh'):
+        operator_id, name = fields.get('data-char-id'), fields.get('data-zh')
+        if tag != 'div' or not operator_id or not name:
             return
-        self.operators[fields['data-char-id']] = {
-            'name': fields['data-zh'],
+        self.operators[operator_id] = {
+            'name': name,
             'profession': fields.get('data-profession'),
             'branch': fields.get('data-subprofession'),
             'position': fields.get('data-position'),
             'tags': (fields.get('data-tag') or '').split(),
-            'wiki_url': 'https://prts.wiki/w/' + quote(fields['data-zh']),
+            'wiki_url': 'https://prts.wiki/w/' + quote(name),
         }
 
 
 def refresh_catalog():
     raw, _ = fetch_bytes(public_url(SOURCE), urlopen)
+    if raw is None:
+        raise ValueError('The roster download returned no page')
     parser = OperatorParser()
     parser.feed(raw.decode('utf-8'))
     if len(parser.operators) < 300:
@@ -83,7 +86,7 @@ def metadata_for_scan(catalog, operator_ids=()):
         if not key.startswith('char_') or not isinstance(char, dict) or not char.get('name'):
             continue
         metadata = catalog['operators'].setdefault(key, {'name': char['name']})
-        for field, value in (('profession', professions.get(char.get('profession'))),
+        for field, value in (('profession', professions.get(char.get('profession', ''))),
                              ('position', char.get('position')), ('branch', char.get('subProfessionId')),
                              ('tags', char.get('tagList', []))):
             if not metadata.get(field):

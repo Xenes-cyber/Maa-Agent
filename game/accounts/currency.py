@@ -1,7 +1,7 @@
 """Home top-bar observations retain exact digits separately from rounded Depot data."""
 import re
 
-from ..artifacts.log_reader import timestamp
+from ..artifacts.log_reader import required_timestamp
 
 # Public UI measurements from the existing 1280x720 field captures.
 FIELDS = {'lmd': {'item': '4001', 'roi': [672, 44, 158, 68], 'threshold': .97},
@@ -14,7 +14,7 @@ def inventory_reading(name, count, observations):
              isinstance(row.get(name), dict) and row[name].get('precision') == 'exact_home_ocr'
              and type(row[name].get('value')) is int and row[name].get('observed_at')]
     if exact:
-        selected = max(exact, key=lambda row: timestamp(row['observed_at']))
+        selected = max(exact, key=lambda row: required_timestamp(row['observed_at']))
         return selected['value'], 'exact_home_ocr', selected
     rounded = type(count) is int and count >= 10000 and count % 1000 == 0
     return count, 'depot_rounded' if rounded else 'depot_integer', None
