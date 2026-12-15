@@ -63,13 +63,32 @@ class TaskResult(TypedDict, total=False):
     game_result: GameResult
     goal_status: str
     progress: Progress
-    settlements: Object
+    settlements: list[Object]
     next: str
 
 
 class Poll(TaskResult):
     evidence_dir: str
     handoff: Handoff
+
+
+class SettlementSummary(TypedDict):
+    completed_runs: int
+    last_settlement: Object | None
+    requested_runs: NotRequired[int]
+
+
+class DaemonStatus(TypedDict):
+    run_id: str
+    task: str
+    state: Object
+    executor: Executor | None
+    process_alive: bool
+    progress: Progress | None
+    settlements: SettlementSummary
+    logs: Object
+    evidence_dir: str
+    scheduler: Object
 
 
 class StageSummary(TypedDict):

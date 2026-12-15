@@ -28,6 +28,23 @@ class SchemaTests(CliTest):
         self.assertTrue({'words', 'matches', 'state', 'observed_at'} <= doc['properties'].keys())
         self.assertNotIn('words', doc['required'])
 
+    def test_poll_lists_settlements_and_daemon_status_summarizes_them(self):
+        from maa_agent.managed import daemon
+        self.replace(runner, 'RUNS', self.root)
+        self.save(self.root / 'abc/host.json', {'task_name': 'Maa-Agent-abc'})
+        self.save(self.root / 'abc/result.json', {'executor': 'completed', 'run_id': 'abc',
+                                                  'settlements': [{'body': {'details': {'game_pass': True}}}]})
+        with patch.object(daemon, 'scheduler', return_value={'state': 'Ready'}):
+            status, managed = self.invoke('daemon', 'status', 'abc')
+        self.assertEqual(status, 0)
+        self.assertEqual(managed['settlements']['completed_runs'], 1)
+        self.assertIsInstance(self.invoke('poll', 'abc')[1]['settlements'], list)
+        poll = self.invoke('schema', 'poll')[1]
+        self.assertEqual(poll['properties']['settlements']['type'], 'array')
+        summary = self.invoke('schema', 'daemon-status')[1]
+        self.assertIn('completed_runs', summary['properties']['settlements']['required'])
+        self.assertLessEqual(set(summary['required']), managed.keys())
+
     def test_real_poll_and_failure_payloads_include_the_typed_contract(self):
         from maa_agent.contracts import Handoff
         self.replace(runner, 'RUNS', self.root)

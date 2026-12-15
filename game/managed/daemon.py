@@ -21,6 +21,7 @@ from ..config import (
     worker_fields,
     write_json,
 )
+from ..contracts import DaemonStatus
 from ..execution import TERMINAL_EXECUTORS
 from ..execution.leases import creation_time
 from ..execution.runner import run_folder
@@ -130,7 +131,7 @@ def start(settings, plan, stop_current=False, timeout=604800, *, stop_battle=Fal
             'task_name': host['task_name'], 'next': ('poll ' if kind in BATTLE_JOBS else 'daemon status ') + run_id}
 
 
-def status(run_id, *, wait=0):
+def status(run_id: str, *, wait: float = 0) -> DaemonStatus:
     folder = run_folder(run_id)
     if not (folder / 'host.json').is_file():
         raise ValueError('Select a managed daemon run: its directory must contain host.json')

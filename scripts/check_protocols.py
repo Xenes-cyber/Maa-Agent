@@ -97,6 +97,11 @@ def check_schemas(root):
     for name in ('result', 'poll'):
         validators[name].validate(result)
     validators['handoff'].validate(result['handoff'])
+    from maa_agent.execution import runner
+    from maa_agent.managed import daemon
+    write_json(root / 'data/runs/abc/host.json', {'task_name': 'Maa-Agent-abc'})
+    with patch.object(runner, 'RUNS', root / 'data/runs'), patch.object(daemon, 'scheduler', return_value={}):
+        validators['daemon-status'].validate(daemon.status('abc'))
     assert not validators['poll'].is_valid({**result, 'executor': 'made_up'})
     assert not validators['poll'].is_valid({**result, 'handoff': {'next': 'poll'}})
 
@@ -141,7 +146,7 @@ async def check():
         run = root / 'data/runs/abc'
         run.mkdir(parents=True)
         (run / 'result.json').write_text(json.dumps({'executor': 'failed', 'game_result': 'failed',
-                                                     'run_id': 'abc'}), encoding='utf-8')
+                                                     'run_id': 'abc', 'settlements': [{'body': {}}]}), encoding='utf-8')
         check_schemas(root)
         async with asyncio.timeout(60):
             await check_server(root, synthetic=False)
