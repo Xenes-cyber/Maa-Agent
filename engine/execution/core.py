@@ -16,6 +16,7 @@ from ..config import (
     worker_fields,
     write_json,
 )
+from ..errors import task_error
 from . import leases
 from .events import completion_event, restore_events, retain_completion
 from .logio import ProcessLog
@@ -98,8 +99,8 @@ def core_worker(folder):
     from .native import execute_native
     folder = Path(folder)
     request = read_json(folder / 'core-request.json')
-    fields = restore_worker_paths(request['settings'])
     try:
+        fields = restore_worker_paths(request['settings'])
         options = {'control': request['control']} if request.get('control') else {}
         settings = Settings(**fields)
         with leases.inherit(settings):
@@ -108,7 +109,7 @@ def core_worker(folder):
         retain_completion(result)
     except Exception as error:
         events = getattr(error, 'native_events', [])
-        result = {'executor': 'error', 'error': str(error), 'evidence_dir': str(folder),
+        result = {'executor': 'error', **task_error(error), 'evidence_dir': str(folder),
                   'event_count': getattr(error, 'native_event_count', len(events)),
                   'completion_events': [e for e in events if completion_event(e)]}
     write_json(folder / 'native-result.json', result)
@@ -196,10 +197,10 @@ def core_session_worker(folder):
                 try:
                     result = session.execute(request['tasks'], target, request['timeout'], request['cancel_paths'])
                 except Exception as error:
-                    result = {'executor': 'error', 'error': str(error), 'events': session.events, 'evidence_dir': str(target)}
+                    result = {'executor': 'error', **task_error(error), 'events': session.events, 'evidence_dir': str(target)}
                 retain_completion(result)
                 write_json(target / 'native-result.json', result)
                 if result['executor'] != 'completed':
                     break
     except Exception as error:
-        write_json(folder / 'session-error.json', {'executor': 'error', 'error': str(error)})
+        write_json(folder / 'session-error.json', {'executor': 'error', **task_error(error)})

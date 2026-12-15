@@ -22,6 +22,7 @@ from ..config import (
     write_json,
 )
 from ..contracts import DaemonStatus
+from ..errors import task_error
 from ..execution import TERMINAL_EXECUTORS
 from ..execution.leases import creation_time
 from ..execution.runner import run_folder
@@ -119,7 +120,7 @@ def start(settings, plan, stop_current=False, timeout=604800, *, stop_battle=Fal
     try:
         scheduler('start', folder)
     except Exception as error:
-        failed = {'run_id': run_id, 'executor': 'error', 'error': str(error), 'evidence_dir': str(folder)}
+        failed = {'run_id': run_id, 'executor': 'error', **task_error(error), 'evidence_dir': str(folder)}
         try:
             scheduler('remove', folder)
             failed['scheduler_cleanup'] = {'removed': True}
@@ -257,9 +258,8 @@ def worker(folder):
         except InterruptedError:
             result.update(executor='cancelled', game_stopped=False)
         except Exception as error:
-            from ..errors import error_code
             traceback.print_exc()
-            result.update(executor='error', error=str(error), error_code=error_code(error)[0])
+            result.update(executor='error', **task_error(error))
         finally:
             state['ended_at'] = datetime.now(UTC).isoformat()
             try:

@@ -23,7 +23,7 @@ from ..config import (
 )
 from ..contracts import Handoff, Poll
 from ..device.state import stage_matches, verdict
-from ..errors import InterventionRequired, saved_error_code
+from ..errors import InterventionRequired, saved_error_code, task_error
 from . import TERMINAL_EXECUTORS, isolation, leases
 from .cancellation import check_cancel
 from .logio import ProcessLog, worker_log
@@ -175,7 +175,7 @@ def start_job(task, context, timeout, sync=False):
     except Exception as error:
         result = read_json(folder / 'result.json')
         if isinstance(result, dict) and result.get('executor') == 'queued':
-            result.update(executor='error', error=str(error), next='inspect_evidence')
+            result.update(executor='error', **task_error(error), next='inspect_evidence')
             write_json(folder / 'result.json', result)
         raise
     if sync:
@@ -280,7 +280,7 @@ def worker(run_id):
     except InterruptedError:
         result.update(executor='cancelled', game_stopped=False, next='observe_or_verify')
     except Exception as error:
-        result.update(executor='error', error=str(error), next='inspect_evidence')
+        result.update(executor='error', **task_error(error), next='inspect_evidence')
         from ..battle.workflow import ProxySaveWaiting
         if isinstance(error, ProxySaveWaiting):
             result.update(after=error.observation, game_result=verdict(error.observation), next='save-auto-deploy')

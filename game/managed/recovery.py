@@ -8,7 +8,7 @@ from ..artifacts.retention import retention_scope
 from ..config import RUNS, read_json, write_json
 from ..device.labels import matching
 from ..device.recognition.prompts import modal_target
-from ..errors import InterventionRequired
+from ..errors import InterventionRequired, task_error
 from ..execution.cancellation import check_cancel
 from ..execution.ownership import device_lock
 
@@ -307,6 +307,6 @@ def recover(settings, goal='resume', theme='JieGarden', *, vision=None, owns_loc
     except InterruptedError:
         result.update(executor='cancelled', game_stopped=False)
     except Exception as error:
-        result.update(executor='error', error=str(error))
+        result.update(executor='error', **task_error(error))
     write_json(folder / 'result.json', result)
     return result

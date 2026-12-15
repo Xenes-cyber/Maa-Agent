@@ -75,6 +75,11 @@ def error_code(error):
     return 'execution_failed', 1
 
 
+def task_error(error: Exception) -> dict[str, str]:
+    """Preserve the category while the original exception type is available."""
+    return {'error': str(error), 'error_code': error_code(error)[0]}
+
+
 def saved_error_code(result):
     """Recover a task's failure category without changing its query or game outcome."""
     native = result.get('native')

@@ -8,7 +8,7 @@ from ..artifacts.retention import retention_scope
 from ..config import RUNS, option, write_json
 from ..device.labels import matching, normalized
 from ..device.vision import Vision, wait
-from ..errors import InterventionRequired
+from ..errors import InterventionRequired, task_error
 from ..execution.cancellation import check_cancel
 from ..execution.core import execute_core
 from ..execution.ownership import device_lock
@@ -256,9 +256,9 @@ def run(settings, plan, timeout=86400, *, folder=None):
         except InterruptedError:
             result.update(executor='cancelled', game_stopped=False)
         except TimeoutError as error:
-            result.update(executor='timed_out', error=str(error))
+            result.update(executor='timed_out', **task_error(error))
         except Exception as error:
-            result.update(executor='error', error=str(error), next='inspect_reclamation')
+            result.update(executor='error', **task_error(error), next='inspect_reclamation')
         finally:
             write_json(folder / 'result.json', result)
     return result

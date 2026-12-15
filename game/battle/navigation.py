@@ -8,7 +8,7 @@ from ..artifacts.retention import retention_scope
 from ..config import RUNS, read_json, startup_client, write_json
 from ..device.actions import coordinate_action, screen_action, tap_text
 from ..device.labels import assertions
-from ..errors import InterventionRequired
+from ..errors import InterventionRequired, task_error
 from ..execution.cancellation import check_cancel
 from ..execution.ownership import device_lock
 
@@ -174,7 +174,7 @@ def navigate(settings, code, route=None, startup=False, *, event=None, vision=No
         result.update(executor='cancelled', game_stopped=False)
     except Exception as error:
         result.update(executor='timed_out' if isinstance(error, TimeoutError) else 'error',
-                      error=str(error), next='inspect_route_and_current_page')
+                      **task_error(error), next='inspect_route_and_current_page')
         if vision is not None:
             from ..artifacts.diagnostics import failure_evidence, now
             result['evidence'] = failure_evidence(settings, folder, now(), vision.capture)

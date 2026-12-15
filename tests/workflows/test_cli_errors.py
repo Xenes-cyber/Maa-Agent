@@ -50,6 +50,24 @@ class ErrorContractTests(CliTest):
             self.assertEqual(errors.error_code(caught.exception), (expected.code, expected.exit_status))
         self.assertEqual(errors.error_code(DeviceBusy('other owner')), ('device_busy', 4))
 
+    def test_worker_and_chain_preserve_the_original_category_after_persistence(self):
+        from types import SimpleNamespace
+
+        from maa_agent.battle import progress
+        from maa_agent.config import read_json
+        from maa_agent.execution import runner
+        self.replace(runner, 'RUNS', self.root)
+        self.save(self.root / 'abc/request.json', {'context': {'kind': 'copilot'}})
+        with patch.object(runner.Settings, 'load', side_effect=errors.ConfigurationError('no_progress: copied label')):
+            runner.worker('abc')
+        result = read_json(self.root / 'abc/result.json')
+        self.assertEqual(result['error_code'], 'environment')
+        self.assertEqual(self.invoke('poll', 'abc')[1]['error_code'], 'environment')
+        plan = SimpleNamespace(stages=[], scope={}, report=lambda: {})
+        chain = progress.ChainProgress(self.root, self.root / 'manifest.json', plan, folder=self.root / 'def')
+        chain.finish(result)
+        self.assertEqual(read_json(chain.folder / 'result.json')['error_code'], 'environment')
+
     def test_timeouts_and_pending_input_have_different_next_steps(self):
         for error in (TimeoutError('File lock wait exceeded'), TimeoutExpired('worker', 5)):
             self.assertEqual(errors.error_code(error), ('timeout', 1))

@@ -7,7 +7,7 @@ from ..artifacts.retention import retain_observation, retention_scope
 from ..config import RUNS, write_json
 from ..device.actions import tap_text
 from ..device.state import button_matches, stage_matches, verdict
-from ..errors import InterventionRequired
+from ..errors import InterventionRequired, task_error
 from ..execution.cancellation import check_cancel
 from ..execution.ownership import device_lock
 from ..execution.runner import execute, validate_frame_interval
@@ -59,7 +59,7 @@ def save_auto_deploy(settings):
         except InterruptedError:
             result.update(executor='cancelled', game_stopped=False)
         except Exception as error:
-            result.update(executor='error', error=str(error), next='inspect_proxy_save_prompt')
+            result.update(executor='error', **task_error(error), next='inspect_proxy_save_prompt')
         finally:
             write_json(folder / 'result.json', result)
     return result
@@ -348,7 +348,7 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
         result.update(executor='cancelled', game_stopped=False)
     except Exception as error:
         result.update(executor='timed_out' if isinstance(error, TimeoutError) else 'error',
-                      error=str(error), next='inspect_or_adapt')
+                      **task_error(error), next='inspect_or_adapt')
         if isinstance(error, ProxySaveWaiting):
             result.update(after=error.observation, game_result=verdict(error.observation), next='save-auto-deploy')
         from ..artifacts.diagnostics import failure_evidence, now
@@ -385,7 +385,7 @@ def advance_story(settings, code, vision, skip_story=True, timeout=120, *, progr
     except InterruptedError:
         result.update(executor='cancelled', game_stopped=False)
     except Exception as error:
-        result.update(executor='timed_out' if isinstance(error, TimeoutError) else 'error', error=str(error))
+        result.update(executor='timed_out' if isinstance(error, TimeoutError) else 'error', **task_error(error))
         result['evidence'] = failure_evidence(settings, folder, started, vision.capture)
     write_json(folder / 'result.json', result)
     return result
@@ -416,13 +416,13 @@ def _leave_chain_stage(vision, result, options, cancel_paths):
         dismiss_settlement(vision, Path(result['evidence_dir']), options.get('skip_story', True),
                            cancel_paths=cancel_paths, **proxy_options)
     except ProxySaveWaiting as pending:
-        result.update(executor='error', error=str(pending), after=pending.observation,
+        result.update(executor='error', **task_error(pending), after=pending.observation,
                       game_result=verdict(pending.observation), next='save-auto-deploy')
     except InterruptedError:
         result.update(executor='cancelled', game_stopped=False)
     except Exception as error:
         result.update(executor='timed_out' if isinstance(error, TimeoutError) else 'error',
-                      error=str(error), next='inspect_return_page')
+                      **task_error(error), next='inspect_return_page')
     else:
         return True
     write_json(Path(result['evidence_dir']) / 'result.json', result)
@@ -459,5 +459,5 @@ def advance_chain(settings, manifest, from_stage=None, *, folder=None, **options
             stopped = {'executor': 'cancelled', 'next': 'observe_or_verify'}
         except Exception as error:
             stopped = {'executor': 'timed_out' if isinstance(error, TimeoutError) else 'error',
-                       'error': str(error), 'next': 'inspect_evidence'}
+                       **task_error(error), 'next': 'inspect_evidence'}
         return {**progress.finish(stopped), 'stages': results}

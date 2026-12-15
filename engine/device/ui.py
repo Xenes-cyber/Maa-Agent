@@ -4,7 +4,7 @@ from uuid import uuid4
 from ..artifacts.observations import compact
 from ..artifacts.retention import retention_scope
 from ..config import RUNS, read_json, write_json
-from ..errors import InterventionRequired
+from ..errors import InterventionRequired, task_error
 from ..execution.cancellation import check_cancel
 from ..execution.ownership import device_lock
 from .actions import coordinate_action, screen_action, tap_text, validate_screen_action
@@ -111,7 +111,7 @@ def batch(settings, source, *, fast_clicks=False):
         except InterruptedError:
             result.update(executor='cancelled', last_observation=latest or result.get('last_observation'))
         except Exception as error:
-            result.update(executor='error', error=str(error), failed_step=len(result['steps']),
+            result.update(executor='error', **task_error(error), failed_step=len(result['steps']),
                           last_observation=latest or result.get('last_observation'))
         finally:
             write_json(folder / 'result.json', result)

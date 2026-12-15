@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from ..artifacts.retention import retention_scope
 from ..config import RUNS, option, read_json, startup_client, write_json
+from ..errors import task_error
 from ..execution.cancellation import check_cancel
 from ..execution.core import execute_core
 from ..execution.ownership import device_lock
@@ -283,9 +284,9 @@ def run(settings, plan, stop_current=False, timeout=86400, *, folder=None, owns_
     except InterruptedError:
         result.update(executor='cancelled', game_stopped=False)
     except TimeoutError as error:
-        result.update(executor='timed_out', error=str(error))
+        result.update(executor='timed_out', **task_error(error))
     except Exception as error:
-        result.update(executor='error', error=str(error))
+        result.update(executor='error', **task_error(error))
     finally:
         if result.get('settlements'):
             fact = result['settlements'][-1]
