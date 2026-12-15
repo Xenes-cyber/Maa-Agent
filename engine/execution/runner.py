@@ -6,6 +6,7 @@ import sys
 import threading
 import time
 from collections import deque
+from contextlib import ExitStack
 from pathlib import Path
 from uuid import uuid4
 
@@ -22,7 +23,7 @@ from ..config import (
 )
 from ..device.state import stage_matches, verdict
 from ..errors import InterventionRequired, saved_error_code
-from . import TERMINAL_EXECUTORS
+from . import TERMINAL_EXECUTORS, isolation, leases
 from .cancellation import check_cancel
 from .logio import ProcessLog, worker_log
 from .ownership import device_lock
@@ -67,7 +68,8 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
                 return prepared['controller'].capture(path)
             raise RuntimeError(str(prepared.get('error', 'Read-only screenshot connection still initializing')))
         asynchronous.append(failure_evidence(settings, folder, window['started_at'], snapshot))
-    with retention_scope(settings.data / 'debug'), ProcessLog(folder / 'cli.log', on_failure=capture_failure) as log:
+    with (retention_scope(settings.data / 'debug'), ExitStack() as claims,
+          ProcessLog(folder / 'cli.log', on_failure=capture_failure) as log):
         window = {'started_at': now(), 'debug_dir': str(settings.data / 'debug')}
         started, next_frame = time.monotonic(), 0
         write_json(folder / 'execution-window.json', window)
@@ -79,6 +81,7 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
                                         '-' + 'v' * verbosity, '-p', settings.profile, '-a', settings.device],
                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
                                        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            claims.enter_context(leases.register_cli(process, settings))
             capture_setup.start()
             log.attach(process.stdout)
             deadline = time.monotonic() + timeout
@@ -153,7 +156,10 @@ def start_job(task, context, timeout, sync=False):
             document = copilot_request(original)[0].document
         write_json(folder / 'copilot.json', document)
         task['tasks'][0]['params']['filename'] = str(folder / 'copilot.json')
-    write_json(folder / 'request.json', {'task':task, 'context':context, 'timeout':timeout})
+    request = {'task': task, 'context': context, 'timeout': timeout}
+    if binding := isolation.configured():
+        request['_binding'] = binding.fingerprint
+    write_json(folder / 'request.json', request)
     write_json(folder / 'result.json', {'run_id':run_id,'executor':'queued','game_result':'unknown'})
     try:
         if sync:
@@ -246,6 +252,7 @@ def worker(run_id):
     result = {'run_id': run_id, 'executor': 'starting', 'game_result': 'unknown',
               'context': request.get('context', {})}
     try:
+        isolation.check_pin(request.get('_binding'))
         settings = Settings.load()
         with device_lock(settings), retention_scope(settings.data / 'debug'):
             if (folder / 'cancel').exists():

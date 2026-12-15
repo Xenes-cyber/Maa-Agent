@@ -8,7 +8,7 @@ from pathlib import Path
 
 from ..config import RUNTIME
 from ..errors import CommandError, InterventionRequired
-from . import isolation
+from . import isolation, leases
 
 LOCK_DIRECTORY = Path(os.environ.get('LOCALAPPDATA', Path.home() / 'AppData/Local')) / 'Maa-Agent/locks'
 
@@ -26,7 +26,7 @@ def _process_rows(*images):
     condition = ' OR '.join(f"Name='{image}'" for image in images)
     command = ("[Console]::OutputEncoding=[Text.UTF8Encoding]::new(); "
                f"Get-CimInstance Win32_Process -Filter \"{condition}\" | "
-               "Select-Object ProcessId,ExecutablePath | ConvertTo-Json -Compress")
+               "Select-Object ProcessId,ParentProcessId,ExecutablePath | ConvertTo-Json -Compress")
     result = subprocess.run(['powershell.exe', '-NoProfile', '-Command', command],
                             capture_output=True, text=True, encoding='utf-8-sig', timeout=5,
                             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
@@ -39,8 +39,9 @@ def _process_rows(*images):
 def process_paths(owners):
     try:
         rows = _process_rows('maa.exe')
-        paths = {str(row['ProcessId']): row.get('ExecutablePath') for row in rows}
-        return [{**owner, 'path': paths.get(owner['pid'])} for owner in owners]
+        paths = {str(row['ProcessId']): {'path': row.get('ExecutablePath'),
+                                         'parent_pid': row.get('ParentProcessId')} for row in rows}
+        return [{**owner, **paths.get(owner['pid'], {'path': None})} for owner in owners]
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         return [{**owner, 'path_status': str(error)} for owner in owners]
 
@@ -84,9 +85,12 @@ def device_lock(settings=None, *, account=None):
                   if len(row) > 1 and row[0].lower() == 'maa.exe']
         if owners:
             owners = process_paths(owners)
+            if binding:
+                owners = [o for o in owners if not leases.other_cli(o, binding)]
+        if owners:
             raise DeviceBusy(f'device_busy: external MAA/maa-cli processes: {owners}; close an idle desktop MAA window or stop the other controller first', owners)
         if binding:
             isolation.verify(settings, binding)
-        with isolation.activate(binding):
+        with leases.hold(binding):
             assert_clear()
             yield

@@ -3,6 +3,7 @@ import subprocess
 import sys
 from contextlib import contextmanager
 from dataclasses import replace
+from pathlib import Path
 from unittest.mock import patch
 
 from maa_agent.accounts import guard
@@ -107,3 +108,47 @@ class IsolationTests(CliTest):
             status, _ = self.invoke('level-operator', '测试', '--to', '10', '--account', 'beta')
             self.assertEqual(status, 3)
             self.vision.assert_not_called()
+
+    def test_child_requires_a_matching_live_parent_and_queue_binding(self):
+        program = """import sys
+from pathlib import Path
+from types import SimpleNamespace
+from maa_agent.execution import isolation, leases, ownership
+ownership.LOCK_DIRECTORY = Path(sys.argv[1])
+with leases.inherit(SimpleNamespace(device=sys.argv[2])):
+    assert isolation.active().account == "alpha"
+"""
+        with self.bind() as settings:
+            pin = config.worker_fields(settings, resolve_resources=False)
+            self.assertNotIn('12345678', str(pin))
+            def child():
+                with subprocess.Popen([sys.executable, '-B', '-c', program, str(self.locks), settings.device],
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+                    _, err = proc.communicate(timeout=15)
+                    return proc.returncode, err
+            with ownership.device_lock(settings):
+                self.assertEqual(child(), (0, b''))
+            self.assertIn(b'identity_not_verified', child()[1])
+        with self.assertRaises(InterventionRequired):
+            config.restore_worker_paths(pin)
+        with self.bind(uid='12345679'), self.assertRaises(InterventionRequired):
+            config.restore_worker_paths(pin)
+
+    def test_only_a_registered_live_cli_on_another_binding_may_be_ignored(self):
+        from maa_agent.execution import leases
+        with self.bind() as first, ownership.device_lock(first), \
+                subprocess.Popen([sys.executable, '-c', 'import sys;sys.stdin.read()'], stdin=subprocess.PIPE) as child:
+            self.tasklist.return_value = f'"maa.exe","{child.pid}","Console"\n'
+            row = {'ProcessId': child.pid, 'ParentProcessId': os.getpid(), 'ExecutablePath': str(sys.executable)}
+            with patch.object(ownership, '_process_rows', return_value=[row]):
+                with leases.register_cli(child, replace(first, cli=Path(sys.executable))):
+                    with self.bind('127.0.0.1:16416', 'beta', '87654321', 'MUMU-02') as other:
+                        with ownership.device_lock(other):
+                            guard.assert_clear()
+                        row['ParentProcessId'] = 0
+                        with self.assertRaises(ownership.DeviceBusy), ownership.device_lock(other):
+                            self.fail('unknown owner')
+                        row['ParentProcessId'] = os.getpid()
+                with self.bind('127.0.0.1:16416', 'beta', '87654321', 'MUMU-02') as other, \
+                        self.assertRaises(ownership.DeviceBusy), ownership.device_lock(other):
+                    self.fail('unregistered process')

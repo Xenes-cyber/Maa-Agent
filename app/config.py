@@ -215,7 +215,9 @@ def _read_profile(source):
 
 def worker_fields(settings, *, resolve_resources=True):
     """Keep Core resource discovery lazy, but pin resolved paths for detached workers."""
-    fields = {}
+    from .execution.isolation import configured
+    binding = configured()
+    fields = {'_binding': binding.fingerprint} if binding else {}
     for key in ('cli', 'data', 'adb', 'device', 'profile', 'config'):
         value = getattr(settings, key)
         fields[key] = str(value) if value is not None else None
@@ -226,7 +228,9 @@ def worker_fields(settings, *, resolve_resources=True):
 
 
 def restore_worker_paths(fields):
+    from .execution.isolation import check_pin
     values = fields.copy()
+    check_pin(values.pop('_binding', None))
     for key in ('cli', 'data', 'adb', 'config', 'resources'):
         if values.get(key) is not None:
             values[key] = Path(values[key])

@@ -77,6 +77,13 @@ def configured():
     return Binding(address, serial, account, uid, (x, y, w, h))
 
 
+def check_pin(expected):
+    if expected is not None:
+        binding = configured()
+        if binding is None or binding.fingerprint != expected:
+            _reject('the verified binding changed after submission')
+
+
 def _check_serial(settings, binding):
     result = subprocess.run([str(settings.adb), '-s', settings.device, 'shell', 'getprop', 'ro.serialno'],
                             capture_output=True, text=True, encoding='utf-8', timeout=5,

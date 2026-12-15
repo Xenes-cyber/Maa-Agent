@@ -1,11 +1,9 @@
 """Windows Task Scheduler hosts managed runs independently of terminal Job Objects."""
-import ctypes
 import json
 import os
 import subprocess
 import sys
 import time
-from ctypes import wintypes
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -24,28 +22,11 @@ from ..config import (
     write_json,
 )
 from ..execution import TERMINAL_EXECUTORS
+from ..execution.leases import creation_time
 from ..execution.runner import run_folder
 from ..execution.waiting import wait_for_change
 
 BATTLE_JOBS = ('fight', 'advance-stage', 'advance-chain')
-
-
-def creation_time(pid):
-    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
-    kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
-    kernel.OpenProcess.restype = wintypes.HANDLE
-    kernel.GetProcessTimes.argtypes = (wintypes.HANDLE, *([ctypes.POINTER(wintypes.FILETIME)] * 4))
-    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
-    handle = kernel.OpenProcess(0x1000, False, pid)
-    if not handle:
-        return None
-    try:
-        values = [wintypes.FILETIME() for _ in range(4)]
-        if not kernel.GetProcessTimes(handle, *(ctypes.byref(value) for value in values)):
-            return None
-        return values[0].dwHighDateTime * 2**32 + values[0].dwLowDateTime
-    finally:
-        kernel.CloseHandle(handle)
 
 
 def scheduler(action, folder):

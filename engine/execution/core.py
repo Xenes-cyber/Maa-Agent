@@ -16,6 +16,7 @@ from ..config import (
     worker_fields,
     write_json,
 )
+from . import leases
 from .events import completion_event, restore_events, retain_completion
 from .logio import ProcessLog
 
@@ -100,8 +101,10 @@ def core_worker(folder):
     fields = restore_worker_paths(request['settings'])
     try:
         options = {'control': request['control']} if request.get('control') else {}
-        result = execute_native(Settings(**fields), request['tasks'], folder, request['timeout'],
-                                cancel_paths=request.get('cancel_paths', ()), **options)
+        settings = Settings(**fields)
+        with leases.inherit(settings):
+            result = execute_native(settings, request['tasks'], folder, request['timeout'],
+                                    cancel_paths=request.get('cancel_paths', ()), **options)
         retain_completion(result)
     except Exception as error:
         events = getattr(error, 'native_events', [])
@@ -185,7 +188,8 @@ def core_session_worker(folder):
     folder = Path(folder)
     try:
         fields = restore_worker_paths(read_json(folder / 'session-request.json')['settings'])
-        with NativeSession(Settings(**fields), folder) as session:
+        settings = Settings(**fields)
+        with leases.inherit(settings), NativeSession(settings, folder) as session:
             for line in sys.stdin.buffer:
                 target = Path(json.loads(line)['folder'])
                 request = read_json(target / 'core-request.json')
