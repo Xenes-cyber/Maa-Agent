@@ -110,6 +110,14 @@ The ignored project `.env` also accepts `MAA_AGENT_*` entries as literal data.
 Agent config/data overrides reach child processes as native `MAA_CONFIG_DIR` and
 `MAA_DATA_DIR`, so observation and execution share the same resources.
 
+On Windows, Maa-Agent also points the CLI's state directory at the resolved
+data directory. The same applies on other platforms with a custom `data_dir`,
+`MAA_AGENT_DATA_DIR` or `MAA_DATA_DIR`. This keeps new CLI logs under
+`<data_dir>/debug` for diagnostics and retention. A nonempty `MAA_STATE_DIR`
+in the process environment takes precedence. If it points elsewhere, use
+`why --log-dir` with that directory's `debug` subfolder. Existing logs stay
+where they were, and commands run outside Maa-Agent keep their own settings.
+
 | Environment variable | Meaning |
 | --- | --- |
 | MAA_AGENT_CLI | Installed maa / maa.exe |

@@ -104,6 +104,27 @@ class ConfigurationTests(unittest.TestCase):
             self.assertEqual(settings.cli_environment()['MAA_DATA_DIR'], str(self.data))
             self.assertEqual(settings.cli_environment()['UNRELATED'], 'kept')
 
+    def test_custom_data_and_cli_logs_use_the_same_directory_unless_state_is_explicit(self):
+        self.profile()
+        custom = self.root / '手动配置/MAA Data'
+        source = self.root / 'config/agent.toml'
+        source.parent.mkdir()
+        for option in ('data_dir', 'MAA_AGENT_DATA_DIR', 'MAA_DATA_DIR'):
+            with self.subTest(option=option), patch.dict(os.environ):
+                if option == 'data_dir':
+                    source.write_text('data_dir = "手动配置/MAA Data"', encoding='utf8')
+                else:
+                    source.unlink(missing_ok=True)
+                    os.environ[option] = str(custom)
+                settings = Settings.load()
+                env = settings.cli_environment()
+                self.assertEqual(env['MAA_DATA_DIR'], str(custom))
+                self.assertEqual(env.get('MAA_STATE_DIR'), str(custom))
+                self.assertNotIn('MAA_STATE_DIR', os.environ)
+                separate = str(self.root / 'logs')
+                os.environ['MAA_STATE_DIR'] = separate
+                self.assertEqual(settings.cli_environment()['MAA_STATE_DIR'], separate)
+
     def test_native_maa_overrides_are_honored(self):
         self.profile()
         with patch.dict(os.environ, {'MAA_CONFIG_DIR': str(self.config), 'MAA_DATA_DIR': str(self.data)}):

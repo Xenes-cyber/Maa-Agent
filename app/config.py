@@ -261,10 +261,12 @@ class Settings:
         env = child_environment()
         if self.config is not None:
             env['MAA_CONFIG_DIR'] = str(self.config)
-        env['MAA_DATA_DIR'] = str(self.data)
-        if self.data == desktop_data_dir() and not env.get('MAA_STATE_DIR'):
-            # maa-cli keeps logs in its state directory independently of its data.
+        # maa-cli resolves state/debug separately. Preserve explicit state and
+        # the platform's XDG default when no custom data directory was selected.
+        if not env.get('MAA_STATE_DIR') and (os.name == 'nt' or self.data == desktop_data_dir()
+                                             or env.get('MAA_DATA_DIR') or option('MAA_AGENT_DATA_DIR')):
             env['MAA_STATE_DIR'] = str(self.data)
+        env['MAA_DATA_DIR'] = str(self.data)
         return env
 
     @classmethod
