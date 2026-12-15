@@ -29,6 +29,7 @@ class ImageInfo(TypedDict):
     source_size: ImageSize
     sha256: NotRequired[Annotated[str, ('pattern', '^[a-f0-9]{64}$')]]
     omitted: NotRequired[bool]
+    omission_reason: NotRequired[Literal['identical', 'similar']]
 
 
 class Observation(TypedDict):
