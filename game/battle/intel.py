@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.request import urlopen
 
-from ..config import DATA, option, project_path, write_json
+from ..config import DATA, option, project_path, write_bytes, write_json
 from ..config import read_json as read
 from ..errors import ConfigurationError, InterventionRequired, NotFound, UpstreamFormat
 from ..operations.downloads import fetch_bytes, public_url
@@ -71,14 +71,17 @@ def download(relative, target, *, resume=False, report=None):
         if hashlib.sha256(data).hexdigest() != cache['sha256']:
             raise UpstreamFormat('upstream_format: cached table changed during synchronization, retry sync')
     try:
-        value = json.loads(data)
+        value = json.loads(data.decode('utf-8-sig'))
     except (ValueError, UnicodeError) as error:
         raise UpstreamFormat(f'upstream_format: game table JSON failed: {relative}: {error}') from error
     if not isinstance(value, dict):
         raise UpstreamFormat(f'upstream_format: game table {relative} requires a JSON object')
     if method == 'downloaded':
-        write_json(target, value)
-        write_json(metadata, {'url': url, 'sha256': _digest(target), 'etag': etag})
+        # Bind the validator to our verified bytes, even if another writer
+        # replaces the table before the independent metadata write completes.
+        digest = hashlib.sha256(data).hexdigest()
+        write_bytes(target, data)
+        write_json(metadata, {'url': url, 'sha256': digest, 'etag': etag})
     return value
 
 

@@ -2,6 +2,7 @@
 import gzip
 import io
 import os
+from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
 
@@ -70,6 +71,27 @@ class DownloadTests(CliTest):
         self.assertEqual(result['tables'][0]['retrieval'], 'resumed')
         self.assertEqual(intel.table(names[0], self.root), {'saved': 1})
         self.assertEqual(intel.table(names[1], self.root), {'new': 1})
+
+    def test_valid_prefix_of_short_response_is_not_published(self):
+        short = Response(b'{"partial": true}', **{'Content-Length': '4096'})
+        with patch.object(intel, 'urlopen', side_effect=[short, Response(b'{"complete": true}')]) as opener:
+            self.assertEqual(intel.download('test', self.target), {'complete': True})
+        self.assertEqual(opener.call_count, 2)
+
+    def test_another_writer_cannot_inherit_a_downloads_etag(self):
+        publish = Path.replace
+        def replace(path, target):
+            result = publish(path, target)
+            if target == self.target:
+                # An independent import wins between table and metadata publication.
+                target.write_bytes(b'{"unrelated": true}')
+            return result
+        with patch.object(intel, 'urlopen', return_value=Response(b'{"one":1}', ETag='"one"')), \
+                patch.object(Path, 'replace', replace):
+            intel.download('test', self.target)
+        with patch.object(intel, 'urlopen', return_value=Response(b'{"two":2}')) as remote:
+            self.assertEqual(intel.download('test', self.target, resume=True), {'two': 2})
+            self.assertIsNone(remote.call_args.args[0].get_header('If-none-match'))
 
     def test_transient_retries_are_limited_and_keep_good_data(self):
         self.save(self.target, {'good': True})

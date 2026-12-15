@@ -1,6 +1,7 @@
 """Bounded HTTP reads for public game tables and the operator catalog."""
 import gzip
 import io
+import re
 import time
 import zlib
 from http.client import IncompleteRead
@@ -42,6 +43,9 @@ def fetch_bytes(url, opener, *, etag=None):
         try:
             with opener(Request(url, headers=headers), timeout=45) as response:
                 data = _read(response)
+                size = response.headers.get('Content-Length')
+                if isinstance(size, str) and (not re.fullmatch('[0-9]{1,20}', size) or int(size) != len(data)):
+                    raise IncompleteRead(data)
                 if response.headers.get('Content-Encoding', '').lower() == 'gzip':
                     with gzip.GzipFile(fileobj=io.BytesIO(data)) as stream:
                         data = _read(stream)
