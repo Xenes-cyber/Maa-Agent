@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
+from typing import TypeVar, overload
 from uuid import uuid4
 
 from .errors import ConfigurationError
@@ -90,7 +91,7 @@ def file_lock(path, timeout=10):
         mutex.release()
 
 
-def local_options():
+def local_options() -> dict[str, str]:
     """Read project settings as data. Environment variables retain precedence."""
     values = {}
     dotenv = ROOT / '.env'
@@ -104,6 +105,17 @@ def local_options():
         values.update({f'MAA_AGENT_{key.upper()}': str(value)
                        for key, value in tomllib.loads(source.read_text(encoding='utf-8-sig')).items()})
     return values
+
+
+_Default = TypeVar('_Default')
+
+
+@overload
+def option(name: str) -> str | None: ...
+
+
+@overload
+def option(name: str, default: _Default) -> str | _Default: ...
 
 
 def option(name, default=None):
@@ -207,6 +219,15 @@ def read_json(path):
     return json.loads(Path(path).read_text(encoding='utf-8-sig'))
 
 
+def profile_source(directory, profile):
+    """Match maa-cli's format precedence without running a CLI or contacting a device."""
+    for ext in ('json', 'yaml', 'yml', 'toml'):
+        path = directory / 'profiles' / f'{profile}.{ext}'
+        if path.is_file():
+            return path
+    return None
+
+
 def _read_profile(source):
     if source.suffix == '.json':
         return read_json(source)
@@ -288,9 +309,7 @@ class Settings:
         data = (Path(env['MAA_DATA_DIR']).expanduser().resolve() if env.get('MAA_DATA_DIR')
                 else cli_directory(cli, 'data', env))
         profile = profile_name(env.get('MAA_AGENT_PROFILE', local.get('MAA_AGENT_PROFILE', 'default')))
-        # Match maa-cli's format precedence; YAML needs an explicit conversion.
-        candidates = [config / 'profiles' / f'{profile}.{ext}' for ext in ('json', 'yaml', 'yml', 'toml')]
-        source = next((path for path in candidates if path.is_file()), None)
+        source = profile_source(config, profile)
         if source is None:
             raise ConfigurationError(f'MAA profile not found: {config / "profiles" / profile}; create a JSON or TOML profile')
         if source.suffix in ('.yaml', '.yml'):

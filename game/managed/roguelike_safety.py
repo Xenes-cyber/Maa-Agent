@@ -22,7 +22,7 @@ def capture(settings, folder, theme, timeout):
     return result
 
 
-def prepare_entry(settings, plan, folder, *, finished_exploration=False, cancel_paths=(), timeout=120):
+def prepare_entry(settings, plan, folder, *, finished_exploration=False, cancel_paths=(), timeout: float = 120):
     theme = plan['params']['theme']
     result = {'theme': theme, 'mode': plan['params'].get('mode', 0)}
     deadline = time.monotonic() + timeout

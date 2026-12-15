@@ -68,6 +68,8 @@ Try asking, “What screen is the game on? Just look, don't tap anything.” Whe
 | Continue a roguelike run | Resume my current JieGarden exploration in the background. Stop at settlement before starting another one. |
 | Train an operator | Raise Shamare to Elite 1, level 60 and skill level 7. Check materials first, tell me what's missing and update my records when done. |
 
+**Before spending materials**, have the agent run `--dry-run` and show you the account, targets and estimated costs. Training, leveling and high-risk custom recruitment require your approval. Only then may the agent repeat the command with `--confirm TOKEN`. The token is valid once for five minutes. Preview again if you change plans or accounts. [Ordinary daily tasks keep their existing behavior.](./cli-contract.md#消耗预览与旧脚本迁移)
+
 **To take over**, say “Stop automation and leave the battle open for me.” Wait for confirmation before taking control. The battle may still be in progress. [Abandoning the battle](./battle-exit.md) is a separate request and may cost Sanity.
 
 **To update**, ask “Update Maa-Agent and its skills. Keep my local account data, configuration and strategies.” See [the update guide](./local-update.md) if you have local changes.
@@ -157,6 +159,9 @@ The [Chinese README](../README.md) is the primary guide. Most detailed guides ar
 | Start from a template | [All examples](./examples/) · [Local settings](./examples/agent.example.toml) · [Connection profile](./examples/profile.json) · [Training plan](./examples/raising-plan.json) · [Roguelike run](./examples/roguelike-jiegarden.json) |
 | Clear stages or train operators | [Strategies and stage chains](./workflows.md) · [Farming and inspection](./farming-and-inspection.md) · [Training](./training.md) |
 | Manage a running task | [Hosting and stopping at settlement](./field-workflows.md) · [Task history and recovery](./long-run-and-ui.md) · [Exiting a battle](./battle-exit.md) |
+| Diagnose black screens | [Emulator compatibility and display checks](./compatibility.md) |
+| Reduce screenshot size | [Read-only MCP crop, resize and deduplication](./agent-integration.md#只看关心的区域) |
+| Contribute or report a problem | [Contributing](../.github/CONTRIBUTING.md) · [Security](../.github/SECURITY.md) · [PR template](../.github/pull_request_template.md) |
 | Understand a failure | [Logs and battle frames](./battle-analysis.md) · [Screen recognition](./lessons.md) |
 | Develop or integrate | [CLI results and migration](./cli-contract.md) · [Agent guide](../AGENTS.md) · [Architecture](./architecture.md) · [Python imports](./architecture.md#python-导入迁移) · [Glossary](./GLOSSARY.md) · [Action format](./copilot-actions.md) |
 

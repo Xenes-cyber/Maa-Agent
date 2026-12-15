@@ -12,4 +12,5 @@ build/
 *.local.*
 config/agent.toml
 config/profiles/
+config/tasks/daily-no-fight.json
 scripts/local/

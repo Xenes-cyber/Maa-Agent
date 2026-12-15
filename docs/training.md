@@ -44,15 +44,25 @@ python -m maa_agent plan-training docs/examples/raising-plan.json --account curr
 
 `precision_limited` 会指出当前等级内已有经验未知、库存取整或龙门币缺读等情况。金额优先采用同一份仓库记录内的精确首页读数。预算忽略副产物、芯片互换、作战记录溢出和基建设施条件，不能证明当前页面可以执行。检查 `roster_at`、`depot_at` 和 `unresolved`，根据最新画面确认账号、训练室、模组任务与资源授权。
 
+## 执行前确认消耗
+
+`plan-training` 只算账。准备真的升级或养成时，先对**可执行计划**加 `--dry-run`。它会检查全部条目，从本机档案和静态表估算费用。预览不连接设备，也不更新账号或创建游戏任务。需要确认时只在本机临时目录登记审批摘要。
+
+1. 核对 `account` 和 `changes`，检查晋升、等级、技能、专精和模组目标。看 `estimate` 里的材料、经验、龙门币和缺口。`unavailable` 表示缺资料，`incomplete` 表示有未确认的事实，均不能按零消耗处理。游戏内的账号和页面仍要单独核实。
+2. Agent 要向用户说明目标、预计消耗和不确定项，等用户同意**这份清单**后再执行。把 `--dry-run` 替换为 `--confirm TOKEN`，将 `TOKEN` 换成当前返回的 `confirmation_token`。不要把这两次调用串成自动执行的脚本。
+3. 令牌五分钟内只能提交一次。工具在尝试连接设备前就会消费令牌，失败后先检查现场再申请。换本地账号、改目标、改配置档案或预算结果变化时，重新预览并征得同意。未确认时命令退出码为 `3`，`next` 为 `preview_and_ask_user`。
+
+默认保护模式下，`current` 是本地档案名。若游戏中途换号，离线预览无法发现。需要核验设备与 UID 时参照[显式隔离模式](./configuration.md#verified-parallel-control)。令牌只能核对计划并防止重复提交，拿到令牌的终端仍有能力提交。请保留客户端对执行命令的审批。
+
 ## 晋升与技能
 
 [养成计划示例](./examples/raising-plan.json) 的目标是将芬晋升到精一、技能提升到 7 级。把示例另存为 `data/plans/fang.json`，按实际目标和库存调整后，在项目根目录运行以下命令。
 
 ```powershell
-python -m maa_agent raise-operator data/plans/fang.json --account current
+python -m maa_agent raise-operator data/plans/fang.json --account current --dry-run
 ```
 
-运行会消耗达成计划所需的游戏材料。执行前由 Agent 核对库存、前置等级及本次授权。
+用户核对并批准上述预览后，执行 `python -m maa_agent raise-operator data/plans/fang.json --account current --confirm TOKEN`。这一步会消耗游戏材料。
 批量养成可将多个计划对象放入同一 JSON 数组，仍使用相同命令；执行持有同一设备锁，遇到具体失败时停在对应干员。
 多个纯原生计划复用同一个批次前台子进程、资源与 ADB 连接。每项结束后，父进程先解释回调与账号写回结果，再提交下一项；失败与取消都结束当前批次。
 含等级目标或屏幕步骤的混合批次沿用逐项执行，保持原有页面核验。批次结果的 `native_session` 指向共享原生诊断目录；各项的 `events.jsonl` 与 `native-result.json` 继续保留独立回调和结果。
@@ -63,9 +73,11 @@ python -m maa_agent raise-operator data/plans/fang.json --account current
 
 ## 直接指定等级
 
+在满级和指定等级中选一个目标。只运行对应的预览，按[消耗确认流程](#执行前确认消耗)获得同意后再提交。
+
 ```powershell
-python -m maa_agent level-operator 巫恋 --to max
-python -m maa_agent level-operator 巫恋 --to 60
+python -m maa_agent level-operator 巫恋 --to max --dry-run
+python -m maa_agent level-operator 巫恋 --to 60 --dry-run
 ```
 
 计划也可组合 `"native": {"elite": 1}` 与顶层 `"level": 70`：先由原生链升满并晋升，再确认精一 Lv70。数字目标通过滚轮相邻数字逐级点选；左侧目标值和滚轮中心存在时共同核对，连续三帧稳定后才确认。旧 `steps` 计划继续可用。

@@ -286,7 +286,7 @@ class _Recovery:
         return True
 
 
-def recover(settings, goal='resume', theme='JieGarden', *, vision=None, owns_lock=False, folder=None, cancel_paths=(), timeout=40,
+def recover(settings, goal='resume', theme='JieGarden', *, vision=None, owns_lock=False, folder=None, cancel_paths=(), timeout: float = 40,
             finished_exploration=False):
     from ..device.vision import Vision
     if goal not in ('resume', 'home', 'settlement'):

@@ -84,3 +84,15 @@ class McpTests(CliTest):
         encode.assert_called_once_with(image)
         self.current.observe.assert_called_once_with(save=False, maintain_cache=False)
         self.assertEqual(actual, b'png')
+
+    def test_image_options_require_a_bounded_region_on_an_explicit_image_request(self):
+        for options in ({'roi': [0, 0, 1, 1]}, {'max_width': 640}, {'deduplicate': True},
+                        {'image': True, 'roi': [0, 0, 1281, 720]}, {'image': True, 'roi': [0, 719, 1, 2]},
+                        {'image': True, 'roi': [-1, 0, 10, 10]}, {'image': True, 'roi': [5, 0, 1, 0]},
+                        {'image': True, 'roi': [True, 1, 2, 3]}, {'image': True, 'roi': [0, 0, 1]},
+                        {'image': True, 'max_width': 1.5}, {'image': True, 'max_width': True},
+                        {'image': True, 'max_width': 1281}, {'image': True, 'max_width': 0},
+                        {'image': True, 'deduplicate': 1}):
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                self.tools.call('observe', options)
+        self.load.assert_not_called()

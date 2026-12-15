@@ -146,7 +146,7 @@ def navigate(settings, code, route=None, startup=False, *, event=None, vision=No
         check_cancel(cancellations)
         if startup:
             from ..execution.core import execute_core
-            params = {'start_game_enabled': True}
+            params: dict[str, str | bool] = {'start_game_enabled': True}
             if client := startup_client():
                 params['client_type'] = client
             execution = execute_core(settings, [{'type': 'StartUp', 'params': params}], folder / 'startup', 180,

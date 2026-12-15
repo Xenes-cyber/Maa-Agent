@@ -16,6 +16,7 @@ from ..config import (
     worker_fields,
     write_json,
 )
+from ..contracts import CoreExecution, Executor
 from ..errors import task_error
 from . import leases
 from .events import completion_event, restore_events, retain_completion
@@ -32,7 +33,7 @@ def _stop_worker(process):
             process.wait()
 
 
-def execute_core(settings, tasks, folder, timeout=1800, cancel_paths=(), *, control=None):
+def execute_core(settings, tasks, folder, timeout: float = 1800, cancel_paths=(), *, control=None) -> CoreExecution:
     """Keep native stdout and library lifetime inside a foreground child."""
     folder.mkdir(parents=True, exist_ok=True)
     fields = worker_fields(settings, resolve_resources=False)
@@ -43,7 +44,8 @@ def execute_core(settings, tasks, folder, timeout=1800, cancel_paths=(), *, cont
     cancellations = (folder / 'cancel', *cancel_paths)
     if any(path.exists() for path in cancellations):
         return {'executor': 'cancelled', 'events': [], 'evidence_dir': str(folder)}
-    reason, guard_error = None, None
+    reason: Executor | None = None
+    guard_error = None
     with retention_scope(settings.data / 'debug'), ProcessLog(folder / 'core.log') as log:
         process = subprocess.Popen([sys.executable, '-m', 'maa_agent', '_core-worker', str(folder)],
                                    cwd=worker_directory(), env=settings.cli_environment(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -79,7 +81,9 @@ def execute_core(settings, tasks, folder, timeout=1800, cancel_paths=(), *, cont
     return result
 
 
-def _read_execution(folder, reason=None, returncode=None, log_capture_complete=True):
+def _read_execution(folder, reason: Executor | None = None, returncode=None,
+                    log_capture_complete: bool | None = True) -> CoreExecution:
+    result: CoreExecution
     result_path = folder / 'native-result.json'
     if result_path.is_file():
         result = read_json(result_path)
@@ -138,7 +142,7 @@ class CoreSession:
             self.stack.close()
             raise
 
-    def execute(self, settings, tasks, folder, timeout=1800, cancel_paths=()):
+    def execute(self, settings, tasks, folder, timeout: float = 1800, cancel_paths=()) -> CoreExecution:
         folder = Path(folder)
         cancellations = (folder / 'cancel', *(Path(path) for path in cancel_paths))
         write_json(folder / 'core-request.json', {'settings': self.fields, 'tasks': tasks, 'timeout': timeout,
@@ -147,11 +151,14 @@ class CoreSession:
         if any(path.exists() for path in cancellations):
             return {'executor': 'cancelled', 'events': [], 'evidence_dir': str(folder)}
         try:
+            if self.process.stdin is None:
+                raise OSError('Native session has no input pipe')
             self.process.stdin.write((json.dumps({'folder': str(folder)}) + '\n').encode('utf-8'))
             self.process.stdin.flush()
         except OSError as error:
             return {'executor': 'error', 'error': f'Native session input closed: {error}; inspect {self.folder}', 'events': []}
-        deadline, grace, reason = time.monotonic() + timeout + 30, None, None
+        deadline, grace = time.monotonic() + timeout + 30, None
+        reason: Executor | None = None
         while True:
             if (folder / 'native-result.json').is_file() or self.process.poll() is not None:
                 result = _read_execution(folder, reason, self.process.returncode, None)
@@ -173,7 +180,8 @@ class CoreSession:
     def __exit__(self, *args):
         try:
             try:
-                self.process.stdin.close()
+                if self.process.stdin is not None:
+                    self.process.stdin.close()
             except OSError:
                 pass
             try:

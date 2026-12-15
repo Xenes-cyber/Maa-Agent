@@ -1,7 +1,10 @@
 """Long polls read saved state; never hold the device lock or cancel a task."""
 import math
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from typing import Any, TypeVar
+
+_Snapshot = TypeVar('_Snapshot', bound=Mapping[str, Any])
 
 _CLOCK_FIELDS = {'observed_at', 'updated_at', 'report_age_seconds', 'last_event_seconds_ago',
                  'last_progress_seconds_ago', 'repeated_seconds'}
@@ -16,7 +19,7 @@ def _signal(result):
         'next', 'stopped_after_battle', 'battle_pause', 'active_phase', 'completed')))
 
 
-def wait_for_change(read: Callable[[], dict], seconds: float) -> dict:
+def wait_for_change(read: Callable[[], _Snapshot], seconds: float) -> _Snapshot:
     if not math.isfinite(seconds) or seconds < 0:
         raise ValueError('--wait requires finite nonnegative seconds')
     deadline = time.monotonic() + seconds

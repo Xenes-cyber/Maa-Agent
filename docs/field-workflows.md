@@ -43,11 +43,11 @@ python -m maa_agent roguelike --run-id RUN_ID --stop-after-current
 ## 用目标等级代替坐标计划
 
 ```powershell
-python -m maa_agent level-operator 巫恋 --to max --account current
-python -m maa_agent level-operator 巫恋 --to 60 --account current
+python -m maa_agent level-operator 巫恋 --to max --account current --dry-run
+python -m maa_agent level-operator 巫恋 --to 60 --account current --dry-run
 ```
 
-命令先借助原生 `OperProgress` 的定位能力打开完整干员名对应的详情页，再核对身份、当前阶段及等级面板。MAX 与目标等级由 OCR 定位；数字调整采用可识别的上一或下一等级点选，避开惯性滑动。左侧目标值和滚轮中心共同核对，连续三帧稳定后使用新帧确认“确定”，再以新帧核对“提升等级”与最终结果。超过当前阶段上限时，要求明确的晋升目标。
+只预览一个目标。按[消耗确认流程](./training.md#执行前确认消耗)提交后，命令先借助原生 `OperProgress` 的定位能力打开完整干员名对应的详情页，再核对身份、当前阶段及等级面板。MAX 与目标等级由 OCR 定位；数字调整采用可识别的上一或下一等级点选，避开惯性滑动。左侧目标值和滚轮中心共同核对，连续三帧稳定后使用新帧确认“确定”，再以新帧核对“提升等级”与最终结果。超过当前阶段上限时，要求明确的晋升目标。
 
 若页面已由调用方打开，可加 `--from-current`，仍核对完整身份。多职业同名角色可提供原生 `--role`。所需经验书和龙门币属于该明确养成目标的消耗；选中值或结果待确认时保留现场，已提交的升级会单独标记，后续依据观察结果接续。
 
@@ -61,7 +61,7 @@ python -m maa_agent level-operator 巫恋 --to 60 --account current
 }
 ```
 
-通过 `raise-operator PLAN` 执行后，先完成原生晋升，再完成精一 Lv70。已有 `steps` 养成计划继续可用。账号事实依据已观察的等级与阶段回写；阶段仍待确认时提示重新同步，手写 `raising-plan.md` 保留。
+用 `raise-operator PLAN --dry-run` 预览，经用户同意并带令牌提交后，先完成原生晋升，再完成精一 Lv70。已有 `steps` 养成计划继续可用。账号事实依据已观察的等级与阶段回写；阶段仍待确认时提示重新同步，手写 `raising-plan.md` 保留。
 
 ## OCR 拆字断言与紧凑批量输出
 

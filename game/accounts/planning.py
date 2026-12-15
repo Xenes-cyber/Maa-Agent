@@ -2,7 +2,7 @@
 
 from ..battle.intel import table
 from ..config import read_json
-from ..contracts import TrainingEstimate
+from ..contracts import ResourceCost, TrainingCosts, TrainingEstimate
 from ..errors import UpstreamFormat
 from .account import account_folder, inventory_counts, validate_facts
 from .currency import inventory_reading
@@ -55,14 +55,14 @@ def _project(plans, roster, characters, constants, modules):
     return needs
 
 
-def _bounds(required, available, partial):
+def _bounds(required, available, partial) -> ResourceCost:
     minimum = required - partial
     return {'required': required, 'available': available, 'credited': min(required, available),
             'missing': max(0, required - available), 'minimum_required': minimum,
             'minimum_missing': max(0, minimum - available)}
 
 
-def _report(needs, stock, source, items, building):
+def _report(needs, stock, source, items, building) -> TrainingCosts:
     limited = needs.limited
     if any(int(n) != n for n in stock.values()):
         limited.add('depot_fraction')
@@ -87,6 +87,11 @@ def _report(needs, stock, source, items, building):
 
 def plan_training(source, key='current', directory=None) -> TrainingEstimate:
     plans, _ = read_plans(source, planning=True)
+    return estimate_plans(plans, key, directory)
+
+
+def estimate_plans(plans, key, directory=None) -> TrainingEstimate:
+    """Budget the same validated plan that a caller has already read."""
     roster, depot, stock, lmd_source = _snapshots(key)
     need_modules = any('modules' in plan or any(step['kind'] == 'module' for step in plan.get('steps', []))
                        for plan in plans)

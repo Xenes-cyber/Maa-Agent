@@ -210,10 +210,12 @@ def _report_result(args, result):
 
 
 def _report_error(error):
-    from .errors import error_code
+    from .errors import ApprovalRequired, error_code
 
     code, status = error_code(error)
     detail: Failure = {'error': str(error), 'error_code': code, 'next': 'inspect_evidence'}
+    if isinstance(error, ApprovalRequired):
+        detail['next'] = 'preview_and_ask_user'
     if hasattr(error, 'owners'):
         detail.update(device_owners=error.owners, next='confirm_external_controller_then_close_its_idle_window',
                       automatic_process_termination=False)

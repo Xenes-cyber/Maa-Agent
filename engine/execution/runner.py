@@ -39,12 +39,12 @@ def run_folder(run_id):
     return legacy if legacy.is_dir() and not current.exists() else current
 
 
-def validate_frame_interval(interval, message='record-frames uses zero (disabled) or an interval of at least two seconds'):
+def validate_frame_interval(interval: float, message='record-frames uses zero (disabled) or an interval of at least two seconds'):
     if not math.isfinite(interval) or (interval != 0 and interval < 2):
         raise ValueError(message)
 
 
-def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, capture=None, frame_interval=0, cancel_paths=()):
+def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, capture=None, frame_interval: float = 0, cancel_paths=()):
     """Caller owns device_lock. No shell interpolation and bounded cancellation."""
     folder.mkdir(parents=True, exist_ok=True)
     write_json(folder / 'task.json', task)
@@ -134,6 +134,8 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
     elif log.failure_seen.is_set():
         evidence = {'status': 'pending', 'record': str(folder / 'failure-evidence.json'),
                     'capture_error': getattr(log, 'failure_callback_error', None)}
+    if process is None:
+        raise RuntimeError('CLI process did not start')
     if process.returncode and evidence is None and reason != 'cancelled':
         evidence = failure_evidence(settings, folder, window['started_at'], capture)
     result = {'executor': reason or ('completed' if process.returncode == 0 else 'failed'),

@@ -18,6 +18,10 @@
 
 本次活动的 `data/copilots/act56side/` 和 `data/plans/act56side-*.json` 继续保留原文件。
 
+## 更新调用脚本与技能
+
+旧脚本中的 `raise-operator`、`level-operator` 和高风险公招现在需要[先预览消耗](cli-contract.md#消耗预览与旧脚本迁移)。用户批准后再提交一次令牌。把本机已安装的 Skill 同步到本版，例如 `maa-agent install-skills --client codex --update`。保留自己写的说明后再刷新。使用自选目录的客户端沿用 `--target DIR`。
+
 ## 更新后先检查路径与资源
 
 ```powershell

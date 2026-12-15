@@ -39,7 +39,8 @@ def fetch_bytes(url, opener, *, etag=None):
     headers = {'User-Agent': f'Maa-Agent/{__version__}', 'Accept-Encoding': 'gzip'}
     if etag:
         headers['If-None-Match'] = etag
-    for attempt in range(3):
+    attempt = 0
+    while True:
         try:
             with opener(Request(url, headers=headers), timeout=45) as response:
                 data = _read(response)
@@ -63,3 +64,4 @@ def fetch_bytes(url, opener, *, etag=None):
                     raise
                 raise OSError('Incomplete or corrupt game data response') from error
         time.sleep(.5 * 2**attempt)
+        attempt += 1

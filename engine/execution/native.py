@@ -109,8 +109,10 @@ class NativeSession:
             event = {'message': message, 'body': body, 'observed_at': now()}
             with self.lock:
                 task_id = body.get('taskid')
-                active = self.log is not None and (task_id is None or not self.task_ids or task_id in self.task_ids)
-                output = self.log if active else self.connection_log
+                output = self.log if task_id is None or not self.task_ids or task_id in self.task_ids else None
+                active = output is not None
+                if output is None:
+                    output = self.connection_log
                 output.write(json.dumps(event, ensure_ascii=False) + '\n')
                 output.flush()
                 if not active:
@@ -304,8 +306,9 @@ class NativeSession:
                         self.settlement_images.append({'capture_error': str(error)})
             except Exception as error:
                 self.lib.AsstStop(self.handle)
-                error.native_events = list(self.completion_events) + [event for event in self.events if not completion_event(event)]
-                error.native_event_count = self.event_count
+                # Keep the original exception class for the worker's exit-code contract.
+                events = list(self.completion_events) + [event for event in self.events if not completion_event(event)]
+                vars(error).update(native_events=events, native_event_count=self.event_count)
                 if self.failure_capture is None:
                     self.failure_capture = self._capture_failure(folder, window['started_at'])
                 raise

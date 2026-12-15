@@ -25,6 +25,8 @@ maa-agent observe --full
 {"state":"home","screenshot":"capture.png"}
 ```
 
+升级、养成和自定义公招先用 `--dry-run`。出现 `confirmation_required=true` 时向用户列明账号、操作、消耗和未知项，等用户明确同意后才用 `--confirm`。令牌本身不能证明同意，禁止自动用掉或转发令牌。
+
 ## 新对话或用户喊停
 
 ```powershell

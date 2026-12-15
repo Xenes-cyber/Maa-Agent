@@ -10,8 +10,9 @@
 | --- | --- |
 | 养成预算、执行输入 | `training-plan`、`raise-plan`。预算可用顶层 `modules`，执行需要完整步骤 |
 | 连推、导航输入 | `manifest`、`route` |
-| 任务和观察输出 | `result`、`poll`、`daemon-status`、`handoff`、`observe`、`error` |
+| 任务和观察输出 | `result`、`poll`、`daemon-status`、`handoff`、`observe`、`error`。`observe` 包含可选的 [MCP 图片信息](agent-integration.md#只看关心的区域) |
 | 养成预算与默认战斗摘要 | `plan-training`、`intel-stage`、`copilot-search` |
+| 消耗预览 | `spending-preview`。确认必需时返回 `confirmation_token` 和 `expires_in_seconds` |
 
 以下示例使用可选的 `jsonschema` 校验已保存的查询结果。把 `poll.json` 换成实际文件。旧记录缺字段时应保留原文并重新核对。
 
@@ -29,6 +30,26 @@ Draft202012Validator(schema).validate(result)
 `poll` 的 `settlements` 是逐局记录数组。`daemon status` 的 `settlements` 是摘要对象，用 `completed_runs` 读结算次数，用 `last_settlement` 读最近一局。
 
 结构校验通过后仍要用 `advance-chain --check-only` 核对地图和作业，按原流程核对屏幕文字、区域边界、账号与消耗授权。游戏胜负也要单独判断。排障时，真实异常优先使用业务错误类型，旧记录只按已知错误标识识别，路径或 OCR 中的同名词不会改变退出码。
+
+## 消耗预览与旧脚本迁移
+
+`raise-operator` 和 `level-operator` 必须先预览。普通 `daily` 继续接受原命令。使用自定义日常文件时，先运行 `maa-agent daily FILE --dry-run`，检查实际启用的任务。省略 `FILE` 时也会检查本机的 `config/tasks/daily-no-fight.json`。
+
+| 结果 | Agent 接下来要做的事 |
+| --- | --- |
+| `game_input=false`、`confirmation_required=false` | 核对 `changes`，按用户授权执行普通日常。预览本身不会领取或采购 |
+| `confirmation_required=true` | 展示账号、整批操作、`estimate` 的成本和未知项或 `risks` 的公招风险。收到用户对此清单的同意后，将 `--dry-run` 改为 `--confirm TOKEN`，其他参数保持一致 |
+| 退出码 `3` 且 `next=preview_and_ask_user` | 停止执行，重新预览并询问。不要循环重试、自动代签或绕过审批 |
+
+`TOKEN` 是这次 `confirmation_token` 的值。令牌有效五分钟，提交一次就失效，设备初始化失败也一样。计划、账号、可读取的连接档案或预算变化会使核对失败。详见[养成示例](training.md#执行前确认消耗)。
+
+内置公招选取四星词条，自动确认三星和四星，次数上限为四，不加急。已启用的 `Recruit` 存在以下任一情况时要求确认。
+
+- `select` 或 `confirm` 包含三星、四星以外的等级，或不是可明确核对的整数数组。
+- 次数缺失、无效，或整份计划累计超过四次。
+- 使用加急、关闭机械保留，或显式的 `preserve_tags` 未保留“支援机械”。
+
+`risks[].task_index` 从 0 开始，对应 `changes` 的实际顺序。累计风险按整份计划报告。上游 [Recruit 参数](https://docs.maa.plus/zh-cn/protocol/integration.html) 中的 `confirm` 只配置自动确认的星级。离线预览无法知道当前槽位的词条，不能保证现场识别结果。日常采购也可能花信用点。
 
 ## 先判断调用，再判断任务
 
@@ -59,7 +80,7 @@ Draft202012Validator(schema).validate(result)
 | `fight CODE --times N` | `progress.goal_status`、`progress.completed_times`、`progress.drops` | `reached` 代表达到次数或任一掉落目标，逐项检查实际掉落 |
 | `daemon status RUN_ID` | `process_alive`、`progress`、`settlements.completed_runs` | 分开看进程、推进和结算次数。肉鸽通关还要查结算的 `game_pass` |
 | `plan-training PLAN --account KEY` | `status`、`shortages`、`crafts`、`experience`、`lmd` | [离线估算](./training.md#先在本地算材料)可用顶层 `modules`。`unresolved` 有待核对项，`precision_limited` 提示精度限制 |
-| `raise-operator PLAN` | `training_status`、`pending`、`verified` | `waiting_for_training` 仍在训练，批量读取 `operators[]` |
+| `raise-operator PLAN --confirm TOKEN` | `training_status`、`pending`、`verified` | `waiting_for_training` 仍在训练，批量读取 `operators[]` |
 | `why RUN_ID`、`review-battle-frames RUN_ID` | `totals`、`facts`、`truncated` 或 `frames`、`timelines` | 对照日志时间和采样区间，旧图可能已清理 |
 | `support-bundle RUN_ID` | `file`、`members`、`uploaded` | 本地诊断摘要，解压检查后再自行分享 |
 

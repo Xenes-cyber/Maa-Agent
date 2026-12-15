@@ -66,6 +66,22 @@ class TrainingPlanTests(CliTest):
         self.assertEqual(before, {p: p.read_bytes() for p in self.root.rglob('*') if p.is_file()})
         return reply
 
+    def test_execution_preview_reuses_the_budget_and_requires_approval_after_inventory_changes(self):
+        from maa_agent import config
+        self.replace(config, 'RUNTIME', self.root / 'runtime')
+        self.replace(intel, 'DATA', self.root)
+        request = {'operator': '甲', 'native': {'elite': 2, 'skill_level': 7}, 'level': 2}
+        status, report = self.calculate(request)
+        self.assertEqual(status, 0)
+        with patch.object(Settings, 'load', side_effect=AssertionError('no device')):
+            code, preview = self.invoke('raise-operator', self.plan, '--dry-run')
+            self.assertEqual(code, 0, preview)
+            self.assertEqual(preview['estimate'], report)
+            self.depot['items']['4001'] += 500
+            self.save(self.folder / 'depot.json', self.depot)
+            code, result = self.invoke('raise-operator', self.plan, '--confirm', preview['confirmation_token'])
+            self.assertEqual(code, 3, result)
+
     def test_chips_and_multilevel_materials_share_one_stock_ledger(self):
         status, report = self.calculate({'operator': '甲', 'native': {'elite': 2, 'skill_level': 7}, 'level': 2})
         self.assertEqual(status, 0, report)

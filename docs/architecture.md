@@ -77,11 +77,15 @@
 | [活动导航](../game/battle/navigation.py)、[剿灭入口](../app/cli.py) | 终端入口使用 CLI 的 `Custom`，游戏启动可走 Core | 对照任务名称、连接配置、执行顺序、页面后置条件和超时 |
 | [配置解析](../app/config.py)、[环境检查](../engine/operations/doctor.py) | 依赖 `maa dir`、`maa version` 等能力 | 独立解析 profile、ADB、触控方式、资源版本、状态和日志路径，保留已有配置优先级 |
 
-建议先在无设备环境对照 `Custom` 的参数和回调，再为 Copilot 和 SingleStep 重放同一批录制证据，逐项比较 `executor`、`game_result`、取消点和交接字段。最后在用户授权的 MuMu 12 会话里验证演习、暂停续战和失败留图，保留 CLI 回退路径。离线 [发行包检查](../scripts/check_upstream.py) 能证明资源可加载和任务参数可接受，无法证明两种执行方式在实机上等效。本轮不切换后端。
+### 迁移验收顺序
+
+1. 保留双后端。用无设备发行包检查核对 `Custom` 参数，同时保留现有 CLI 回退入口。
+2. 取得可分享的录制证据后，对同一关卡回放两套后端的过程，比较选人、暂停、取消、结算和失败证据。任何差异都要先说明对玩家的影响。
+3. 后续获得实机授权后，在 MuMu 12 演习验证。达到同等行为且回退验证通过后，另开 PR 决定是否切换默认。暂不承诺切换日期。
 
 ## 协议与控制权
 
-- [契约类型](../app/contracts.py) 与 [Schema 导出](../app/schema.py) 共享字段定义。运行时校验仍由各业务模块负责。Pyright 先覆盖契约、生成器、摘要、错误分类和等待逻辑。
+- [契约类型](../app/contracts.py) 与 [Schema 导出](../app/schema.py) 共享字段定义。运行时校验仍由各业务模块负责。[完整类型检查](../scripts/check_types.py)按打包配置将 Python 文件投影到临时目录，覆盖契约、生成器、摘要、错误分类、全部 `game/` 和 `engine/execution/`。诊断会指回仓库里的源码。直接运行 `python -m pyright` 只检查五个不需要跨目录映射的文件。
 - [只读 MCP](../engine/operations/mcp.py) 用同一条工作线程顺序取帧，查询历史记录走独立线程。MCP 入口专用 stdio，不经过普通 CLI 的 JSON 输出。截图来自识别时的像素缓冲区。
 - [控制权](../engine/execution/ownership.py) 默认跨副本独占。明确配置[并行模式](./configuration.md#verified-parallel-control)时，[身份核验](../engine/execution/isolation.py) 使用 [Windows 共享字节锁](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-lockfileex) 与旧版独占设备锁互斥，再独占地址、序列号、账号名和 UID。未核实的本机进程仍然阻止控制。后台运行前重新核对绑定，[原生子进程](../engine/execution/leases.py) 只继承存活的已验证控制器。
 - 重配和同步资源仍要求取得全局独占锁。配置、数据目录和运行记录都只留在本机，不能把账号明文或本机路径写入仓库。
@@ -95,7 +99,7 @@ python -m unittest tests.execution.test_cache_and_lock -v
 python -m unittest discover -s tests -v
 python -m pip install -e ".[mcp]" ruff==0.17.6 pyright==1.1.414 jsonschema==4.26.0
 python -m ruff check .
-python -m pyright
+python scripts/check_types.py
 python -m scripts.check_protocols
 python scripts/check_sdk.py
 ```

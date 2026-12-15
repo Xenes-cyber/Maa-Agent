@@ -1,6 +1,7 @@
 """Synchronous practice-to-real execution with agent-editable strategies."""
 import time
 from pathlib import Path
+from typing import TypedDict
 from uuid import uuid4
 
 from ..artifacts.retention import retain_observation, retention_scope
@@ -14,6 +15,13 @@ from ..execution.runner import execute, validate_frame_interval
 from .copilot import copilot_request, metadata, stage_ids
 from .preflight import prepare_chain
 from .progress import ChainProgress
+
+
+class PhaseOptions(TypedDict, total=False):
+    frame_interval: float
+    progress: ChainProgress
+    borrow_missing: bool
+    save_auto_deploy: bool
 
 
 class ProxySaveWaiting(InterventionRequired):
@@ -159,7 +167,7 @@ def settle(vision, folder, skip_story, seconds=90, *, save_auto_deploy=False, ca
     return retain_observation(final, folder, 'after')
 
 
-def run_phase(settings, vision, document, folder, timeout, formation, skip_story, frame_interval=0, *,
+def run_phase(settings, vision, document, folder, timeout, formation, skip_story, frame_interval: float = 0, *,
               borrow_missing=False, save_auto_deploy=False, progress=None):
     if borrow_missing and save_auto_deploy:
         raise ValueError('Support-assisted clearing and proxy recording use separate phases')
@@ -247,7 +255,7 @@ def _record_battle_result(result, real):
 def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
                   difficulty='standard', formation=True, skip_story=True, timeout=2400,
                   vision=None, owns_lock=False, activity=None, stage_id=None, reuse_practice_formation=False,
-                  frame_interval=0, navigation=None, startup=False, event=None, *, borrow_missing=False, save_auto_deploy=False,
+                  frame_interval: float = 0, navigation=None, startup=False, event=None, *, borrow_missing=False, save_auto_deploy=False,
                   document=None, progress=None, folder=None):
     from ..device.vision import Vision
     if type(borrow_missing) is not bool or type(save_auto_deploy) is not bool:
@@ -264,6 +272,8 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
                                  activity, stage_id, reuse_practice_formation, frame_interval, navigation, startup, event,
                                  borrow_missing=borrow_missing, save_auto_deploy=save_auto_deploy, document=document,
                                  progress=progress, folder=folder)
+    if vision is None:
+        raise ValueError('A locked stage advance requires an active observer')
     task, internal = copilot_request(path, formation=formation, borrow_missing=borrow_missing, document=document)
     folder = folder or RUNS / uuid4().hex
     run_id = folder.name
@@ -305,7 +315,7 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
             raise ValueError(f'Copilot stage {internal} differs from the selected activity/stage ID for {code}')
         result['before'] = retain_observation(before, folder, 'before')
         before, zero_ap = _check_stage_cost(settings, before, result)
-        phase_options = {'frame_interval': frame_interval} if frame_interval else {}
+        phase_options: PhaseOptions = {'frame_interval': frame_interval} if frame_interval else {}
         if progress:
             phase_options['progress'] = progress
         if borrow_missing:

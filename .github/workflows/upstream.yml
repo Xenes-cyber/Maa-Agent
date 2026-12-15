@@ -1,0 +1,40 @@
+name: Upstream compatibility
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  framework:
+    name: Latest stable MaaFramework (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install the current PyPI release in the runner only
+        shell: pwsh
+        run: |
+          $version = (Invoke-RestMethod -Uri 'https://pypi.org/pypi/maafw/json').info.version
+          if ($version -notmatch '^v?[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Expected a stable maafw version' }
+          python -m pip install --only-binary=:all: "maafw==$version" "numpy>=1.26,<3" "Pillow>=11,<14"
+      - run: python scripts/check_sdk.py
+
+  upstream:
+    name: Latest stable MaaCore and maa-cli (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python scripts/check_releases.py --latest

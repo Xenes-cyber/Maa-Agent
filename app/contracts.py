@@ -19,12 +19,25 @@ class Failure(TypedDict):
     automatic_process_termination: NotRequired[Literal[False]]
 
 
+ImageSize = Annotated[list[Positive], ('minItems', 2), ('maxItems', 2)]
+
+
+class ImageInfo(TypedDict):
+    """Optional MCP image metadata in original screen coordinates."""
+    roi: Rectangle
+    size: ImageSize
+    source_size: ImageSize
+    sha256: NotRequired[Annotated[str, ('pattern', '^[a-f0-9]{64}$')]]
+    omitted: NotRequired[bool]
+
+
 class Observation(TypedDict):
     state: str
     observed_at: str
     screenshot: str | None
     words: NotRequired[list[Object]]
     matches: NotRequired[Object]
+    image_info: NotRequired[ImageInfo]
     observation_detail: NotRequired[Literal['full', 'state', 'story', 'pixels']]
     outcome: NotRequired[GameResult]
 
@@ -67,6 +80,27 @@ class TaskResult(TypedDict, total=False):
     next: str
 
 
+class CoreExecution(TypedDict, total=False):
+    """Worker receipt. A reused session reports log completeness only when it closes."""
+    executor: Required[Executor]
+    evidence_dir: str
+    core_version: str
+    error: str
+    error_code: str
+    event_count: int
+    events: list[Object]
+    completion_events: list[Object]
+    log_capture_complete: bool | None
+    progress: Object
+    session_directory: str
+    stopped_after_current: bool
+    stopped_after_battle: bool
+    at_exploration_boundary: bool
+    mode_completion: Object
+    roguelike_settlements: list[Object]
+    settlement_images: list[Object]
+
+
 class Poll(TaskResult):
     evidence_dir: str
     handoff: Handoff
@@ -78,7 +112,7 @@ class SettlementSummary(TypedDict):
     requested_runs: NotRequired[int]
 
 
-class DaemonStatus(TypedDict):
+class DaemonSnapshot(TypedDict):
     run_id: str
     task: str
     state: Object
@@ -88,6 +122,11 @@ class DaemonStatus(TypedDict):
     settlements: SettlementSummary
     logs: Object
     evidence_dir: str
+    stopped_after_battle: NotRequired[bool]
+    battle_pause: NotRequired[Object | None]
+
+
+class DaemonStatus(DaemonSnapshot):
     scheduler: Object
 
 
@@ -134,11 +173,10 @@ class ResourceCost(TypedDict):
     missing: int
     minimum_required: int
     minimum_missing: int
+    source: NotRequired[str]
 
 
-class TrainingEstimate(TypedDict):
-    account: str
-    plan_count: Positive
+class TrainingCosts(TypedDict):
     status: Literal['covered', 'shortage', 'incomplete', 'estimate']
     game_input: Literal[False]
     materials: dict[str, MaterialBalance]
@@ -148,6 +186,28 @@ class TrainingEstimate(TypedDict):
     shortages: dict[str, int]
     unresolved: list[dict[str, str]]
     precision_limited: list[str]
+
+
+class TrainingEstimate(TrainingCosts):
+    account: str
+    plan_count: Positive
+    roster_at: NotRequired[str | None]
+    depot_at: NotRequired[str | None]
+
+
+class SpendingPreview(TypedDict):
+    command: Literal['raise-operator', 'level-operator', 'daily']
+    account: str
+    changes: Annotated[list[Object], ('minItems', 1)]
+    game_input: Literal[False]
+    confirmation_required: bool
+    confirmation_token: NotRequired[Annotated[str, ('pattern', '^[a-f0-9]{32}$')]]
+    expires_in_seconds: NotRequired[Positive]
+    estimate: NotRequired[Object]
+    risks: NotRequired[list[Object]]
+    batch: NotRequired[bool]
+    from_current: NotRequired[bool]
+    next: NotRequired[str]
 
 
 class NativeTargets(TypedDict, total=False):

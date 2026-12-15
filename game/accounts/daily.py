@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from ..artifacts.evidence import copy_evidence
 from ..artifacts.retention import retain_observation, retention_scope
-from ..config import ROOT, RUNS, project_path, read_json, write_json
+from ..config import ROOT, RUNS, Settings, project_path, read_json, write_json
 from ..execution.cancellation import check_cancel
 from ..execution.core import execute_core
 from ..execution.events import completion_events
@@ -92,12 +92,19 @@ def home_summary(observation):
     return {key: observation.get(key) for key in ('observed_at', 'sanity', 'sanity_capacity', 'currencies', 'screenshot')}
 
 
-def daily(settings, source=None, timeout=1800, *, skip_infrast=False, infrast_file=None, plan_index=None):
+def daily(settings, source=None, timeout=1800, *, skip_infrast=False, infrast_file=None, plan_index=None,
+          dry_run=False, confirm=None):
     from ..artifacts.diagnostics import failure_evidence, now
     from ..device.vision import Vision
     if type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0:
         raise ValueError('daily timeout requires finite positive seconds')
     tasks = task_plan(source, skip_infrast=skip_infrast, infrast_file=infrast_file, plan_index=plan_index)
+    from .spending import review_daily
+    preview = review_daily(tasks, dry_run=dry_run, confirm=confirm)
+    if preview is not None:
+        return preview
+    if settings is None:
+        settings = Settings.load()
     folder = RUNS / uuid4().hex
     paths = (folder / 'cancel',)
     context = {'kind': 'daily', 'tasks': [task['type'] for task in tasks]}
@@ -117,13 +124,13 @@ def daily(settings, source=None, timeout=1800, *, skip_infrast=False, infrast_fi
             check_cancel(paths)
             native = execute_core(settings, tasks, folder / 'native', timeout, cancel_paths=paths)
             result.update(executor=native['executor'],
-                          native={key: native[key] for key in ('executor', 'core_version', 'event_count', 'evidence_dir', 'log_capture_complete')
-                                  if key in native}, native_result_file=str(folder / 'native/native-result.json'))
+                          native={key: value for key, value in native.items()
+                                  if key in ('executor', 'core_version', 'event_count', 'evidence_dir', 'log_capture_complete')}, native_result_file=str(folder / 'native/native-result.json'))
             result['completed_taskchains'] = [event.get('body', {}).get('taskchain') for event in completion_events(native)
                                              if event.get('message') == 10002]
             copy_evidence(result, native)
-            if native.get('error'):
-                result['error'] = native['error']
+            if failure := native.get('error'):
+                result['error'] = failure
             if native['executor'] == 'completed':
                 check_cancel(paths)
                 result['after'] = retain_observation(vision.home(evidence_dir=folder, name='after', cancel_paths=paths), folder, 'after')

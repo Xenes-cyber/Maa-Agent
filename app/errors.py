@@ -10,6 +10,10 @@ class InterventionRequired(CommandError):
     code, exit_status = 'intervention_required', 3
 
 
+class ApprovalRequired(InterventionRequired):
+    """A spending action needs an approved, current preview."""
+
+
 class NotFound(CommandError):
     code, exit_status = 'not_found', 2
 

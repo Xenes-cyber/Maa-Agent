@@ -49,8 +49,8 @@ def exit_battle(vision, timeout=90):
             return {'game_stopped': True, 'exit_verified': True,
                     'after': observation, 'steps': trace}
         limit = 3 if action == 'close_settlement' else 1
-        if action == 'unknown' or clicked.get(action, 0) >= limit or (
-                action in clicked and time.monotonic() - last_click < 3):
+        if point is None or action == 'unknown' or clicked.get(action, 0) >= limit or (
+                action in clicked and last_click is not None and time.monotonic() - last_click < 3):
             # Loading and stale frames never trigger rapid repeated clicks.
             if last_click is None or time.monotonic() - last_click > 12:
                 break

@@ -30,6 +30,7 @@ def synthetic_server():
             self.count += 1
             self.last_image = np.zeros((720, 1280, 3), dtype=np.uint8)
             self.last_image[0, 0] = (20, 30, self.count)
+            self.last_image[100:460, 200:840] = (10, 50, 90)
             return {'observed_at': '2026-12-13T00:00:00Z', 'screenshot': None,
                     'state': 'settlement', 'stars': 3, 'words': [{'text': '中文测试'}], 'count': self.count}
 
@@ -51,9 +52,10 @@ async def check_server(root, *, synthetic):
             observation = await client.call_tool('observe', {'image': True})
             assert not observation.isError, observation.content
             assert observation.structuredContent['count'] == 1 and 'words' not in observation.structuredContent
-            from jsonschema import validate
+            from jsonschema import Draft202012Validator
             from maa_agent.schema import schema
-            validate(observation.structuredContent, schema('observe'))
+            frame_schema = Draft202012Validator(schema('observe'))
+            frame_schema.validate(observation.structuredContent)
             image = observation.content[1]
             assert image.type == 'image' and image.mimeType == 'image/png'
             with Image.open(io.BytesIO(base64.b64decode(image.data))) as decoded:
@@ -61,6 +63,34 @@ async def check_server(root, *, synthetic):
             checked = await client.call_tool('verify', {'full': True})
             assert checked.structuredContent['words'][0]['text'] == '中文测试'
             assert checked.structuredContent['outcome'] == 'full_clear' and checked.structuredContent['count'] == 2
+            request = {'image': True, 'roi': [200, 100, 640, 360], 'max_width': 320}
+            crop = await client.call_tool('observe', request)
+            assert not crop.isError, crop.content
+            frame_schema.validate(crop.structuredContent)
+            info = crop.structuredContent['image_info']
+            assert info['roi'] == request['roi'] and info['size'] == [320, 180] and info['source_size'] == [1280, 720]
+            for invalid in ({'roi': [1, 2]}, {'size': [0, 180]}, {'source_size': [1280]}, {'omitted': True},
+                            {'sha256': '0' * 64}, {'sha256': 'not-a-digest', 'omitted': False}):
+                assert not frame_schema.is_valid({**crop.structuredContent, 'image_info': {**info, **invalid}}), invalid
+            with Image.open(io.BytesIO(base64.b64decode(crop.content[1].data))) as decoded:
+                assert decoded.size == (320, 180) and decoded.getpixel((0, 0)) == (90, 50, 10)
+            request['deduplicate'] = True
+            first = await client.call_tool('observe', request)
+            assert not first.isError and len(first.content) == 2
+            again = await client.call_tool('verify', request)
+            assert not again.isError and len(again.content) == 1
+            repeat = again.structuredContent
+            frame_schema.validate(repeat)
+            assert repeat['outcome'] == 'full_clear' and repeat['count'] == 5
+            assert repeat['image_info']['omitted'] is True
+            assert repeat['image_info']['sha256'] == first.structuredContent['image_info']['sha256']
+            resized = await client.call_tool('observe', {**request, 'max_width': 160})
+            assert len(resized.content) == 2
+            for count in (7, 8):
+                changed = await client.call_tool('observe', {'image': True, 'deduplicate': True})
+                assert changed.structuredContent['count'] == count and len(changed.content) == 2
+                assert changed.structuredContent['image_info']['omitted'] is False
+            assert (await client.call_tool('observe', {'image': True, 'roi': [1, 1, 1280, 720]})).isError
         else:
             result = await client.call_tool('poll', {'run_id': 'abc', 'wait': 1})
             assert not result.isError and result.structuredContent['game_result'] == 'failed', result.content
@@ -105,7 +135,16 @@ def check_schemas(root):
     assert not validators['poll'].is_valid({**result, 'executor': 'made_up'})
     assert not validators['poll'].is_valid({**result, 'handoff': {'next': 'poll'}})
 
+    approval = validators['spending-preview']
+    for args in (('daily',), ('level-operator', '测试', '--to', '25')):
+        preview = cli(*args, '--dry-run')
+        approval.validate(preview)
+        if preview['confirmation_required']:
+            assert not approval.is_valid({k: v for k, v in preview.items() if k != 'confirmation_token'})
+        else:
+            assert not approval.is_valid({**preview, 'confirmation_token': 'a' * 32})
     plan = Path('docs/examples/raising-plan.json')
+    approval.validate(cli('raise-operator', str(plan), '--dry-run'))
     example = json.loads(plan.read_text(encoding='utf-8'))
     validators['raise-plan'].validate(example)
     validators['training-plan'].validate([example, {'operator': '乙', 'modules': {'HEX-X': 3}}])

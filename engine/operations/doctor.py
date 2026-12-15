@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from ..config import ROOT, RUNS, RUNTIME, Settings
@@ -67,6 +68,30 @@ def _git_check():
             'fix': 'Reuse the existing executable path for repository commands; configure the user environment separately if desired.'}
 
 
+def _observe(settings, checks):
+    from ..device.vision import Vision
+
+    observer = Vision(settings, readonly=True)
+    observation = observer.observe()
+    # A dark scene may have bright text. Only retry when even the brightest channel is near black.
+    peaks = [int(observer.last_image.max())]
+    status = 'passed'
+    if peaks[0] <= 8:
+        time.sleep(.4)
+        observation = observer.observe()
+        peaks.append(int(observer.last_image.max()))
+        status = 'failed' if peaks[1] <= 8 else 'warning'
+    quality = {'name': 'capture_quality', 'ok': status != 'failed', 'status': status,
+               'detail': {'frames': len(peaks), 'peak_values': peaks, 'near_black': status == 'failed'}}
+    if status != 'passed':
+        quality['fix'] = ('A near-black frame can occur during transitions. Restore the emulator window, '
+                          'wait for a visible stable screen and retry doctor --observe.')
+    if status == 'failed':
+        quality['error'] = 'Two consecutive near-black captures. Screen recognition is unreliable.'
+    checks.append(quality)
+    return observation
+
+
 def diagnose(observe=False, activity=None, *, check_device=True):
     if observe and not check_device:
         raise ValueError('Observation requires device access')
@@ -122,10 +147,7 @@ def diagnose(observe=False, activity=None, *, check_device=True):
     checks.append(_git_check())
     ok = all(item['ok'] for item in checks)
     if observe and ok:
-        def observation():
-            from ..device.vision import Vision
-            return Vision(settings, readonly=True).observe()
-        check('observation', observation, 'Check the emulator capture and recognition resources, then retry doctor --observe.')
+        check('observation', lambda: _observe(settings, checks), 'Check the emulator capture and recognition resources, then retry doctor --observe.')
         ok = all(item['ok'] for item in checks)
     elif observe:
         checks.append({'name': 'observation', 'ok': None, 'status': 'skipped',

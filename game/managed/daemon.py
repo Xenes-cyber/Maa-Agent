@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from ..artifacts.log_reader import timestamp
+from ..artifacts.log_reader import required_timestamp
 from ..config import (
     RUNS,
     Settings,
@@ -21,7 +21,7 @@ from ..config import (
     worker_fields,
     write_json,
 )
-from ..contracts import DaemonStatus
+from ..contracts import DaemonSnapshot, DaemonStatus, Object, SettlementSummary
 from ..errors import task_error
 from ..execution import TERMINAL_EXECUTORS
 from ..execution.leases import creation_time
@@ -120,7 +120,7 @@ def start(settings, plan, stop_current=False, timeout=604800, *, stop_battle=Fal
     try:
         scheduler('start', folder)
     except Exception as error:
-        failed = {'run_id': run_id, 'executor': 'error', **task_error(error), 'evidence_dir': str(folder)}
+        failed: Object = {'run_id': run_id, 'executor': 'error', **task_error(error), 'evidence_dir': str(folder)}
         try:
             scheduler('remove', folder)
             failed['scheduler_cleanup'] = {'removed': True}
@@ -138,11 +138,10 @@ def status(run_id: str, *, wait: float = 0) -> DaemonStatus:
         raise ValueError('Select a managed daemon run: its directory must contain host.json')
     host = read_json(folder / 'host.json')
     snapshot = wait_for_change(lambda: _snapshot(folder, run_id, host), wait)
-    snapshot['scheduler'] = scheduler('status', folder)
-    return snapshot
+    return {**snapshot, 'scheduler': scheduler('status', folder)}
 
 
-def _snapshot(folder, run_id, host):
+def _snapshot(folder, run_id, host) -> DaemonSnapshot:
     state_file = folder / 'daemon-state.json'
     state = read_json(state_file) if state_file.is_file() else {}
     current = creation_time(state['pid']) if state.get('pid') else None
@@ -152,7 +151,7 @@ def _snapshot(folder, run_id, host):
     if result.get('stopped_after_battle') and result.get('phases'):
         progress = result['phases'][-1].get('execution', {}).get('progress', progress)
     if progress is not None:
-        age = max(0, (datetime.now(UTC) - timestamp(progress['observed_at'])).total_seconds())
+        age = max(0, (datetime.now(UTC) - required_timestamp(progress['observed_at'])).total_seconds())
         progress['report_age_seconds'] = round(age, 2)
         progress['last_event_seconds_ago'] += age
         progress['last_progress_seconds_ago'] += age
@@ -165,7 +164,7 @@ def _snapshot(folder, run_id, host):
         directory = Path(logs['native']).parent
         logs['native_files'] = [{'path': str(path), 'bytes': path.stat().st_size} for path in sorted(directory.glob('asst*.log')) if path.is_file()]
     completed = result.get('settlements', [])
-    summary = {'completed_runs': len(completed), 'last_settlement': completed[-1] if completed else None}
+    summary: SettlementSummary = {'completed_runs': len(completed), 'last_settlement': completed[-1] if completed else None}
     finished_dirs = {Path(directory).resolve() for item in result.get('phases', [])
                      for directory in [item.get('directory') or item.get('execution', {}).get('evidence_dir')]
                      if directory}
@@ -186,12 +185,9 @@ def _snapshot(folder, run_id, host):
         summary['requested_runs'] = result['requested_runs']
     last = summary['last_settlement']
     if last:
-        summary['last_settlement'] = {'observed_at': last.get('observed_at'),
-                                      'details': last.get('body', {}).get('details', {})}
-        if last.get('boundary'):
-            summary['last_settlement']['boundary'] = last['boundary']
-        if last.get('source'):
-            summary['last_settlement']['source'] = last['source']
+        summary['last_settlement'] = {
+            'observed_at': last.get('observed_at'), 'details': last.get('body', {}).get('details', {}),
+            **{key: last[key] for key in ('boundary', 'source') if last.get(key)}}
     return {'run_id': run_id, 'task': host['task_name'], 'state': state, 'executor': result.get('executor'),
             'process_alive': current is not None and current == state.get('process_creation_time'),
             'progress': progress, 'settlements': summary, 'logs': logs,
@@ -230,7 +226,7 @@ def worker(folder):
     from ..execution.logio import worker_log
     from .roguelike import run
     folder = Path(folder)
-    result = {'run_id': folder.name, 'executor': 'error', 'evidence_dir': str(folder)}
+    result: Object = {'run_id': folder.name, 'executor': 'error', 'evidence_dir': str(folder)}
     state = {'pid': os.getpid(), 'start_time': datetime.now(UTC).isoformat()}
     with worker_log(folder / 'worker.log'):
         try:

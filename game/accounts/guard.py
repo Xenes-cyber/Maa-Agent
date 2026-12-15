@@ -2,7 +2,7 @@
 from functools import wraps
 from pathlib import Path
 
-from ..artifacts.log_reader import timestamp
+from ..artifacts.log_reader import required_timestamp
 from ..config import file_lock, read_json, write_json
 from ..errors import InterventionRequired
 from ..execution import isolation
@@ -80,7 +80,7 @@ def inventory(key, source=None, home=None):
         if type(count) is not int or count < 0:
             raise InterventionRequired(f'currency_evidence_required: exact integer quantity for {name} ({item})')
         counts[name] = count
-    stamp = max([value['observed_at'], *(row['observed_at'] for row in details.values() if row.get('observed_at'))], key=timestamp)
+    stamp = max([value['observed_at'], *(row['observed_at'] for row in details.values() if row.get('observed_at'))], key=required_timestamp)
     result = {'account': key, 'observed_at': stamp, 'counts': counts, 'precision': precision, 'currency_details': details,
               'source': str(path.resolve()), 'evidence': str(Path(home).resolve()) if home else value.get('evidence')}
     binding = isolation.active() or isolation.configured()
@@ -109,7 +109,7 @@ def check(key='current', source=None, originite=0, orundum=0, home=None):
     path = account_folder(key) / 'currency-record.json'
     previous = read_json(path)
     current = inventory(key, source, home)
-    if timestamp(current['observed_at']) <= timestamp(previous.get('last_checked_at', previous['observed_at'])):
+    if required_timestamp(current['observed_at']) <= required_timestamp(previous.get('last_checked_at', previous['observed_at'])):
         raise InterventionRequired('currency_evidence_required: obtain a newer depot observation before checking')
     allowances = {'originite': originite, 'orundum': orundum}
     def bounds(row, name):
@@ -168,7 +168,7 @@ def acknowledge(reason, account=None):
     write_json(account_folder(value['account']) / 'currency-acknowledgement.json', {**value, 'reason': reason})
     record_file = Path(value.get('record_file', account_folder(value['account']) / 'currency-record.json'))
     current = read_json(record_file) if record_file.is_file() else None
-    if current is None or timestamp(current['observed_at']) <= timestamp(value['after']['observed_at']):
+    if current is None or required_timestamp(current['observed_at']) <= required_timestamp(value['after']['observed_at']):
         write_json(record_file, value['after'])
     path.unlink()
     return {'status': 'acknowledged', 'reason': reason, 'account': value['account']}
