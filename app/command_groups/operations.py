@@ -82,6 +82,7 @@ def add_doctor(sub):
 def add_job_control(sub):
     query = sub.add_parser('poll')
     query.add_argument('run_id')
+    query.add_argument('--wait', type=float, default=0, metavar='SECONDS', help='Wait for a saved status or progress change')
     query.add_argument('--observe',action='store_true',help='Attach fresh read-only game observation')
     cancel = sub.add_parser('cancel')
     cancel.add_argument('run_id')

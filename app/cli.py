@@ -155,7 +155,7 @@ def _entry_command(args):
         from .operations.doctor import diagnose
         return diagnose(observe=args.observe, activity=args.activity)
     if args.command == 'poll':
-        result = poll(args.run_id)
+        result = poll(args.run_id, wait=args.wait)
         if args.observe:
             from .device.vision import Vision
             current = Vision(Settings.load(), readonly=True).observe()

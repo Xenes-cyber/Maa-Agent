@@ -28,7 +28,7 @@ maa-agent observe --full
 
 ```powershell
 maa-agent runs --active
-maa-agent poll RUN_ID
+maa-agent poll RUN_ID --wait 30
 maa-agent cancel RUN_ID
 ```
 

@@ -26,6 +26,7 @@ from . import TERMINAL_EXECUTORS
 from .cancellation import check_cancel
 from .logio import ProcessLog, worker_log
 from .ownership import device_lock
+from .waiting import wait_for_change
 
 
 def run_folder(run_id):
@@ -279,9 +280,9 @@ def worker(run_id):
         write_json(folder / 'result.json', result)
 
 
-def poll(run_id):
+def poll(run_id, *, wait=0):
     folder = run_folder(run_id)
-    result = read_json(folder / 'result.json')
+    result = wait_for_change(lambda: read_json(folder / 'result.json'), wait)
     if code := saved_error_code(result):
         result['error_code'] = code
     restore_evidence(result, folder)

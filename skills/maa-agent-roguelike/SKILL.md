@@ -10,7 +10,7 @@ license: AGPL-3.0-only
 
 ```powershell
 maa-agent daemon list --active
-maa-agent daemon status RUN_ID
+maa-agent daemon status RUN_ID --wait 30
 ```
 
 - 列表按已保存状态筛选。对照 `process_alive`、`executor` 和 `progress`。有活跃控制器时只查进度或按用户要求停下。

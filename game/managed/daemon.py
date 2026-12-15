@@ -25,6 +25,7 @@ from ..config import (
 )
 from ..execution import TERMINAL_EXECUTORS
 from ..execution.runner import run_folder
+from ..execution.waiting import wait_for_change
 
 
 def creation_time(pid):
@@ -137,11 +138,17 @@ def start(settings, plan, stop_current=False, timeout=604800, *, stop_battle=Fal
             'task_name': host['task_name'], 'next': 'daemon status ' + run_id}
 
 
-def status(run_id):
+def status(run_id, *, wait=0):
     folder = run_folder(run_id)
     if not (folder / 'host.json').is_file():
         raise ValueError('Select a managed daemon run: its directory must contain host.json')
     host = read_json(folder / 'host.json')
+    snapshot = wait_for_change(lambda: _snapshot(folder, run_id, host), wait)
+    snapshot['scheduler'] = scheduler('status', folder)
+    return snapshot
+
+
+def _snapshot(folder, run_id, host):
     state_file = folder / 'daemon-state.json'
     state = read_json(state_file) if state_file.is_file() else {}
     current = creation_time(state['pid']) if state.get('pid') else None
@@ -194,7 +201,7 @@ def status(run_id):
             'progress': progress, 'settlements': summary, 'logs': logs,
             'stopped_after_battle': result.get('stopped_after_battle', False),
             'battle_pause': result.get('battle_pause'),
-            'scheduler': scheduler('status', folder), 'evidence_dir': str(folder)}
+            'evidence_dir': str(folder)}
 
 
 def stop(run_id, after_current=False, timeout=30, *, after_battle=False):
