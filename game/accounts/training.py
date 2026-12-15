@@ -313,7 +313,7 @@ def train(settings, source, key='current', timeout=1800):
     plans, is_batch = read_plans(source)
     if settings is None:
         settings = Settings.load()
-    with device_lock(), retention_scope(settings.data / 'debug'):
+    with device_lock(settings, account=key), retention_scope(settings.data / 'debug'):
         batch_folder = RUNS / uuid4().hex if is_batch else None
         if batch_folder is not None:
             write_json(batch_folder / 'request.json', {'context': {'kind': 'training-batch', 'account': key}, 'plans': plans})

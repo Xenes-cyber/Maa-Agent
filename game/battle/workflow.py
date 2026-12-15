@@ -45,7 +45,7 @@ def save_auto_deploy(settings):
     folder = RUNS / uuid4().hex
     result = {'run_id': folder.name, 'executor': 'running', 'evidence_dir': str(folder),
               'context': {'kind': 'save-auto-deploy'}}
-    with device_lock(), retention_scope(settings.data / 'debug'):
+    with device_lock(settings), retention_scope(settings.data / 'debug'):
         write_json(folder / 'request.json', {'context': result['context']})
         write_json(folder / 'result.json', result)
         try:
@@ -258,7 +258,7 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
         raise ValueError('Borrowing missing operators requires native automatic formation')
     validate_frame_interval(frame_interval)
     if not owns_lock:
-        with device_lock(), retention_scope(settings.data / 'debug'):
+        with device_lock(settings), retention_scope(settings.data / 'debug'):
             return advance_stage(settings, code, path, practice_first, zero_ap, difficulty,
                                  formation, skip_story, timeout, vision or Vision(settings), True,
                                  activity, stage_id, reuse_practice_formation, frame_interval, navigation, startup, event,
@@ -437,7 +437,7 @@ def advance_chain(settings, manifest, from_stage=None, *, folder=None, **options
                 'error': 'Chain preflight failed before device access', 'error_code': 'chain_preflight',
                 'valid': False, 'preflight': plan.report(), 'next': 'review_preflight'}
     results = []
-    with device_lock(), retention_scope(settings.data / 'debug'):
+    with device_lock(settings), retention_scope(settings.data / 'debug'):
         progress = ChainProgress(RUNS, manifest, plan, folder=folder)
         stopped = None
         try:

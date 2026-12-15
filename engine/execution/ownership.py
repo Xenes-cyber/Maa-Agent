@@ -6,8 +6,9 @@ import subprocess
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
-from ..config import RUNTIME, file_lock
-from ..errors import CommandError
+from ..config import RUNTIME
+from ..errors import CommandError, InterventionRequired
+from . import isolation
 
 LOCK_DIRECTORY = Path(os.environ.get('LOCALAPPDATA', Path.home() / 'AppData/Local')) / 'Maa-Agent/locks'
 
@@ -62,14 +63,18 @@ def adb_paths(configured):
 
 
 @contextmanager
-def device_lock():
-    """One active controller per user, shared across checkout/runtime locations."""
+def device_lock(settings=None, *, account=None):
+    """Global by default. Only explicitly verified, distinct bindings can share."""
     from ..accounts.guard import assert_clear
-    assert_clear()
+    binding = isolation.configured() if settings is not None else None
+    if binding and (settings.device != binding.address or account is not None and account != binding.account):
+        raise InterventionRequired('identity_not_verified: device or account differs from the selected binding')
+    if not binding:
+        assert_clear()
     RUNTIME.mkdir(parents=True, exist_ok=True)
     with ExitStack() as stack:
         try:
-            stack.enter_context(file_lock(LOCK_DIRECTORY / 'device.lock', timeout=0))
+            isolation.acquire(stack, LOCK_DIRECTORY, binding)
         except TimeoutError as error:
             raise DeviceBusy('device_busy: another harness operation owns the device') from error
         output = subprocess.check_output(
@@ -80,5 +85,8 @@ def device_lock():
         if owners:
             owners = process_paths(owners)
             raise DeviceBusy(f'device_busy: external MAA/maa-cli processes: {owners}; close an idle desktop MAA window or stop the other controller first', owners)
-        assert_clear()
-        yield
+        if binding:
+            isolation.verify(settings, binding)
+        with isolation.activate(binding):
+            assert_clear()
+            yield

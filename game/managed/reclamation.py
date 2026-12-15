@@ -205,7 +205,7 @@ def run(settings, plan, timeout=86400, *, folder=None):
     context = {'kind': 'reclamation', 'stage': 'RA-1', 'theme': 'RelaunchAnchor', 'mode': 16}
     result = {'run_id': folder.name, 'context': context, 'executor': 'running', 'requested_runs': goal,
               'completed_runs': 0, 'phases': [], 'entries': [], 'evidence_dir': str(folder)}
-    with device_lock(), retention_scope(settings.data / 'debug'):
+    with device_lock(settings), retention_scope(settings.data / 'debug'):
         write_json(folder / 'request.json', {'context': context, 'plan': plan, 'timeout': timeout})
         deadline = time.monotonic() + timeout
         settling = False

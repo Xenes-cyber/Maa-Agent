@@ -186,7 +186,7 @@ def sync_account(settings, key='current', refresh=False, timeout=1800):
             roster.refresh_catalog()
         catalog = read_json(roster.CATALOG)
         check_cancel(cancellations)
-        with device_lock(), retention_scope(settings.data / 'debug'):
+        with device_lock(settings, account=key), retention_scope(settings.data / 'debug'):
             vision = Vision(settings)
             result['before'] = retain_observation(vision.home(evidence_dir=folder, name='before',
                                                               cancel_paths=cancellations), folder, 'before')

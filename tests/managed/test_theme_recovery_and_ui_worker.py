@@ -125,7 +125,7 @@ class UiWorkerTests(IsolatedTest):
         super().setUp()
         self.clock = [0.0]
         self.replace(ui_worker, 'RUNS', self.root / 'runs')
-        self.replace(ui_worker, 'device_lock', Mock(side_effect=lambda: nullcontext()))
+        self.replace(ui_worker, 'device_lock', Mock(side_effect=lambda settings: nullcontext()))
         self.replace(ui_worker, 'retention_scope', Mock(side_effect=lambda *args: nullcontext()))
         self.replace(ui_worker, 'ProcessLog', MagicMock())
         self.stack.enter_context(patch.object(ui_worker.time, 'monotonic', side_effect=lambda: self.clock[0]))
@@ -214,7 +214,8 @@ class UiWorkerTests(IsolatedTest):
         failure = RuntimeError('fixture log startup')
         events = []
         @contextmanager
-        def lease():
+        def lease(settings):
+            self.assertIs(settings, self.settings)
             events.append('acquired')
             try:
                 yield
@@ -328,7 +329,7 @@ class ActivityErrorHelpTests(IsolatedTest):
         current.home.return_value = {'state': 'home'}
         current.observe.return_value = {'state': 'home'}
         with patch.object(farming, 'RUNS', self.root / 'runs'), \
-                patch.object(farming, 'device_lock', side_effect=lambda: nullcontext()), \
+                patch.object(farming, 'device_lock', side_effect=lambda settings: nullcontext()), \
                 patch.object(farming, 'retention_scope', side_effect=lambda *args: nullcontext()), \
                 patch.object(farming, 'retain_observation', side_effect=lambda observation, *args: observation), \
                 patch('maa_agent.device.vision.Vision', return_value=current), \

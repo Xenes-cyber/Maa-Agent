@@ -247,7 +247,7 @@ def worker(run_id):
               'context': request.get('context', {})}
     try:
         settings = Settings.load()
-        with device_lock(), retention_scope(settings.data / 'debug'):
+        with device_lock(settings), retention_scope(settings.data / 'debug'):
             if (folder / 'cancel').exists():
                 result.update(executor='cancelled', game_stopped=False)
                 return

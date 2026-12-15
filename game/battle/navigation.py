@@ -128,7 +128,7 @@ def navigate(settings, code, route=None, startup=False, *, event=None, vision=No
              cancel_paths=(), progress=None):
     from ..device.vision import Vision
     if not owns_lock:
-        with device_lock(), retention_scope(settings.data / 'debug'):
+        with device_lock(settings), retention_scope(settings.data / 'debug'):
             return navigate(settings, code, route, startup, event=event, vision=vision or Vision(settings),
                             owns_lock=True, cancel_paths=cancel_paths, progress=progress)
     folder = RUNS / uuid4().hex

@@ -242,7 +242,7 @@ def level_operator(settings, name, to, key='current', role=None, from_current=Fa
     from ..device.vision import Vision
     target = target_level(to)
     if not owns_lock:
-        with device_lock(), retention_scope(settings.data / 'debug'):
+        with device_lock(settings, account=key), retention_scope(settings.data / 'debug'):
             return level_operator(settings, name, target, key, role, from_current, timeout,
                                   vision=vision, owns_lock=True, cancel_paths=cancel_paths, record=record)
     folder = RUNS / uuid4().hex

@@ -72,8 +72,9 @@ def _exit_battle(args):
 
     executor = cancel_and_wait(args.run_id) if args.run_id else None
     folder = RUNS / 'navigation' / uuid4().hex
-    with device_lock():
-        vision = Vision(Settings.load())
+    settings = Settings.load()
+    with device_lock(settings):
+        vision = Vision(settings)
         result = exit_battle(vision)
         result['executor'] = executor
         result['evidence_dir'] = str(folder)
@@ -130,7 +131,7 @@ def _device_command(args):
             result['outcome'] = verdict(result, args.expected_kills)
         return result
 
-    with device_lock():
+    with device_lock(settings):
         vision = Vision(settings, recovery=args.command in ('home', 'annihilation'))
         if args.command == 'stage':
             return vision.open_stage(args.code)

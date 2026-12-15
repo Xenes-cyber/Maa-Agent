@@ -29,7 +29,7 @@ class UiProtocolRegressions(IsolatedTest):
         super().setUp()
         self.replace(ui_session, 'RUNS', self.root / 'runs')
         self.replace(roster, 'CATALOG', self.root / 'catalog.json')
-        self.stack.enter_context(patch.object(ui_session, 'device_lock', side_effect=lambda: nullcontext()))
+        self.stack.enter_context(patch.object(ui_session, 'device_lock', side_effect=lambda settings: nullcontext()))
         self.stack.enter_context(patch.object(ui_session, 'retention_scope', side_effect=lambda *args: nullcontext()))
         self.stack.enter_context(patch('maa_agent.accounts.guard.assert_clear'))
         self.vision = FrameVision()

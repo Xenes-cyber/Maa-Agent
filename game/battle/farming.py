@@ -65,7 +65,7 @@ def fight(settings, stage, times, series=0, drops=None, timeout=7200, *, from_cu
                'series': series, 'drop_targets': targets, 'from_current_stage': from_current_stage}
     result = {'run_id': run_id, 'executor': 'running', 'game_result': 'unknown',
               'context': context, 'evidence_dir': str(folder)}
-    with device_lock(), retention_scope(settings.data / 'debug'):
+    with device_lock(settings), retention_scope(settings.data / 'debug'):
         write_json(folder / 'request.json', {'context': context, 'tasks': [{'type': 'Fight', 'params': params}]})
         write_json(folder / 'result.json', result)
         try:

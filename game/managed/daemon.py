@@ -102,7 +102,7 @@ def start(settings, plan, stop_current=False, timeout=604800, *, stop_battle=Fal
     if 'MAA_STATE_DIR' in os.environ:
         environment['MAA_STATE_DIR'] = os.environ['MAA_STATE_DIR']
     environment['MAA_AGENT_CORE_DIR'] = str(project_path(option('MAA_AGENT_CORE_DIR', settings.data / 'lib')))
-    with device_lock():
+    with device_lock(settings):
         write_json(folder / 'host.json', host)
         write_json(folder / 'daemon-request.json', {'settings': fields, 'plan': plan, 'stop_current': stop_current,
                                                   'stop_battle': stop_battle, 'timeout': timeout, 'environment': environment})

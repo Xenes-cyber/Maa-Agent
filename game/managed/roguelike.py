@@ -265,7 +265,7 @@ def run(settings, plan, stop_current=False, timeout=86400, *, folder=None, owns_
         raise ValueError('Choose one stop boundary: current exploration or battle')
     folder = Path(folder) if folder is not None else RUNS / uuid4().hex
     if not owns_lock:
-        with device_lock(), retention_scope(settings.data / 'debug'):
+        with device_lock(settings), retention_scope(settings.data / 'debug'):
             return run(settings, plan, stop_current, timeout, folder=folder, owns_lock=True, stop_battle=stop_battle)
     result = {'run_id': folder.name, 'executor': 'running', 'game_result': 'unknown',
               'context': {'kind': 'roguelike', 'theme': plan['params']['theme'],

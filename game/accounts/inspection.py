@@ -125,7 +125,7 @@ def inspect_operator(settings, name, key='current', *, role=None, from_current=F
     context = {'kind': 'inspect-operator', 'operator': name, 'account': key}
     result = {'run_id': folder.name, 'context': context, 'executor': 'running',
               'evidence_dir': str(folder), 'confirmed_facts': {}, 'conflicts': []}
-    with ownership.device_lock(), retention.retention_scope(settings.data / 'debug'):
+    with ownership.device_lock(settings, account=key), retention.retention_scope(settings.data / 'debug'):
         config.write_json(folder / 'request.json', {'context': context, 'from_current': from_current, 'full': full})
         config.write_json(folder / 'result.json', result)
         try:

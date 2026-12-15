@@ -65,7 +65,7 @@ def single(settings, action, values, delay=0, timeout=60, *, recovery=False, the
         raise ValueError('Single UI operations use shot, click, swipe or clickword')
     folder = Path(folder) if folder is not None else RUNS / uuid4().hex
     fields = worker_fields(settings)
-    with device_lock() if action != 'shot' else nullcontext(), retention_scope(settings.data / 'debug'):
+    with device_lock(settings) if action != 'shot' else nullcontext(), retention_scope(settings.data / 'debug'):
         write_json(folder / 'request.json', {'context': {'kind': 'ui', 'action': action, 'recovery': recovery, 'theme': theme},
                                             'settings': fields, 'values': values, 'delay': delay, 'detail': detail})
         path = folder / 'result.json'

@@ -69,7 +69,7 @@ def batch(settings, source, *, fast_clicks=False):
                 raise ValueError('Per-step checks use normal ui batch; fast mode keeps group-start and group-end checks')
     folder = RUNS / uuid4().hex
     result = {'run_id': folder.name, 'executor': 'running', 'steps': [], 'evidence_dir': str(folder)}
-    with device_lock(), retention_scope(settings.data / 'debug'):
+    with device_lock(settings), retention_scope(settings.data / 'debug'):
         write_json(folder / 'request.json', {'context': {'kind': 'ui-batch'}, 'steps': steps, 'fast_clicks': fast_clicks})
         write_json(folder / 'result.json', result)
         latest = None

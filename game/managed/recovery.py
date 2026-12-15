@@ -292,7 +292,7 @@ def recover(settings, goal='resume', theme='JieGarden', *, vision=None, owns_loc
     if goal not in ('resume', 'home', 'settlement'):
         raise ValueError('Recovery goal uses resume, home or settlement')
     if not owns_lock:
-        with device_lock(), retention_scope(settings.data / 'debug'):
+        with device_lock(settings), retention_scope(settings.data / 'debug'):
             return recover(settings, goal, theme, vision=vision, owns_lock=True, folder=folder,
                            cancel_paths=cancel_paths, timeout=timeout, finished_exploration=finished_exploration)
     folder = Path(folder) if folder is not None else RUNS / uuid4().hex

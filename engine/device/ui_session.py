@@ -226,7 +226,7 @@ def session(settings, *, vision=None, input_stream=None, output_stream=None, sto
         output.write(json.dumps(value, ensure_ascii=False) + '\n')
         output.flush()
 
-    with device_lock(), retention_scope(settings.data / 'debug'):
+    with device_lock(settings), retention_scope(settings.data / 'debug'):
         vision = vision or Vision(settings)
         write_json(folder / 'request.json', {'context': {'kind': 'ui-session'}, 'stop_on_error': stop_on_error})
         write_json(folder / 'result.json', result)
