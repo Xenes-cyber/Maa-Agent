@@ -60,7 +60,17 @@ def recovery_assets(resource, theme):
         base = definitions.get(name, {})
         template = native.get('template', theme + '@' + name + '.png')
         result[key] = (template, native.get('roi', base.get('roi', default_roi)))
-    result['roguelike_back'] = ('Roguelike@ExitThenAbandon.png', [0, 0, 320, 160])
+    # Common resources, unlike the theme-specific hall and settlement templates above.
+    result.update({
+        'roguelike_back': ('Roguelike@ExitThenAbandon.png', [0, 0, 320, 160]),
+        'roguelike_return': ('Return.png', [0, 0, 180, 80]),
+        'roguelike_formation_confirm': ('Roguelike@FormationConfirm.png', [1015, 601, 265, 119]),
+        'roguelike_formation_clear': ('RoguelikeQuickFormationClearAndReselect.png', [821, 608, 139, 112]),
+        'roguelike_quick_formation': ('Roguelike@QuickFormation.png', [817, 0, 402, 146]),
+        'roguelike_start_action': ('Roguelike@StartAction.png', [905, 593, 375, 127]),
+        'battle_support': ('BattleSupportUnitFormation.png', [995, 248, 244, 167]),
+        'battle_formation_clear': ('BattleQuickFormationClear.png', [334, 605, 286, 115]),
+    })
     return result
 
 

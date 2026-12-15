@@ -227,7 +227,7 @@ class _Explorations:
                     self.result.update(executor='completed', stopped_after_current=True)
                     return
             entry = prepare_entry(self.settings, {**self.plan, 'resume': preserving}, directory / 'entry',
-                                  finished_exploration=at_boundary, cancel_paths=self.cancellations,
+                                  finished_exploration=at_boundary, automatic=phase_index > 0, cancel_paths=self.cancellations,
                                   timeout=min(120, self.remaining_time()))
             self.result.setdefault('entry_checks', []).append(entry)
             if entry.get('previous_completion') and preserving:

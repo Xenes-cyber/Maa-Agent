@@ -165,6 +165,9 @@ class ResumeAndOcrTests(IsolatedTest):
                 patch.object(recovery, 'finished_context', return_value='Sami'), patch.object(recovery, 'recover') as run:
             commands.dispatch(parser.parse_args(['recover']))
             self.assertEqual(run.call_args.kwargs['timeout'], 40)
+            self.assertTrue(run.call_args.kwargs['allow_formation_return'])
+            commands.dispatch(parser.parse_args(['recover', '--goal', 'home']))
+            self.assertFalse(run.call_args.kwargs.get('allow_formation_return'))
             for goal in ('resume', 'home', 'settlement'):
                 commands.dispatch(parser.parse_args(['recover', '--goal', goal, '--timeout', '90', '--from-run', 'prior']))
                 run.assert_called_with(self.settings, goal, 'Sami', timeout=90, finished_exploration=True)

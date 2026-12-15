@@ -8,6 +8,7 @@ from ..artifacts.retention import retention_scope
 from ..config import RUNS, read_json, write_json
 from ..device.labels import matching
 from ..device.recognition.prompts import modal_target, waiting_for_dismissal
+from ..device.recognition.roguelike import formation_return_target, possible_formation
 from ..errors import InterventionRequired, task_error
 from ..execution.cancellation import check_cancel
 from ..execution.ownership import device_lock
@@ -68,7 +69,8 @@ def _record_collection(observation, result):
 class _Recovery:
     """One locked recovery. A retained boundary, a final click and a verified exit are separate facts."""
 
-    def __init__(self, settings, vision, theme, result, folder, paths, deadline, finished_exploration):
+    def __init__(self, settings, vision, theme, result, folder, paths, deadline, finished_exploration,
+                 allow_formation_return, expected_formation):
         self.settings = settings
         self.vision = vision
         self.theme = theme
@@ -79,6 +81,9 @@ class _Recovery:
         self.paths = paths
         self.deadline = deadline
         self.finished_exploration = finished_exploration
+        self.allow_formation_return = allow_formation_return and self.goal == 'resume' and not finished_exploration
+        self.pending_return = expected_formation
+        self.last_return = None
         self.settlement_seen = False
         self.final_confirmed = False
         self.home_since = None
@@ -124,6 +129,8 @@ class _Recovery:
     def step(self, frame):
         """Return true only when recovery can end without another observation."""
         state = frame['state']
+        if self.pending_return or self.last_return or possible_formation(frame):
+            return self.return_to_map(frame)
         if self.waiting_for_page(frame):
             return False
         if state == 'sanity_prompt':
@@ -173,6 +180,29 @@ class _Recovery:
             self.actions.append('dismiss_reward')
             return False
         return self.reach_goal(frame)
+
+    def return_to_map(self, frame):
+        state = frame['state']
+        if not self.allow_formation_return or self.settlement_seen:
+            raise InterventionRequired('formation_resume_required: inspect the preserved game and explicitly resume from formation')
+        if state == 'roguelike_map' and not possible_formation(frame) and self.last_return:
+            return self.complete()
+
+        target = formation_return_target(frame)
+        if (not target or self.pending_return and self.pending_return != state
+                or self.last_return == 'roguelike_formation' and state != self.last_return):
+            raise InterventionRequired('formation_not_verified: inspect the current page before continuing')
+        if self.last_return == state:
+            return False  # animation or missed input, never tap the same page twice
+        if self.pending_return is None:
+            self.pending_return = state
+            return False
+        if len(self.actions) >= 6:
+            raise InterventionRequired('recovery_limit: inspect the retained formation')
+        self.click_match(target)
+        self.actions.append('back_from_' + state.removeprefix('roguelike_'))
+        self.last_return, self.pending_return = state, None
+        return False
 
     def complete(self):
         self.result.update(executor='completed', recovered=True)
@@ -285,14 +315,15 @@ class _Recovery:
 
 
 def recover(settings, goal='resume', theme='JieGarden', *, vision=None, owns_lock=False, folder=None, cancel_paths=(), timeout: float = 40,
-            finished_exploration=False):
+            finished_exploration=False, allow_formation_return=False, expected_formation=None):
     from ..device.vision import Vision
     if goal not in ('resume', 'home', 'settlement'):
         raise ValueError('Recovery goal uses resume, home or settlement')
     if not owns_lock:
         with device_lock(settings), retention_scope(settings.data / 'debug'):
             return recover(settings, goal, theme, vision=vision, owns_lock=True, folder=folder,
-                           cancel_paths=cancel_paths, timeout=timeout, finished_exploration=finished_exploration)
+                           cancel_paths=cancel_paths, timeout=timeout, finished_exploration=finished_exploration,
+                           allow_formation_return=allow_formation_return, expected_formation=expected_formation)
     folder = Path(folder) if folder is not None else RUNS / uuid4().hex
     paths = (folder / 'cancel', *(Path(path) for path in cancel_paths))
     result = {'run_id': folder.name, 'executor': 'running', 'goal': goal, 'actions': [], 'recovered': False,
@@ -301,7 +332,8 @@ def recover(settings, goal='resume', theme='JieGarden', *, vision=None, owns_loc
     deadline = time.monotonic() + timeout
     try:
         vision = vision or Vision(settings, recovery=True, theme=theme)
-        _Recovery(settings, vision, theme, result, folder, paths, deadline, finished_exploration).run()
+        _Recovery(settings, vision, theme, result, folder, paths, deadline, finished_exploration,
+                  allow_formation_return, expected_formation).run()
     except InterruptedError:
         result.update(executor='cancelled', game_stopped=False)
     except Exception as error:

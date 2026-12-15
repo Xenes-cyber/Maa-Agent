@@ -42,7 +42,7 @@ def add_commands(sub):
     daemon_start.add_argument('--boss-override', type=Path)
     daemon_start.add_argument('--experimental-boss', action='store_true')
     daemon_start.add_argument('--times', type=int)
-    recovery = sub.add_parser('recover', help='Handle verified daily-sync/announcement pages after the controller stops')
+    recovery = sub.add_parser('recover', help='Recover verified prompts after the controller stops. The resume goal may return from formation to the map.')
     recovery.add_argument('--goal', choices=['resume', 'home', 'settlement'], default='resume')
     recovery.add_argument('--theme')
     recovery.add_argument('--timeout', type=int, default=40, help='Recovery budget in seconds (default: 40)')
@@ -125,6 +125,8 @@ def dispatch(args):
             if args.theme and retained_theme != args.theme:
                 raise ValueError('Settlement context must match the selected theme')
             theme, options['finished_exploration'] = retained_theme, True
+        elif args.goal == 'resume':
+            options['allow_formation_return'] = True
         return True, recover(Settings.load(), args.goal, theme, **options)
     if args.command == 'boss-override':
         from ..managed.boss_override import prepare

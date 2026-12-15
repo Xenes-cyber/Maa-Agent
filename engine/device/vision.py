@@ -17,6 +17,7 @@ from .recognition.prompts import (
     story_skip_matches,
     waiting_for_dismissal,
 )
+from .recognition.roguelike import FORMATION_PAGES, possible_formation
 from .recognition.sanity import home_sanity_extended_roi, home_sanity_roi
 from .state import STAGE_CODE, interpret, stage_matches
 from .templates import prepare_bundle
@@ -509,6 +510,8 @@ class Vision(ReadOnlyCapture):
             home_since = None
             if state == 'in_battle':
                 raise InterventionRequired('battle_active: home recovery does not abandon combat')
+            if state in FORMATION_PAGES or ('roguelike_return' in getattr(self, 'templates', {}) and possible_formation(observation)):
+                raise InterventionRequired('formation_resume_required: inspect the preserved formation before resuming')
             if actions >= 5:
                 raise ValueError('recovery_limit: homepage not verified after 5 actions')
             if state == 'base_exit_confirm' or '离开罗德岛基建' in observation.get('recognized_text', ''):

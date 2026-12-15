@@ -82,6 +82,49 @@ def theme_entry_blocked(words):
                and '正在游玩其他主题无法进入' in re.sub(r'[\s,，]', '', word.get('text', '')) for word in words)
 
 
+FORMATION_PAGES = frozenset({'roguelike_operator_list', 'roguelike_formation'})
+_LIST_CONTROLS = ('roguelike_formation_confirm', 'roguelike_formation_clear')
+_SQUAD_CONTROLS = ('roguelike_quick_formation', 'roguelike_start_action')
+
+
+def _formation_page(compact, flags):
+    if (not flags.get('roguelike_return') or flags.get('battle') or flags.get('battle_support')
+            or flags.get('battle_formation_clear') or re.search(r'助战|SUPPORTUNIT|编队[:：]?[1-4]|清空选择', compact.upper())):
+        return None
+    if all(map(flags.get, _LIST_CONTROLS)) and not any(map(flags.get, _SQUAD_CONTROLS)):
+        return 'roguelike_operator_list'
+    if all(map(flags.get, _SQUAD_CONTROLS)) and not any(map(flags.get, _LIST_CONTROLS)):
+        return 'roguelike_formation'
+    return None
+
+
+def formation_return_target(frame):
+    """Use only the current frame's Return template, never a generic menu or exit match."""
+    matches = frame.get('matches', {})
+    text = re.sub(r'\s', '', frame.get('recognized_text', ''))
+    if frame['state'] not in FORMATION_PAGES or frame['state'] != _formation_page(text, matches):
+        return None
+    target = matches['roguelike_return']
+    box = target.get('box') if isinstance(target, dict) else None
+    if isinstance(box, (list, tuple)) and len(box) == 4 and all(type(n) is int for n in box):
+        x, y, width, height = box
+        if 0 <= x < x + width <= 180 and 0 <= y < y + height <= 80:
+            return target
+    return None
+
+
+def _formation_hint(compact, flags):
+    return '快捷编队' in compact or any(map(flags.get, _SQUAD_CONTROLS + _LIST_CONTROLS))
+
+
+def possible_formation(frame):
+    state = frame['state']
+    if state in FORMATION_PAGES or state == 'formation':
+        return True
+    return state in ('unknown', 'navigable_page', 'roguelike_map') and _formation_hint(
+        re.sub(r'\s', '', frame.get('recognized_text', '')), frame.get('matches', {}))
+
+
 def classify(state, raw_words, compact, flags):
     if not flags.get('battle'):
         if result_page(raw_words):
@@ -92,6 +135,9 @@ def classify(state, raw_words, compact, flags):
             return 'roguelike_theme_blocked'
         if (archive := archive_page(raw_words, flags)):
             return archive
+    if state in ('unknown', 'navigable_page', 'formation') and _formation_hint(compact, flags):
+        # A partial list can contain both 干员 and 编队. Never infer the map from it.
+        return _formation_page(compact, flags)
     if state in ('home', 'in_battle', 'stage_ready', 'formation'):
         return None
     if flags.get('roguelike_pass') or flags.get('roguelike_failed') or flags.get('roguelike_score'):
