@@ -22,7 +22,7 @@
 
 > 帮我用代理指挥刷 4 次 PR-D-1。
 
-装好 Maa-Agent 后，你就可以把这句话发给 Codex 或 Claude Code。AI 负责理解你的要求、选择打法、查看进度。Maa-Agent 在后台操作模拟器，鼠标和键盘仍然归你用。
+装好 Maa-Agent 后，你就可以把这句话发给包括但不限于 Codex 、 Claude Code或者DeepSeek Harness。AI 负责理解你的要求、选择打法、查看进度。Maa-Agent 在后台操作模拟器，鼠标和键盘仍然归你用。
 
 游戏操作由 MAA Core、MaaFramework 和 maa-cli 配合完成。任务运行时，你可以随时让 AI 查看当前画面、查询进度或停止操作。
 
