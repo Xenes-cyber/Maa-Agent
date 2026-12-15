@@ -307,6 +307,20 @@ class SetupTests(CliTest):
         self.assertFalse(self.profile.exists())
         self.assertEqual(self.toml.read_text(encoding='utf8'), '# keep me')
 
+    def test_install_skills_targets_both_clients_and_preserves_local_files(self):
+        with patch.object(Path, 'home', return_value=self.root), patch.dict(os.environ, {'CLAUDE_CONFIG_DIR': ''}):
+            for client, root in (('codex', '.agents'), ('claude', '.claude')):
+                command = ('install-skills', '--client', client)
+                code, result = self.invoke(*command)
+                self.assertEqual(code, 0, result)
+                folder = self.root / root / 'skills/maa-agent'
+                self.assertTrue((folder / 'project.json').is_file())
+                note = folder / 'local.txt'
+                note.write_text('mine')
+                self.assertEqual(self.invoke(*command)[0], 2)
+                self.assertEqual(len(self.invoke(*command, '--update')[1]['updated']), 5)
+                self.assertEqual(note.read_text(), 'mine')
+
     def test_both_policies_allow_stop_and_local_diagnostics_but_ask_before_input(self):
         out = self.root / 'policy'
         status, result = self.invoke('policy', 'export', '--output', out)

@@ -16,7 +16,7 @@ COMMANDS = {
         ('intel', 'stage'), ('intel', 'sync'), ('plan-training',),
     ],
     'prompt': [
-        ('setup',), ('daily',), ('fight',), ('farm',), ('sync-account',), ('home',), ('stage',),
+        ('setup',), ('install-skills',), ('daily',), ('fight',), ('farm',), ('sync-account',), ('home',), ('stage',),
         ('reclamation',), ('save-auto-deploy',), ('runs', 'archive'), ('ui', 'click'), ('ui', 'clickword'),
         ('ui', 'swipe'), ('ui', 'batch'), ('ui', 'session'), ('raise-operator',), ('record-operator',),
         ('inspect-operator',), ('navigate',), ('resume',), ('exit-battle',), ('gc',), ('sync-resources',),

@@ -1,6 +1,9 @@
 """Exercise the checkout and both installation modes with the same assertions."""
+import json
 import os
 import runpy
+import subprocess
+import sys
 import sysconfig
 import tempfile
 import tomllib
@@ -13,6 +16,25 @@ from maa_agent import cli, config
 
 
 class PackageTests(unittest.TestCase):
+    def test_checkout_ignores_unrelated_app_packages_and_keeps_their_namespace_free(self):
+        source = Path(__file__).resolve().parents[2]
+        code = """
+import sys
+from types import ModuleType
+sys.path.insert(0, sys.argv[1])
+other = ModuleType('app')
+other.__version__ = 'unrelated'
+sys.modules['app'] = other
+import maa_agent
+assert sys.modules['app'] is other
+assert maa_agent.__version__ != 'unrelated'
+del sys.modules['app'], sys.modules['maa_agent']
+import maa_agent
+assert 'app' not in sys.modules
+"""
+        result = subprocess.run([sys.executable, '-I', '-B', '-c', code, str(source)], capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_checkout_and_wheel_use_separate_writable_roots(self):
         source = Path(__file__).resolve().parents[2]
         paths = (config.ROOT, config.DATA, config.RUNTIME, config.RUNS)
@@ -57,6 +79,29 @@ class PackageTests(unittest.TestCase):
                     spec = find_spec(name)
                     self.assertIsNotNone(spec)
                     self.assertEqual(Path(spec.origin).read_text(encoding='utf-8'), file.read_text(encoding='utf-8'))
+
+    def test_skill_installer_uses_this_interpreter_and_all_packaged_resources(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp).resolve()
+            root = folder / '工作目录'
+            destination = folder / 'custom skills'
+            with patch.object(config, 'ROOT', root), patch.object(sys, 'argv', [
+                    'maa-agent', 'install-skills', '--target', str(destination)]):
+                from contextlib import redirect_stdout
+                from io import StringIO
+                with redirect_stdout(StringIO()) as output:
+                    cli.main()
+            result = json.loads(output.getvalue())
+            self.assertEqual(len(result['installed']), 5)
+            for installed in result['installed']:
+                where = Path(installed)
+                self.assertTrue((where / 'SKILL.md').read_text('utf8').startswith('---'))
+                info = json.loads((where / 'project.json').read_text('utf8'))
+                self.assertEqual(Path(info['project_root']), root)
+                self.assertEqual(Path(info['python_executable']), Path(sys.executable).absolute())
+                for name in ('reclamation-ra1', 'sync-account', 'scan-operators'):
+                    path = Path(info['tasks_root']) / f'{name}.json'
+                    self.assertIn('tasks', json.loads(path.read_text('utf8')))
 
     def test_daemon_bootstrap_calls_the_same_cli_once(self):
         with patch.object(cli, 'main') as main:

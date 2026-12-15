@@ -4,19 +4,24 @@
 
 ## 安装按需加载的 Skills
 
-在项目根目录运行安装脚本，目标填写客户端已经使用的技能目录。例如 Codex 用户目录：
+从源码、Wheel、pipx 或 uv tool 安装后，按客户端选择一条命令。安装前检查当前 Python 环境是否就是将来要调用的环境。
 
 ```powershell
-python scripts/install_skills.py --target "$HOME/.agents/skills"
+maa-agent install-skills --client codex
+maa-agent install-skills --client claude
 ```
 
-Claude Code 可把目标改为 `$HOME/.claude/skills`。其他兼容 Agent Skills 的客户端使用各自的技能目录。安装器放入五个技能目录，并写入本机 `project_root` 定位信息。首次安装保留既有同名目录；更新时显式选择：
+Codex 使用 `$HOME/.agents/skills`，Claude Code 使用 `$CLAUDE_CONFIG_DIR/skills` 或默认的 `$HOME/.claude/skills`。其他客户端用 `--target DIR`。从源码调用也可沿用 `python scripts/install_skills.py --target DIR`。
+
+每份技能旁的 `project.json` 保存本地工作目录、运行解释器和随包任务模板的位置。从任意目录加载时，用 PowerShell 读取对应文件，避免猜测虚拟环境名称。`project_root` 在普通安装时是可写数据目录，`tasks_root` 里的模板留在安装包内。
 
 ```powershell
-python scripts/install_skills.py --target "$HOME/.agents/skills" --update
+$p = Get-Content -Raw -Encoding UTF8 "$HOME/.agents/skills/maa-agent/project.json" | ConvertFrom-Json
+Set-Location -LiteralPath $p.project_root
+& $p.python_executable -m maa_agent runs --active
 ```
 
-`--update` 覆写仓库提供的同名文件，刷新项目定位，并保留额外的本地文件。放在同名标准文件中的个人修改，应先由使用者决定如何保留。
+用同一安装命令加 `--update` 刷新旧技能。`--update` 覆写仓库提供的同名文件，刷新项目定位，并保留额外的本地文件。放在同名标准文件中的个人修改，应先由使用者决定如何保留。
 
 - `maa-agent`：观察当前画面、任务分流、执行约定。
 - `maa-agent-battle`：作业搜索、换人调轴、地图情报、演习与连推。
@@ -46,7 +51,7 @@ python -m maa_agent policy export --output .runtime/harness-policy
 
 ## 读取 JSON 与退出码
 
-接入脚本前先看 [CLI JSON 速查](./cli-contract.md)。`intel stage` 和 `copilot search` 的完整结果可用 `--full` 读取。养成计划预估 `plan-training` 仅读本地数据，生成本地 ZIP 的 `support-bundle` 属于询问类。
+接入脚本前先看 [CLI JSON 速查](./cli-contract.md)。`intel stage` 和 `copilot search` 的完整结果可用 `--full` 读取。养成计划预估 `plan-training` 仅读本地数据，生成本地 ZIP 的 `support-bundle` 不上传数据，分享前仍需审阅。
 
 | 退出码 | 下一步 |
 | --- | --- |

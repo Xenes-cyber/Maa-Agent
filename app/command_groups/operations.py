@@ -37,6 +37,11 @@ def add_diagnostics(sub):
 
 
 def add_policy(sub):
+    install = sub.add_parser('install-skills', help='Copy the five bundled guides to a client skill directory')
+    target = install.add_mutually_exclusive_group(required=True)
+    target.add_argument('--client', choices=('codex', 'claude'))
+    target.add_argument('--target', type=Path)
+    install.add_argument('--update', action='store_true', help='Refresh bundled files and keep extra local files')
     policy = sub.add_parser('policy', help='Export optional Claude/Codex command approval templates')
     policy.add_argument('operation', choices=['export'])
     policy.add_argument('--output', required=True, type=Path)
@@ -105,6 +110,9 @@ def dispatch(args):
         from ..artifacts.diagnostics import review_frames
         return True, review_frames(args.run_id, args.since, args.until, args.limit, phase=args.phase,
                                    time_base=args.time_base, battle_start=args.battle_start, leak_at=args.leak_at)
+    if args.command == 'install-skills':
+        from ..operations.skills import client_directory, install
+        return True, install(args.target or client_directory(args.client), args.update)
     if args.command == 'policy':
         from ..operations.policy import export
         return True, export(args.output)

@@ -115,10 +115,10 @@ python -m venv .venv
 .venv\Scripts\python.exe -m maa_agent sync-account --account current
 ```
 
-下面的命令为 Codex 安装 5 个配套技能。使用 Claude Code 时，将目标改成 `"$HOME/.claude/skills"`。更新已有技能时加上 `--update`。
+下面的命令为 Codex 安装 5 个配套技能。使用 Claude Code 时，把 `codex` 换成 `claude`。通过 Wheel、pipx 或 uv tool 安装的用户可直接运行 `maa-agent install-skills --client codex`。更新已有技能时加上 `--update`。
 
 ```powershell
-.venv\Scripts\python.exe scripts\install_skills.py --target "$HOME/.agents/skills"
+.venv\Scripts\python.exe -m maa_agent install-skills --client codex
 ```
 
 - 查看所有命令可运行 `.venv\Scripts\python.exe -m maa_agent --help`。

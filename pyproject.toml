@@ -24,6 +24,12 @@ maa_agent = "app"
 "maa_agent.device" = "engine/device"
 "maa_agent.execution" = "engine/execution"
 "maa_agent.operations" = "engine/operations"
+"maa_agent.skills" = "skills"
+"maa_agent.tasks" = "tasks"
+
+[tool.setuptools.package-data]
+"maa_agent.skills" = ["maa-agent*/SKILL.md"]
+"maa_agent.tasks" = ["*.json"]
 
 [tool.setuptools.dynamic]
 version = {attr = "maa_agent.__version__"}

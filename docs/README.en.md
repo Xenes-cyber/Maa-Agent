@@ -116,10 +116,10 @@ Check that the game is on the home screen and you're signed in to the intended a
 .venv\Scripts\python.exe -m maa_agent sync-account --account current
 ```
 
-This command installs the five bundled skills for Codex. For Claude Code, change the target to `"$HOME/.claude/skills"`. Add `--update` to refresh existing skills.
+This command installs the five bundled skills for Codex. For Claude Code, use `--client claude`. Wheel, pipx and uv tool users can run `maa-agent install-skills --client codex` directly. Add `--update` to refresh existing skills.
 
 ```powershell
-.venv\Scripts\python.exe scripts\install_skills.py --target "$HOME/.agents/skills"
+.venv\Scripts\python.exe -m maa_agent install-skills --client codex
 ```
 
 - For the command list, run `.venv\Scripts\python.exe -m maa_agent --help`.
