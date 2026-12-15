@@ -4,6 +4,9 @@ from .config import Settings as Settings
 
 
 def add_entry_commands(sub):
+    schema = sub.add_parser('schema', help='List or print a JSON Schema for a CLI input or result')
+    schema.add_argument('name', nargs='?', help='Omit to list names')
+    sub.add_parser('mcp', help='Serve read-only tools over stdio (requires the mcp extra)')
     operations.add_doctor(sub)
     ui.add_observation(sub)
     battle.add_jobs(sub)

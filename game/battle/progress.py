@@ -11,8 +11,8 @@ def _now():
 
 
 class ChainProgress:
-    def __init__(self, runs, manifest, plan):
-        self.folder = runs / uuid4().hex
+    def __init__(self, runs, manifest, plan, *, folder=None):
+        self.folder = folder or runs / uuid4().hex
         self.cancel_paths = (self.folder / 'cancel',)
         self.nodes = []
         for stage in plan.stages:
@@ -48,7 +48,7 @@ class ChainProgress:
 
     def end_stage(self, child, cleared):
         node = self.progress['current']
-        node.update({key: child[key] for key in ('run_id', 'executor', 'game_result', 'story_result', 'error', 'next')
+        node.update({key: child[key] for key in ('run_id', 'executor', 'game_result', 'story_result', 'error', 'error_code', 'next')
                      if key in child})
         if cleared:
             node['status'] = 'completed'
@@ -70,8 +70,9 @@ class ChainProgress:
             state = stopped['executor']
             self.result.update(executor='failed' if state == 'completed' else state,
                                error=stopped.get('error') or 'Chain stopped at the last reported stage; inspect or adapt that strategy')
-            if 'next' in stopped:
-                self.result['next'] = stopped['next']
+            for field in ('error_code', 'next'):
+                if field in stopped:
+                    self.result[field] = stopped[field]
             if state == 'cancelled':
                 self.result['game_stopped'] = False
         else:

@@ -284,7 +284,7 @@ class AgentWorkflowRegressions(IsolatedTest):
     def setUp(self):
         super().setUp()
         self.replace(workflow, 'RUNS', self.root / 'runs')
-        self.stack.enter_context(patch.object(workflow, 'device_lock', side_effect=lambda: nullcontext()))
+        self.stack.enter_context(patch.object(workflow, 'device_lock', side_effect=lambda settings: nullcontext()))
         self.stack.enter_context(patch.object(workflow, 'retention_scope', side_effect=lambda *args: nullcontext()))
         self.stack.enter_context(patch('maa_agent.device.vision.Vision'))
         self.stack.enter_context(patch('maa_agent.battle.intel.root', return_value=self.root / 'game-data'))

@@ -14,7 +14,7 @@
 
 **简体中文** | [English](./docs/README.en.md)
 
-[怎么用](#怎么用) · [主要功能](#主要功能) · [源码导航](#源码导航) · [更多文档](#更多文档) · [Agent 指南](./AGENTS.md)
+[怎么用](#怎么用) · [主要功能](#主要功能) · [源码导航](#源码导航) · [更多文档](#更多文档) · [Agent 指南](./AGENTS.md) · [变更记录](./docs/CHANGELOG.md)
 
 </div>
 
@@ -86,7 +86,7 @@
 <details>
 <summary>手动安装与检查（熟悉 PowerShell 的用户可展开）</summary>
 
-先在 Windows 上准备 Git、Python 3.11 或更高版本、ADB、[maa-cli](https://github.com/MaaAssistantArknights/maa-cli) 和 MAA Core 资源。可以复用桌面版 MAA 的资源，但仍要单独安装 maa-cli。
+先在 Windows 上准备 Git、Python 3.11 或更高版本、ADB、[maa-cli](https://github.com/MaaAssistantArknights/maa-cli) 和 MAA Core 资源。桌面版 MAA 能提供 Core 和资源。缺少 maa-cli 时，装好本项目后可运行 `.venv\Scripts\python.exe -m maa_agent setup --install-cli`，自动校验并安装 Windows x64 版。
 
 打开 PowerShell，下载项目并检查环境。
 
@@ -99,6 +99,10 @@ python -m venv .venv
 ```
 
 `setup --detect` 只列出候选项。已有可用配置就跳过写入。首次安装时，核对 `selected` 里的模拟器地址和工具路径。若 `can_write` 为 `true`，运行 `.venv\Scripts\python.exe -m maa_agent setup --write`。有多个模拟器或缺少路径时，按[配置说明](./docs/configuration.md#first-run)指定目标。B 服用户可在写入时加 `--client-type Bilibili`。
+
+默认每位 Windows 用户一次只控制一台设备。多开用户可以了解[按设备和账号核验的隔离模式](./docs/configuration.md#verified-parallel-control)，当前仅做过离线测试。
+
+已有本地配置要换端口时，可用 `setup --reconfigure --address 127.0.0.1:16416`。[重配前会备份两份配置](./docs/configuration.md#change-a-local-profile)，请先停止任务并换成自己的地址。
 
 想复用桌面版 MAA 时，用 `--maa-dir "D:\MAA"` 指定安装目录。工具会在本地创建目录联接，让识别和战斗共用一套资源。已有独立的 maa-cli 资源时可加 `--no-maa-dir`。有多套模拟器时用 `--adb` 指定程序，用 `--address` 指定实例。探测和写入时请传入相同的选项。
 
@@ -115,10 +119,10 @@ python -m venv .venv
 .venv\Scripts\python.exe -m maa_agent sync-account --account current
 ```
 
-下面的命令为 Codex 安装 5 个配套技能。使用 Claude Code 时，将目标改成 `"$HOME/.claude/skills"`。更新已有技能时加上 `--update`。
+下面的命令为 Codex 安装 5 个配套技能。使用 Claude Code 时，把 `codex` 换成 `claude`。通过 Wheel、pipx 或 uv tool 安装的用户可直接运行 `maa-agent install-skills --client codex`。更新已有技能时加上 `--update`。
 
 ```powershell
-.venv\Scripts\python.exe scripts\install_skills.py --target "$HOME/.agents/skills"
+.venv\Scripts\python.exe -m maa_agent install-skills --client codex
 ```
 
 - 查看所有命令可运行 `.venv\Scripts\python.exe -m maa_agent --help`。
@@ -147,7 +151,8 @@ python -m venv .venv
 | 推图、刷材料和练干员 | [找作业和连续推图](./docs/workflows.md) · [代理刷本和干员检查](./docs/farming-and-inspection.md) · [养成计划](./docs/training.md) |
 | 挂肉鸽或接手任务 | [托管和结算后停止](./docs/field-workflows.md) · [查找任务和跨日恢复](./docs/long-run-and-ui.md) · [退出战斗](./docs/battle-exit.md) |
 | 排查失败原因 | [看日志和战斗截图](./docs/battle-analysis.md) · [画面识别经验](./docs/lessons.md) |
-| 修改代码或接入 AI | [CLI 返回值和旧脚本迁移](./docs/cli-contract.md) · [操作规范](./AGENTS.md) · [维护指南](./docs/architecture.md) · [导入路径变更](./docs/architecture.md#python-导入迁移) · [术语表](./docs/GLOSSARY.md) · [作业动作格式](./docs/copilot-actions.md) |
+| 让 AI 连续查看画面 | [可选的只读 MCP](./docs/agent-integration.md#可选的只读-mcp) 支持直接返回截图和任务状态，无需在 PowerShell 里传递 JSON。 |
+| 修改代码或接入 AI | [CLI 返回值和旧脚本迁移](./docs/cli-contract.md) · [`maa-agent schema`](./docs/cli-contract.md#机器可读契约) · [操作规范](./AGENTS.md) · [维护指南](./docs/architecture.md) · [导入路径变更](./docs/architecture.md#python-导入迁移) · [术语表](./docs/GLOSSARY.md) · [作业动作格式](./docs/copilot-actions.md) |
 
 ## 目前进度
 

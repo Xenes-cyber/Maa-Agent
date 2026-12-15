@@ -82,10 +82,15 @@ python -m maa_agent review-battle-frames RUN_ID --phase real --battle-start 21 -
 
 ```powershell
 python -m maa_agent intel sync
+python -m maa_agent intel sync --resume
 python -m maa_agent intel sync --from "<ArknightsGameData目录>"
 python -m maa_agent intel stage 1-7 --stage-id main_01-07
 python -m maa_agent copilot lint data/copilots/1-7.json --intel data/game-data/intel/main_01-07.json
 ```
+
+首次联网直接同步。如果中途断网，追加 `--resume` 可跳过来源和 SHA-256 均与上次成功下载一致的表。需要最新数据时省略该参数，服务器提供 ETag 时会先询问文件是否改变。`--from` 从本地导入，不与 `--resume` 同用。`tables[].retrieval` 区分 `downloaded`、`resumed`、`not_modified` 和 `local`。
+
+游戏表和 PRTS 干员目录请求支持 gzip，网络中断和临时服务错误最多尝试三次。直连受限时可给 `config/agent.toml` 设置 `mirror_prefix = "https://mirror.example/"`，替换为你信任的 HTTPS 代理。它会收到完整的公开源 URL，不会收到账号和本地文件。只在需要时设置，详见[配置说明](./configuration.md)。
 
 数据源是 [Kengxxiao/ArknightsGameData](https://github.com/Kengxxiao/ArknightsGameData)，保存于本地 `data/game-data/`；可通过 `MAA_AGENT_GAME_DATA_DIR`、`config/agent.toml` 的 `game_data_dir` 或 `--game-data` 指定其他位置。`sources.json` 记录下载来源和时间。表数据覆盖干员、基础与技能射程、关卡、区域、敌人、物品、合成配方、升级费用与模组。养成表供[离线计算材料](./training.md#先在本地算材料)使用。
 

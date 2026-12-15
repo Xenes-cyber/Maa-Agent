@@ -10,6 +10,7 @@ from ..device.recognition.operator import (
     module_inventory,
     operator_details,
 )
+from ..errors import InterventionRequired
 from ..execution import ownership
 from ..execution.cancellation import check_cancel
 from .account import account_folder, update_operator_facts
@@ -87,7 +88,7 @@ def _read_cards(vision, known, folder, frames, cancellations):
     from ..device.vision import wait
     a, b = (row['manage'] for row in frames)
     if not a or not b or any(abs(x - y) > 6 for x, y in zip(a['box'], b['box'], strict=False)):
-        raise ValueError('module_entry_not_verified: expected a stable management button')
+        raise InterventionRequired('module_entry_not_verified: expected a stable management button')
     check_cancel(cancellations)
     vision.click_match(b)
     frames.extend(_module_frames(vision, folder, cancellations))
@@ -109,7 +110,7 @@ def _merge_cards(frames, facts, conflicts):
     if accepted:
         facts['modules'] = accepted
     if not cards:
-        raise ValueError('module_levels_not_verified: no consistent module levels')
+        raise InterventionRequired('module_levels_not_verified: no consistent module levels')
 
 
 def inspect_operator(settings, name, key='current', *, role=None, from_current=False, full=False, timeout=180):
@@ -118,13 +119,13 @@ def inspect_operator(settings, name, key='current', *, role=None, from_current=F
         raise ValueError('Inspection timeout must be positive')
     known = _known_operator(key, name)
     if known.get('special_training') and not from_current:
-        raise ValueError('special_training_required: open the correct operator first')
+        raise InterventionRequired('special_training_required: open the correct operator first')
     folder = config.RUNS / uuid4().hex
     cancellations = (folder / 'cancel',)
     context = {'kind': 'inspect-operator', 'operator': name, 'account': key}
     result = {'run_id': folder.name, 'context': context, 'executor': 'running',
               'evidence_dir': str(folder), 'confirmed_facts': {}, 'conflicts': []}
-    with ownership.device_lock(), retention.retention_scope(settings.data / 'debug'):
+    with ownership.device_lock(settings, account=key), retention.retention_scope(settings.data / 'debug'):
         config.write_json(folder / 'request.json', {'context': context, 'from_current': from_current, 'full': full})
         config.write_json(folder / 'result.json', result)
         try:
@@ -135,7 +136,7 @@ def inspect_operator(settings, name, key='current', *, role=None, from_current=F
                 if located['executor'] == 'cancelled':
                     raise InterruptedError
                 if located['executor'] != 'completed':
-                    raise ValueError('operator_page_not_verified: native selection failed')
+                    raise InterventionRequired('operator_page_not_verified: native selection failed')
             check_cancel(cancellations)
             vision = Vision(settings, operator_level=True, readonly=not full)
             first = _read_detail(vision, known, folder, 1, cancellations)

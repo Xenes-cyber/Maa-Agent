@@ -5,8 +5,10 @@ from uuid import uuid4
 from ..artifacts.evidence import copy_evidence
 from ..artifacts.retention import retain_observation, retention_scope
 from ..config import RUNS, Settings, read_json, write_json
+from ..contracts import BudgetPlan, TrainingPlan
 from ..device.actions import screen_action, validate_screen_action
 from ..device.labels import assertions, matching
+from ..errors import InterventionRequired
 from ..execution import record_task_exception
 from ..execution.cancellation import check_cancel as ensure_active
 from ..execution.core import CoreSession, execute_core
@@ -82,7 +84,7 @@ def _exact_label(label, value):
             and all(str(choice) == str(value) for choice in choices))
 
 
-def validate_plan(plan, *, planning=False):
+def validate_plan(plan, *, planning=False) -> TrainingPlan | BudgetPlan:
     if not isinstance(plan, dict) or not isinstance(plan.get('native', {}), dict):
         raise ValueError('Training plans and native targets must be JSON objects')
     if not isinstance(plan.get('operator'), str) or not plan['operator'].strip():
@@ -229,7 +231,7 @@ def _train_locked(settings, plan, key='current', timeout=1800, parent=None, core
             if roster_file.is_file():
                 roster = read_json(roster_file)
                 if any(operator.get('special_training') for operator in roster.get('operators', []) if operator['name'] == plan['operator']):
-                    raise ValueError('special_training_required: use the JieGarden special-operator training page and record observed facts')
+                    raise InterventionRequired('special_training_required: use the JieGarden special-operator training page and record observed facts')
             core = (core_executor or execute_core)(settings, [{'type': 'OperProgress', 'params': {
                 'plans': [{'name': plan['operator'], **native}]}}], folder / 'native', timeout,
                 cancel_paths=cancellations)
@@ -312,7 +314,7 @@ def train(settings, source, key='current', timeout=1800):
     plans, is_batch = read_plans(source)
     if settings is None:
         settings = Settings.load()
-    with device_lock(), retention_scope(settings.data / 'debug'):
+    with device_lock(settings, account=key), retention_scope(settings.data / 'debug'):
         batch_folder = RUNS / uuid4().hex if is_batch else None
         if batch_folder is not None:
             write_json(batch_folder / 'request.json', {'context': {'kind': 'training-batch', 'account': key}, 'plans': plans})

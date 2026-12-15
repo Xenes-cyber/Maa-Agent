@@ -13,6 +13,7 @@ from pathlib import Path
 
 from ..artifacts.evidence import attach_evidence
 from ..config import option, project_path, write_json
+from ..errors import ConfigurationError, EnvironmentFailure
 from .events import append_diagnostic, completion_event
 from .logio import text_log
 
@@ -52,7 +53,7 @@ class NativeSession:
         lib_dir = project_path(option('MAA_AGENT_CORE_DIR', settings.data / 'lib'))
         path = lib_dir / 'MaaCore.dll'
         if not path.is_file():
-            raise ValueError(f'Set core_dir in config/agent.toml to the installed MaaCore directory: {path}')
+            raise ConfigurationError(f'Set core_dir in config/agent.toml to the installed MaaCore directory: {path}')
         try:
             self.connection_log = self.stack.enter_context(text_log(folder / 'connection-events.jsonl'))
             directory = os.add_dll_directory(str(lib_dir))
@@ -81,7 +82,7 @@ class NativeSession:
             if not self.lib.AsstSetUserDir(str(folder).encode()):
                 raise RuntimeError('MaaCore rejected its local log directory')
             if not self.lib.AsstLoadResource(str(settings.resource_root().parent).encode()):
-                raise RuntimeError('MaaCore resource load failed')
+                raise EnvironmentFailure('MaaCore resource load failed')
             self.handle = self.lib.AsstCreateEx(self.callback, None)
             if not self.handle:
                 raise RuntimeError('MaaCore instance creation failed')
@@ -93,7 +94,7 @@ class NativeSession:
                 raise RuntimeError('MaaCore rejected touch_mode')
             connection = profile.get('connection', {}).get('config', 'General')
             if self.connect and not self.lib.AsstConnect(self.handle, str(settings.adb).encode(), settings.device.encode(), connection.encode()):
-                raise RuntimeError('MaaCore ADB connection failed')
+                raise EnvironmentFailure('MaaCore ADB connection failed')
             return self
         except BaseException:
             self.stack.close()

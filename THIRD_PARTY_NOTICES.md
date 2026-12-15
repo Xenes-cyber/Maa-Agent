@@ -15,6 +15,8 @@ Users install upstream tools/resources separately; their licenses still apply.
   LGPLv3; installed as the maafw Python dependency.
 - Pillow: https://github.com/python-pillow/Pillow (see upstream LICENSE).
 - NumPy: https://github.com/numpy/numpy (see upstream LICENSE).
+- Optional MCP Python SDK: https://github.com/modelcontextprotocol/python-sdk
+  (see upstream LICENSE).
 - Operator metadata: https://prts.wiki/ ; fetched on demand, with source recorded.
 - Community battle scripts: https://prts.plus/ ; author terms must be checked
   individually. None are included in this repository.

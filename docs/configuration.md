@@ -2,7 +2,15 @@
 
 ## First run
 
-Keep existing working settings. For a new installation, install maa-cli and run
+Keep existing working settings. If maa-cli is missing on Windows x64, run
+`maa-agent setup --install-cli`. To use a downloaded copy, pass
+`--cli-archive PATH` with [the official v0.7.8 Windows x64 ZIP](https://github.com/MaaAssistantArknights/maa-cli/releases/tag/v0.7.8).
+Both routes verify SHA-256 `46031656d7455f92a77396fe6119483c45d1f2472443b29f7cff89b29a720ceb`
+before installing `maa.exe` and its license notices under `data/tools/maa-cli-0.7.8`.
+This explicit step never overwrites an installation, runs the binary, edits PATH
+or installs Core resources.
+
+Once maa-cli is available, run
 `maa-agent setup --detect`. It checks local Windows installation paths, running
 ADB processes and supported MuMu instance metadata. It can list devices on a
 running ADB service. It sends no game input and writes no configuration.
@@ -32,6 +40,13 @@ maa-agent doctor
   Within one MuMu installation it prefers `shell`, then `nx_main`, a versioned
   `nx_device` shell, and `EmulatorShell`. Separate installations and emulator
   addresses remain separate choices. Use `--address SERIAL` for multiple devices.
+- LDPlayer 9 and BlueStacks support is based on offline fixtures. Setup
+  recognizes `dnplayer.exe` and `HD-Player.exe`, including `HD-Adb.exe`.
+  If no ADB service is running, explicit local TCP forwarding in a running
+  LDPlayer installation's `leidian*.vbox` or [BlueStacks instance port metadata](https://docs.maa.plus/en-us/manual/connection.html)
+  can supply candidate addresses. These entries can be stale. Check the
+  serial in the emulator and pass `--address`. There is no port scan,
+  guessed default, or automatic connection.
 - A missing tool, ambiguous choice, existing target or conflicting environment
   override blocks creation. Review `warnings`, `overrides` and `existing`.
   `setup --detect` leaves the filesystem untouched.
@@ -50,13 +65,32 @@ channels. Use local folders that support [junctions](https://learn.microsoft.com
 and keep the project outside the desktop installation. Setup rolls back new
 links and files on failure. It leaves existing settings and desktop files intact.
 
-For older generated configurations that set only `core_dir` and `resource_dir`,
-keep a backup of the settings and the connection profile. To adopt desktop
-sharing, move those two local files aside, rerun setup with the original
-connection options and `--maa-dir`, then restore any custom options. Leave
-`data_dir` pointing at the new bridge. Run `doctor` and inspect the
-`configuration`, `maa_core` and `resources` checks. See [Profiles and ADB](#profiles-and-adb)
-to edit a connection manually.
+### Change a local profile
+
+Stop outstanding tasks first. `setup --write` still refuses to overwrite files.
+Use explicit changes for an existing `config/agent.toml` and a single local
+`config/profiles/default.json` ADB profile. For example, to update just the
+port, run `maa-agent setup --reconfigure --address 127.0.0.1:16416`. Options
+`--adb`, `--cli`, `--client-type`, `--maa-dir` and `--no-maa-dir` can also be
+set explicitly. There is no emulator discovery during this step.
+
+Both files are saved byte-for-byte under `data/setup-backups/<id>/` before
+replacement. A write failure rolls back replaced files. An active controller,
+conflicting overrides, external profiles or unsupported settings layouts
+block the update. Review custom profiles [manually](#profiles-and-adb).
+Switching desktop versions creates a separate `data/maa-desktop-<id>`
+and retains old junctions and logs. To roll back, stop tasks, restore
+both files from `backup` to the same relative paths under `config/` and
+run `maa-agent doctor`. Check `configuration`, `maa_core` and `resources`.
+
+When ADB is connected, `doctor` reads `wm size` and prefers Android's override
+size. A portrait, non-16:9 or unknown display produces a warning. Rotation
+may change the actual frame. Use `doctor --observe` to check the normalized
+capture. The local support bundle skips both device checks.
+
+`setup --client-type` accepts `Official`, `Bilibili`, `YoStarEN`, `YoStarJP`,
+`YoStarKR` and `txwy`. This selects a startup client. OCR and stage data
+remain oriented toward the mainland Chinese game.
 
 For Bilibili, add `--client-type Bilibili` to `setup --write` or set
 `client_type = "Bilibili"` in the TOML file. For a fresh Roguelike login,
@@ -120,6 +154,7 @@ where they were, and commands run outside Maa-Agent keep their own settings.
 
 | Environment variable | Meaning |
 | --- | --- |
+| MAA_AGENT_MIRROR_PREFIX | Optional HTTPS prefix for public game tables and the PRTS operator catalog. Appends the entire source URL to the prefix. Leave empty for direct requests. No credentials, query or fragment. |
 | MAA_AGENT_CLI | Installed maa / maa.exe |
 | MAA_AGENT_CLIENT_TYPE | Default client for startup tasks, such as Official or Bilibili |
 | MAA_AGENT_FULL_OUTPUT | Use `1` or `true` in the environment or `.env`, or `full_output = true` in TOML, for complete `intel stage` and `copilot search` results. Explicit `--compact` and `--full` take precedence |
@@ -160,8 +195,7 @@ and durable run paths. Native `sync-account` / `raise-operator` also consume the
 resolved profile's connection config and touch mode.
 
 Controller ownership is shared across updated checkouts for the same OS user,
-independently of runtime and account-data paths. The lock lives at `%LOCALAPPDATA%/Maa-Agent/locks/device.lock` on Windows. The no-argument
-`device_lock()` API remains usable; each user runs one controller at a time.
+independently of runtime and account-data paths. The lock lives at `%LOCALAPPDATA%/Maa-Agent/locks/device.lock` on Windows. By default, each user runs one controller at a time. The no-argument `device_lock()` always requests exclusive ownership.
 Stop controllers from earlier versions before updating active copies.
 
 The effective resource directory is resolved once per Settings instance. Vision,
@@ -173,6 +207,46 @@ checks for the requested map prefix. It reports observable resource information
 rather than guessing freshness from an arbitrary age threshold.
 `sync-resources --from DIR` copies a previously updated local resource tree;
 source and destination must be separate. Stop other device controllers first.
+
+## Verified parallel control
+
+**Optional, tested with offline observations only.** Leave `control_scope`
+unset for the usual global protection. To isolate two instances, use
+separate project homes and distinct named account keys. First inspect a
+read-only home frame and identify the bounding rectangle around the entire
+UID label and digits. Confirm the emulator's real `ro.serialno` and ADB
+address. Enter the measurements in each home's local `config/agent.toml`.
+The values below are illustrative. Do not copy them into a live profile.
+
+```toml
+control_scope = "verified"
+verified_address = "127.0.0.1:16384"
+verified_serial = "REPLACE-WITH-DEVICE-SERIAL"
+verified_account = "alpha"
+verified_uid = "12345678"
+verified_uid_roi = [20, 610, 280, 52]
+```
+
+- Start from the game home screen. The controller checks the ADB serial,
+  matches the exact UID in the chosen 1280×720 region on two fresh read-only
+  home frames, then checks the serial again. Use `--account alpha` on account
+  commands. A missing, ambiguous or different identity blocks input. Do
+  not switch accounts mid-task. Flows starting on an operator or battle
+  page cannot prove identity in this mode.
+- Every overlapping controller must have a different address, serial,
+  named account and UID. A global controller, resource sync or unknown
+  `maa.exe` blocks parallel use. A known maa-cli on another binding needs a
+  matching live owner, process start time, executable and lock. No process
+  is killed to free the device. Keep the binding in the local settings
+  file so scheduled workers can recheck it.
+- After a complete `sync-account --account alpha`, use
+  `guard record --account alpha` for the first baseline. Only two matching
+  verified local scans can produce a UID-specific stop. External or legacy
+  evidence retains global protection. A global stop always takes priority.
+  `guard status` reports any stop, `guard status --account alpha` checks
+  this binding and the global stop. A scoped acknowledgement needs the
+  original binding, `--account alpha` and an explicitly approved `--reason`.
+  Stop all old copies before opting in. They cannot see new per-UID stop files.
 
 ## Existing deployments
 

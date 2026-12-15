@@ -6,6 +6,7 @@ from uuid import uuid4
 from .artifacts.observations import compact
 from .battle.copilot import copilot_request
 from .config import RUNS, Settings, option, read_json
+from .contracts import Failure
 from .device.state import stage_matches, verdict
 from .execution.ownership import device_lock
 from .execution.runner import (
@@ -72,8 +73,9 @@ def _exit_battle(args):
 
     executor = cancel_and_wait(args.run_id) if args.run_id else None
     folder = RUNS / 'navigation' / uuid4().hex
-    with device_lock():
-        vision = Vision(Settings.load())
+    settings = Settings.load()
+    with device_lock(settings):
+        vision = Vision(settings)
         result = exit_battle(vision)
         result['executor'] = executor
         result['evidence_dir'] = str(folder)
@@ -130,7 +132,7 @@ def _device_command(args):
             result['outcome'] = verdict(result, args.expected_kills)
         return result
 
-    with device_lock():
+    with device_lock(settings):
         vision = Vision(settings, recovery=args.command in ('home', 'annihilation'))
         if args.command == 'stage':
             return vision.open_stage(args.code)
@@ -155,7 +157,7 @@ def _entry_command(args):
         from .operations.doctor import diagnose
         return diagnose(observe=args.observe, activity=args.activity)
     if args.command == 'poll':
-        result = poll(args.run_id)
+        result = poll(args.run_id, wait=args.wait)
         if args.observe:
             from .device.vision import Vision
             current = Vision(Settings.load(), readonly=True).observe()
@@ -194,6 +196,8 @@ def _report_result(args, result):
         else:
             output = search_summary(result) if args.command == 'copilot' else stage_summary(result)
             indent = None
+    elif args.command == 'schema':
+        output = result
     elif args.command == 'ui' and getattr(args, 'compact', False):
         from .device.ui import compact_batch
         output = compact_batch(result)
@@ -209,7 +213,7 @@ def _report_error(error):
     from .errors import error_code
 
     code, status = error_code(error)
-    detail = {'error': str(error), 'error_code': code, 'next': 'inspect_evidence'}
+    detail: Failure = {'error': str(error), 'error_code': code, 'next': 'inspect_evidence'}
     if hasattr(error, 'owners'):
         detail.update(device_owners=error.owners, next='confirm_external_controller_then_close_its_idle_window',
                       automatic_process_termination=False)
@@ -223,6 +227,9 @@ def main():
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8')
     args = _parser().parse_args()
+    if args.command == 'mcp':
+        from .operations.mcp import serve
+        return serve()
     try:
         from .commands import dispatch
         handled, result = dispatch(args)

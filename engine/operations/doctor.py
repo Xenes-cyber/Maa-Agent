@@ -2,6 +2,7 @@
 import importlib.metadata
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -24,6 +25,30 @@ def _device_state(settings):
     if state != 'device':
         raise ValueError(f'Device is {state}; connect and authorize ADB first')
     return state
+
+
+def _resolution(settings):
+    """Android reports the display's natural orientation, not necessarily the current frame."""
+    result = {'name': 'resolution', 'ok': True, 'status': 'warning', 'detail': {},
+              'fix': 'Use landscape 16:9 (e.g. 1280x720), then verify the live frame with doctor --observe.'}
+    try:
+        output = _command([settings.adb, '-s', settings.device, 'shell', 'wm', 'size'])
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        result['detail']['reason'] = str(error)
+        return result
+    sizes = {key.lower(): (int(w), int(h)) for key, w, h in
+             re.findall(r'(?im)^\s*(physical|override) size:\s*(\d{1,6})x(\d{1,6})\s*$', output)}
+    source = 'override' if 'override' in sizes else 'physical'
+    if source not in sizes:
+        result['detail']['reason'] = 'wm size unavailable'
+        return result
+    width, height = sizes[source]
+    compatible = width > height > 0 and width * 9 == height * 16
+    result['detail'] = {'width': width, 'height': height, 'source': source, 'landscape_16_9': compatible}
+    if compatible:
+        result['status'] = 'passed'
+        result.pop('fix')
+    return result
 
 
 def _framework_version():
@@ -82,7 +107,8 @@ def diagnose(observe=False, activity=None, *, check_device=True):
 
         check('resources', resources, 'Repair MAA resources with maa install or correct MAA_AGENT_DATA_DIR.')
     if settings is not None and check_device:
-        check('adb_device', lambda: _device_state(settings), 'Start the emulator and check its ADB address and authorization.')
+        if check('adb_device', lambda: _device_state(settings), 'Start the emulator and check its ADB address and authorization.'):
+            checks.append(_resolution(settings))
         from ..execution.ownership import adb_paths
         paths = adb_paths(settings.adb)
         checks.append({'name': 'adb_paths', 'ok': True,

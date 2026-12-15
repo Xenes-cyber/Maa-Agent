@@ -1,0 +1,158 @@
+"""Offline wire checks using the real MCP client and synthetic, in-memory pixels."""
+import asyncio
+import base64
+import io
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+from PIL import Image
+
+
+def synthetic_server():
+    import numpy as np
+    from maa_agent.cli import main
+    from maa_agent.config import Settings
+
+    class Capture:
+        def __init__(self, settings, *, readonly):
+            assert readonly
+            self.count = 0
+
+        def observe(self, save=True, *, maintain_cache=True):
+            assert not save and not maintain_cache
+            self.count += 1
+            self.last_image = np.zeros((720, 1280, 3), dtype=np.uint8)
+            self.last_image[0, 0] = (20, 30, self.count)
+            return {'observed_at': '2026-12-13T00:00:00Z', 'screenshot': None,
+                    'state': 'settlement', 'stars': 3, 'words': [{'text': '中文测试'}], 'count': self.count}
+
+    settings = Settings(Path('missing'), Path('.'), Path('missing'), 'offline', resources=Path('.'))
+    with patch.object(Settings, 'load', return_value=settings), patch('maa_agent.device.vision.Vision', Capture):
+        main()
+
+
+async def check_server(root, *, synthetic):
+    arguments = (['-c', 'from scripts.check_protocols import synthetic_server; synthetic_server()', 'mcp']
+                 if synthetic else ['-m', 'maa_agent', 'mcp'])
+    server = StdioServerParameters(command=sys.executable, args=arguments, env={'MAA_AGENT_ROOT': str(root)})
+    async with stdio_client(server) as streams, ClientSession(*streams) as client:
+        await client.initialize()
+        advertised = (await client.list_tools()).tools
+        assert {tool.name for tool in advertised} == {'observe', 'verify', 'poll', 'why'}
+        assert all(tool.annotations.readOnlyHint for tool in advertised)
+        if synthetic:
+            observation = await client.call_tool('observe', {'image': True})
+            assert not observation.isError, observation.content
+            assert observation.structuredContent['count'] == 1 and 'words' not in observation.structuredContent
+            from jsonschema import validate
+            from maa_agent.schema import schema
+            validate(observation.structuredContent, schema('observe'))
+            image = observation.content[1]
+            assert image.type == 'image' and image.mimeType == 'image/png'
+            with Image.open(io.BytesIO(base64.b64decode(image.data))) as decoded:
+                assert decoded.size == (1280, 720) and decoded.getpixel((0, 0)) == (1, 30, 20)
+            checked = await client.call_tool('verify', {'full': True})
+            assert checked.structuredContent['words'][0]['text'] == '中文测试'
+            assert checked.structuredContent['outcome'] == 'full_clear' and checked.structuredContent['count'] == 2
+        else:
+            result = await client.call_tool('poll', {'run_id': 'abc', 'wait': 1})
+            assert not result.isError and result.structuredContent['game_result'] == 'failed', result.content
+            assert (await client.call_tool('poll', {'run_id': '../abc'})).isError
+            assert (await client.call_tool('why', {'run_id': 'abc', 'log_dir': '.'})).isError
+            assert (await client.call_tool('cancel', {'run_id': 'abc'})).isError
+            assert not (root / 'data/runs/abc/cancel').exists()
+
+
+def check_schemas(root):
+    from jsonschema import Draft202012Validator
+    from maa_agent.command_groups.summaries import search_summary, stage_summary
+    from maa_agent.config import write_json
+
+    from maa_agent import config
+
+    env = {k: v for k, v in os.environ.items() if not k.startswith('MAA_')}
+    env.update(MAA_AGENT_ROOT=str(root), PYTHONUTF8='1')
+
+    def cli(*args, status=0):
+        proc = subprocess.run([sys.executable, '-m', 'maa_agent', *args], env=env, check=False,
+                              capture_output=True, encoding='utf-8', timeout=20)
+        assert proc.returncode == status, (args, proc.stdout, proc.stderr)
+        return json.loads(proc.stdout)
+
+    catalog = cli('schema')
+    validators = {}
+    for name in catalog['inputs'] + catalog['outputs']:
+        document = cli('schema', name)
+        Draft202012Validator.check_schema(document)
+        validators[name] = Draft202012Validator(document)
+    validators['error'].validate(cli('poll', 'invalid', status=2))
+    result = cli('poll', 'abc')
+    for name in ('result', 'poll'):
+        validators[name].validate(result)
+    validators['handoff'].validate(result['handoff'])
+    from maa_agent.execution import runner
+    from maa_agent.managed import daemon
+    write_json(root / 'data/runs/abc/host.json', {'task_name': 'Maa-Agent-abc'})
+    with patch.object(runner, 'RUNS', root / 'data/runs'), patch.object(daemon, 'scheduler', return_value={}):
+        validators['daemon-status'].validate(daemon.status('abc'))
+    assert not validators['poll'].is_valid({**result, 'executor': 'made_up'})
+    assert not validators['poll'].is_valid({**result, 'handoff': {'next': 'poll'}})
+
+    plan = Path('docs/examples/raising-plan.json')
+    example = json.loads(plan.read_text(encoding='utf-8'))
+    validators['raise-plan'].validate(example)
+    validators['training-plan'].validate([example, {'operator': '乙', 'modules': {'HEX-X': 3}}])
+    validators['manifest'].validate([{'stage': '1-7', 'file': 'plan.json'}, {'stage': '1-8', 'type': 'story'}])
+    validators['route'].validate([{'action': 'clickword', 'expect_state': 'home', 'text': '终端'}])
+    for name, invalid in [
+            ('raise-plan', {'operator': '甲', 'modules': {'HEX-X': 1}}),
+            ('training-plan', {'operator': '甲', 'native': {'skill_mastery': [1, 5, 0]}}),
+            ('training-plan', {'operator': '甲', 'native': {'elite': True}}),
+            ('training-plan', {'operator': '甲', 'modules': {' ': 1}}),
+            ('training-plan', {'operator': '甲', 'steps': [{'kind': 'skill', 'target': 1}]}),
+            ('manifest', [{'stage': '1-7'}]),
+            ('manifest', [{'stage': '1-7', 'file': 'a', 'borrow_missing': True, 'save_auto_deploy': True}]),
+            ('route', [{'action': 'click', 'values': [10, 20]}]),
+            ('route', [{'action': 'click', 'values': [10], 'expect_state': 'home'}])]:
+        assert not validators[name].is_valid(invalid), (name, invalid)
+
+    account = root / 'data/accounts/current'
+    write_json(account / 'roster.json', {'account': {'key': 'current'}, 'scan_complete': True, 'operators': []})
+    write_json(account / 'depot.json', {'account': 'current', 'scan_complete': True, 'items': {}})
+    tables = root / 'tables'
+    for name in ('character_table', 'gamedata_const', 'building_data', 'item_table'):
+        write_json(tables / f'{name}.json', {'items': {}, 'expItems': {}} if name == 'item_table' else {})
+    estimate = cli('plan-training', str(plan), '--game-data', str(tables))
+    validators['plan-training'].validate(estimate)
+    assert estimate['status'] == 'incomplete'
+    with patch.object(config, 'RUNTIME', root / 'cache'):
+        validators['copilot-search'].validate(search_summary({'candidates': [], 'rejected': [], 'stage': '1-7'}))
+    validators['intel-stage'].validate(stage_summary({
+        'stage': {'code': '1-7'}, 'file': 'stage.json', 'tiles': {'width': 0, 'height': 0, 'cells': []},
+        'enemies': [], 'routes': [], 'unavailable_routes': []}))
+    print(f'Validated {len(validators)} JSON Schemas, actual CLI outputs and rejected fixtures')
+
+
+async def check():
+    with TemporaryDirectory(prefix='maa-protocols-') as base:
+        root = Path(base) / '离线测试'
+        run = root / 'data/runs/abc'
+        run.mkdir(parents=True)
+        (run / 'result.json').write_text(json.dumps({'executor': 'failed', 'game_result': 'failed',
+                                                     'run_id': 'abc', 'settlements': [{'body': {}}]}), encoding='utf-8')
+        check_schemas(root)
+        async with asyncio.timeout(60):
+            await check_server(root, synthetic=False)
+            await check_server(root, synthetic=True)
+    print('MCP stdio, read-only tools, UTF-8, fresh PNGs and controller reuse passed')
+
+
+if __name__ == '__main__':
+    asyncio.run(check())

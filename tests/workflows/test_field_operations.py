@@ -121,7 +121,7 @@ class FieldOperationTests(unittest.TestCase):
             vision.return_value.home.return_value = {'state': 'home'}
             vision.return_value.observe.return_value = {'state': 'stage_ready'}
             result = farming.fight(self.settings, 'PR-D-1', 5, drops=['chip=3'])
-        lock.assert_called_once_with()
+        lock.assert_called_once_with(self.settings)
         params = execute.call_args.args[1][0]['params']
         self.assertEqual([params[k] for k in ('medicine', 'medicine_expire_days', 'expiring_medicine', 'stone')], [0, 0, 0, 0])
         self.assertEqual(params['series'], 0)

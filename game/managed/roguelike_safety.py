@@ -2,6 +2,7 @@
 import math
 import time
 
+from ..errors import InterventionRequired
 from ..execution.cancellation import check_cancel
 from ..execution.core import execute_core
 from .overlays import entry_overlay
@@ -17,7 +18,7 @@ def capture(settings, folder, theme, timeout):
                     theme=theme, detail='state', folder=folder / 'capture')
     if result.get('error') or 'state' not in result:
         reason = result.get('result_read_error') or result.get('error') or 'missing page state'
-        raise ValueError(f'observation_not_verified: {reason}; inspect {result.get("evidence_dir")} before further input')
+        raise InterventionRequired(f'observation_not_verified: {reason}; inspect {result.get("evidence_dir")} before further input')
     return result
 
 
@@ -44,12 +45,12 @@ def prepare_entry(settings, plan, folder, *, finished_exploration=False, cancel_
         return frame
     frame = observe()
     if frame['state'] == 'roguelike_theme_blocked':
-        raise ValueError('theme_entry_blocked: resume or finish the active theme before changing themes')
+        raise InterventionRequired('theme_entry_blocked: resume or finish the active theme before changing themes')
     if frame['state'] == 'in_battle':
-        raise ValueError('battle_context_required: wait for the current controller to pause after battle before resuming')
+        raise InterventionRequired('battle_context_required: wait for the current controller to pause after battle before resuming')
     if not plan['resume'] and not finished_exploration and frame['state'] in (
             'roguelike_hall_active', 'roguelike_map', 'roguelike_rewards', 'roguelike_battle_report'):
-        raise ValueError('resume_required: existing exploration retained; repeat with --resume and the same native mode')
+        raise InterventionRequired('resume_required: existing exploration retained; repeat with --resume and the same native mode')
     if frame['state'] in ('home', 'terminal') and (not plan['resume'] or finished_exploration):
         native = execute_core(settings, [{'type': 'Roguelike', 'params': {'theme': theme, 'mode': 0,
                               'starts_count': 0, 'investment_enabled': False}}], folder / 'navigation',
@@ -61,7 +62,7 @@ def prepare_entry(settings, plan, folder, *, finished_exploration=False, cancel_
             raise InterruptedError('cancelled')
         frame = observe()
         if frame['state'] == 'roguelike_theme_blocked':
-            raise ValueError('theme_entry_blocked: resume or finish the active theme before changing themes')
+            raise InterventionRequired('theme_entry_blocked: resume or finish the active theme before changing themes')
     result['before'] = frame
     if frame['state'] in FINAL_PAGES or finished_exploration and frame['state'] == 'roguelike_hall_active':
         completion = {'source': 'observed_final_page', 'observed_at': frame.get('observed_at'),
@@ -76,19 +77,19 @@ def prepare_entry(settings, plan, folder, *, finished_exploration=False, cancel_
         if final.get('executor') == 'cancelled':
             raise InterruptedError('cancelled')
         if not final.get('settlement_committed'):
-            raise ValueError('settlement_not_verified: inspect the final confirmation and collection page')
+            raise InterventionRequired('settlement_not_verified: inspect the final confirmation and collection page')
         frame = final['after']
         if not finished_exploration:
             result['previous_completion'] = completion
     if plan['resume'] and 'previous_completion' not in result:
         if frame['state'] == 'roguelike_hall_fresh' and not finished_exploration:
-            raise ValueError('resume_not_verified: the theme hall has no current exploration')
+            raise InterventionRequired('resume_not_verified: the theme hall has no current exploration')
         result.update(verified=True, route='preserved_exploration', after=frame)
         return result
     if frame['state'] == 'roguelike_hall_active':
-        raise ValueError('resume_required: existing exploration retained; repeat with --resume and the same native mode')
+        raise InterventionRequired('resume_required: existing exploration retained; repeat with --resume and the same native mode')
     if frame['state'] != 'roguelike_hall_fresh':
-        raise ValueError('roguelike_entry_not_verified: inspect the current game or open the requested theme hall; preserved games use --resume')
+        raise InterventionRequired('roguelike_entry_not_verified: inspect the current game or open the requested theme hall; preserved games use --resume')
     result.update(verified=True, route='fresh_exploration', after=frame)
     return result
 

@@ -7,8 +7,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from maa_agent.accounts import roster, training
+from maa_agent.accounts import guard, roster, training
 from maa_agent.device import templates, vision
+from maa_agent.execution import ownership
 
 from maa_agent import config
 from tests.regression_helpers import IsolatedTest, word
@@ -167,6 +168,38 @@ class CacheAndLockTests(IsolatedTest):
                     self.fail('Contended lock entered')
         with config.file_lock(self.root / 'cache.lock', timeout=.1):
             pass
+
+    def test_device_owner_claims_empty_byte_before_initializing_and_is_fail_fast(self):
+        import msvcrt
+        self.replace(ownership, 'LOCK_DIRECTORY', self.root)
+        self.replace(ownership, 'RUNTIME', self.root)
+        self.replace(ownership.subprocess, 'check_output', lambda *args, **kwargs: '')
+        path = self.root / 'device.lock'
+        with patch.object(msvcrt, 'locking', side_effect=OSError(errno.EACCES, 'other process')):
+            with self.assertRaises(ownership.DeviceBusy), ownership.device_lock():
+                self.fail('Entered a busy device')
+        self.assertEqual(path.read_bytes(), b'')
+        with self.assertRaisesRegex(TimeoutError, 'task budget'), ownership.device_lock():
+            raise TimeoutError('task budget')
+        with ownership.device_lock():
+            with self.assertRaises(ownership.DeviceBusy), ownership.device_lock():
+                self.fail('Two controllers entered')
+
+    def test_currency_operation_waits_for_the_existing_windows_byte_lock(self):
+        self.replace(ownership, 'LOCK_DIRECTORY', self.root)
+        started = threading.Event()
+
+        def reconcile():
+            started.set()
+            return guard.acknowledge('isolated test with no discrepancy')
+
+        with ThreadPoolExecutor(1) as pool:
+            with config.file_lock(self.root / 'currency-state.lock'):
+                pending = pool.submit(reconcile)
+                self.assertTrue(started.wait(2))
+                with self.assertRaises(TimeoutError):
+                    pending.result(timeout=.1)
+            self.assertEqual(pending.result(timeout=3), {'status': 'clear'})
 
     def test_parallel_json_writers_own_separate_temporary_files(self):
         barrier, errors, names = threading.Barrier(2), [], []

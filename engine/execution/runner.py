@@ -6,6 +6,7 @@ import sys
 import threading
 import time
 from collections import deque
+from contextlib import ExitStack
 from pathlib import Path
 from uuid import uuid4
 
@@ -20,12 +21,14 @@ from ..config import (
     worker_directory,
     write_json,
 )
+from ..contracts import Handoff, Poll
 from ..device.state import stage_matches, verdict
-from ..errors import saved_error_code
-from . import TERMINAL_EXECUTORS
+from ..errors import InterventionRequired, saved_error_code, task_error
+from . import TERMINAL_EXECUTORS, isolation, leases
 from .cancellation import check_cancel
 from .logio import ProcessLog, worker_log
 from .ownership import device_lock
+from .waiting import wait_for_change
 
 
 def run_folder(run_id):
@@ -66,7 +69,8 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
                 return prepared['controller'].capture(path)
             raise RuntimeError(str(prepared.get('error', 'Read-only screenshot connection still initializing')))
         asynchronous.append(failure_evidence(settings, folder, window['started_at'], snapshot))
-    with retention_scope(settings.data / 'debug'), ProcessLog(folder / 'cli.log', on_failure=capture_failure) as log:
+    with (retention_scope(settings.data / 'debug'), ExitStack() as claims,
+          ProcessLog(folder / 'cli.log', on_failure=capture_failure) as log):
         window = {'started_at': now(), 'debug_dir': str(settings.data / 'debug')}
         started, next_frame = time.monotonic(), 0
         write_json(folder / 'execution-window.json', window)
@@ -78,6 +82,7 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
                                         '-' + 'v' * verbosity, '-p', settings.profile, '-a', settings.device],
                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
                                        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            claims.enter_context(leases.register_cli(process, settings))
             capture_setup.start()
             log.attach(process.stdout)
             deadline = time.monotonic() + timeout
@@ -152,7 +157,10 @@ def start_job(task, context, timeout, sync=False):
             document = copilot_request(original)[0].document
         write_json(folder / 'copilot.json', document)
         task['tasks'][0]['params']['filename'] = str(folder / 'copilot.json')
-    write_json(folder / 'request.json', {'task':task, 'context':context, 'timeout':timeout})
+    request = {'task': task, 'context': context, 'timeout': timeout}
+    if binding := isolation.configured():
+        request['_binding'] = binding.fingerprint
+    write_json(folder / 'request.json', request)
     write_json(folder / 'result.json', {'run_id':run_id,'executor':'queued','game_result':'unknown'})
     try:
         if sync:
@@ -167,7 +175,7 @@ def start_job(task, context, timeout, sync=False):
     except Exception as error:
         result = read_json(folder / 'result.json')
         if isinstance(result, dict) and result.get('executor') == 'queued':
-            result.update(executor='error', error=str(error), next='inspect_evidence')
+            result.update(executor='error', **task_error(error), next='inspect_evidence')
             write_json(folder / 'result.json', result)
         raise
     if sync:
@@ -181,14 +189,14 @@ def _preflight(settings, request, result):
         confirmed_formation = (context.get('from_formation') and before['state'] == 'formation'
                                and bool(context.get('expected_stage', '').strip()))
         if not confirmed_formation and (before['state'] != 'stage_ready' or not stage_matches(context['expected_stage'], before['stage_text'])):
-            raise ValueError('precondition_failed: expected stage must be visible on stage-ready page')
+            raise InterventionRequired('precondition_failed: expected stage must be visible on stage-ready page')
         from ..battle.copilot import copilot_request, verify_stage_id
         _, internal = copilot_request(request['task']['tasks'][0]['params']['filename'])
         if context.get('stage_id') and context['stage_id'] != internal:
-            raise ValueError('precondition_failed: stored stage ID differs from the executable Copilot')
+            raise InterventionRequired('precondition_failed: stored stage ID differs from the executable Copilot')
         difficulty = context.get('difficulty')
         if difficulty and before.get('difficulty') and before['difficulty'] != difficulty:
-            raise ValueError('precondition_failed: stage difficulty differs from the requested mode')
+            raise InterventionRequired('precondition_failed: stage difficulty differs from the requested mode')
         result['stage_binding'] = verify_stage_id(
             settings, context['expected_stage'], internal, before,
             activity=context.get('activity'), stage_id=context.get('selected_stage_id'), difficulty=difficulty)
@@ -197,9 +205,9 @@ def _preflight(settings, request, result):
         parent = read_json(run_folder(context['parent']) / 'request.json')
         parent_result = poll(context['parent'])
         if not parent_result.get('preflight_passed') or parent_result['executor'] not in ('completed', 'failed', 'cancelled', 'timed_out'):
-            raise ValueError('precondition_failed: parent must have passed preflight and stopped its executor')
+            raise InterventionRequired('precondition_failed: parent must have passed preflight and stopped its executor')
         if parent['context'].get('stage_id') != context['stage_id'] or before['state'] != 'in_battle':
-            raise ValueError('precondition_failed: resume requires active battle and matching parent stage')
+            raise InterventionRequired('precondition_failed: resume requires active battle and matching parent stage')
 
 
 def _observe_after_execution(vision, folder, result, context):
@@ -245,8 +253,9 @@ def worker(run_id):
     result = {'run_id': run_id, 'executor': 'starting', 'game_result': 'unknown',
               'context': request.get('context', {})}
     try:
+        isolation.check_pin(request.get('_binding'))
         settings = Settings.load()
-        with device_lock(), retention_scope(settings.data / 'debug'):
+        with device_lock(settings), retention_scope(settings.data / 'debug'):
             if (folder / 'cancel').exists():
                 result.update(executor='cancelled', game_stopped=False)
                 return
@@ -271,7 +280,7 @@ def worker(run_id):
     except InterruptedError:
         result.update(executor='cancelled', game_stopped=False, next='observe_or_verify')
     except Exception as error:
-        result.update(executor='error', error=str(error), next='inspect_evidence')
+        result.update(executor='error', **task_error(error), next='inspect_evidence')
         from ..battle.workflow import ProxySaveWaiting
         if isinstance(error, ProxySaveWaiting):
             result.update(after=error.observation, game_result=verdict(error.observation), next='save-auto-deploy')
@@ -279,9 +288,9 @@ def worker(run_id):
         write_json(folder / 'result.json', result)
 
 
-def poll(run_id):
+def poll(run_id: str, *, wait: float = 0) -> Poll:
     folder = run_folder(run_id)
-    result = read_json(folder / 'result.json')
+    result = wait_for_change(lambda: read_json(folder / 'result.json'), wait)
     if code := saved_error_code(result):
         result['error_code'] = code
     restore_evidence(result, folder)
@@ -304,7 +313,7 @@ def poll(run_id):
     return result
 
 
-def handoff_summary(folder, result):
+def handoff_summary(folder: Path, result: dict) -> Handoff:
     """Describe saved evidence for an agent without inferring current game state."""
     context = result.get('context')
     warnings = []

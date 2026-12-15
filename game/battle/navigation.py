@@ -8,6 +8,7 @@ from ..artifacts.retention import retention_scope
 from ..config import RUNS, read_json, startup_client, write_json
 from ..device.actions import coordinate_action, screen_action, tap_text
 from ..device.labels import assertions
+from ..errors import InterventionRequired, task_error
 from ..execution.cancellation import check_cancel
 from ..execution.ownership import device_lock
 
@@ -24,7 +25,7 @@ def _label(vision, label, folder, timeout=20, cancel_paths=()):
         if observation['state'] in ('story', 'story_confirm', 'story_dialogue', 'video_resource_prompt'):
             vision.story_step(cancel_paths=(folder / 'cancel', *cancel_paths))
         time.sleep(.5)
-    raise ValueError(f'navigation_label_not_verified: {label}; inspect current page or provide --route')
+    raise InterventionRequired(f'navigation_label_not_verified: {label}; inspect current page or provide --route')
 
 
 def _select_event(vision, event, cancellations):
@@ -43,7 +44,7 @@ def _select_event(vision, event, cancellations):
             begin, end = (570, 220) if attempt < 20 else (220, 570)
             wait(vision.controller.post_swipe(640, begin, 640, end, 500))
         time.sleep(.5)
-    raise ValueError('event_card_not_verified: supply an inspected --route for this event layout')
+    raise InterventionRequired('event_card_not_verified: supply an inspected --route for this event layout')
 
 
 def _open_event(settings, vision, event, folder, cancellations):
@@ -127,7 +128,7 @@ def navigate(settings, code, route=None, startup=False, *, event=None, vision=No
              cancel_paths=(), progress=None):
     from ..device.vision import Vision
     if not owns_lock:
-        with device_lock(), retention_scope(settings.data / 'debug'):
+        with device_lock(settings), retention_scope(settings.data / 'debug'):
             return navigate(settings, code, route, startup, event=event, vision=vision or Vision(settings),
                             owns_lock=True, cancel_paths=cancel_paths, progress=progress)
     folder = RUNS / uuid4().hex
@@ -173,7 +174,7 @@ def navigate(settings, code, route=None, startup=False, *, event=None, vision=No
         result.update(executor='cancelled', game_stopped=False)
     except Exception as error:
         result.update(executor='timed_out' if isinstance(error, TimeoutError) else 'error',
-                      error=str(error), next='inspect_route_and_current_page')
+                      **task_error(error), next='inspect_route_and_current_page')
         if vision is not None:
             from ..artifacts.diagnostics import failure_evidence, now
             result['evidence'] = failure_evidence(settings, folder, now(), vision.capture)

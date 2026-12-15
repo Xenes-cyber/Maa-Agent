@@ -10,18 +10,19 @@ from pathlib import Path
 
 from .. import config
 from ..execution.ownership import _process_rows
+from .cli_install import cli_directory, install_cli
+from .emulators import ADB_NAMES, PLAYERS, address_hints
+from .reconfigure import reconfigure
 
 
 def running_paths():
     if os.name != 'nt':
         return []
-    paths = []
-    for image in ('adb.exe', 'MuMuPlayer.exe', 'MuMuNxMain.exe', 'NemuPlayer.exe', 'maa.exe'):
-        try:
-            paths.extend(Path(r['ExecutablePath']) for r in _process_rows(image) if r.get('ExecutablePath'))
-        except (OSError, ValueError, subprocess.SubprocessError):
-            continue
-    return paths
+    try:
+        rows = _process_rows(*ADB_NAMES, *PLAYERS, 'MuMuPlayer.exe', 'MuMuNxMain.exe', 'NemuPlayer.exe', 'maa.exe')
+        return [Path(row['ExecutablePath']) for row in rows if row.get('ExecutablePath')]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return []
 
 
 def installed_roots():
@@ -34,6 +35,8 @@ def installed_roots():
     for name in ('ProgramFiles', 'ProgramFiles(x86)'):
         if base := os.environ.get(name):
             roots.extend(Path(base) / 'Netease' / app for app in ('MuMuPlayer-12.0', 'MuMuPlayer', 'Nemu'))
+            roots.extend(Path(base) / app for app in ('BlueStacks_nxt', 'BlueStacks_nxt_cn', 'BlueStacks',
+                                                       'LDPlayer/LDPlayer9', 'leidian/LDPlayer9'))
     import winreg
     uninstall = r'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
     for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
@@ -44,7 +47,7 @@ def installed_roots():
                         try:
                             with winreg.OpenKey(key, winreg.EnumKey(key, index)) as entry:
                                 name = winreg.QueryValueEx(entry, 'DisplayName')[0].lower()
-                                if name.startswith(('mumu', 'maa', '明日方舟助手')):
+                                if name.startswith(('mumu', 'maa', '明日方舟助手', 'ldplayer', '雷电模拟器', 'bluestacks', '蓝叠')):
                                     location = winreg.QueryValueEx(entry, 'InstallLocation')[0]
                                     if location and Path(location).is_absolute():
                                         roots.append(Path(location))
@@ -129,7 +132,7 @@ def _distinct_adb(paths):
 
 def _discover(args, warnings):
     running = running_paths()
-    roots = {p.parent for p in running} | set(installed_roots())
+    roots = {p.parent for p in running} | set(installed_roots()) | {cli_directory()}
     roots.update(_adb_installation(path)[0] for path in running)
     cli = args.cli or os.environ.get('MAA_AGENT_CLI')
     if not cli and (on_path := shutil.which('maa')):
@@ -146,12 +149,14 @@ def _discover(args, warnings):
         raise ValueError('--maa-dir must contain MaaCore.dll and resource/')
     cli_paths = _paths([cli] if cli else [d / 'maa.exe' for d in roots])
     cli_paths = [p for p in cli_paths if not _desktop(p.parent)]
-    active = _paths(p for p in running if p.name.lower() == 'adb.exe')
+    active = _paths(p for p in running if p.name.lower() in ('adb.exe', 'hd-adb.exe'))
     adb_paths = (_paths([args.adb]) if args.adb else
-                 _distinct_adb(active or [shutil.which('adb'), *(d / 'adb.exe' for d in directories)]))
+                 _distinct_adb(active or [shutil.which('adb'), *(d / name for d in directories for name in ADB_NAMES)]))
     managers = _paths(d / name for d in directories for name in ('MuMuManager.exe', 'mumu-cli.exe'))
     # Ask only a running ADB service. Do not launch a server, connect or send input.
     addresses = _addresses(managers, active, warnings)
+    if not active and not args.address:
+        addresses = sorted(set(addresses).union(address_hints(running, warnings)))
     if args.address:
         if not re.fullmatch(r'[\w.][\w.:-]*', args.address):
             raise ValueError('--address requires an ADB serial or host:port')
@@ -189,8 +194,8 @@ def _separate_data(data, desktop):
     return data.resolve() == data and not data.is_relative_to(desktop)
 
 
-def _bridge(desktop, rollback):
-    data = config.desktop_data_dir()
+def _bridge(desktop, rollback, *, data=None):
+    data = data or config.desktop_data_dir()
     if not _separate_data(data, desktop):
         raise ValueError('Choose separate local project and desktop directories or use --no-maa-dir')
     data.mkdir(parents=True, exist_ok=False)
@@ -243,6 +248,14 @@ def _conflicting_overrides(cli, desktop):
 
 
 def setup(args):
+    if args.install_cli:
+        if args.cli or args.adb or args.address or args.maa_dir or args.no_maa_dir or args.client_type:
+            raise ValueError('Install maa-cli separately, then select emulator options with --detect')
+        return install_cli(args.cli_archive)
+    if args.cli_archive:
+        raise ValueError('--cli-archive requires --install-cli')
+    if args.reconfigure:
+        return reconfigure(args, _bridge)
     warnings = []
     candidates = _discover(args, warnings)
     selected = {k: values[0] if len(values) == 1 else None for k, values in candidates.items()}
@@ -253,7 +266,7 @@ def setup(args):
     existing = [str(p) for p in (settings, profile, *(profile.with_suffix(s) for s in ('.toml', '.yaml', '.yml')))
                 if p.exists() or p.is_symlink()]
     if 'cli' in missing:
-        warnings.append('Install maa-cli separately or pass --cli. The desktop MAA executable is not maa-cli.')
+        warnings.append('Use setup --install-cli or pass --cli. The desktop MAA executable is not maa-cli.')
     if 'cli' in ambiguous:
         warnings.append('Select the intended maa-cli executable with --cli PATH.')
     if 'adb' in missing or 'adb' in ambiguous:
@@ -285,7 +298,7 @@ def setup(args):
         if not profile.resolve().is_relative_to(config.ROOT) or not settings.resolve().is_relative_to(config.ROOT):
             raise ValueError('Setup paths must remain inside the selected project home')
         with ExitStack() as rollback:
-            result['written'] = _write_files(settings, profile, selected, args.client_type, rollback)
+            result['written'] = _write_files(settings, profile, selected, args.client_type or 'Official', rollback)
             rollback.pop_all()
         result['next'] = 'doctor'
     return result

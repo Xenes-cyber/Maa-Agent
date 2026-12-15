@@ -59,13 +59,15 @@ def add_strategies(sub):
     adapt.add_argument('--note')
     for name in ('advance-stage', 'advance-chain'):
         parser = sub.add_parser(name, help='Verified practice-to-real workflow; zero medicine and stones')
+        mode = parser.add_mutually_exclusive_group() if name == 'advance-chain' else parser
+        _background_option(mode)
         if name == 'advance-stage':
             parser.add_argument('stage')
             parser.add_argument('file', type=Path)
         else:
             parser.add_argument('manifest', type=Path)
             parser.add_argument('--from', dest='from_stage', metavar='CODE', help='Start at this unique manifest stage, including it')
-            parser.add_argument('--check-only', action='store_true',
+            mode.add_argument('--check-only', action='store_true',
                                 help='Check all selected strategies and local maps without connecting to a device')
         parser.add_argument('--practice-first', action=argparse.BooleanOptionalAction, default=True)
         parser.add_argument('--zero-ap', action='store_true', default=None, help='Require a verified zero-cost stage; otherwise detect each stage independently')
@@ -89,6 +91,7 @@ def add_navigation(sub):
     intel_ops = intel.add_subparsers(dest='operation', required=True)
     sync_intel = intel_ops.add_parser('sync')
     sync_intel.add_argument('--from', dest='source', type=Path)
+    sync_intel.add_argument('--resume', action='store_true', help='Reuse verified downloads from the same source')
     sync_intel.add_argument('--game-data', type=Path)
     stage_intel = intel_ops.add_parser('stage')
     _output_mode(stage_intel)
@@ -104,8 +107,14 @@ def add_navigation(sub):
     navigation.add_argument('--event')
 
 
+def _background_option(parser):
+    parser.add_argument('--background', '--async', action='store_true',
+                        help='Run under Windows Task Scheduler and return a run ID to poll or cancel')
+
+
 def add_fight(sub):
     farm = sub.add_parser('fight', aliases=['farm'], help='Native auto-deploy farming with zero medicine and stones')
+    _background_option(farm)
     farm.add_argument('stage')
     farm.add_argument('--times', type=int, required=True)
     farm.add_argument('--series', type=int, default=0)
@@ -176,6 +185,11 @@ def dispatch(args):
         from ..battle.workflow import advance_chain, advance_stage
         options = {key: getattr(args, key) for key in STAGE_OPTIONS}
         options.update({key: True for key in OPT_IN_OPTIONS if getattr(args, key, False)})
+        if args.background:
+            from ..battle.background import schedule_stages
+            source = args.file if args.command == 'advance-stage' else args.manifest
+            return True, schedule_stages(Settings.load(), source, options, stage=getattr(args, 'stage', None),
+                                         from_stage=getattr(args, 'from_stage', None))
         if args.command == 'advance-stage':
             result = advance_stage(Settings.load(), args.stage, args.file, **options)
         elif args.check_only:
@@ -186,7 +200,7 @@ def dispatch(args):
         return True, result
     if args.command == 'intel':
         from ..battle import intel
-        return True, (intel.sync(args.source, args.game_data) if args.operation == 'sync' else
+        return True, (intel.sync(args.source, args.game_data, resume=args.resume) if args.operation == 'sync' else
                       intel.stage(args.stage, activity=args.activity, stage_id=args.stage_id,
                                   directory=args.game_data, refresh=args.refresh))
     if args.command == 'navigate':
@@ -195,5 +209,9 @@ def dispatch(args):
     if args.command in ('fight', 'farm'):
         from ..battle.farming import fight
         options = {'from_current_stage': True} if getattr(args, 'from_current_stage', False) else {}
+        if args.background:
+            from ..battle.background import schedule_fight
+            return True, schedule_fight(Settings.load(), args.stage, args.times, args.series, args.drops,
+                                        args.timeout, args.from_current_stage)
         return True, fight(Settings.load(), args.stage, args.times, args.series, args.drops, args.timeout, **options)
     return False, None

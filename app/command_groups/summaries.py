@@ -3,6 +3,7 @@ import json
 from collections import Counter
 
 from .. import config
+from ..contracts import SearchSummary, StageSummary
 
 
 def _text(value, length=96):
@@ -33,7 +34,7 @@ def _enemy(row):
     return {**_fields(row, ('id', 'level')), **facts, 'has_overrides': bool(row.get('level_overrides'))}
 
 
-def stage_summary(record):
+def stage_summary(record) -> StageSummary:
     tiles = record['tiles']
     positions = {1: 'ground', 'MELEE': 'ground', 2: 'high_ground', 'RANGED': 'high_ground',
                  3: 'both', 'ALL': 'both'}
@@ -74,18 +75,27 @@ def _candidate(row):
     return out
 
 
-def search_summary(record):
+def search_summary(record) -> SearchSummary:
     # Use one replaceable file, independent of the user's saved strategy copies.
     path = config.RUNTIME / 'last-copilot-search.json'
-    result = _fields(record, ('stage', 'keyword', 'page'))
+    file, failure = None, None
     try:
         config.write_json(path, record)
-        result['file'] = str(path)
+        file = str(path)
     except OSError as error:
-        result.update(file=None, cache_error=_text(str(error)), next='retry_with_full')
+        failure = _text(str(error))
     rows, rejected = record['candidates'], record['rejected']
     preview = _preview(rows, _candidate)
     problems = _preview(rejected, lambda row: _fields(row, ('id', 'error')), 2048)
-    return {**result, 'candidates': preview, 'candidate_count': len(rows),
-            'rejected': problems, 'rejected_count': len(rejected),
-            'truncated': len(preview) < len(rows) or len(problems) < len(rejected)}
+    summary: SearchSummary = {'file': file, 'candidates': preview, 'candidate_count': len(rows),
+                              'rejected': problems, 'rejected_count': len(rejected),
+                              'truncated': len(preview) < len(rows) or len(problems) < len(rejected)}
+    if 'stage' in record:
+        summary['stage'] = _text(record['stage'])
+    if 'keyword' in record:
+        summary['keyword'] = _text(record['keyword'])
+    if 'page' in record:
+        summary['page'] = record['page']
+    if file is None:
+        summary.update(cache_error=failure, next='retry_with_full')
+    return summary

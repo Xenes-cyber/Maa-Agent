@@ -87,7 +87,11 @@ Try asking, “What screen is the game on? Just look, don't tap anything.” Whe
 <details>
 <summary>Manual setup and checks in PowerShell</summary>
 
-On Windows, prepare Git, Python 3.11 or later, ADB, [maa-cli](https://github.com/MaaAssistantArknights/maa-cli) and MAA Core resources. You can reuse desktop MAA resources. Install maa-cli separately.
+For machine-readable JSON contracts, run `maa-agent schema` to list names and `maa-agent schema poll` to get a self-contained Draft 2020-12 schema. [Contract reference](./cli-contract.md#机器可读契约).
+
+For a local [read-only MCP connection](./agent-integration.md#可选的只读-mcp), install the `mcp` extra and configure your client to run `maa-agent mcp` over stdio. Tools include `observe`, `verify`, `poll` and `why`. Request `image: true` only if the client is allowed to receive screenshots.
+
+On Windows, prepare Git, Python 3.11 or later, ADB, [maa-cli](https://github.com/MaaAssistantArknights/maa-cli) and MAA Core resources. You can reuse desktop MAA resources. If you need maa-cli, run `.venv\Scripts\python.exe -m maa_agent setup --install-cli` after installing this project to verify and install the Windows x64 binary.
 
 Download the project and check the connection.
 
@@ -100,6 +104,8 @@ python -m venv .venv
 ```
 
 Keep an existing working profile. For a new installation, check the emulator address and tool paths in `selected`. If `can_write` is `true`, run `.venv\Scripts\python.exe -m maa_agent setup --write`. For multiple instances or missing paths, [select the tools explicitly](./configuration.md#first-run). Add `--client-type Bilibili` for the Bilibili client.
+
+To [change a local profile](./configuration.md#change-a-local-profile), stop running tasks and run `setup --reconfigure --address SERIAL`. Setup backs up both files first.
 
 Use `--maa-dir DIR` to [share desktop Core and resources](./configuration.md#share-desktop-resources), or `--no-maa-dir` to use an existing maa-cli installation. Select the emulator with `--adb PATH` and `--address SERIAL`. Repeat these choices when writing.
 
@@ -116,10 +122,10 @@ Check that the game is on the home screen and you're signed in to the intended a
 .venv\Scripts\python.exe -m maa_agent sync-account --account current
 ```
 
-This command installs the five bundled skills for Codex. For Claude Code, change the target to `"$HOME/.claude/skills"`. Add `--update` to refresh existing skills.
+This command installs the five bundled skills for Codex. For Claude Code, use `--client claude`. Wheel, pipx and uv tool users can run `maa-agent install-skills --client codex` directly. Add `--update` to refresh existing skills.
 
 ```powershell
-.venv\Scripts\python.exe scripts\install_skills.py --target "$HOME/.agents/skills"
+.venv\Scripts\python.exe -m maa_agent install-skills --client codex
 ```
 
 - For the command list, run `.venv\Scripts\python.exe -m maa_agent --help`.
@@ -140,6 +146,8 @@ This command installs the five bundled skills for Codex. For Claude Code, change
 You can also browse [scripts](../scripts/), [skills](../skills/), [task templates](../tasks/) and [offline tests](../tests/).
 
 ## Docs
+
+[Changelog and first version anchor](./CHANGELOG.md) · [Verified parallel control](./configuration.md#verified-parallel-control)
 
 The [Chinese README](../README.md) is the primary guide. Most detailed guides are in Chinese.
 

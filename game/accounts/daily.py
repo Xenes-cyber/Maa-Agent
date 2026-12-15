@@ -106,7 +106,7 @@ def daily(settings, source=None, timeout=1800, *, skip_infrast=False, infrast_fi
             context['infrastructure'] = {key: task['params'][key] for key in ('mode', 'filename', 'plan_index')}
     result = {'run_id': folder.name, 'context': context, 'executor': 'running', 'evidence_dir': str(folder),
               'resource_limits': {'medicine': 0, 'stone': 0, 'credit_fight': False, 'training': False}}
-    with device_lock(), retention_scope(settings.data / 'debug'):
+    with device_lock(settings), retention_scope(settings.data / 'debug'):
         write_json(folder / 'request.json', {'context': context, 'tasks': tasks, 'timeout': timeout})
         write_json(folder / 'result.json', result)
         vision, started = None, now()

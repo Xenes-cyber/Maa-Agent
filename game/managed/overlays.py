@@ -2,6 +2,7 @@
 from pathlib import Path
 
 from ..config import write_json
+from ..errors import UpstreamFormat
 from ..operations.resources import task_definitions
 
 
@@ -11,12 +12,12 @@ def resume_routes(resource, theme):
 
     def routes(name, visited):
         if name in visited:
-            raise ValueError('upstream_format: cyclic native Begin inheritance')
+            raise UpstreamFormat('upstream_format: cyclic native Begin inheritance')
         entry = definitions.get(name, {})
         if 'next' in entry:
             order = entry['next']
             if not isinstance(order, list) or any(not isinstance(node, str) for node in order):
-                raise ValueError('upstream_format: installed Begin.next requires task expressions')
+                raise UpstreamFormat('upstream_format: installed Begin.next requires task expressions')
             return order
         visited = {*visited, name}
         if entry.get('baseTask'):
@@ -24,7 +25,7 @@ def resume_routes(resource, theme):
         if '@' in name:
             prefix, base = name.split('@', 1)
             return [prefix + ('' if node.startswith('#') else '@') + node for node in routes(base, visited)]
-        raise ValueError('upstream_format: installed resources require Roguelike@Begin.next for safe resume')
+        raise UpstreamFormat('upstream_format: installed resources require Roguelike@Begin.next for safe resume')
 
     return routes(theme + '@Roguelike@Begin', set())
 

@@ -8,6 +8,7 @@ from ..artifacts.retention import retention_scope
 from ..config import RUNS, read_json, write_json
 from ..device.labels import matching
 from ..device.recognition.prompts import modal_target
+from ..errors import InterventionRequired, task_error
 from ..execution.cancellation import check_cancel
 from ..execution.ownership import device_lock
 
@@ -42,7 +43,7 @@ def finished_context(run_id):
     from .roguelike_safety import FINAL_PAGES
     visible_final = pause.get('verified') and pause.get('observation', {}).get('state') in FINAL_PAGES
     if not final.get('at_exploration_boundary') and not visible_final:
-        raise ValueError('settlement_context_required: this task has no retained terminal exploration boundary')
+        raise InterventionRequired('settlement_context_required: this task has no retained terminal exploration boundary')
     theme = context.get('theme') or request.get('plan', {}).get('params', {}).get('theme')
     if not isinstance(theme, str) or not theme:
         raise ValueError('Settlement context requires a recorded theme')
@@ -128,7 +129,7 @@ class _Recovery:
         if state == 'sanity_prompt':
             raise ValueError('sanity_prompt: consumption remains disabled during recovery')
         if self.goal == 'settlement' and state in ('in_battle', 'roguelike_map', 'roguelike_rewards'):
-            raise ValueError('settlement_context_required: the current page is an ongoing exploration; inspect before final recovery')
+            raise InterventionRequired('settlement_context_required: the current page is an ongoing exploration; inspect before final recovery')
 
         if self.final_confirmed and state in ('roguelike_hall_fresh', 'home'):
             self.result['settlement_committed'] = True
@@ -138,7 +139,7 @@ class _Recovery:
             self.finish_entry()
             return self.complete()
         if state == 'home' and self.goal == 'settlement' and not self.finished_exploration:
-            raise ValueError('settlement_context_required: open the final page or supply --from-run with its terminal context')
+            raise InterventionRequired('settlement_context_required: open the final page or supply --from-run with its terminal context')
         if state == 'roguelike_hall_active' and self.goal == 'settlement':
             self.open_completed_exploration(frame)
             return False
@@ -152,7 +153,7 @@ class _Recovery:
         if state == 'roguelike_theme_blocked' and self.goal == 'resume':
             self.result.update(goal_status='theme_entry_blocked', error_code='intervention_required',
                                next='resume_or_finish_existing_theme')
-            raise ValueError(f'theme_entry_blocked: another theme has an active exploration; inspect it before entering {self.theme}')
+            raise InterventionRequired(f'theme_entry_blocked: another theme has an active exploration; inspect it before entering {self.theme}')
         if len(self.actions) >= 6:
             raise ValueError('recovery_limit: inspect the retained exploration and modal evidence')
         if state in _MODAL_PAGES:
@@ -192,14 +193,14 @@ class _Recovery:
 
     def open_completed_exploration(self, frame):
         if not self.finished_exploration:
-            raise ValueError('resume_required: current exploration retained; use --resume')
+            raise InterventionRequired('resume_required: current exploration retained; use --resume')
         if 'open_completed_exploration' in self.actions:
             return
         target = frame.get('matches', {}).get('roguelike_continue')
         labels = matching(frame, ['继续探索'], [950, 470, 330, 250], .8)
         target = target or (labels[0] if len(labels) == 1 else None)
         if target is None:
-            raise ValueError('settlement_target_not_verified: inspect the completed exploration entry')
+            raise InterventionRequired('settlement_target_not_verified: inspect the completed exploration entry')
         self.click_match(target)
         self.actions.append('open_completed_exploration')
 
@@ -226,17 +227,17 @@ class _Recovery:
     def handle_modal(self, frame):
         state = frame['state']
         if state == 'exploration_notes' and self.theme != 'BlackFlow':
-            raise ValueError('recovery_target_not_verified: exploration notes require the BlackFlow context')
+            raise InterventionRequired('recovery_target_not_verified: exploration notes require the BlackFlow context')
         if state in ('exploration_notes', 'monthly_sign_in') and state in self.actions:
             return
         target = modal_target(frame)
         if state in ('roguelike_notes_update', 'roguelike_tutorial'):
             if target is None or target['theme'] != self.theme:
-                raise ValueError('recovery_target_not_verified: inspect the selected theme and modal')
+                raise InterventionRequired('recovery_target_not_verified: inspect the selected theme and modal')
             if state in self.actions:
                 return
         if target is None:
-            raise ValueError('recovery_target_not_verified: inspect the exact modal controls')
+            raise InterventionRequired('recovery_target_not_verified: inspect the exact modal controls')
         self.click_match(target)
         self.actions.append(state)
         self.unclassified_frames = 0
@@ -249,7 +250,7 @@ class _Recovery:
             return
         target = frame.get('matches', {}).get('roguelike_back')
         if self.goal != 'home' or not target:
-            raise ValueError('battle_context_required: use resume for this in-exploration battle result')
+            raise InterventionRequired('battle_context_required: use resume for this in-exploration battle result')
         self.click_match(target)
         self.actions.append('leave_battle_report_preserving_exploration')
 
@@ -257,7 +258,7 @@ class _Recovery:
         state = frame['state']
         if self.goal == 'resume':
             if state == 'in_battle':
-                raise ValueError('battle_context_required: current battle retained for inspected continuation')
+                raise InterventionRequired('battle_context_required: current battle retained for inspected continuation')
             if self.settlement_seen and not self.result['settlement_committed']:
                 return False
             self.result.update(recovered=bool(self.actions), executor='completed')
@@ -270,7 +271,7 @@ class _Recovery:
             self.actions.append('leave_completed_theme')
             return False
         if state == 'in_battle':
-            raise ValueError('battle_active: use preserved-run resume rather than fresh startup')
+            raise InterventionRequired('battle_active: use preserved-run resume rather than fresh startup')
         preserved_back = (state in ('roguelike_map', 'roguelike_rewards', 'roguelike_hall_active', 'roguelike_hall_fresh')
                           and navigation.get('roguelike_back'))
         if self.goal == 'home' and (navigation.get('menu') or navigation.get('home_entry') or preserved_back):
@@ -280,7 +281,7 @@ class _Recovery:
         if self.unclassified_frames < 3:
             return False
         if self.goal == 'settlement':
-            raise ValueError('settlement_not_verified: inspect the final controls and collection page')
+            raise InterventionRequired('settlement_not_verified: inspect the final controls and collection page')
         self.result.update(executor='completed', status='unclassified_current_page', next='startup_or_inspect')
         return True
 
@@ -291,7 +292,7 @@ def recover(settings, goal='resume', theme='JieGarden', *, vision=None, owns_loc
     if goal not in ('resume', 'home', 'settlement'):
         raise ValueError('Recovery goal uses resume, home or settlement')
     if not owns_lock:
-        with device_lock(), retention_scope(settings.data / 'debug'):
+        with device_lock(settings), retention_scope(settings.data / 'debug'):
             return recover(settings, goal, theme, vision=vision, owns_lock=True, folder=folder,
                            cancel_paths=cancel_paths, timeout=timeout, finished_exploration=finished_exploration)
     folder = Path(folder) if folder is not None else RUNS / uuid4().hex
@@ -306,6 +307,6 @@ def recover(settings, goal='resume', theme='JieGarden', *, vision=None, owns_loc
     except InterruptedError:
         result.update(executor='cancelled', game_stopped=False)
     except Exception as error:
-        result.update(executor='error', error=str(error))
+        result.update(executor='error', **task_error(error))
     write_json(folder / 'result.json', result)
     return result

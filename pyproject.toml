@@ -12,6 +12,9 @@ license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 requires-python = ">=3.11"
 dependencies = ["maafw==5.14.3", "Pillow>=11,<14", "numpy>=1.26,<3"]
 
+[project.optional-dependencies]
+mcp = ["mcp>=1.28,<2"]
+
 [project.scripts]
 maa-agent = "maa_agent.cli:main"
 
@@ -24,9 +27,23 @@ maa_agent = "app"
 "maa_agent.device" = "engine/device"
 "maa_agent.execution" = "engine/execution"
 "maa_agent.operations" = "engine/operations"
+"maa_agent.skills" = "skills"
+"maa_agent.tasks" = "tasks"
+
+[tool.setuptools.package-data]
+"maa_agent.skills" = ["maa-agent*/SKILL.md"]
+"maa_agent.tasks" = ["*.json"]
 
 [tool.setuptools.dynamic]
 version = {attr = "maa_agent.__version__"}
+
+[tool.pyright]
+include = [
+    "app/contracts.py", "app/schema.py", "app/errors.py",
+    "app/command_groups/summaries.py", "engine/execution/waiting.py",
+]
+pythonVersion = "3.11"
+typeCheckingMode = "basic"
 
 [tool.ruff]
 target-version = "py311"

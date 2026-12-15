@@ -1,0 +1,228 @@
+"""Core CLI JSON shapes. Extra evidence fields may be added by individual workflows."""
+from typing import Annotated, Any, Literal, NotRequired, Required, TypedDict
+
+Executor = Literal['queued', 'starting', 'running', 'completed', 'error', 'failed', 'cancelled',
+                   'timed_out', 'stalled', 'cancellation_requested']
+GameResult = Literal['unknown', 'unverified', 'full_clear', 'partial_clear', 'failed', 'cleared',
+                     'success', 'not_applicable']
+Object = dict[str, Any]
+Name = Annotated[str, ('pattern', r'\S')]
+Positive = Annotated[int, ('minimum', 1)]
+Rectangle = Annotated[list[int], ('minItems', 4), ('maxItems', 4)]
+
+
+class Failure(TypedDict):
+    error: str
+    error_code: str
+    next: str
+    device_owners: NotRequired[list[Object]]
+    automatic_process_termination: NotRequired[Literal[False]]
+
+
+class Observation(TypedDict):
+    state: str
+    observed_at: str
+    screenshot: str | None
+    words: NotRequired[list[Object]]
+    matches: NotRequired[Object]
+    observation_detail: NotRequired[Literal['full', 'state', 'story', 'pixels']]
+    outcome: NotRequired[GameResult]
+
+
+class LastObservation(TypedDict):
+    phase: Literal['before', 'after'] | None
+    state: str
+    observed_at: str | None
+    screenshot: str | None
+    screenshot_available: bool
+
+
+class Handoff(TypedDict):
+    context: Object
+    parent_run_id: str | None
+    executor: Executor | None
+    game_result: GameResult
+    last_observation: LastObservation
+    evidence: dict[str, str]
+    next: str
+    requires_fresh_observation: Literal[True]
+    warnings: list[str]
+
+
+class Progress(TypedDict, total=False):
+    goal_status: str
+    completed_runs: int
+
+
+class TaskResult(TypedDict, total=False):
+    executor: Required[Executor]
+    run_id: str
+    context: Object
+    error_code: str
+    error: str
+    game_result: GameResult
+    goal_status: str
+    progress: Progress
+    settlements: list[Object]
+    next: str
+
+
+class Poll(TaskResult):
+    evidence_dir: str
+    handoff: Handoff
+
+
+class SettlementSummary(TypedDict):
+    completed_runs: int
+    last_settlement: Object | None
+    requested_runs: NotRequired[int]
+
+
+class DaemonStatus(TypedDict):
+    run_id: str
+    task: str
+    state: Object
+    executor: Executor | None
+    process_alive: bool
+    progress: Progress | None
+    settlements: SettlementSummary
+    logs: Object
+    evidence_dir: str
+    scheduler: Object
+
+
+class StageSummary(TypedDict):
+    file: str
+    stage: Object
+    tiles: Object
+    route_count: int
+    unavailable_route_count: int
+    wave_count: int
+    enemy_count: int
+    enemies: list[Object]
+    mechanics: Object
+    truncated: bool
+
+
+class SearchSummary(TypedDict):
+    stage: NotRequired[str | None]
+    keyword: NotRequired[str | None]
+    page: NotRequired[int]
+    cache_error: NotRequired[str | None]
+    next: NotRequired[str]
+    file: str | None
+    candidates: list[Object]
+    candidate_count: int
+    rejected: list[Object]
+    rejected_count: int
+    truncated: bool
+
+
+class MaterialBalance(TypedDict):
+    name: str
+    direct: int
+    required: int
+    available: int
+    credited: int
+    missing: int
+
+
+class ResourceCost(TypedDict):
+    required: int
+    available: int
+    credited: int
+    missing: int
+    minimum_required: int
+    minimum_missing: int
+
+
+class TrainingEstimate(TypedDict):
+    account: str
+    plan_count: Positive
+    status: Literal['covered', 'shortage', 'incomplete', 'estimate']
+    game_input: Literal[False]
+    materials: dict[str, MaterialBalance]
+    crafts: list[Object]
+    experience: ResourceCost
+    lmd: ResourceCost
+    shortages: dict[str, int]
+    unresolved: list[dict[str, str]]
+    precision_limited: list[str]
+
+
+class NativeTargets(TypedDict, total=False):
+    role: str
+    elite: Literal[1, 2]
+    skill_level: Annotated[int, ('minimum', 2), ('maximum', 7)]
+    skill_mastery: Annotated[list[Literal[0, 1, 2, 3]], ('minItems', 3), ('maxItems', 3)]
+
+
+class Click(TypedDict):
+    type: Literal['Click']
+    rect: Rectangle
+
+
+class Swipe(TypedDict):
+    type: Literal['Swipe']
+    begin: Rectangle
+    end: Rectangle
+    duration: NotRequired[Positive]
+
+
+class Label(TypedDict):
+    roi: Rectangle
+    text: NotRequired[str | int]
+    any_of: NotRequired[list[str | int]]
+
+
+Labels = Annotated[list[Label], ('minItems', 1)]
+
+
+class TrainingStep(TypedDict):
+    kind: Literal['level', 'skill', 'module']
+    target: int
+    module: NotRequired[Name]
+    before: Labels
+    selected: Labels
+    after: Labels
+    action: Click | Swipe
+    confirm: Click | Swipe
+
+
+class TrainingPlan(TypedDict, total=False):
+    operator: Required[Name]
+    native: NativeTargets
+    level: Annotated[int, ('minimum', 1), ('maximum', 90)] | Annotated[str, ('pattern', '^(max|0*[1-9]|0*[1-8][0-9]|0*90)$')]
+    identity_roi: Rectangle
+    steps: list[TrainingStep]
+
+
+class BudgetPlan(TrainingPlan, total=False):
+    modules: Annotated[dict[str, Literal[1, 2, 3]], ('minProperties', 1)]
+
+
+class StageEntry(TypedDict, total=False):
+    stage: Required[Name]
+    type: Literal['battle', 'story']
+    file: Name
+    navigation: str | None
+    event: str
+    practice_first: bool
+    zero_ap: bool | None
+    formation: bool
+    skip_story: bool
+    reuse_practice_formation: bool
+    borrow_missing: bool
+    save_auto_deploy: bool
+    startup: bool
+    timeout: Positive
+    frame_interval: float
+
+
+class NavigationStep(TypedDict, total=False):
+    action: Required[Literal['home', 'clickword', 'click', 'swipe']]
+    before: list[Object]
+    expect_state: Name
+    timeout: Annotated[float, ('minimum', 0)]
+    text: Name
+    values: list[int]

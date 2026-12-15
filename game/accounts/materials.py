@@ -4,6 +4,9 @@ from collections import Counter
 from graphlib import CycleError, TopologicalSorter
 from typing import TypedDict
 
+from ..contracts import MaterialBalance
+from ..errors import UpstreamFormat
+
 LMD = '4001'
 _ROOMS = {'WORKSHOP': ('workshopFormulas', {'F_EVOLVE', 'F_SKILL'}),
           'MANUFACTURE': ('manufactFormulas', {'F_ASC'})}
@@ -15,28 +18,19 @@ class Recipe(TypedDict):
     costs: Counter[str]
 
 
-class MaterialBalance(TypedDict):
-    name: str
-    direct: int
-    required: int
-    available: int
-    credited: int
-    missing: int
-
-
 def amount(value, minimum=0):
     if type(value) is not int or value < minimum:
-        raise ValueError('upstream_format: invalid training cost or recipe quantity')
+        raise UpstreamFormat('upstream_format: invalid training cost or recipe quantity')
     return value
 
 
 def cost_list(rows):
     if not isinstance(rows, list):
-        raise ValueError('upstream_format: expected a list of material costs')
+        raise UpstreamFormat('upstream_format: expected a list of material costs')
     result = Counter()
     for row in rows:
         if not isinstance(row, dict) or not isinstance(row.get('id'), str) or not row['id']:
-            raise ValueError('upstream_format: invalid material ID')
+            raise UpstreamFormat('upstream_format: invalid material ID')
         result[row['id']] += amount(row.get('count'), 1)
     return result
 
@@ -50,18 +44,18 @@ def _recipe(item, entry, building) -> Recipe | None:
         group, allowed = _ROOMS[room]
         row = building[group][str(ref['formulaId'])]
         if row.get('itemId') != item:
-            raise ValueError(f'upstream_format: mismatched formula for {item}')
+            raise UpstreamFormat(f'upstream_format: mismatched formula for {item}')
         # Chip exchange is reversible and loses materials. Never spend another class's chips.
         if row['formulaType'] not in allowed:
             continue
         costs = cost_list(row['costs'])
         if not costs:
-            raise ValueError(f'upstream_format: empty recipe for {item}')
+            raise UpstreamFormat(f'upstream_format: empty recipe for {item}')
         if gold := amount(row.get('goldCost', 0)):
             costs[LMD] += gold
         candidates.append(Recipe(room=room, yield_count=amount(row['count'], 1), costs=costs))
     if len(candidates) > 1:
-        raise ValueError(f'upstream_format: ambiguous recipe for {item}')
+        raise UpstreamFormat(f'upstream_format: ambiguous recipe for {item}')
     return candidates[0] if candidates else None
 
 
@@ -81,7 +75,7 @@ def _dependencies(direct, catalog, building):
     try:
         return recipes, list(graph.static_order())
     except CycleError as error:
-        raise ValueError('upstream_format: cyclic training recipe') from error
+        raise UpstreamFormat('upstream_format: cyclic training recipe') from error
 
 
 def _craft_order(recipes, batches, order, stock, direct, catalog):

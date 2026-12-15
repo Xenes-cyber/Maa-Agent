@@ -3,6 +3,7 @@ from pathlib import Path
 
 from ..battle.intel import range_cells, table
 from ..config import read_json, write_json
+from ..errors import InterventionRequired
 
 STAGE = '破岁阵祀'
 TARGETS = {(5, 1), (5, 3), (5, 5), (7, 1), (7, 3), (7, 5)}
@@ -59,7 +60,7 @@ def _candidates(facts, game_data):
     core = [item for item in accepted if item.get('coverage', {}).get('core')]
     core.sort(key=lambda item: (item['name'] != '维什戴尔', -(item.get('level') or 0), item.get('cost') or 999))
     if not core:
-        raise ValueError('boss_core_not_verified: provide a current elite-two damage operator with confirmed core-slot coverage')
+        raise InterventionRequired('boss_core_not_verified: provide a current elite-two damage operator with confirmed core-slot coverage')
     secondary = [item for item in accepted if item.get('coverage', {}).get('corner')]
     return accepted, excluded, core, secondary
 

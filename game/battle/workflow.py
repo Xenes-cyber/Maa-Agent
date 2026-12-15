@@ -7,6 +7,7 @@ from ..artifacts.retention import retain_observation, retention_scope
 from ..config import RUNS, write_json
 from ..device.actions import tap_text
 from ..device.state import button_matches, stage_matches, verdict
+from ..errors import InterventionRequired, task_error
 from ..execution.cancellation import check_cancel
 from ..execution.ownership import device_lock
 from ..execution.runner import execute, validate_frame_interval
@@ -15,7 +16,7 @@ from .preflight import prepare_chain
 from .progress import ChainProgress
 
 
-class ProxySaveWaiting(ValueError):
+class ProxySaveWaiting(InterventionRequired):
     def __init__(self, observation):
         super().__init__('auto_deploy_save_waiting_for_user: explicitly confirm the proxy overwrite')
         self.observation = observation
@@ -24,7 +25,7 @@ class ProxySaveWaiting(ValueError):
 def confirm_proxy_save(vision, observation, approved, cancel_paths=()):
     from ..device.recognition.prompts import auto_deploy_save_prompt
     if not auto_deploy_save_prompt(observation.get('words', [])):
-        raise ValueError('auto_deploy_save_not_verified: inspect the current save confirmation')
+        raise InterventionRequired('auto_deploy_save_not_verified: inspect the current save confirmation')
     if approved is not True:
         raise ProxySaveWaiting(observation)
     check_cancel(cancel_paths)
@@ -36,7 +37,7 @@ def confirm_proxy_save(vision, observation, approved, cancel_paths=()):
         check_cancel(cancel_paths)
         if not auto_deploy_save_prompt(current.get('words', [])) and current['state'] != 'unknown':
             return {**current, 'auto_deploy_save': 'confirmed'}
-    raise ValueError('auto_deploy_save_not_verified: confirmation remains pending; inspect before another input')
+    raise InterventionRequired('auto_deploy_save_not_verified: confirmation remains pending; inspect before another input')
 
 
 def save_auto_deploy(settings):
@@ -44,7 +45,7 @@ def save_auto_deploy(settings):
     folder = RUNS / uuid4().hex
     result = {'run_id': folder.name, 'executor': 'running', 'evidence_dir': str(folder),
               'context': {'kind': 'save-auto-deploy'}}
-    with device_lock(), retention_scope(settings.data / 'debug'):
+    with device_lock(settings), retention_scope(settings.data / 'debug'):
         write_json(folder / 'request.json', {'context': result['context']})
         write_json(folder / 'result.json', result)
         try:
@@ -58,7 +59,7 @@ def save_auto_deploy(settings):
         except InterruptedError:
             result.update(executor='cancelled', game_stopped=False)
         except Exception as error:
-            result.update(executor='error', error=str(error), next='inspect_proxy_save_prompt')
+            result.update(executor='error', **task_error(error), next='inspect_proxy_save_prompt')
         finally:
             write_json(folder / 'result.json', result)
     return result
@@ -77,7 +78,7 @@ def prepared_page(vision, folder, skip_story, allow_battle=False, detail='full',
         if skip_story and observation['state'] in ('story', 'story_confirm', 'story_dialogue', 'video_resource_prompt'):
             vision.story_step(cancel_paths=cancellations)
         time.sleep(1)
-    raise ValueError('formation_not_verified: inspect the game before starting a Copilot')
+    raise InterventionRequired('formation_not_verified: inspect the game before starting a Copilot')
 
 
 def dismiss_settlement(vision, folder, skip_story, timeout=60, require_transition=False, *, save_auto_deploy=False, cancel_paths=()):
@@ -109,7 +110,7 @@ def dismiss_settlement(vision, folder, skip_story, timeout=60, require_transitio
             return observation
         if state in ('story', 'story_confirm', 'story_dialogue', 'video_resource_prompt'):
             if not skip_story:
-                raise ValueError('story_waiting_for_user: finish the story before continuing the chain')
+                raise InterventionRequired('story_waiting_for_user: finish the story before continuing the chain')
             vision.story_step(cancel_paths=cancellations)
         elif state in ('settlement', 'battle_report', 'reward'):
             if clicks.get(state, 0) < 3 and time.monotonic() - last_click >= 3:
@@ -118,7 +119,7 @@ def dismiss_settlement(vision, folder, skip_story, timeout=60, require_transitio
                 clicks[state] = clicks.get(state, 0) + 1
                 last_click = time.monotonic()
         elif state in ('in_battle', 'formation', 'sanity_prompt', 'failure'):
-            raise ValueError(f'return_page_not_verified: observed {state}')
+            raise InterventionRequired(f'return_page_not_verified: observed {state}')
         time.sleep(.5)
     write_json(folder / 'return.json', {'states': trace, 'error': 'return_timeout'})
     raise TimeoutError('return_timeout: inspect the game loading, story or reward page')
@@ -190,7 +191,7 @@ def run_phase(settings, vision, document, folder, timeout, formation, skip_story
 
 def verify_stage(observation, code, difficulty):
     if observation['state'] != 'stage_ready' or not stage_matches(code, observation.get('stage_text', [])):
-        raise ValueError(f'stage_not_verified: expected {code}')
+        raise InterventionRequired(f'stage_not_verified: expected {code}')
     actual = observation.get('difficulty')
     if actual is not None and actual != difficulty:
         raise ValueError(f'difficulty_mismatch: expected {difficulty}, observed {actual}')
@@ -212,9 +213,9 @@ def _check_stage_cost(settings, before, result):
         result['context']['zero_ap'] = zero_ap
     if zero_ap:
         if before.get('ap_cost') != 0:
-            raise ValueError('zero_ap_not_verified: explicitly confirmed zero cost is required')
+            raise InterventionRequired('zero_ap_not_verified: explicitly confirmed zero cost is required')
     elif before.get('ap_cost') is None or before.get('sanity') is None:
-        raise ValueError('sanity_not_verified: inspect the stage cost and current sanity')
+        raise InterventionRequired('sanity_not_verified: inspect the stage cost and current sanity')
     elif before['sanity'] < before['ap_cost']:
         raise ValueError('low_sanity: task stopped with medicine and stones disabled')
     return before, zero_ap
@@ -225,7 +226,7 @@ def _reopen_after_practice(vision, folder, code, difficulty, skip_story, practic
         raise ValueError('practice_not_three_stars: inspect or adapt the strategy before spending sanity')
     after = practice['after']
     if after['state'] != 'settlement':
-        raise ValueError('practice_settlement_not_verified')
+        raise InterventionRequired('practice_settlement_not_verified')
     dismiss_settlement(vision, folder / 'practice', skip_story, cancel_paths=cancel_paths)
     before = vision.open_stage(code, cancel_paths=(folder / 'cancel', *cancel_paths))
     verify_stage(before, code, difficulty)
@@ -247,7 +248,7 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
                   difficulty='standard', formation=True, skip_story=True, timeout=2400,
                   vision=None, owns_lock=False, activity=None, stage_id=None, reuse_practice_formation=False,
                   frame_interval=0, navigation=None, startup=False, event=None, *, borrow_missing=False, save_auto_deploy=False,
-                  document=None, progress=None):
+                  document=None, progress=None, folder=None):
     from ..device.vision import Vision
     if type(borrow_missing) is not bool or type(save_auto_deploy) is not bool:
         raise ValueError('Support and proxy-save permissions require explicit booleans')
@@ -257,15 +258,15 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
         raise ValueError('Borrowing missing operators requires native automatic formation')
     validate_frame_interval(frame_interval)
     if not owns_lock:
-        with device_lock(), retention_scope(settings.data / 'debug'):
+        with device_lock(settings), retention_scope(settings.data / 'debug'):
             return advance_stage(settings, code, path, practice_first, zero_ap, difficulty,
                                  formation, skip_story, timeout, vision or Vision(settings), True,
                                  activity, stage_id, reuse_practice_formation, frame_interval, navigation, startup, event,
                                  borrow_missing=borrow_missing, save_auto_deploy=save_auto_deploy, document=document,
-                                 progress=progress)
+                                 progress=progress, folder=folder)
     task, internal = copilot_request(path, formation=formation, borrow_missing=borrow_missing, document=document)
-    run_id = uuid4().hex
-    folder = RUNS / run_id
+    folder = folder or RUNS / uuid4().hex
+    run_id = folder.name
     context = {'kind': 'advance-stage', 'expected_stage': code, 'stage_id': internal,
                'difficulty': difficulty, 'practice_first': practice_first, 'zero_ap': zero_ap,
                'borrow_missing': borrow_missing, 'save_auto_deploy': save_auto_deploy}
@@ -347,7 +348,7 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
         result.update(executor='cancelled', game_stopped=False)
     except Exception as error:
         result.update(executor='timed_out' if isinstance(error, TimeoutError) else 'error',
-                      error=str(error), next='inspect_or_adapt')
+                      **task_error(error), next='inspect_or_adapt')
         if isinstance(error, ProxySaveWaiting):
             result.update(after=error.observation, game_result=verdict(error.observation), next='save-auto-deploy')
         from ..artifacts.diagnostics import failure_evidence, now
@@ -375,7 +376,7 @@ def advance_story(settings, code, vision, skip_story=True, timeout=120, *, progr
         check_cancel(cancellations)
         before = vision.open_stage(code, cancel_paths=cancellations)
         if before['state'] != 'story_ready' or not stage_matches(code, before.get('stage_text', [])):
-            raise ValueError('story_stage_not_verified')
+            raise InterventionRequired('story_stage_not_verified')
         check_cancel(cancellations)
         tap_text(vision, before, '开始剧情', min_x=900)
         result['after'] = dismiss_settlement(vision, folder, skip_story, timeout, require_transition=True,
@@ -384,7 +385,7 @@ def advance_story(settings, code, vision, skip_story=True, timeout=120, *, progr
     except InterruptedError:
         result.update(executor='cancelled', game_stopped=False)
     except Exception as error:
-        result.update(executor='timed_out' if isinstance(error, TimeoutError) else 'error', error=str(error))
+        result.update(executor='timed_out' if isinstance(error, TimeoutError) else 'error', **task_error(error))
         result['evidence'] = failure_evidence(settings, folder, started, vision.capture)
     write_json(folder / 'result.json', result)
     return result
@@ -415,20 +416,20 @@ def _leave_chain_stage(vision, result, options, cancel_paths):
         dismiss_settlement(vision, Path(result['evidence_dir']), options.get('skip_story', True),
                            cancel_paths=cancel_paths, **proxy_options)
     except ProxySaveWaiting as pending:
-        result.update(executor='error', error=str(pending), after=pending.observation,
+        result.update(executor='error', **task_error(pending), after=pending.observation,
                       game_result=verdict(pending.observation), next='save-auto-deploy')
     except InterruptedError:
         result.update(executor='cancelled', game_stopped=False)
     except Exception as error:
         result.update(executor='timed_out' if isinstance(error, TimeoutError) else 'error',
-                      error=str(error), next='inspect_return_page')
+                      **task_error(error), next='inspect_return_page')
     else:
         return True
     write_json(Path(result['evidence_dir']) / 'result.json', result)
     return False
 
 
-def advance_chain(settings, manifest, from_stage=None, **options):
+def advance_chain(settings, manifest, from_stage=None, *, folder=None, **options):
     from ..device.vision import Vision
     plan = prepare_chain(settings, manifest, from_stage, options)
     if any(stage.status == 'blocked' for stage in plan.stages):
@@ -436,8 +437,8 @@ def advance_chain(settings, manifest, from_stage=None, **options):
                 'error': 'Chain preflight failed before device access', 'error_code': 'chain_preflight',
                 'valid': False, 'preflight': plan.report(), 'next': 'review_preflight'}
     results = []
-    with device_lock(), retention_scope(settings.data / 'debug'):
-        progress = ChainProgress(RUNS, manifest, plan)
+    with device_lock(settings), retention_scope(settings.data / 'debug'):
+        progress = ChainProgress(RUNS, manifest, plan, folder=folder)
         stopped = None
         try:
             vision = Vision(settings)
@@ -458,5 +459,5 @@ def advance_chain(settings, manifest, from_stage=None, **options):
             stopped = {'executor': 'cancelled', 'next': 'observe_or_verify'}
         except Exception as error:
             stopped = {'executor': 'timed_out' if isinstance(error, TimeoutError) else 'error',
-                       'error': str(error), 'next': 'inspect_evidence'}
+                       **task_error(error), 'next': 'inspect_evidence'}
         return {**progress.finish(stopped), 'stages': results}

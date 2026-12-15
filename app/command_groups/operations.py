@@ -1,7 +1,7 @@
 """CLI options and handlers for operations commands."""
 from pathlib import Path
 
-from ..config import Settings
+from ..config import CLIENT_TYPES, Settings
 
 
 def add_runs(sub):
@@ -37,6 +37,11 @@ def add_diagnostics(sub):
 
 
 def add_policy(sub):
+    install = sub.add_parser('install-skills', help='Copy the five bundled guides to a client skill directory')
+    target = install.add_mutually_exclusive_group(required=True)
+    target.add_argument('--client', choices=('codex', 'claude'))
+    target.add_argument('--target', type=Path)
+    install.add_argument('--update', action='store_true', help='Refresh bundled files and keep extra local files')
     policy = sub.add_parser('policy', help='Export optional Claude/Codex command approval templates')
     policy.add_argument('operation', choices=['export'])
     policy.add_argument('--output', required=True, type=Path)
@@ -62,13 +67,16 @@ def add_doctor(sub):
     mode = setup.add_mutually_exclusive_group()
     mode.add_argument('--detect', action='store_true', help='Preview candidates and missing tools (default)')
     mode.add_argument('--write', action='store_true', help='Create a new agent.toml and default.json if both are absent')
+    mode.add_argument('--reconfigure', action='store_true', help='Back up local settings and update explicit fields')
+    mode.add_argument('--install-cli', action='store_true', help='Install the pinned Windows x64 maa-cli with SHA-256 verification')
+    setup.add_argument('--cli-archive', type=Path, help='Use the official local ZIP with --install-cli')
     setup.add_argument('--cli', type=Path, help='Path to maa-cli, separate from the desktop application')
     setup.add_argument('--adb', type=Path)
     setup.add_argument('--address', help='Explicit ADB serial, especially for multiple emulator instances')
     desktop = setup.add_mutually_exclusive_group()
     desktop.add_argument('--maa-dir', type=Path, help='Reuse a desktop installation with MaaCore.dll and resource/')
     desktop.add_argument('--no-maa-dir', action='store_true', help='Use the existing maa-cli data without desktop links')
-    setup.add_argument('--client-type', choices=['Official', 'Bilibili'], default='Official')
+    setup.add_argument('--client-type', choices=CLIENT_TYPES)
     doctor = sub.add_parser('doctor', help='Check deployment, resources and ADB without game inputs')
     doctor.add_argument('--observe', action='store_true', help='Also capture the game and check OCR')
     doctor.add_argument('--activity', help='Check whether map metadata contains this activity ID')
@@ -77,12 +85,16 @@ def add_doctor(sub):
 def add_job_control(sub):
     query = sub.add_parser('poll')
     query.add_argument('run_id')
+    query.add_argument('--wait', type=float, default=0, metavar='SECONDS', help='Wait for a saved status or progress change')
     query.add_argument('--observe',action='store_true',help='Attach fresh read-only game observation')
     cancel = sub.add_parser('cancel')
     cancel.add_argument('run_id')
 
 
 def dispatch(args):
+    if args.command == 'schema':
+        from ..schema import schema
+        return True, schema(args.name)
     if args.command == 'setup':
         from ..operations.setup import setup
         return True, setup(args)
@@ -105,6 +117,9 @@ def dispatch(args):
         from ..artifacts.diagnostics import review_frames
         return True, review_frames(args.run_id, args.since, args.until, args.limit, phase=args.phase,
                                    time_base=args.time_base, battle_start=args.battle_start, leak_at=args.leak_at)
+    if args.command == 'install-skills':
+        from ..operations.skills import client_directory, install
+        return True, install(args.target or client_directory(args.client), args.update)
     if args.command == 'policy':
         from ..operations.policy import export
         return True, export(args.output)

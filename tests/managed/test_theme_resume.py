@@ -233,7 +233,7 @@ class SessionCoordinateHelpTests(IsolatedTest):
     def test_xy_keys_return_values_example_before_ocr_or_input(self):
         current, output = Mock(), io.StringIO()
         with patch.object(ui_session, 'RUNS', self.root / 'runs'), \
-                patch.object(ui_session, 'device_lock', side_effect=lambda: nullcontext()), \
+                patch.object(ui_session, 'device_lock', side_effect=lambda settings: nullcontext()), \
                 patch.object(ui_session, 'retention_scope', side_effect=lambda *args: nullcontext()):
             result = ui_session.session(self.settings, vision=current, output_stream=output, stop_on_error=True,
                                         input_stream=io.StringIO('{"action":"click","x":640,"y":360}\n'))

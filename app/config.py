@@ -13,6 +13,8 @@ from functools import cached_property
 from pathlib import Path
 from uuid import uuid4
 
+from .errors import ConfigurationError
+
 
 def project_root(package):
     """Resolve the data home without creating files during a read-only import."""
@@ -108,9 +110,12 @@ def option(name, default=None):
     return os.environ[name] if name in os.environ else local_options().get(name, default)
 
 
+CLIENT_TYPES = ('Official', 'Bilibili', 'YoStarEN', 'YoStarJP', 'YoStarKR', 'txwy')
+
+
 def startup_client(explicit=None):
     value = explicit if explicit is not None else option('MAA_AGENT_CLIENT_TYPE')
-    if value is not None and value not in ('Official', 'Bilibili', 'YoStarEN', 'YoStarJP', 'YoStarKR', 'txwy'):
+    if value is not None and value not in CLIENT_TYPES:
         raise ValueError('Unsupported client_type. For mainland China select Official or Bilibili')
     return value
 
@@ -150,7 +155,7 @@ def executable(value, label):
     expanded = os.path.expanduser(str(value))
     path = Path(shutil.which(expanded) or expanded)
     if not path.is_file():
-        raise ValueError(f'{label} not found: {value}')
+        raise ConfigurationError(f'{label} not found: {value}')
     return path.resolve()
 
 
@@ -175,7 +180,7 @@ def cli_executable(local):
     if not path and os.name == 'nt':
         path = Path(os.environ.get('LOCALAPPDATA', Path.home() / 'AppData/Local')) / 'Programs/maa-cli/maa.exe'
     if not path:
-        raise ValueError('MAA CLI not found; install maa-cli or set MAA_AGENT_CLI')
+        raise ConfigurationError('MAA CLI not found; install maa-cli or set MAA_AGENT_CLI')
     return executable(path, 'MAA CLI')
 
 
@@ -193,7 +198,7 @@ def cli_directory(cli, name, env):
 
 def profile_name(value):
     if not value or Path(value).name != value or '/' in value or '\\' in value or value in ('.', '..'):
-        raise ValueError('MAA_AGENT_PROFILE must be a profile name, not a path')
+        raise ConfigurationError('MAA_AGENT_PROFILE must be a profile name, not a path')
     return value
 
 
@@ -210,7 +215,9 @@ def _read_profile(source):
 
 def worker_fields(settings, *, resolve_resources=True):
     """Keep Core resource discovery lazy, but pin resolved paths for detached workers."""
-    fields = {}
+    from .execution.isolation import configured
+    binding = configured()
+    fields = {'_binding': binding.fingerprint} if binding else {}
     for key in ('cli', 'data', 'adb', 'device', 'profile', 'config'):
         value = getattr(settings, key)
         fields[key] = str(value) if value is not None else None
@@ -221,7 +228,9 @@ def worker_fields(settings, *, resolve_resources=True):
 
 
 def restore_worker_paths(fields):
+    from .execution.isolation import check_pin
     values = fields.copy()
+    check_pin(values.pop('_binding', None))
     for key in ('cli', 'data', 'adb', 'config', 'resources'):
         if values.get(key) is not None:
             values[key] = Path(values[key])
@@ -283,7 +292,7 @@ class Settings:
         candidates = [config / 'profiles' / f'{profile}.{ext}' for ext in ('json', 'yaml', 'yml', 'toml')]
         source = next((path for path in candidates if path.is_file()), None)
         if source is None:
-            raise ValueError(f'MAA profile not found: {config / "profiles" / profile}; create a JSON or TOML profile')
+            raise ConfigurationError(f'MAA profile not found: {config / "profiles" / profile}; create a JSON or TOML profile')
         if source.suffix in ('.yaml', '.yml'):
             raise ValueError(f'YAML profiles are not supported by Maa-Agent; convert {source} to JSON or TOML')
         content = _read_profile(source)
@@ -301,10 +310,15 @@ class Settings:
 
 
 def write_json(path, value):
+    text = json.dumps(value, ensure_ascii=False, indent=2) + '\n'
+    write_bytes(path, text.replace('\n', os.linesep).encode('utf-8'))
+
+
+def write_bytes(path, content):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f'.{path.name}.{os.getpid()}.{uuid4().hex[:8]}.tmp')
     try:
-        tmp.write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+        tmp.write_bytes(content)
         deadline = time.monotonic() + 2
         while True:
             try:

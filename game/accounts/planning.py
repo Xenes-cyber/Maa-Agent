@@ -2,6 +2,8 @@
 
 from ..battle.intel import table
 from ..config import read_json
+from ..contracts import TrainingEstimate
+from ..errors import UpstreamFormat
 from .account import account_folder, inventory_counts, validate_facts
 from .currency import inventory_reading
 from .materials import LMD, amount, balance
@@ -83,7 +85,7 @@ def _report(needs, stock, source, items, building):
             'shortages': shortages, 'unresolved': needs.unresolved, 'precision_limited': sorted(limited)}
 
 
-def plan_training(source, key='current', directory=None):
+def plan_training(source, key='current', directory=None) -> TrainingEstimate:
     plans, _ = read_plans(source, planning=True)
     roster, depot, stock, lmd_source = _snapshots(key)
     need_modules = any('modules' in plan or any(step['kind'] == 'module' for step in plan.get('steps', []))
@@ -94,6 +96,6 @@ def plan_training(source, key='current', directory=None):
                          table('gamedata_const', directory), modules)
         report = _report(needs, stock, lmd_source, table('item_table', directory), table('building_data', directory))
     except (KeyError, IndexError, TypeError, AttributeError) as error:
-        raise ValueError(f'upstream_format: incomplete training data ({error})') from error
+        raise UpstreamFormat(f'upstream_format: incomplete training data ({error})') from error
     return {'account': key, 'plan_count': len(plans), 'roster_at': roster.get('observed_at'),
             'depot_at': depot.get('observed_at'), **report}

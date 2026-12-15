@@ -8,6 +8,7 @@ from uuid import uuid4
 from ..artifacts.observations import compact
 from ..artifacts.retention import retention_scope
 from ..config import RUNS, write_json
+from ..errors import InterventionRequired
 from ..execution.cancellation import check_cancel
 from ..execution.ownership import device_lock
 from .actions import coordinate_action, screen_action, tap_text, validate_screen_action
@@ -124,7 +125,7 @@ def _apply_request(vision, request, before, folder):
     """Validate visual evidence before any input. Only a target query returns matches."""
     action = request['action']
     if request.get('expect_state') and before['state'] != request['expect_state']:
-        raise ValueError('session_state_not_verified: inspect the current observation')
+        raise InterventionRequired('session_state_not_verified: inspect the current observation')
     checked = assertions(before, request.get('before', []))
     if action in _INPUT_ACTIONS and not any(request.get(key) for key in ('before', 'expect_state', 'when')):
         raise ValueError('Session input requires before, expect_state or when visual evidence')
@@ -144,7 +145,7 @@ def _apply_request(vision, request, before, folder):
             found = sorted(_text_targets(before, request, [request['text']]), key=lambda w: (w['box'][1], w['box'][0]))
             index = request.get('index', 0)
             if type(index) is not int or not 0 <= index < len(found):
-                raise ValueError('word_target_not_verified: select an existing text target in the ROI')
+                raise InterventionRequired('word_target_not_verified: select an existing text target in the ROI')
             vision.click_match(found[index])
     elif action in ('click', 'swipe'):
         screen_action(vision, coordinate_action(action, request.get('values', [])))
@@ -225,7 +226,7 @@ def session(settings, *, vision=None, input_stream=None, output_stream=None, sto
         output.write(json.dumps(value, ensure_ascii=False) + '\n')
         output.flush()
 
-    with device_lock(), retention_scope(settings.data / 'debug'):
+    with device_lock(settings), retention_scope(settings.data / 'debug'):
         vision = vision or Vision(settings)
         write_json(folder / 'request.json', {'context': {'kind': 'ui-session'}, 'stop_on_error': stop_on_error})
         write_json(folder / 'result.json', result)

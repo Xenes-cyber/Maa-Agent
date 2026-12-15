@@ -225,7 +225,7 @@ class DailyAndArchiveTests(IsolatedTest):
         self.replace(runs, 'RUNTIME', self.root / 'runtime')
         self.replace(runner, 'RUNS', self.root / 'runs')
         self.replace(runner, 'RUNTIME', self.root / 'runtime')
-        self.stack.enter_context(patch.object(daily, 'device_lock', side_effect=lambda: nullcontext()))
+        self.stack.enter_context(patch.object(daily, 'device_lock', side_effect=lambda settings: nullcontext()))
         self.stack.enter_context(patch.object(daily, 'retention_scope', side_effect=lambda *args: nullcontext()))
         self.stack.enter_context(patch.object(retention, 'retention_checkpoint'))
 

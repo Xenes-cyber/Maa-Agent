@@ -7,10 +7,10 @@ from datetime import UTC, datetime
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import quote
-from urllib.request import Request, urlopen
+from urllib.request import urlopen
 
-from .. import __version__
 from ..config import DATA, file_lock, read_json, write_json
+from ..operations.downloads import fetch_bytes, public_url
 
 ACCOUNT = DATA / 'accounts/current'
 CATALOG = DATA / 'catalog/prts-operators.json'
@@ -37,8 +37,7 @@ class OperatorParser(HTMLParser):
 
 
 def refresh_catalog():
-    with urlopen(Request(SOURCE, headers={'User-Agent': f'Maa-Agent/{__version__}'}), timeout=45) as response:
-        raw = response.read()
+    raw, _ = fetch_bytes(public_url(SOURCE), urlopen)
     parser = OperatorParser()
     parser.feed(raw.decode('utf-8'))
     if len(parser.operators) < 300:

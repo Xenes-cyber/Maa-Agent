@@ -55,7 +55,9 @@ def add_commands(sub):
     for name in ('stop', 'status'):
         child = daemon_ops.add_parser(name)
         child.add_argument('run_id')
-        if name == 'stop':
+        if name == 'status':
+            child.add_argument('--wait', type=float, default=0, metavar='SECONDS', help='Wait for a status or progress change')
+        else:
             stop_boundary = child.add_mutually_exclusive_group()
             stop_boundary.add_argument('--after-current', action='store_true')
             stop_boundary.add_argument('--after-battle', action='store_true')
@@ -109,7 +111,9 @@ def dispatch(args):
                 return True, daemon.start(Settings.load(), plan, timeout=args.timeout)
             return True, _start_roguelike(args, document, daemon.start)
         stopping = {'after_battle': True} if getattr(args, 'after_battle', False) else {}
-        return True, daemon.status(args.run_id) if args.operation == 'status' else daemon.stop(args.run_id, args.after_current, args.timeout, **stopping)
+        if args.operation == 'status':
+            return True, daemon.status(args.run_id, wait=args.wait)
+        return True, daemon.stop(args.run_id, args.after_current, args.timeout, **stopping)
     if args.command == 'recover':
         from ..managed.recovery import finished_context, recover
         if args.timeout <= 0:

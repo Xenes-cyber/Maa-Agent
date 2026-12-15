@@ -1,10 +1,14 @@
+import hashlib
 import json
 import os
+import subprocess
 import tomllib
 from pathlib import Path
 from unittest.mock import patch
+from zipfile import ZipFile
 
 from maa_agent.config import local_options as real_options
+from maa_agent.operations.setup import running_paths as _discover_processes
 
 from maa_agent import config
 from tests.regression_helpers import CliTest
@@ -55,6 +59,123 @@ class SetupTests(CliTest):
         self.assertFalse(self.profile.exists())
         self.assertEqual(result['written'], [])
         self.assertFalse(self.bridge.exists())
+
+    def test_setup_process_inventory_is_one_query_including_alternative_players(self):
+        with patch('subprocess.run', return_value=subprocess.CompletedProcess([], 0, '[]')) as call:
+            # Exercise the actual discovery implementation instead of the fixture list.
+            self.assertEqual(_discover_processes(), [])
+        call.assert_called_once()
+        script = call.call_args.args[0][-1]
+        for exe in ('HD-Adb.exe', 'dnplayer.exe', 'adb.exe', 'MuMuPlayer.exe'):
+            self.assertIn(exe, script)
+
+    def test_blue_stacks_reads_enabled_instance_ports_without_starting_adb(self):
+        folder = self.root / 'BlueStacks_nxt'
+        folder.mkdir()
+        self.paths[:] = [folder / 'HD-Player.exe']
+        adb = folder / 'HD-Adb.exe'
+        adb.touch()
+        conf = folder / 'bluestacks.conf'
+        with patch.dict(os.environ, {'ProgramData': str(self.root)}):
+            conf.write_text('bst.enable_adb_access="1"\n'
+                            'bst.instance.Pie64.adb_port="5555"\n'
+                            'bst.instance.Pie64.status.adb_port="5587"\n'
+                            'bst.instance.Other.status.adb_port="68888"\n')
+            _, result = self.invoke('setup', '--detect', '--cli', self.cli)
+            self.assertEqual(result['selected']['adb'], str(adb))
+            self.assertEqual(result['selected']['address'], '127.0.0.1:5587')
+            self.assertTrue(result['warnings'])
+            conf.write_text('bst.enable_adb_access="0"\nbst.instance.Pie64.status.adb_port="5555"\n')
+            _, result = self.invoke('setup', '--detect')
+            self.assertIn('address', result['missing'])
+            self.call.assert_not_called()
+
+    def test_ldplayer_uses_only_explicit_local_adb_forwarding_and_reports_ambiguity(self):
+        folder = self.root / 'LDPlayer9'
+        inst = folder / 'vms/leidian0'
+        inst.mkdir(parents=True)
+        self.paths[:] = [folder / 'dnplayer.exe']
+        adb = folder / 'adb.exe'
+        adb.touch()
+        vbox = inst / 'leidian.vbox'
+        vbox.write_text('<Machine xmlns="urn:Test"><NAT>'
+                        '<Forwarding proto="1" hostip="127.0.0.1" hostport="5597" guestport="5555"/>'
+                        '<Forwarding proto="1" hostip="192.168.1.1" hostport="7777" guestport="5555"/>'
+                        '<Forwarding proto="2" hostport="8888" guestport="5555"/>'
+                        '</NAT></Machine>')
+        _, result = self.invoke('setup', '--detect', '--cli', self.cli)
+        self.assertEqual(result['selected']['adb'], str(adb))
+        self.assertEqual(result['selected']['address'], '127.0.0.1:5597')
+        other = folder / 'vms/leidian1'
+        other.mkdir()
+        (other / 'leidian.vbox').write_text(vbox.read_text().replace('5597', '5569'))
+        _, result = self.invoke('setup', '--detect', '--cli', self.cli)
+        self.assertIn('address', result['ambiguous'])
+        self.assertFalse(result['can_write'])
+        self.paths.append(adb)
+        self.call.side_effect = lambda *_: 'emulator-5554\tdevice\n127.0.0.1:5569\toffline\n'
+        _, result = self.invoke('setup', '--detect')
+        self.assertEqual(result['selected']['address'], 'emulator-5554')
+
+    def test_pinned_cli_archive_is_verified_before_install_and_never_overwrites(self):
+        archive = self.root / 'CLI 安装包.zip'
+        with ZipFile(archive, 'w') as out:
+            out.writestr('maa.exe', b'test exe')
+            out.writestr('licenses.md', b'license')
+        command = ('setup', '--install-cli', '--cli-archive', archive)
+        with patch('subprocess.run', side_effect=AssertionError('No executable should be started')):
+            code, result = self.invoke(*command)
+            self.assertIn('SHA-256', result.get('error', ''))
+            self.assertFalse((self.root / 'data').exists())
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            with patch('maa_agent.operations.cli_install.ARCHIVE_SHA256', digest):
+                code, result = self.invoke(*command)
+                self.assertEqual(code, 0, result)
+                exe = Path(result['cli'])
+                self.assertEqual(exe.read_bytes(), b'test exe')
+                self.assertEqual((exe.parent / 'licenses.md').read_bytes(), b'license')
+                self.assertFalse(self.toml.exists())
+                exe.write_bytes(b'protected')
+                self.assertNotEqual(self.invoke(*command)[0], 0)
+                self.assertEqual(exe.read_bytes(), b'protected')
+        self.assertEqual(self.invoke('setup', '--detect')[1]['selected']['cli'], str(exe))
+        self.assertEqual(self.invoke('setup', '--cli-archive', archive)[0], 2)
+
+    def test_doctor_previews_override_size_without_reading_the_screen(self):
+        def adb(args, **kwargs):
+            if args[-1] == 'get-state':
+                return subprocess.CompletedProcess(args, 0, 'device', '')
+            if args[0] == str(self.settings.adb):
+                self.assertEqual(args[1:], ['-s', self.settings.device, 'shell', 'wm', 'size'])
+                return subprocess.CompletedProcess(args, 0, size, '')
+            return subprocess.CompletedProcess(args, 0, '', '')
+
+        with patch.object(config.Settings, 'load', return_value=self.settings), \
+                patch('subprocess.run', side_effect=adb):
+            for size, status, width in (
+                    ('Physical size: 1920x1080', 'passed', 1920),
+                    ('Physical size: 1280x720\nOverride size: 1280x800', 'warning', 1280),
+                    ('Physical size: 720x1280', 'warning', 720),
+                    ('wm size unavailable', 'warning', None)):
+                with self.subTest(size=size):
+                    _, result = self.invoke('doctor')
+                    checks = {row['name']: row for row in result['checks']}
+                    self.assertNotIn('observation', checks)
+                    resolution = checks['resolution']
+                    self.assertTrue(resolution['ok'])
+                    self.assertEqual(resolution['status'], status)
+                    self.assertEqual(resolution['detail'].get('width'), width)
+
+    def test_setup_accepts_all_clients_supported_by_startup(self):
+        for client in ('Official', 'Bilibili', 'YoStarEN', 'YoStarJP', 'YoStarKR', 'txwy'):
+            with self.subTest(client=client):
+                status, result = self.invoke('setup', '--write', '--cli', self.cli, '--no-maa-dir',
+                                             '--client-type', client)
+                self.assertEqual(status, 0, result)
+                saved = tomllib.loads(self.toml.read_text(encoding='utf8'))
+                self.assertEqual(config.startup_client(saved['client_type']), client)
+                self.profile.unlink()
+                self.toml.unlink()
 
     def test_gui_first_on_path_does_not_hide_a_separate_cli_installation(self):
         self.paths.remove(self.desktop / 'MAA.exe')
@@ -269,6 +390,42 @@ class SetupTests(CliTest):
         self.assertEqual(status, 2, result)
         self.assertFalse(self.profile.exists())
         self.assertEqual(self.toml.read_text(encoding='utf8'), '# keep me')
+
+    def test_install_skills_targets_both_clients_and_preserves_local_files(self):
+        with patch.object(Path, 'home', return_value=self.root), patch.dict(os.environ, {'CLAUDE_CONFIG_DIR': ''}):
+            for client, root in (('codex', '.agents'), ('claude', '.claude')):
+                command = ('install-skills', '--client', client)
+                code, result = self.invoke(*command)
+                self.assertEqual(code, 0, result)
+                folder = self.root / root / 'skills/maa-agent'
+                self.assertTrue((folder / 'project.json').is_file())
+                note = folder / 'local.txt'
+                note.write_text('mine')
+                self.assertEqual(self.invoke(*command)[0], 2)
+                self.assertEqual(len(self.invoke(*command, '--update')[1]['updated']), 5)
+                self.assertEqual(note.read_text(), 'mine')
+
+    def test_both_policies_allow_stop_and_local_diagnostics_but_ask_before_input(self):
+        out = self.root / 'policy'
+        status, result = self.invoke('policy', 'export', '--output', out)
+        self.assertEqual(status, 0, result)
+        rules = (out / '.codex/rules/maa-agent.rules').read_text(encoding='utf8')
+        permissions = config.read_json(out / '.claude/settings.json')['permissions']
+        for decision, commands in (
+                ('allow', ['cancel', 'daemon stop', 'support-bundle', 'poll', 'daemon status']),
+                ('prompt', ['fight', 'farm', 'home', 'stage', 'sync-account', 'guard record',
+                            'daemon start', 'exit-battle', 'guard acknowledge'])):
+            group = 'allow' if decision == 'allow' else 'ask'
+            for command in commands:
+                prefix = json.dumps(['maa-agent', *command.split()])
+                self.assertIn(f'prefix_rule(pattern={prefix}, decision="{decision}")', rules)
+                for shell in ('Bash', 'PowerShell'):
+                    entry = f'{shell}(maa-agent {command} *)'
+                    self.assertIn(entry, permissions[group])
+                    self.assertNotIn(entry, permissions['ask' if group == 'allow' else 'allow'])
+        for internal in ('_worker', '_core-worker', '_ui-worker', '_core-session', '_daemon-worker'):
+            self.assertNotIn(internal, rules)
+            self.assertNotIn(internal, str(permissions))
 
     def test_policy_includes_the_running_interpreter_and_deduplicates_project_python(self):
         for i, exe in enumerate((self.root / 'other venv/python.exe', self.root / '.venv/Scripts/python.exe')):

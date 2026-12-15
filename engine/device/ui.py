@@ -4,6 +4,7 @@ from uuid import uuid4
 from ..artifacts.observations import compact
 from ..artifacts.retention import retention_scope
 from ..config import RUNS, read_json, write_json
+from ..errors import InterventionRequired, task_error
 from ..execution.cancellation import check_cancel
 from ..execution.ownership import device_lock
 from .actions import coordinate_action, screen_action, tap_text, validate_screen_action
@@ -21,9 +22,9 @@ def fast_click_group(vision, steps, folder, result):
     result['last_observation'] = before
     check_cancel(paths)
     if before['state'] in ('sanity_prompt', 'auto_deploy_save_prompt'):
-        raise ValueError('fast_click_page_not_verified: resolve this modal through its explicit workflow')
+        raise InterventionRequired('fast_click_page_not_verified: resolve this modal through its explicit workflow')
     if steps[0].get('expect_state') and before['state'] != steps[0]['expect_state']:
-        raise ValueError('fast_click_page_not_verified: inspect the group starting page')
+        raise InterventionRequired('fast_click_page_not_verified: inspect the group starting page')
     result['before_assertions'] = assertions(before, steps[0].get('before', []))
     for index, step in enumerate(steps):
         check_cancel(paths)
@@ -68,7 +69,7 @@ def batch(settings, source, *, fast_clicks=False):
                 raise ValueError('Per-step checks use normal ui batch; fast mode keeps group-start and group-end checks')
     folder = RUNS / uuid4().hex
     result = {'run_id': folder.name, 'executor': 'running', 'steps': [], 'evidence_dir': str(folder)}
-    with device_lock(), retention_scope(settings.data / 'debug'):
+    with device_lock(settings), retention_scope(settings.data / 'debug'):
         write_json(folder / 'request.json', {'context': {'kind': 'ui-batch'}, 'steps': steps, 'fast_clicks': fast_clicks})
         write_json(folder / 'result.json', result)
         latest = None
@@ -110,7 +111,7 @@ def batch(settings, source, *, fast_clicks=False):
         except InterruptedError:
             result.update(executor='cancelled', last_observation=latest or result.get('last_observation'))
         except Exception as error:
-            result.update(executor='error', error=str(error), failed_step=len(result['steps']),
+            result.update(executor='error', **task_error(error), failed_step=len(result['steps']),
                           last_observation=latest or result.get('last_observation'))
         finally:
             write_json(folder / 'result.json', result)

@@ -2,7 +2,7 @@
 import subprocess
 import sys
 import time
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from pathlib import Path
 from uuid import uuid4
 
@@ -16,6 +16,7 @@ from ..config import (
     worker_fields,
     write_json,
 )
+from ..execution import leases
 from ..execution.logio import ProcessLog
 from ..execution.ownership import device_lock
 from .actions import coordinate_action, screen_action, tap_text
@@ -65,7 +66,7 @@ def single(settings, action, values, delay=0, timeout=60, *, recovery=False, the
         raise ValueError('Single UI operations use shot, click, swipe or clickword')
     folder = Path(folder) if folder is not None else RUNS / uuid4().hex
     fields = worker_fields(settings)
-    with device_lock() if action != 'shot' else nullcontext(), retention_scope(settings.data / 'debug'):
+    with device_lock(settings) if action != 'shot' else nullcontext(), retention_scope(settings.data / 'debug'):
         write_json(folder / 'request.json', {'context': {'kind': 'ui', 'action': action, 'recovery': recovery, 'theme': theme},
                                             'settings': fields, 'values': values, 'delay': delay, 'detail': detail})
         path = folder / 'result.json'
@@ -115,7 +116,7 @@ def worker(folder):
     from .vision import Vision, wait
     folder = Path(folder)
     request = read_json(folder / 'request.json')
-    fields = restore_worker_paths(request['settings'])
+    lease = ExitStack()
     result = {'executor': 'running', 'phase': 'initializing', 'input_status': 'not_sent'}
     current = None
     def publish():
@@ -123,7 +124,11 @@ def worker(folder):
     publish()
     try:
         options = {'recovery': True, 'theme': request['context']['theme']} if request['context'].get('recovery') else {}
-        current = Vision(Settings(**fields), readonly=request['context']['action'] == 'shot', **options)
+        settings = Settings(**restore_worker_paths(request['settings']))
+        readonly = request['context']['action'] == 'shot'
+        if not readonly:
+            lease.enter_context(leases.inherit(settings))
+        current = Vision(settings, readonly=readonly, **options)
         action, values = request['context']['action'], request['values']
         check_cancel((folder / 'cancel',))
         if action != 'shot':
@@ -148,6 +153,7 @@ def worker(folder):
         message = f'ui_operation_not_verified: {error}' if result['input_status'] == 'uncertain' else str(error)
         result.update(executor='error', error=message)
     finally:
+        lease.close()
         publish()
         if current is not None:
             try:

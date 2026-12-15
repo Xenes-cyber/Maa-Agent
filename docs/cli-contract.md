@@ -2,6 +2,34 @@
 
 使用 `maa-agent 命令` 或 `python -m maa_agent 命令`。普通命令在标准输出写一个 UTF-8 JSON 对象，`ui session` 按行读写 JSON。可用 `--help` 查看输入参数。下表列出判断结果常用的字段，字段可能随任务阶段和证据是否齐全而缺省。
 
+## 机器可读契约
+
+运行 `maa-agent schema` 列出名称，`maa-agent schema poll` 等命令直接输出独立的 [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12)，无需账号、模拟器和联网。普通命令的附加证据字段允许扩展。`schema` 不需要安装验证库。
+
+| 用途 | 契约名称 |
+| --- | --- |
+| 养成预算、执行输入 | `training-plan`、`raise-plan`。预算可用顶层 `modules`，执行需要完整步骤 |
+| 连推、导航输入 | `manifest`、`route` |
+| 任务和观察输出 | `result`、`poll`、`daemon-status`、`handoff`、`observe`、`error` |
+| 养成预算与默认战斗摘要 | `plan-training`、`intel-stage`、`copilot-search` |
+
+以下示例使用可选的 `jsonschema` 校验已保存的查询结果。把 `poll.json` 换成实际文件。旧记录缺字段时应保留原文并重新核对。
+
+```python
+import json
+import subprocess
+from pathlib import Path
+from jsonschema import Draft202012Validator
+
+schema = json.loads(subprocess.check_output(["maa-agent", "schema", "poll"]))
+result = json.loads(Path("poll.json").read_text(encoding="utf-8-sig"))
+Draft202012Validator(schema).validate(result)
+```
+
+`poll` 的 `settlements` 是逐局记录数组。`daemon status` 的 `settlements` 是摘要对象，用 `completed_runs` 读结算次数，用 `last_settlement` 读最近一局。
+
+结构校验通过后仍要用 `advance-chain --check-only` 核对地图和作业，按原流程核对屏幕文字、区域边界、账号与消耗授权。游戏胜负也要单独判断。排障时，真实异常优先使用业务错误类型，旧记录只按已知错误标识识别，路径或 OCR 中的同名词不会改变退出码。
+
 ## 先判断调用，再判断任务
 
 1. 保存退出码，解析整个 JSON。失败时先看 `error_code`、`error` 和 `next`。
@@ -34,6 +62,14 @@
 | `raise-operator PLAN` | `training_status`、`pending`、`verified` | `waiting_for_training` 仍在训练，批量读取 `operators[]` |
 | `why RUN_ID`、`review-battle-frames RUN_ID` | `totals`、`facts`、`truncated` 或 `frames`、`timelines` | 对照日志时间和采样区间，旧图可能已清理 |
 | `support-bundle RUN_ID` | `file`、`members`、`uploaded` | 本地诊断摘要，解压检查后再自行分享 |
+
+## 后台提交
+
+`fight`、`farm`、`advance-stage` 和 `advance-chain` 加 `--background` 可返回 `run_id`、`executor: queued`、`host`、`task_name` 和 `next`。完成后的目标字段与前台相同，用 `poll RUN_ID` 读取。后台连推若在提交时未通过预检，直接返回 `valid: false`，不会创建后台任务。详见[短命令终端中的长任务](./workflows.md#短命令终端中的长任务)。
+
+## 等待一次更新
+
+`poll RUN_ID --wait 30` 和 `daemon status RUN_ID --wait 30` 最多等待约 30 秒的状态变化。执行器进入终态、任务推进或结算变化会提前返回。纯时间计数变化不触发返回。省略 `--wait` 或传 `0` 则立即查询，负数和非有限值被拒绝。等待结束只返回当时的快照，查询成功仍为 `0`，不会取消任务或把它标为超时。设备观察和系统调度器查询各自在等待结束后按需执行一次，时间另计。
 
 ## 旧脚本迁移
 

@@ -16,6 +16,58 @@ class ErrorContractTests(CliTest):
         self.assertEqual(errors.error_code(PermissionError('access denied')), ('environment', 5))
         self.assertEqual(errors.error_code(ValueError('ADB not found: adb.exe')), ('environment', 5))
 
+    def test_only_an_error_identifier_can_select_an_exit_category(self):
+        for text in (r'Invalid path C:\configure\not_verified\file.json', 'stage: no_progress',
+                     'operator: ADB not found: null', 'Choose a setting for --reconfigure',
+                     'upstream name: currency_guard_stopped', 'device_busy.json', 'unknown_page.config'):
+            with self.subTest(text=text):
+                self.assertEqual(errors.error_code(ValueError(text)), ('bad_arguments', 2))
+                self.assertEqual(errors.saved_error_code({'error': text}), 'execution_failed')
+        self.assertEqual(errors.error_code(ValueError('stage_not_verified: configuration')), ('intervention_required', 3))
+        self.assertEqual(errors.error_code(OSError('device_busy: disk')), ('environment', 5))
+        self.assertEqual(errors.error_code(errors.UpstreamFormat('unknown_page')), ('upstream_format', 5))
+
+    def test_persisted_error_category_wins_over_free_text_without_affecting_poll(self):
+        from maa_agent.execution import record_task_exception
+        result = {'executor': 'running'}
+        record_task_exception(result, errors.InterventionRequired('device_busy: copied OCR text'))
+        self.assertEqual(result['error_code'], 'intervention_required')
+        self.assertEqual(errors.result_exit(result, 'advance-stage'), 3)
+        self.assertEqual(errors.result_exit(result, 'poll'), 0)
+
+    def test_domain_exceptions_retain_their_category_without_the_message(self):
+        from maa_agent.accounts.materials import cost_list
+        from maa_agent.battle.intel import table
+        from maa_agent.config import executable
+        from maa_agent.execution.ownership import DeviceBusy
+        for expected, action in [
+                (errors.UpstreamFormat, lambda: cost_list({})),
+                (errors.ConfigurationError, lambda: table('stage_table', self.root)),
+                (errors.ConfigurationError, lambda: executable(self.root / 'missing.exe', 'ADB'))]:
+            with self.assertRaises(expected) as caught:
+                action()
+            caught.exception.args = ('unknown_page: user-supplied text',)
+            self.assertEqual(errors.error_code(caught.exception), (expected.code, expected.exit_status))
+        self.assertEqual(errors.error_code(DeviceBusy('other owner')), ('device_busy', 4))
+
+    def test_worker_and_chain_preserve_the_original_category_after_persistence(self):
+        from types import SimpleNamespace
+
+        from maa_agent.battle import progress
+        from maa_agent.config import read_json
+        from maa_agent.execution import runner
+        self.replace(runner, 'RUNS', self.root)
+        self.save(self.root / 'abc/request.json', {'context': {'kind': 'copilot'}})
+        with patch.object(runner.Settings, 'load', side_effect=errors.ConfigurationError('no_progress: copied label')):
+            runner.worker('abc')
+        result = read_json(self.root / 'abc/result.json')
+        self.assertEqual(result['error_code'], 'environment')
+        self.assertEqual(self.invoke('poll', 'abc')[1]['error_code'], 'environment')
+        plan = SimpleNamespace(stages=[], scope={}, report=lambda: {})
+        chain = progress.ChainProgress(self.root, self.root / 'manifest.json', plan, folder=self.root / 'def')
+        chain.finish(result)
+        self.assertEqual(read_json(chain.folder / 'result.json')['error_code'], 'environment')
+
     def test_timeouts_and_pending_input_have_different_next_steps(self):
         for error in (TimeoutError('File lock wait exceeded'), TimeoutExpired('worker', 5)):
             self.assertEqual(errors.error_code(error), ('timeout', 1))
