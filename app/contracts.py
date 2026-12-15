@@ -32,15 +32,47 @@ class ImageInfo(TypedDict):
     omission_reason: NotRequired[Literal['identical', 'similar']]
 
 
-class Observation(TypedDict):
-    state: str
+class FormationEvidence(TypedDict, total=False):
+    formation_index: int | None
+    formation_count: int | None
+    formation_index_source: str
+    formation_count_source: str
+    formation_tab_scores: list[float]
+    formation_occupied_slots: list[int]
+    formation_empty_slots: list[int]
+    formation_unknown_slots: list[int]
+
+
+class PageFacts(FormationEvidence, total=False):
+    state: Required[str]
+    outcome: GameResult
+    kills: int | None
+    total: int
+    leaks: int | None
+    stars: int | None
+    remaining_life: int | None
+    auto_deploy_unlocked: bool | None
+    stage_text: list[str]
+    recognized_text: str
+    story_available: bool
+    sanity: int | None
+    sanity_capacity: int | None
+    sanity_source: str
+    sanity_roi: Rectangle
+    sanity_extended_roi: Rectangle
+    ap_cost: int | None
+    difficulty: str | None
+    currency_observations: Object
+    currencies: Object
+
+
+class Observation(PageFacts):
     observed_at: str
     screenshot: str | None
     words: NotRequired[list[Object]]
     matches: NotRequired[Object]
     image_info: NotRequired[ImageInfo]
     observation_detail: NotRequired[Literal['full', 'state', 'story', 'pixels']]
-    outcome: NotRequired[GameResult]
 
 
 class LastObservation(TypedDict):
@@ -114,6 +146,7 @@ class CoreExecution(TypedDict, total=False):
 class Poll(TaskResult):
     evidence_dir: str
     handoff: Handoff
+    current_observation: NotRequired[Observation]
 
 
 class SettlementSummary(TypedDict):

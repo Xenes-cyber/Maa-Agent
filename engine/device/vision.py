@@ -7,7 +7,7 @@ from pathlib import Path
 from ..artifacts.observations import save_observation
 from ..battle.formation import cells, empty_card, tab_evidence
 from ..config import RUNTIME, file_lock, option
-from ..contracts import Observation
+from ..contracts import Observation, PageFacts
 from ..errors import InterventionRequired, PendingOperation
 from ..execution.cancellation import check_cancel
 from ..operations.resources import metadata
@@ -149,7 +149,11 @@ class Vision(ReadOnlyCapture):
 
     def recognize(self, kind, params, image):
         task = wait(self.tasker.post_recognition(kind, params, image)).get()
+        if task is None or not task.node_id_list:
+            raise RuntimeError(f'Framework {kind} recognition returned no task node')
         node = self.tasker.get_node_detail(task.node_id_list[-1])
+        if node is None or node.recognition is None:
+            raise RuntimeError(f'Framework {kind} recognition returned no node detail')
         return node.recognition
 
     def capture_battle(self, path):
@@ -176,7 +180,8 @@ class Vision(ReadOnlyCapture):
                    'story_skip':(1000,0,280,120), 'story_confirm':(640,300,560,350)}
         region = regions.get(name, getattr(self, 'template_rois', {}).get(name))
         templates = self.templates[name] if isinstance(self.templates[name], list) else [self.templates[name]]
-        result = self.recognize('TemplateMatch', JTemplateMatch(template=templates, threshold=[.9] * len(templates), roi=region), image)
+        params = JTemplateMatch(template=templates, threshold=[.9] * len(templates), roi=region or (0, 0, 0, 0))
+        result = self.recognize('TemplateMatch', params, image)
         return result.raw_detail.get('best') if result.hit else None
 
     def observe(self, save=True, evidence_dir=None, *, detail='full', name=None, maintain_cache=True) -> Observation:
@@ -193,7 +198,7 @@ class Vision(ReadOnlyCapture):
         selected = {'battle', 'story_skip', 'story_confirm'} if detail == 'story' else set(self.templates) - {'formation_card', 'battle_hp'}
         matches = {key:self.match(key,image) for key in self.templates if key in selected}
         match_flags = {key: bool(value) for key, value in matches.items()}
-        result = interpret(words, match_flags)
+        result: PageFacts = interpret(words, match_flags)
         if detail == 'full' and result['state'] in ('stage_ready', 'story_ready'):
             result = self._stage_details(image, words, match_flags, result)
         if detail == 'full' and result['state'] == 'home':
@@ -201,11 +206,11 @@ class Vision(ReadOnlyCapture):
         if detail == 'full' and result['state'] == 'formation':
             evidence, names = self.formation_evidence(image)
             words.extend(names)
-            for field in ('formation_index', 'formation_count'):
-                if evidence.get(field) is None and result.get(field) is not None:
-                    evidence[field] = result[field]
-                    evidence[field + '_source'] = 'ocr'
-            result.update(evidence)
+            if evidence.get('formation_index') is None and (index := result.get('formation_index')) is not None:
+                evidence.update(formation_index=index, formation_index_source='ocr')
+            if evidence.get('formation_count') is None and (count := result.get('formation_count')) is not None:
+                evidence.update(formation_count=count, formation_count_source='ocr')
+            result = {**result, **evidence}
         if detail == 'full' and result['state'] == 'navigable_page':
             # Hard-stage red/black badges can disappear in full-screen OCR.
             # A second pass isolates their white text, retaining only full H codes.
@@ -216,22 +221,21 @@ class Vision(ReadOnlyCapture):
             extra = self.recognize('OCR',JOCR(roi=(0,100,1280,450),threshold=.85),filtered)
             words.extend(w for w in extra.raw_detail.get('all',[]) if w.get('score',0) >= .85 and re.fullmatch(r'H\d+-\d+',w.get('text','')))
             result = interpret(words, match_flags)
-        result['matches'] = matches
-        result['words'] = words
-        result['observed_at'] = observed_at
-        result['observation_detail'] = detail
+        observation: Observation = {
+            **result, 'matches': matches, 'words': words,
+            'observed_at': observed_at, 'observation_detail': detail, 'screenshot': None,
+        }
         if save and evidence_dir is None and str(option('MAA_AGENT_MAX_OBSERVATIONS', '')) == '0':
             save = False
-        if not save:
-            result['screenshot'] = None
-            if maintain_cache:
-                from ..artifacts.retention import retention_checkpoint
-                retention_checkpoint(maa_debug_dir=self.settings.data / 'debug')
-            return result
-        return save_observation(image, result, evidence_dir or RUNTIME / 'observations',
-                                self.settings.data / 'debug', name=name)
+        if save:
+            save_observation(image, observation, evidence_dir or RUNTIME / 'observations',
+                             self.settings.data / 'debug', name=name)
+        elif maintain_cache:
+            from ..artifacts.retention import retention_checkpoint
+            retention_checkpoint(maa_debug_dir=self.settings.data / 'debug')
+        return observation
 
-    def _stage_details(self, image, words, match_flags, result):
+    def _stage_details(self, image, words, match_flags, result: PageFacts) -> PageFacts:
         from maa.pipeline import JOCR
         if result.get('ap_cost') is None or result.get('sanity') is None:
             for roi, source in (((900,580,380,140), 'stage_ap_ocr'), ((850,0,430,100), 'stage_sanity_ocr')):
@@ -247,7 +251,7 @@ class Vision(ReadOnlyCapture):
             result = interpret(words, match_flags)
         return result
 
-    def _home_details(self, image, words, match_flags, result, observed_at):
+    def _home_details(self, image, words, match_flags, result: PageFacts, observed_at) -> PageFacts:
         if result.get('sanity') is None and home_sanity_roi(words) is None:
             for contrast in (False, True):
                 words.extend(self.read_words((600, 0, 680, 350), contrast=contrast, image=image))
@@ -383,34 +387,36 @@ class Vision(ReadOnlyCapture):
         check_cancel(cancel_paths)
         observation = self.observe(save=False, detail='story')
         check_cancel(cancel_paths)
-        skips = story_skip_matches(observation.get('words', []))
+        words = observation.get('words', [])
+        matches = observation.get('matches', {})
+        skips = story_skip_matches(words)
         if observation['state'] == 'sanity_prompt':
             raise ValueError('sanity_prompt: medicine and stone consumption remain disabled')
         if observation['state'] == 'video_resource_prompt':
-            choice = defer_video_download(observation.get('words', []))
+            choice = defer_video_download(words)
             if choice is not None:
                 self.click_match(choice)
                 return True
             return False
         if observation['state'] == 'story_confirm':
-            confirmed = observation.get('matches', {}).get('story_confirm')
+            confirmed = matches.get('story_confirm')
             if confirmed:
                 self.click_match(confirmed)
                 return True
-            buttons = [w for w in observation['words'] if w.get('score', 0) >= .85
+            buttons = [w for w in words if w.get('score', 0) >= .85
                        and w['text'].replace(' ', '') in ('确认', '确定', '跳过', '确认跳过', '✓', '√', '✔')
                        and w['box'][0] >= 640 and w['box'][1] >= 300]
             if len(buttons) == 1:
                 self.click_match(buttons[0])
                 return True
-        elif observation.get('matches', {}).get('story_skip') and observation['state'] in ('story', 'story_dialogue'):
-            self.click_match(observation['matches']['story_skip'])
+        elif matches.get('story_skip') and observation['state'] in ('story', 'story_dialogue'):
+            self.click_match(matches['story_skip'])
             return True
         elif skips and (observation.get('story_available') or observation['state'] == 'story_dialogue'):
             self.click_match(skips[0])
             return True
         elif observation['state'] == 'story_dialogue':
-            dialogue = [w for w in observation['words'] if w.get('score', 0) >= .7
+            dialogue = [w for w in words if w.get('score', 0) >= .7
                         and w['box'][1] >= 380 and w['box'][2] >= 150]
             if dialogue:
                 self.click_match(max(dialogue, key=lambda w: w['box'][2]))
@@ -438,7 +444,7 @@ class Vision(ReadOnlyCapture):
             if observation['state'] == 'home':
                 raise InterventionRequired('chapter_map_not_verified: stage searches the current chapter map; use navigate CODE --route FILE or inspect the activity entrance first')
             if observation['state'] in ('stage_ready', 'story_ready'):
-                if stage_matches(code, observation['stage_text']):
+                if stage_matches(code, observation.get('stage_text', [])):
                     return {**observation, 'stage_verified':True}
                 if closed_drawer or clicked_candidate:
                     raise ValueError('different_stage_open: close the stage drawer and inspect the map')
@@ -451,7 +457,7 @@ class Vision(ReadOnlyCapture):
             if observation['state'] == 'unknown':
                 time.sleep(.5)
                 continue
-            words = [w for w in observation['words'] if w.get('score',0) >= .85
+            words = [w for w in observation.get('words', []) if w.get('score',0) >= .85
                      and '解锁' not in w.get('text', '') and '通关' not in w.get('text', '')]
             enter = next((w for w in words if w['text'] == '前往章节'),None)
             target = next((w for w in words if w['text'].replace(' ','') == code),None)
@@ -512,6 +518,7 @@ class Vision(ReadOnlyCapture):
                 raise InterventionRequired('battle_active: home recovery does not abandon combat')
             if state in FORMATION_PAGES or ('roguelike_return' in getattr(self, 'templates', {}) and possible_formation(observation)):
                 raise InterventionRequired('formation_resume_required: inspect the preserved formation before resuming')
+            navigation = observation.get('matches', {})
             if actions >= 5:
                 raise ValueError('recovery_limit: homepage not verified after 5 actions')
             if state == 'base_exit_confirm' or '离开罗德岛基建' in observation.get('recognized_text', ''):
@@ -537,12 +544,12 @@ class Vision(ReadOnlyCapture):
             elif state in ('settlement','battle_report','failure'):
                 wait(self.controller.post_click(1200,620))
             elif state in ('roguelike_map', 'roguelike_rewards', 'roguelike_battle_report',
-                           'roguelike_hall_active', 'roguelike_hall_fresh') and observation.get('matches', {}).get('roguelike_back'):
-                self.click_match(observation['matches']['roguelike_back'])
-            elif observation.get('matches', {}).get('home_entry'):
-                self.click_match(observation['matches']['home_entry'])
-            elif observation.get('matches', {}).get('menu'):
-                self.click_match(observation['matches']['menu'])
+                           'roguelike_hall_active', 'roguelike_hall_fresh') and navigation.get('roguelike_back'):
+                self.click_match(navigation['roguelike_back'])
+            elif navigation.get('home_entry'):
+                self.click_match(navigation['home_entry'])
+            elif navigation.get('menu'):
+                self.click_match(navigation['menu'])
             else:
                 if state == 'unknown':
                     time.sleep(.5)

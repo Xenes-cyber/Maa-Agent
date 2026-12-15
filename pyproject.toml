@@ -39,15 +39,11 @@ version = {attr = "maa_agent.__version__"}
 
 [tool.pyright]
 include = [
-    "app/contracts.py", "app/schema.py", "app/errors.py",
+    "maa_agent.py", "app/contracts.py", "app/schema.py", "app/errors.py",
     "app/command_groups/summaries.py", "engine/execution/waiting.py",
 ]
 pythonVersion = "3.11"
 typeCheckingMode = "basic"
-
-# Source trees checked via their installed namespace alongside the direct checks.
-[tool.maa-agent]
-typecheck = ["game", "engine/execution"]
 
 [tool.ruff]
 target-version = "py311"

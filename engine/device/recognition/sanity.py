@@ -32,7 +32,7 @@ def home_sanity_roi(words):
 
 def home_sanity_extended_roi(words, image=None):
     label, roi = _home_numeric_region(words)
-    if roi is None:
+    if label is None or roi is None:
         return None
     x, y, width, height = roi
     hinted = any(re.fullmatch(r'0?\d{3}', w.get('text', '').strip()) and int(w['text'].strip()) >= 100 and

@@ -143,7 +143,7 @@ def _device_command(args):
         task = {'tasks': [{'type': 'Custom', 'params': {'task_names': [name]}}
                           for name in ('Terminal-Entry', 'Annihilation')]}
         execution = execute(settings, task, folder, 90)
-        result = vision.observe()
+        result = dict(vision.observe())
         result['execution'] = execution
         result['stage_verified'] = (result['state'] == 'stage_ready'
                                     and stage_matches(args.expected_stage, result['stage_text']))
@@ -216,8 +216,9 @@ def _report_error(error):
     detail: Failure = {'error': str(error), 'error_code': code, 'next': 'inspect_evidence'}
     if isinstance(error, ApprovalRequired):
         detail['next'] = 'preview_and_ask_user'
-    if hasattr(error, 'owners'):
-        detail.update(device_owners=error.owners, next='confirm_external_controller_then_close_its_idle_window',
+    owners = getattr(error, 'owners', None)
+    if owners is not None:
+        detail.update(device_owners=owners, next='confirm_external_controller_then_close_its_idle_window',
                       automatic_process_termination=False)
     if sys.stdout is not None:
         print(json.dumps(detail, ensure_ascii=False))
@@ -226,8 +227,8 @@ def _report_error(error):
 
 def main():
     # Windows' default code page must not corrupt Chinese OCR in JSON clients.
-    if hasattr(sys.stdout, 'reconfigure'):
-        sys.stdout.reconfigure(encoding='utf-8')
+    if reconfigure := getattr(sys.stdout, 'reconfigure', None):
+        reconfigure(encoding='utf-8')
     args = _parser().parse_args()
     if args.command == 'mcp':
         from .operations.mcp import serve

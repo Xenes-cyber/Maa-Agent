@@ -1,9 +1,11 @@
 """Formation evidence for renamed squad tabs and twelve-card layouts."""
 
+from ..contracts import FormationEvidence
+
 TAB_LEFTS = (150, 380, 650, 920)
 
 
-def tab_evidence(image):
+def tab_evidence(image) -> FormationEvidence:
     height, width = image.shape[:2]
     scores = []
     for left in TAB_LEFTS:

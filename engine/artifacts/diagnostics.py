@@ -5,8 +5,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from ..config import RUNS, read_json, write_json
+from ..contracts import Object
 from ..errors import NotFound
-from .log_reader import decode_callback, read_records, timestamp
+from .log_reader import decode_callback, read_records, required_timestamp
 
 
 def now():
@@ -15,7 +16,7 @@ def now():
 
 def maa_shots(root, since, until, limit=12):
     root = Path(root)
-    start, end = timestamp(since), timestamp(until)
+    start, end = required_timestamp(since), required_timestamp(until)
     shots = []
     for path in root.rglob('*_raw.png') if root.is_dir() else ():
         if path.is_symlink():
@@ -95,8 +96,8 @@ def _diagnostic_sources(run_id, log_dir, since, until):
         if not log_dir.is_dir():
             raise NotFound(f'not_found: log directory {log_dir}')
         roots.append(log_dir)
-    start = timestamp(since) if since else min((timestamp(w['started_at']) for w in windows), default=None)
-    end = timestamp(until) if until else max((timestamp(w.get('ended_at') or now()) for w in windows), default=None)
+    start = required_timestamp(since) if since else min((required_timestamp(w['started_at']) for w in windows), default=None)
+    end = required_timestamp(until) if until else max((required_timestamp(w.get('ended_at') or now()) for w in windows), default=None)
     if start and end and start > end:
         raise ValueError('until must follow since')
     return folder, roots, start, end
@@ -119,7 +120,7 @@ def _record_step(facts, details, found, stamp, source):
 
 
 def _collect_facts(records):
-    facts = {key: [] for key in ('steps', 'tried', 'ocr', 'waits', 'screencap_failures', 'errors', 'taskchains')}
+    facts: Object = {key: [] for key in ('steps', 'tried', 'ocr', 'waits', 'screencap_failures', 'errors', 'taskchains')}
     facts.update(last_match=None)
     truncated = False
     ocr_seen = {}
@@ -166,7 +167,9 @@ def _collect_facts(records):
     facts['ocr'] = list(ocr_seen.values())
     for row in facts['waits']:
         row.pop('_open', None)
-        row['seconds'] = (timestamp(row['last']) - timestamp(row['first'])).total_seconds() if row['last'] and row['first'] else None
+        row['seconds'] = None
+        if row['last'] and row['first']:
+            row['seconds'] = (required_timestamp(row['last']) - required_timestamp(row['first'])).total_seconds()
     return facts, truncated
 
 

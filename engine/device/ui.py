@@ -118,7 +118,7 @@ def batch(settings, source, *, fast_clicks=False):
     return result
 
 
-def compact_batch(result):
+def compact_batch(result: dict) -> dict:
     value = compact(result)
     for step in value.get('steps', []):
         if 'observation' not in step:

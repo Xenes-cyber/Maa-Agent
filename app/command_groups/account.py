@@ -137,8 +137,8 @@ def dispatch(args):
                 import sys
                 if sys.stdin is None:
                     raise ValueError('--facts-json - requires a readable stdin stream')
-                if hasattr(sys.stdin, 'reconfigure'):
-                    sys.stdin.reconfigure(encoding='utf-8')
+                if reconfigure := getattr(sys.stdin, 'reconfigure', None):
+                    reconfigure(encoding='utf-8')
                 text = sys.stdin.read()
             facts = json.loads(text.lstrip('\ufeff'))
             if not isinstance(facts, dict):
