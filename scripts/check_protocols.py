@@ -30,6 +30,7 @@ def synthetic_server():
             self.count += 1
             self.last_image = np.zeros((720, 1280, 3), dtype=np.uint8)
             self.last_image[0, 0] = (20, 30, self.count)
+            self.last_image[100:460, 200:840] = (10, 50, 90)
             return {'observed_at': '2026-12-13T00:00:00Z', 'screenshot': None,
                     'state': 'settlement', 'stars': 3, 'words': [{'text': '中文测试'}], 'count': self.count}
 
@@ -61,6 +62,29 @@ async def check_server(root, *, synthetic):
             checked = await client.call_tool('verify', {'full': True})
             assert checked.structuredContent['words'][0]['text'] == '中文测试'
             assert checked.structuredContent['outcome'] == 'full_clear' and checked.structuredContent['count'] == 2
+            request = {'image': True, 'roi': [200, 100, 640, 360], 'max_width': 320}
+            crop = await client.call_tool('observe', request)
+            assert not crop.isError, crop.content
+            info = crop.structuredContent['image_info']
+            assert info['roi'] == request['roi'] and info['size'] == [320, 180]
+            with Image.open(io.BytesIO(base64.b64decode(crop.content[1].data))) as decoded:
+                assert decoded.size == (320, 180) and decoded.getpixel((0, 0)) == (90, 50, 10)
+            request['deduplicate'] = True
+            first = await client.call_tool('observe', request)
+            assert not first.isError and len(first.content) == 2
+            again = await client.call_tool('verify', request)
+            assert not again.isError and len(again.content) == 1
+            repeat = again.structuredContent
+            assert repeat['outcome'] == 'full_clear' and repeat['count'] == 5
+            assert repeat['image_info']['omitted'] is True
+            assert repeat['image_info']['sha256'] == first.structuredContent['image_info']['sha256']
+            resized = await client.call_tool('observe', {**request, 'max_width': 160})
+            assert len(resized.content) == 2
+            for count in (7, 8):
+                changed = await client.call_tool('observe', {'image': True, 'deduplicate': True})
+                assert changed.structuredContent['count'] == count and len(changed.content) == 2
+                assert changed.structuredContent['image_info']['omitted'] is False
+            assert (await client.call_tool('observe', {'image': True, 'roi': [1, 1, 1280, 720]})).isError
         else:
             result = await client.call_tool('poll', {'run_id': 'abc', 'wait': 1})
             assert not result.isError and result.structuredContent['game_result'] == 'failed', result.content

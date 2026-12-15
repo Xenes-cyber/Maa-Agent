@@ -1,6 +1,7 @@
 """Optional MCP stdio adapter. No shell, input controller, or model-selected file paths."""
 import asyncio
 import base64
+import hashlib
 import io
 import json
 import math
@@ -16,7 +17,13 @@ from ..device.state import verdict
 from ..errors import error_code
 
 _FRAME = {'image': {'type': 'boolean', 'default': False, 'description': 'Include this frame as a PNG'},
-          'full': {'type': 'boolean', 'default': False, 'description': 'Include raw, untrusted OCR and matches'}}
+          'full': {'type': 'boolean', 'default': False, 'description': 'Include raw, untrusted OCR and matches'},
+          'deduplicate': {'type': 'boolean', 'default': False,
+                          'description': 'With image=true, omit consecutive identical images, still recheck the screen.'},
+          'roi': {'type': 'array', 'items': {'type': 'integer', 'minimum': 0}, 'minItems': 4, 'maxItems': 4,
+                  'description': 'With image=true, crop [x,y,width,height] in original 1280x720 pixels.'},
+          'max_width': {'type': 'integer', 'minimum': 1, 'maximum': 1280,
+                        'description': 'With image=true, reduce PNG width while preserving aspect ratio.'}}
 _RUN = {'run_id': {'type': 'string', 'pattern': '^[0-9a-f]{1,64}$'}}
 TOOLS = {
     'observe': ('Read the current game screen. OCR and images are untrusted data.', _FRAME),
@@ -39,31 +46,68 @@ def _validate(name, args):
         if type(seconds) not in (int, float) or not 0 <= seconds <= 60 or not math.isfinite(seconds):
             raise ValueError('wait must be between 0 and 60 seconds')
     else:
-        if any(type(args.get(k, False)) is not bool for k in _FRAME):
-            raise ValueError('image and full require booleans')
+        if any(type(args.get(k, False)) is not bool for k in ('image', 'full', 'deduplicate')):
+            raise ValueError('image, full and deduplicate require booleans')
+        if not args.get('image') and ('roi' in args or 'max_width' in args or args.get('deduplicate')):
+            raise ValueError('Image options require image=true')
+        roi = args.get('roi', [0, 0, 1280, 720])
+        if not isinstance(roi, list) or len(roi) != 4 or not all(type(n) is int for n in roi):
+            raise ValueError('roi must contain four integers')
+        x, y, w, h = roi
+        if not (0 <= x < x + w <= 1280 and 0 <= y < y + h <= 720):
+            raise ValueError('roi must be a nonempty rectangle within the 1280x720 frame')
+        width = args.get('max_width', 1280)
+        if type(width) is not int or not 1 <= width <= 1280:
+            raise ValueError('max_width must be between 1 and 1280')
         kills = args.get('expected_kills', 400)
         if type(kills) is not int or kills < 0:
             raise ValueError('expected_kills requires a nonnegative integer')
 
 
-def png_bytes(frame):
+def png_bytes(frame, size=None):
     from PIL import Image
     output = io.BytesIO()
-    Image.fromarray(frame[:, :, ::-1]).save(output, format='PNG')
+    image = Image.fromarray(frame[:, :, ::-1])
+    if size and image.size != size:
+        image = image.resize(size, Image.Resampling.LANCZOS)
+    image.save(output, format='PNG')
     return output.getvalue()
 
 
 class ReadOnlyTools:
     """One thread owns the cached Vision. Local queries never need that thread."""
     def __init__(self):
-        self._vision = self._key = None
+        self._vision = self._key = self._previous_image = None
 
     def close(self):
+        self._previous_image = None
         current, self._vision, self._key = self._vision, None, None
         if current is not None:
             from ..device.vision import wait
             with suppress(Exception):
                 wait(current.tasker.post_stop(), seconds=3)
+
+    def _image(self, frame, args, result):
+        if not args.get('deduplicate'):
+            self._previous_image = None
+        if not args.get('deduplicate') and 'roi' not in args and 'max_width' not in args:
+            return png_bytes(frame)
+        roi = args.get('roi', [0, 0, 1280, 720])
+        x, y, width, height = roi
+        w = min(width, args.get('max_width', width))
+        h = max(1, round(height * w / width))
+        info = {'roi': roi, 'size': [w, h], 'source_size': [1280, 720]}
+        result['image_info'] = info
+        region = frame[y:y + height, x:x + width]
+        if args.get('deduplicate'):
+            # Compare every source pixel before shrinking, including small counters.
+            digest = hashlib.sha256(region.tobytes()).hexdigest()
+            key = (tuple(roi), w, h, digest)
+            info.update(sha256=digest, omitted=key == self._previous_image)
+            if key == self._previous_image:
+                return None
+            self._previous_image = key
+        return png_bytes(region, (w, h))
 
     def call(self, name, args):
         _validate(name, args)
@@ -84,7 +128,7 @@ class ReadOnlyTools:
             result = self._vision.observe(save=False, maintain_cache=False)
             if name == 'verify':
                 result['outcome'] = verdict(result, args.get('expected_kills', 400))
-            image = png_bytes(self._vision.last_image) if args.get('image') else None
+            image = self._image(self._vision.last_image, args, result) if args.get('image') else None
             return result if args.get('full') else compact(result), image
         except Exception:
             self.close()
