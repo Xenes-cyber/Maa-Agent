@@ -65,13 +65,23 @@ channels. Use local folders that support [junctions](https://learn.microsoft.com
 and keep the project outside the desktop installation. Setup rolls back new
 links and files on failure. It leaves existing settings and desktop files intact.
 
-For older generated configurations that set only `core_dir` and `resource_dir`,
-keep a backup of the settings and the connection profile. To adopt desktop
-sharing, move those two local files aside, rerun setup with the original
-connection options and `--maa-dir`, then restore any custom options. Leave
-`data_dir` pointing at the new bridge. Run `doctor` and inspect the
-`configuration`, `maa_core` and `resources` checks. See [Profiles and ADB](#profiles-and-adb)
-to edit a connection manually.
+### Change a local profile
+
+Stop outstanding tasks first. `setup --write` still refuses to overwrite files.
+Use explicit changes for an existing `config/agent.toml` and a single local
+`config/profiles/default.json` ADB profile. For example, to update just the
+port, run `maa-agent setup --reconfigure --address 127.0.0.1:16416`. Options
+`--adb`, `--cli`, `--client-type`, `--maa-dir` and `--no-maa-dir` can also be
+set explicitly. There is no emulator discovery during this step.
+
+Both files are saved byte-for-byte under `data/setup-backups/<id>/` before
+replacement. A write failure rolls back replaced files. An active controller,
+conflicting overrides, external profiles or unsupported settings layouts
+block the update. Review custom profiles [manually](#profiles-and-adb).
+Switching desktop versions creates a separate `data/maa-desktop-<id>`
+and retains old junctions and logs. To roll back, stop tasks, restore
+both files from `backup` to the same relative paths under `config/` and
+run `maa-agent doctor`. Check `configuration`, `maa_core` and `resources`.
 
 When ADB is connected, `doctor` reads `wm size` and prefers Android's override
 size. A portrait, non-16:9 or unknown display produces a warning. Rotation

@@ -304,10 +304,15 @@ class Settings:
 
 
 def write_json(path, value):
+    text = json.dumps(value, ensure_ascii=False, indent=2) + '\n'
+    write_bytes(path, text.replace('\n', os.linesep).encode('utf-8'))
+
+
+def write_bytes(path, content):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f'.{path.name}.{os.getpid()}.{uuid4().hex[:8]}.tmp')
     try:
-        tmp.write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+        tmp.write_bytes(content)
         deadline = time.monotonic() + 2
         while True:
             try:

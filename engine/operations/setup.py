@@ -12,6 +12,7 @@ from .. import config
 from ..execution.ownership import _process_rows
 from .cli_install import cli_directory, install_cli
 from .emulators import ADB_NAMES, PLAYERS, address_hints
+from .reconfigure import reconfigure
 
 
 def running_paths():
@@ -193,8 +194,8 @@ def _separate_data(data, desktop):
     return data.resolve() == data and not data.is_relative_to(desktop)
 
 
-def _bridge(desktop, rollback):
-    data = config.desktop_data_dir()
+def _bridge(desktop, rollback, *, data=None):
+    data = data or config.desktop_data_dir()
     if not _separate_data(data, desktop):
         raise ValueError('Choose separate local project and desktop directories or use --no-maa-dir')
     data.mkdir(parents=True, exist_ok=False)
@@ -248,11 +249,13 @@ def _conflicting_overrides(cli, desktop):
 
 def setup(args):
     if args.install_cli:
-        if args.cli or args.adb or args.address or args.maa_dir or args.no_maa_dir:
+        if args.cli or args.adb or args.address or args.maa_dir or args.no_maa_dir or args.client_type:
             raise ValueError('Install maa-cli separately, then select emulator options with --detect')
         return install_cli(args.cli_archive)
     if args.cli_archive:
         raise ValueError('--cli-archive requires --install-cli')
+    if args.reconfigure:
+        return reconfigure(args, _bridge)
     warnings = []
     candidates = _discover(args, warnings)
     selected = {k: values[0] if len(values) == 1 else None for k, values in candidates.items()}
@@ -295,7 +298,7 @@ def setup(args):
         if not profile.resolve().is_relative_to(config.ROOT) or not settings.resolve().is_relative_to(config.ROOT):
             raise ValueError('Setup paths must remain inside the selected project home')
         with ExitStack() as rollback:
-            result['written'] = _write_files(settings, profile, selected, args.client_type, rollback)
+            result['written'] = _write_files(settings, profile, selected, args.client_type or 'Official', rollback)
             rollback.pop_all()
         result['next'] = 'doctor'
     return result
