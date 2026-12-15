@@ -87,6 +87,8 @@ Try asking, “What screen is the game on? Just look, don't tap anything.” Whe
 <details>
 <summary>Manual setup and checks in PowerShell</summary>
 
+For machine-readable JSON contracts, run `maa-agent schema` to list names and `maa-agent schema poll` to get a self-contained Draft 2020-12 schema. [Contract reference](./cli-contract.md#机器可读契约).
+
 For a local [read-only MCP connection](./agent-integration.md#可选的只读-mcp), install the `mcp` extra and configure your client to run `maa-agent mcp` over stdio. Tools include `observe`, `verify`, `poll` and `why`. Request `image: true` only if the client is allowed to receive screenshots.
 
 On Windows, prepare Git, Python 3.11 or later, ADB, [maa-cli](https://github.com/MaaAssistantArknights/maa-cli) and MAA Core resources. You can reuse desktop MAA resources. If you need maa-cli, run `.venv\Scripts\python.exe -m maa_agent setup --install-cli` after installing this project to verify and install the Windows x64 binary.

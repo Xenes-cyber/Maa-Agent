@@ -2,6 +2,7 @@
 
 from ..battle.intel import table
 from ..config import read_json
+from ..contracts import TrainingEstimate
 from ..errors import UpstreamFormat
 from .account import account_folder, inventory_counts, validate_facts
 from .currency import inventory_reading
@@ -84,7 +85,7 @@ def _report(needs, stock, source, items, building):
             'shortages': shortages, 'unresolved': needs.unresolved, 'precision_limited': sorted(limited)}
 
 
-def plan_training(source, key='current', directory=None):
+def plan_training(source, key='current', directory=None) -> TrainingEstimate:
     plans, _ = read_plans(source, planning=True)
     roster, depot, stock, lmd_source = _snapshots(key)
     need_modules = any('modules' in plan or any(step['kind'] == 'module' for step in plan.get('steps', []))

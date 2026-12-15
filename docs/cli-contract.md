@@ -2,6 +2,32 @@
 
 使用 `maa-agent 命令` 或 `python -m maa_agent 命令`。普通命令在标准输出写一个 UTF-8 JSON 对象，`ui session` 按行读写 JSON。可用 `--help` 查看输入参数。下表列出判断结果常用的字段，字段可能随任务阶段和证据是否齐全而缺省。
 
+## 机器可读契约
+
+运行 `maa-agent schema` 列出名称，`maa-agent schema poll` 等命令直接输出独立的 [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12)，无需账号、模拟器和联网。普通命令的附加证据字段允许扩展。`schema` 不需要安装验证库。
+
+| 用途 | 契约名称 |
+| --- | --- |
+| 养成预算、执行输入 | `training-plan`、`raise-plan`。预算可用顶层 `modules`，执行需要完整步骤 |
+| 连推、导航输入 | `manifest`、`route` |
+| 任务和观察输出 | `result`、`poll`、`handoff`、`observe`、`error` |
+| 养成预算与默认战斗摘要 | `plan-training`、`intel-stage`、`copilot-search` |
+
+以下示例使用可选的 `jsonschema` 校验已保存的查询结果。把 `poll.json` 换成实际文件。旧记录缺字段时应保留原文并重新核对。
+
+```python
+import json
+import subprocess
+from pathlib import Path
+from jsonschema import Draft202012Validator
+
+schema = json.loads(subprocess.check_output(["maa-agent", "schema", "poll"]))
+result = json.loads(Path("poll.json").read_text(encoding="utf-8-sig"))
+Draft202012Validator(schema).validate(result)
+```
+
+结构校验通过后仍要用 `advance-chain --check-only` 核对地图和作业，按原流程核对屏幕文字、区域边界、账号与消耗授权。游戏胜负也要单独判断。排障时，真实异常优先使用业务错误类型，旧记录只按已知错误标识识别，路径或 OCR 中的同名词不会改变退出码。
+
 ## 先判断调用，再判断任务
 
 1. 保存退出码，解析整个 JSON。失败时先看 `error_code`、`error` 和 `next`。

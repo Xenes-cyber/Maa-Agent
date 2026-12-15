@@ -92,6 +92,9 @@ def add_job_control(sub):
 
 
 def dispatch(args):
+    if args.command == 'schema':
+        from ..schema import schema
+        return True, schema(args.name)
     if args.command == 'setup':
         from ..operations.setup import setup
         return True, setup(args)

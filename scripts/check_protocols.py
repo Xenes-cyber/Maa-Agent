@@ -3,6 +3,8 @@ import asyncio
 import base64
 import io
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -28,7 +30,8 @@ def synthetic_server():
             self.count += 1
             self.last_image = np.zeros((720, 1280, 3), dtype=np.uint8)
             self.last_image[0, 0] = (20, 30, self.count)
-            return {'state': 'settlement', 'stars': 3, 'words': [{'text': '中文测试'}], 'count': self.count}
+            return {'observed_at': '2026-12-13T00:00:00Z', 'screenshot': None,
+                    'state': 'settlement', 'stars': 3, 'words': [{'text': '中文测试'}], 'count': self.count}
 
     settings = Settings(Path('missing'), Path('.'), Path('missing'), 'offline', resources=Path('.'))
     with patch.object(Settings, 'load', return_value=settings), patch('maa_agent.device.vision.Vision', Capture):
@@ -48,6 +51,9 @@ async def check_server(root, *, synthetic):
             observation = await client.call_tool('observe', {'image': True})
             assert not observation.isError, observation.content
             assert observation.structuredContent['count'] == 1 and 'words' not in observation.structuredContent
+            from jsonschema import validate
+            from maa_agent.schema import schema
+            validate(observation.structuredContent, schema('observe'))
             image = observation.content[1]
             assert image.type == 'image' and image.mimeType == 'image/png'
             with Image.open(io.BytesIO(base64.b64decode(image.data))) as decoded:
@@ -64,6 +70,71 @@ async def check_server(root, *, synthetic):
             assert not (root / 'data/runs/abc/cancel').exists()
 
 
+def check_schemas(root):
+    from jsonschema import Draft202012Validator
+    from maa_agent.command_groups.summaries import search_summary, stage_summary
+    from maa_agent.config import write_json
+
+    from maa_agent import config
+
+    env = {k: v for k, v in os.environ.items() if not k.startswith('MAA_')}
+    env.update(MAA_AGENT_ROOT=str(root), PYTHONUTF8='1')
+
+    def cli(*args, status=0):
+        proc = subprocess.run([sys.executable, '-m', 'maa_agent', *args], env=env, check=False,
+                              capture_output=True, encoding='utf-8', timeout=20)
+        assert proc.returncode == status, (args, proc.stdout, proc.stderr)
+        return json.loads(proc.stdout)
+
+    catalog = cli('schema')
+    validators = {}
+    for name in catalog['inputs'] + catalog['outputs']:
+        document = cli('schema', name)
+        Draft202012Validator.check_schema(document)
+        validators[name] = Draft202012Validator(document)
+    validators['error'].validate(cli('poll', 'invalid', status=2))
+    result = cli('poll', 'abc')
+    for name in ('result', 'poll'):
+        validators[name].validate(result)
+    validators['handoff'].validate(result['handoff'])
+    assert not validators['poll'].is_valid({**result, 'executor': 'made_up'})
+    assert not validators['poll'].is_valid({**result, 'handoff': {'next': 'poll'}})
+
+    plan = Path('docs/examples/raising-plan.json')
+    example = json.loads(plan.read_text(encoding='utf-8'))
+    validators['raise-plan'].validate(example)
+    validators['training-plan'].validate([example, {'operator': '乙', 'modules': {'HEX-X': 3}}])
+    validators['manifest'].validate([{'stage': '1-7', 'file': 'plan.json'}, {'stage': '1-8', 'type': 'story'}])
+    validators['route'].validate([{'action': 'clickword', 'expect_state': 'home', 'text': '终端'}])
+    for name, invalid in [
+            ('raise-plan', {'operator': '甲', 'modules': {'HEX-X': 1}}),
+            ('training-plan', {'operator': '甲', 'native': {'skill_mastery': [1, 5, 0]}}),
+            ('training-plan', {'operator': '甲', 'native': {'elite': True}}),
+            ('training-plan', {'operator': '甲', 'modules': {' ': 1}}),
+            ('training-plan', {'operator': '甲', 'steps': [{'kind': 'skill', 'target': 1}]}),
+            ('manifest', [{'stage': '1-7'}]),
+            ('manifest', [{'stage': '1-7', 'file': 'a', 'borrow_missing': True, 'save_auto_deploy': True}]),
+            ('route', [{'action': 'click', 'values': [10, 20]}]),
+            ('route', [{'action': 'click', 'values': [10], 'expect_state': 'home'}])]:
+        assert not validators[name].is_valid(invalid), (name, invalid)
+
+    account = root / 'data/accounts/current'
+    write_json(account / 'roster.json', {'account': {'key': 'current'}, 'scan_complete': True, 'operators': []})
+    write_json(account / 'depot.json', {'account': 'current', 'scan_complete': True, 'items': {}})
+    tables = root / 'tables'
+    for name in ('character_table', 'gamedata_const', 'building_data', 'item_table'):
+        write_json(tables / f'{name}.json', {'items': {}, 'expItems': {}} if name == 'item_table' else {})
+    estimate = cli('plan-training', str(plan), '--game-data', str(tables))
+    validators['plan-training'].validate(estimate)
+    assert estimate['status'] == 'incomplete'
+    with patch.object(config, 'RUNTIME', root / 'cache'):
+        validators['copilot-search'].validate(search_summary({'candidates': [], 'rejected': [], 'stage': '1-7'}))
+    validators['intel-stage'].validate(stage_summary({
+        'stage': {'code': '1-7'}, 'file': 'stage.json', 'tiles': {'width': 0, 'height': 0, 'cells': []},
+        'enemies': [], 'routes': [], 'unavailable_routes': []}))
+    print(f'Validated {len(validators)} JSON Schemas, actual CLI outputs and rejected fixtures')
+
+
 async def check():
     with TemporaryDirectory(prefix='maa-protocols-') as base:
         root = Path(base) / '离线测试'
@@ -71,6 +142,7 @@ async def check():
         run.mkdir(parents=True)
         (run / 'result.json').write_text(json.dumps({'executor': 'failed', 'game_result': 'failed',
                                                      'run_id': 'abc'}), encoding='utf-8')
+        check_schemas(root)
         async with asyncio.timeout(60):
             await check_server(root, synthetic=False)
             await check_server(root, synthetic=True)

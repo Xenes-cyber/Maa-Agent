@@ -7,6 +7,7 @@ from pathlib import Path
 from ..artifacts.observations import save_observation
 from ..battle.formation import cells, empty_card, tab_evidence
 from ..config import RUNTIME, file_lock, option
+from ..contracts import Observation
 from ..errors import InterventionRequired, PendingOperation
 from ..execution.cancellation import check_cancel
 from ..operations.resources import metadata
@@ -172,7 +173,7 @@ class Vision(ReadOnlyCapture):
         result = self.recognize('TemplateMatch', JTemplateMatch(template=templates, threshold=[.9] * len(templates), roi=region), image)
         return result.raw_detail.get('best') if result.hit else None
 
-    def observe(self, save=True, evidence_dir=None, *, detail='full', name=None, maintain_cache=True):
+    def observe(self, save=True, evidence_dir=None, *, detail='full', name=None, maintain_cache=True) -> Observation:
         from maa.pipeline import JOCR
         if detail not in ('full', 'state', 'story'):
             raise ValueError('Observation detail uses full, state or story')

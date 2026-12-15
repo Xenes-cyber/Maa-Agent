@@ -5,6 +5,7 @@ from uuid import uuid4
 from ..artifacts.evidence import copy_evidence
 from ..artifacts.retention import retain_observation, retention_scope
 from ..config import RUNS, Settings, read_json, write_json
+from ..contracts import BudgetPlan, TrainingPlan
 from ..device.actions import screen_action, validate_screen_action
 from ..device.labels import assertions, matching
 from ..errors import InterventionRequired
@@ -83,7 +84,7 @@ def _exact_label(label, value):
             and all(str(choice) == str(value) for choice in choices))
 
 
-def validate_plan(plan, *, planning=False):
+def validate_plan(plan, *, planning=False) -> TrainingPlan | BudgetPlan:
     if not isinstance(plan, dict) or not isinstance(plan.get('native', {}), dict):
         raise ValueError('Training plans and native targets must be JSON objects')
     if not isinstance(plan.get('operator'), str) or not plan['operator'].strip():

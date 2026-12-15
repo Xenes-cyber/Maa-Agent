@@ -21,6 +21,7 @@ from ..config import (
     worker_directory,
     write_json,
 )
+from ..contracts import Handoff, Poll
 from ..device.state import stage_matches, verdict
 from ..errors import InterventionRequired, saved_error_code
 from . import TERMINAL_EXECUTORS, isolation, leases
@@ -287,7 +288,7 @@ def worker(run_id):
         write_json(folder / 'result.json', result)
 
 
-def poll(run_id, *, wait=0):
+def poll(run_id: str, *, wait: float = 0) -> Poll:
     folder = run_folder(run_id)
     result = wait_for_change(lambda: read_json(folder / 'result.json'), wait)
     if code := saved_error_code(result):
@@ -312,7 +313,7 @@ def poll(run_id, *, wait=0):
     return result
 
 
-def handoff_summary(folder, result):
+def handoff_summary(folder: Path, result: dict) -> Handoff:
     """Describe saved evidence for an agent without inferring current game state."""
     context = result.get('context')
     warnings = []

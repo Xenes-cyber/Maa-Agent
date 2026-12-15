@@ -4,6 +4,7 @@ from collections import Counter
 from graphlib import CycleError, TopologicalSorter
 from typing import TypedDict
 
+from ..contracts import MaterialBalance
 from ..errors import UpstreamFormat
 
 LMD = '4001'
@@ -15,15 +16,6 @@ class Recipe(TypedDict):
     room: str
     yield_count: int
     costs: Counter[str]
-
-
-class MaterialBalance(TypedDict):
-    name: str
-    direct: int
-    required: int
-    available: int
-    credited: int
-    missing: int
 
 
 def amount(value, minimum=0):
