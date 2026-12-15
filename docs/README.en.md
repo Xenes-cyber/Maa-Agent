@@ -87,7 +87,7 @@ Try asking, “What screen is the game on? Just look, don't tap anything.” Whe
 <details>
 <summary>Manual setup and checks in PowerShell</summary>
 
-On Windows, prepare Git, Python 3.11 or later, ADB, [maa-cli](https://github.com/MaaAssistantArknights/maa-cli) and MAA Core resources. You can reuse desktop MAA resources. Install maa-cli separately.
+On Windows, prepare Git, Python 3.11 or later, ADB, [maa-cli](https://github.com/MaaAssistantArknights/maa-cli) and MAA Core resources. You can reuse desktop MAA resources. If you need maa-cli, run `.venv\Scripts\python.exe -m maa_agent setup --install-cli` after installing this project to verify and install the Windows x64 binary.
 
 Download the project and check the connection.
 

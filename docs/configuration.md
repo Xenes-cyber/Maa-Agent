@@ -2,7 +2,15 @@
 
 ## First run
 
-Keep existing working settings. For a new installation, install maa-cli and run
+Keep existing working settings. If maa-cli is missing on Windows x64, run
+`maa-agent setup --install-cli`. To use a downloaded copy, pass
+`--cli-archive PATH` with [the official v0.7.8 Windows x64 ZIP](https://github.com/MaaAssistantArknights/maa-cli/releases/tag/v0.7.8).
+Both routes verify SHA-256 `46031656d7455f92a77396fe6119483c45d1f2472443b29f7cff89b29a720ceb`
+before installing `maa.exe` and its license notices under `data/tools/maa-cli-0.7.8`.
+This explicit step never overwrites an installation, runs the binary, edits PATH
+or installs Core resources.
+
+Once maa-cli is available, run
 `maa-agent setup --detect`. It checks local Windows installation paths, running
 ADB processes and supported MuMu instance metadata. It can list devices on a
 running ADB service. It sends no game input and writes no configuration.

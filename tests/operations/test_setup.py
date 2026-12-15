@@ -1,9 +1,11 @@
+import hashlib
 import json
 import os
 import subprocess
 import tomllib
 from pathlib import Path
 from unittest.mock import patch
+from zipfile import ZipFile
 
 from maa_agent.config import local_options as real_options
 
@@ -56,6 +58,30 @@ class SetupTests(CliTest):
         self.assertFalse(self.profile.exists())
         self.assertEqual(result['written'], [])
         self.assertFalse(self.bridge.exists())
+
+    def test_pinned_cli_archive_is_verified_before_install_and_never_overwrites(self):
+        archive = self.root / 'CLI 安装包.zip'
+        with ZipFile(archive, 'w') as out:
+            out.writestr('maa.exe', b'test exe')
+            out.writestr('licenses.md', b'license')
+        command = ('setup', '--install-cli', '--cli-archive', archive)
+        with patch('subprocess.run', side_effect=AssertionError('No executable should be started')):
+            code, result = self.invoke(*command)
+            self.assertIn('SHA-256', result.get('error', ''))
+            self.assertFalse((self.root / 'data').exists())
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            with patch('maa_agent.operations.cli_install.ARCHIVE_SHA256', digest):
+                code, result = self.invoke(*command)
+                self.assertEqual(code, 0, result)
+                exe = Path(result['cli'])
+                self.assertEqual(exe.read_bytes(), b'test exe')
+                self.assertEqual((exe.parent / 'licenses.md').read_bytes(), b'license')
+                self.assertFalse(self.toml.exists())
+                exe.write_bytes(b'protected')
+                self.assertNotEqual(self.invoke(*command)[0], 0)
+                self.assertEqual(exe.read_bytes(), b'protected')
+        self.assertEqual(self.invoke('setup', '--detect')[1]['selected']['cli'], str(exe))
+        self.assertEqual(self.invoke('setup', '--cli-archive', archive)[0], 2)
 
     def test_doctor_previews_override_size_without_reading_the_screen(self):
         def adb(args, **kwargs):

@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .. import config
 from ..execution.ownership import _process_rows
+from .cli_install import cli_directory, install_cli
 
 
 def running_paths():
@@ -129,7 +130,7 @@ def _distinct_adb(paths):
 
 def _discover(args, warnings):
     running = running_paths()
-    roots = {p.parent for p in running} | set(installed_roots())
+    roots = {p.parent for p in running} | set(installed_roots()) | {cli_directory()}
     roots.update(_adb_installation(path)[0] for path in running)
     cli = args.cli or os.environ.get('MAA_AGENT_CLI')
     if not cli and (on_path := shutil.which('maa')):
@@ -243,6 +244,12 @@ def _conflicting_overrides(cli, desktop):
 
 
 def setup(args):
+    if args.install_cli:
+        if args.cli or args.adb or args.address or args.maa_dir or args.no_maa_dir:
+            raise ValueError('Install maa-cli separately, then select emulator options with --detect')
+        return install_cli(args.cli_archive)
+    if args.cli_archive:
+        raise ValueError('--cli-archive requires --install-cli')
     warnings = []
     candidates = _discover(args, warnings)
     selected = {k: values[0] if len(values) == 1 else None for k, values in candidates.items()}
@@ -253,7 +260,7 @@ def setup(args):
     existing = [str(p) for p in (settings, profile, *(profile.with_suffix(s) for s in ('.toml', '.yaml', '.yml')))
                 if p.exists() or p.is_symlink()]
     if 'cli' in missing:
-        warnings.append('Install maa-cli separately or pass --cli. The desktop MAA executable is not maa-cli.')
+        warnings.append('Use setup --install-cli or pass --cli. The desktop MAA executable is not maa-cli.')
     if 'cli' in ambiguous:
         warnings.append('Select the intended maa-cli executable with --cli PATH.')
     if 'adb' in missing or 'adb' in ambiguous:

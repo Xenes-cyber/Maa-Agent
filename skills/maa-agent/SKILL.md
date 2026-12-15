@@ -16,6 +16,7 @@ maa-agent doctor
 maa-agent observe --full
 ```
 
+- 缺少 maa-cli 时，获准安装后用 `maa-agent setup --install-cli`，再重新探测。
 - 查看 `selected`，逐项核对模拟器、ADB 和 maa-cli。多开时指定 `--address` 和 `--adb`。桌面版可通过 `--maa-dir` 复用资源，已有独立资源用 `--no-maa-dir`。
 - 已有配置先用 `doctor`。只有首次配置、选中目标正确且 `can_write` 为真时，原样保留探测参数，把 `--detect` 换成 `--write`。失败时读 `missing`、`ambiguous` 和 `warnings`。
 - `doctor.ok` 为假时先看失败项的 `fix`。观察仅截图。下例是返回值节选，首页仍需核对账号。

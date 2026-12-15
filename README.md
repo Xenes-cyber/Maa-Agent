@@ -86,7 +86,7 @@
 <details>
 <summary>手动安装与检查（熟悉 PowerShell 的用户可展开）</summary>
 
-先在 Windows 上准备 Git、Python 3.11 或更高版本、ADB、[maa-cli](https://github.com/MaaAssistantArknights/maa-cli) 和 MAA Core 资源。可以复用桌面版 MAA 的资源，但仍要单独安装 maa-cli。
+先在 Windows 上准备 Git、Python 3.11 或更高版本、ADB、[maa-cli](https://github.com/MaaAssistantArknights/maa-cli) 和 MAA Core 资源。桌面版 MAA 能提供 Core 和资源。缺少 maa-cli 时，装好本项目后可运行 `.venv\Scripts\python.exe -m maa_agent setup --install-cli`，自动校验并安装 Windows x64 版。
 
 打开 PowerShell，下载项目并检查环境。
 

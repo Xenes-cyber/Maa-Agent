@@ -67,6 +67,8 @@ def add_doctor(sub):
     mode = setup.add_mutually_exclusive_group()
     mode.add_argument('--detect', action='store_true', help='Preview candidates and missing tools (default)')
     mode.add_argument('--write', action='store_true', help='Create a new agent.toml and default.json if both are absent')
+    mode.add_argument('--install-cli', action='store_true', help='Install the pinned Windows x64 maa-cli with SHA-256 verification')
+    setup.add_argument('--cli-archive', type=Path, help='Use the official local ZIP with --install-cli')
     setup.add_argument('--cli', type=Path, help='Path to maa-cli, separate from the desktop application')
     setup.add_argument('--adb', type=Path)
     setup.add_argument('--address', help='Explicit ADB serial, especially for multiple emulator instances')
