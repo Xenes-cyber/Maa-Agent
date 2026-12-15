@@ -117,6 +117,10 @@ class OperatorCosts:
     def _skill(self, target):
         if self.skill is None:
             self.needs.unknown(self.name, 'skill_level')
+            # Only the cap fixes the projected rank. A lower target may
+            # already have been exceeded, so it cannot price a later upgrade.
+            if target == 7:
+                self.skill = target
             return
         rows = self.character['allSkillLvlup']
         if target > len(rows) + 1:
