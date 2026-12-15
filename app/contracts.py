@@ -19,12 +19,25 @@ class Failure(TypedDict):
     automatic_process_termination: NotRequired[Literal[False]]
 
 
+ImageSize = Annotated[list[Positive], ('minItems', 2), ('maxItems', 2)]
+
+
+class ImageInfo(TypedDict):
+    """Optional MCP image metadata in original screen coordinates."""
+    roi: Rectangle
+    size: ImageSize
+    source_size: ImageSize
+    sha256: NotRequired[Annotated[str, ('pattern', '^[a-f0-9]{64}$')]]
+    omitted: NotRequired[bool]
+
+
 class Observation(TypedDict):
     state: str
     observed_at: str
     screenshot: str | None
     words: NotRequired[list[Object]]
     matches: NotRequired[Object]
+    image_info: NotRequired[ImageInfo]
     observation_detail: NotRequired[Literal['full', 'state', 'story', 'pixels']]
     outcome: NotRequired[GameResult]
 

@@ -52,9 +52,10 @@ async def check_server(root, *, synthetic):
             observation = await client.call_tool('observe', {'image': True})
             assert not observation.isError, observation.content
             assert observation.structuredContent['count'] == 1 and 'words' not in observation.structuredContent
-            from jsonschema import validate
+            from jsonschema import Draft202012Validator
             from maa_agent.schema import schema
-            validate(observation.structuredContent, schema('observe'))
+            frame_schema = Draft202012Validator(schema('observe'))
+            frame_schema.validate(observation.structuredContent)
             image = observation.content[1]
             assert image.type == 'image' and image.mimeType == 'image/png'
             with Image.open(io.BytesIO(base64.b64decode(image.data))) as decoded:
@@ -65,8 +66,12 @@ async def check_server(root, *, synthetic):
             request = {'image': True, 'roi': [200, 100, 640, 360], 'max_width': 320}
             crop = await client.call_tool('observe', request)
             assert not crop.isError, crop.content
+            frame_schema.validate(crop.structuredContent)
             info = crop.structuredContent['image_info']
-            assert info['roi'] == request['roi'] and info['size'] == [320, 180]
+            assert info['roi'] == request['roi'] and info['size'] == [320, 180] and info['source_size'] == [1280, 720]
+            for invalid in ({'roi': [1, 2]}, {'size': [0, 180]}, {'source_size': [1280]}, {'omitted': True},
+                            {'sha256': '0' * 64}, {'sha256': 'not-a-digest', 'omitted': False}):
+                assert not frame_schema.is_valid({**crop.structuredContent, 'image_info': {**info, **invalid}}), invalid
             with Image.open(io.BytesIO(base64.b64decode(crop.content[1].data))) as decoded:
                 assert decoded.size == (320, 180) and decoded.getpixel((0, 0)) == (90, 50, 10)
             request['deduplicate'] = True
@@ -75,6 +80,7 @@ async def check_server(root, *, synthetic):
             again = await client.call_tool('verify', request)
             assert not again.isError and len(again.content) == 1
             repeat = again.structuredContent
+            frame_schema.validate(repeat)
             assert repeat['outcome'] == 'full_clear' and repeat['count'] == 5
             assert repeat['image_info']['omitted'] is True
             assert repeat['image_info']['sha256'] == first.structuredContent['image_info']['sha256']

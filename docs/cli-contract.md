@@ -10,7 +10,7 @@
 | --- | --- |
 | 养成预算、执行输入 | `training-plan`、`raise-plan`。预算可用顶层 `modules`，执行需要完整步骤 |
 | 连推、导航输入 | `manifest`、`route` |
-| 任务和观察输出 | `result`、`poll`、`daemon-status`、`handoff`、`observe`、`error` |
+| 任务和观察输出 | `result`、`poll`、`daemon-status`、`handoff`、`observe`、`error`。`observe` 包含可选的 [MCP 图片信息](agent-integration.md#只看关心的区域) |
 | 养成预算与默认战斗摘要 | `plan-training`、`intel-stage`、`copilot-search` |
 | 消耗预览 | `spending-preview`。确认必需时返回 `confirmation_token` 和 `expires_in_seconds` |
 

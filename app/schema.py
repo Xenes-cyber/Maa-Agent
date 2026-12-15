@@ -49,6 +49,9 @@ def _constraints(shape: Any, obj: c.Object) -> None:
         else:
             obj['not'] = {'required': ['modules']}
         obj['anyOf'] = goals
+    elif shape is c.ImageInfo:
+        obj['dependentRequired'] = {'sha256': ['omitted'], 'omitted': ['sha256']}
+        fields['roi']['prefixItems'] = [{'minimum': 0}, {'minimum': 0}, {'minimum': 1}, {'minimum': 1}]
     elif shape is c.SpendingPreview:
         obj['allOf'] = [
             _when('confirmation_required', True, required=['confirmation_token', 'expires_in_seconds', 'next']),
