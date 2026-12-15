@@ -66,6 +66,26 @@
 
 原生 `exec_times` 可能跨节点累计。看门狗以同一目标持续无推进的区间为准，正常领取、楼层变化和结算会更新区间。黑流先识别楼层再选路，保留原生主题与放弃节点的识别条件。模式 0 以结算回调为边界，模式 6 和 7 单独保留终局页与条目全部完成的证据。原生控制器退出后才允许执行恢复动作。战后交接还需只读画面确认。
 
+## 执行后端迁移评估
+
+保留现有分工。`fight` 和 `daily` 已经通过 `execute_core` 调用 MaaCore。若直接删除 maa-cli，配置解析、作业执行和部分导航都会受影响。
+
+| 路径 | 当前实现 | 迁移前要对照的结果 |
+| --- | --- | --- |
+| [代理刷本](../game/battle/farming.py)、[日常](../game/accounts/daily.py)、[账号](../game/accounts/account.py)、养成、肉鸽、生息演算 | [Core 子进程](../engine/execution/core.py) 通过 [NativeSession](../engine/execution/native.py) 运行 | 保留进程隔离、取消、原生回调、结算与零药零石参数 |
+| `run-copilot`、`resume`、[单关与连推](../game/battle/workflow.py) | [runner.execute](../engine/execution/runner.py) 用 `maa run` 执行作业、续战步骤，观察器并行取证 | 预检关卡、编队与助战、演习和实战切换、跳剧情时机、暂停续战、取消及失败证据 |
+| [活动导航](../game/battle/navigation.py)、[剿灭入口](../app/cli.py) | 终端入口使用 CLI 的 `Custom`，游戏启动可走 Core | 对照任务名称、连接配置、执行顺序、页面后置条件和超时 |
+| [配置解析](../app/config.py)、[环境检查](../engine/operations/doctor.py) | 依赖 `maa dir`、`maa version` 等能力 | 独立解析 profile、ADB、触控方式、资源版本、状态和日志路径，保留已有配置优先级 |
+
+建议先在无设备环境对照 `Custom` 的参数和回调，再为 Copilot 和 SingleStep 重放同一批录制证据，逐项比较 `executor`、`game_result`、取消点和交接字段。最后在用户授权的 MuMu 12 会话里验证演习、暂停续战和失败留图，保留 CLI 回退路径。离线 [发行包检查](../scripts/check_upstream.py) 能证明资源可加载和任务参数可接受，无法证明两种执行方式在实机上等效。本轮不切换后端。
+
+## 协议与控制权
+
+- [契约类型](../app/contracts.py) 与 [Schema 导出](../app/schema.py) 共享字段定义。运行时校验仍由各业务模块负责。Pyright 先覆盖契约、生成器、摘要、错误分类和等待逻辑。
+- [只读 MCP](../engine/operations/mcp.py) 用同一条工作线程顺序取帧，查询历史记录走独立线程。MCP 入口专用 stdio，不经过普通 CLI 的 JSON 输出。截图来自识别时的像素缓冲区。
+- [控制权](../engine/execution/ownership.py) 默认跨副本独占。明确配置[并行模式](./configuration.md#verified-parallel-control)时，[身份核验](../engine/execution/isolation.py) 使用 [Windows 共享字节锁](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-lockfileex) 与旧版独占设备锁互斥，再独占地址、序列号、账号名和 UID。未核实的本机进程仍然阻止控制。后台运行前重新核对绑定，[原生子进程](../engine/execution/leases.py) 只继承存活的已验证控制器。
+- 重配和同步资源仍要求取得全局独占锁。配置、数据目录和运行记录都只留在本机，不能把账号明文或本机路径写入仓库。
+
 ### 在 Windows 上离线验证
 
 从项目根目录运行。模块测试按业务归入 `tests/` 下的同名目录。涉及多条工作流、CLI 退出码或历史数据时，先看 [tests/workflows/](../tests/workflows/)。
@@ -73,7 +93,10 @@
 ```powershell
 python -m unittest tests.execution.test_cache_and_lock -v
 python -m unittest discover -s tests -v
+python -m pip install -e ".[mcp]" ruff==0.17.6 pyright==1.1.414 jsonschema==4.26.0
 python -m ruff check .
+python -m pyright
+python -m scripts.check_protocols
 python scripts/check_sdk.py
 ```
 

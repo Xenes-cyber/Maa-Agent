@@ -147,6 +147,8 @@ You can also browse [scripts](../scripts/), [skills](../skills/), [task template
 
 ## Docs
 
+[Changelog and first version anchor](./CHANGELOG.md) · [Verified parallel control](./configuration.md#verified-parallel-control)
+
 The [Chinese README](../README.md) is the primary guide. Most detailed guides are in Chinese.
 
 | I want to… | Read |
