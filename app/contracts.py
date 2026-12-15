@@ -150,6 +150,21 @@ class TrainingEstimate(TypedDict):
     precision_limited: list[str]
 
 
+class SpendingPreview(TypedDict):
+    command: Literal['raise-operator', 'level-operator', 'daily']
+    account: str
+    changes: Annotated[list[Object], ('minItems', 1)]
+    game_input: Literal[False]
+    confirmation_required: bool
+    confirmation_token: NotRequired[Annotated[str, ('pattern', '^[a-f0-9]{32}$')]]
+    expires_in_seconds: NotRequired[Positive]
+    estimate: NotRequired[Object]
+    risks: NotRequired[list[Object]]
+    batch: NotRequired[bool]
+    from_current: NotRequired[bool]
+    next: NotRequired[str]
+
+
 class NativeTargets(TypedDict, total=False):
     role: str
     elite: Literal[1, 2]

@@ -312,6 +312,11 @@ def read_plans(source, *, planning=False):
 
 def train(settings, source, key='current', timeout=1800):
     plans, is_batch = read_plans(source)
+    return train_plans(settings, plans, is_batch, key, timeout)
+
+
+def train_plans(settings, plans, is_batch, key, timeout):
+    """Run the validated snapshot. Never reopen the plan after approval."""
     if settings is None:
         settings = Settings.load()
     with device_lock(settings, account=key), retention_scope(settings.data / 'debug'):

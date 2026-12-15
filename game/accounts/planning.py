@@ -87,6 +87,11 @@ def _report(needs, stock, source, items, building):
 
 def plan_training(source, key='current', directory=None) -> TrainingEstimate:
     plans, _ = read_plans(source, planning=True)
+    return estimate_plans(plans, key, directory)
+
+
+def estimate_plans(plans, key, directory=None) -> TrainingEstimate:
+    """Budget the same validated plan that a caller has already read."""
     roster, depot, stock, lmd_source = _snapshots(key)
     need_modules = any('modules' in plan or any(step['kind'] == 'module' for step in plan.get('steps', []))
                        for plan in plans)

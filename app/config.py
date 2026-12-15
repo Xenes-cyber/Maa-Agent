@@ -207,6 +207,15 @@ def read_json(path):
     return json.loads(Path(path).read_text(encoding='utf-8-sig'))
 
 
+def profile_source(directory, profile):
+    """Match maa-cli's format precedence without running a CLI or contacting a device."""
+    for ext in ('json', 'yaml', 'yml', 'toml'):
+        path = directory / 'profiles' / f'{profile}.{ext}'
+        if path.is_file():
+            return path
+    return None
+
+
 def _read_profile(source):
     if source.suffix == '.json':
         return read_json(source)
@@ -288,9 +297,7 @@ class Settings:
         data = (Path(env['MAA_DATA_DIR']).expanduser().resolve() if env.get('MAA_DATA_DIR')
                 else cli_directory(cli, 'data', env))
         profile = profile_name(env.get('MAA_AGENT_PROFILE', local.get('MAA_AGENT_PROFILE', 'default')))
-        # Match maa-cli's format precedence; YAML needs an explicit conversion.
-        candidates = [config / 'profiles' / f'{profile}.{ext}' for ext in ('json', 'yaml', 'yml', 'toml')]
-        source = next((path for path in candidates if path.is_file()), None)
+        source = profile_source(config, profile)
         if source is None:
             raise ConfigurationError(f'MAA profile not found: {config / "profiles" / profile}; create a JSON or TOML profile')
         if source.suffix in ('.yaml', '.yml'):

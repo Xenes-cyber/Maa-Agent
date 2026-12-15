@@ -5,8 +5,15 @@ from pathlib import Path
 from ..config import Settings
 
 
+def _approval(parser):
+    options = parser.add_mutually_exclusive_group()
+    options.add_argument('--dry-run', action='store_true', help='Preview costs and targets offline before approval')
+    options.add_argument('--confirm', metavar='TOKEN', help='Use a short-lived preview token after user approval')
+
+
 def add_daily(sub):
     daily = sub.add_parser('daily', help='Native daily harvest with home summaries and shared device ownership')
+    _approval(daily)
     daily.add_argument('file', nargs='?', type=Path)
     daily.add_argument('--timeout', type=int, default=1800)
     daily.add_argument('--skip-infrast', action='store_true')
@@ -41,10 +48,12 @@ def add_training(sub):
     estimate.add_argument('--account', default='current')
     estimate.add_argument('--game-data', type=Path)
     raising = sub.add_parser('raise-operator', help='Execute an explicit native or identity-checked screen training plan')
+    _approval(raising)
     raising.add_argument('plan', type=Path)
     raising.add_argument('--account', default='current')
     raising.add_argument('--timeout', type=int, default=1800)
     level = sub.add_parser('level-operator', help='Select an exact operator and verify max or numeric level before spending')
+    _approval(level)
     level.add_argument('name')
     level.add_argument('--to', required=True, dest='target')
     level.add_argument('--account', default='current')
@@ -78,7 +87,7 @@ def dispatch(args):
         options = {key: getattr(args, key) for key in ('skip_infrast', 'infrast_file', 'plan_index') if getattr(args, key, None)}
         if getattr(args, 'plan_index', None) == 0:
             options['plan_index'] = 0
-        return True, daily(Settings.load(), args.file, args.timeout, **options)
+        return True, daily(None, args.file, args.timeout, dry_run=args.dry_run, confirm=args.confirm, **options)
     if args.command == 'guard':
         from ..accounts import guard
         if args.operation == 'record':
@@ -90,14 +99,31 @@ def dispatch(args):
         from ..accounts.account import sync_account
         return True, sync_account(Settings.load(), args.account, args.refresh_catalog, args.timeout)
     if args.command == 'raise-operator':
-        from ..accounts.training import train
-        return True, train(None, args.plan, args.account, args.timeout)
+        from ..accounts.spending import review
+        from ..accounts.training import read_plans, train_plans
+        plans, batch = read_plans(args.plan)
+        preview = review(args.command, plans, args.account, batch=batch,
+                         dry_run=args.dry_run, confirm=args.confirm)
+        if preview is not None:
+            return True, preview
+        return True, train_plans(None, plans, batch, args.account, args.timeout)
     if args.command == 'plan-training':
         from ..accounts.planning import plan_training
         return True, plan_training(args.plan, args.account, args.game_data)
     if args.command == 'level-operator':
-        from ..accounts.leveling import level_operator
-        return True, level_operator(Settings.load(), args.name, args.target, args.account, args.role, args.from_current, args.timeout)
+        from ..accounts.leveling import level_operator, target_level
+        from ..accounts.spending import review
+        if not args.name.strip():
+            raise ValueError('An exact operator name is required')
+        target = target_level(args.target)
+        change = {'operator': args.name, 'level': target}
+        if args.role:
+            change['native'] = {'role': args.role}
+        preview = review(args.command, [change], args.account, from_current=args.from_current,
+                         dry_run=args.dry_run, confirm=args.confirm)
+        if preview is not None:
+            return True, preview
+        return True, level_operator(Settings.load(), args.name, target, args.account, args.role, args.from_current, args.timeout)
     if args.command == 'inspect-operator':
         from ..accounts.inspection import inspect_operator
         return True, inspect_operator(Settings.load(), args.name, args.account, role=args.role,

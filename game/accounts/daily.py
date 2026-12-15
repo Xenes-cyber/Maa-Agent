@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from ..artifacts.evidence import copy_evidence
 from ..artifacts.retention import retain_observation, retention_scope
-from ..config import ROOT, RUNS, project_path, read_json, write_json
+from ..config import ROOT, RUNS, Settings, project_path, read_json, write_json
 from ..execution.cancellation import check_cancel
 from ..execution.core import execute_core
 from ..execution.events import completion_events
@@ -92,12 +92,19 @@ def home_summary(observation):
     return {key: observation.get(key) for key in ('observed_at', 'sanity', 'sanity_capacity', 'currencies', 'screenshot')}
 
 
-def daily(settings, source=None, timeout=1800, *, skip_infrast=False, infrast_file=None, plan_index=None):
+def daily(settings, source=None, timeout=1800, *, skip_infrast=False, infrast_file=None, plan_index=None,
+          dry_run=False, confirm=None):
     from ..artifacts.diagnostics import failure_evidence, now
     from ..device.vision import Vision
     if type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0:
         raise ValueError('daily timeout requires finite positive seconds')
     tasks = task_plan(source, skip_infrast=skip_infrast, infrast_file=infrast_file, plan_index=plan_index)
+    from .spending import review_daily
+    preview = review_daily(tasks, dry_run=dry_run, confirm=confirm)
+    if preview is not None:
+        return preview
+    if settings is None:
+        settings = Settings.load()
     folder = RUNS / uuid4().hex
     paths = (folder / 'cancel',)
     context = {'kind': 'daily', 'tasks': [task['type'] for task in tasks]}

@@ -105,7 +105,16 @@ def check_schemas(root):
     assert not validators['poll'].is_valid({**result, 'executor': 'made_up'})
     assert not validators['poll'].is_valid({**result, 'handoff': {'next': 'poll'}})
 
+    approval = validators['spending-preview']
+    for args in (('daily',), ('level-operator', '测试', '--to', '25')):
+        preview = cli(*args, '--dry-run')
+        approval.validate(preview)
+        if preview['confirmation_required']:
+            assert not approval.is_valid({k: v for k, v in preview.items() if k != 'confirmation_token'})
+        else:
+            assert not approval.is_valid({**preview, 'confirmation_token': 'a' * 32})
     plan = Path('docs/examples/raising-plan.json')
+    approval.validate(cli('raise-operator', str(plan), '--dry-run'))
     example = json.loads(plan.read_text(encoding='utf-8'))
     validators['raise-plan'].validate(example)
     validators['training-plan'].validate([example, {'operator': '乙', 'modules': {'HEX-X': 3}}])

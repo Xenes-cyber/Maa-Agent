@@ -25,7 +25,7 @@ INPUTS: dict[str, Any] = {
 OUTPUTS: dict[str, Any] = {
     'error': c.Failure, 'observe': c.Observation, 'result': c.TaskResult, 'handoff': c.Handoff,
     'poll': c.Poll, 'daemon-status': c.DaemonStatus, 'plan-training': c.TrainingEstimate, 'intel-stage': c.StageSummary,
-    'copilot-search': c.SearchSummary,
+    'copilot-search': c.SearchSummary, 'spending-preview': c.SpendingPreview,
 }
 _PRIMITIVES = {str: 'string', int: 'integer', float: 'number', bool: 'boolean', type(None): 'null'}
 
@@ -49,6 +49,15 @@ def _constraints(shape: Any, obj: c.Object) -> None:
         else:
             obj['not'] = {'required': ['modules']}
         obj['anyOf'] = goals
+    elif shape is c.SpendingPreview:
+        obj['allOf'] = [
+            _when('confirmation_required', True, required=['confirmation_token', 'expires_in_seconds', 'next']),
+            _when('confirmation_required', False, properties={
+                'command': {'const': 'daily'}, 'confirmation_token': False, 'expires_in_seconds': False}),
+            _when('command', 'daily', required=['risks']),
+            _when('command', 'raise-operator', required=['estimate', 'batch']),
+            _when('command', 'level-operator', required=['estimate', 'from_current']),
+        ]
     elif shape is c.TrainingStep:
         obj['allOf'] = [_when('kind', kind, properties={'target': {'minimum': low, 'maximum': high}})
                         for kind, low, high in [('level', 1, 90), ('skill', 1, 7), ('module', 0, 3)]]
