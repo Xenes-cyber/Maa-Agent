@@ -8,6 +8,7 @@ from uuid import uuid4
 from ..artifacts.evidence import copy_evidence
 from ..artifacts.retention import retain_observation, retention_scope
 from ..config import DATA, RUNS, file_lock, read_json, write_json
+from ..device.recognition import uid
 from ..errors import InterventionRequired
 from ..execution import isolation, record_task_exception
 from ..execution.cancellation import check_cancel
@@ -178,6 +179,8 @@ def record_operator(name, source, evidence, key='current', operator_id=None):
 
 def sync_account(settings, key='current', refresh=False, timeout=1800):
     from ..device.vision import Vision
+    from . import identity
+
     folder = RUNS / uuid4().hex
     target = account_folder(key)
     cancellations = (folder / 'cancel',)
@@ -194,9 +197,27 @@ def sync_account(settings, key='current', refresh=False, timeout=1800):
         catalog = read_json(roster.CATALOG)
         check_cancel(cancellations, preparing=True)
         with device_lock(settings, account=key), retention_scope(settings.data / 'debug'):
+            binding = identity.read_account_binding(key)
+            uid_roi = identity.resolve_uid_roi(binding=binding) if binding else uid.DEFAULT_HOME_UID_ROI
             vision = Vision(settings)
-            result['before'] = retain_observation(vision.home(evidence_dir=folder, name='before',
-                                                              cancel_paths=cancellations), folder, 'before')
+
+            def home(phase):
+                observation = vision.home(evidence_dir=folder, name=phase, cancel_paths=cancellations,
+                                          mask_uid_roi=uid_roi)
+                saved = retain_observation(uid.redact_home_observation(observation, uid_roi), folder, phase)
+                if binding is not None:
+                    checks = result.setdefault('uid_verification', {})
+                    try:
+                        verdict = identity.guard_account_write(settings, key, vision=vision)
+                    except identity.UidVerificationFailed as error:
+                        checks[phase] = error.verdict
+                        raise
+                    if verdict is None:
+                        raise InterventionRequired('identity_not_verified: account binding removed during sync')
+                    checks[phase] = verdict
+                return saved
+
+            result['before'] = home('before')
             check_cancel(cancellations)
             execution = execute_core(settings, tasks, folder, timeout)
             result['native_executor'] = execution['executor']
@@ -213,9 +234,17 @@ def sync_account(settings, key='current', refresh=False, timeout=1800):
             if metadata_warnings:
                 result['metadata_warnings'] = metadata_warnings
             depot = depot_items(latest(events, 'DepotInfo'))
+            # Bound accounts must return home and pass both checks before the first account write.
+            after = home('after') if binding is not None else None
+            active = isolation.active()
+            if active:
+                isolation.verify(settings, active)
+            if binding is not None:
+                check_cancel(cancellations)
             with file_lock(target / '.account.lock'):
-                old_path = target / 'roster.json'
-                previous = read_json(old_path) if old_path.is_file() else None
+                previous, latest_binding = identity.read_roster_and_binding(key)
+                if latest_binding != binding:
+                    raise InterventionRequired('identity_not_verified: account binding changed during sync')
                 current = merge_roster(operators, catalog, previous, key)
                 current['evidence'] = {'events': str(folder / 'events.jsonl'),
                                        'completion_events': str(folder / 'native-result.json')}
@@ -224,18 +253,20 @@ def sync_account(settings, key='current', refresh=False, timeout=1800):
                 inventory = {'schema_version': 1, 'account': key, 'observed_at': current['observed_at'],
                              'scan_complete': True, 'items': depot, 'evidence': str(folder / 'native-result.json')}
                 inventory['currency_observations'] = {'before': result['before'].get('currency_observations', {})}
+                if after is not None:
+                    inventory['currency_observations']['after'] = after.get('currency_observations', {})
+                if active:
+                    inventory['verified_binding'] = active.fingerprint
                 write_json(target / 'depot.json', inventory)
                 roster.write_summary(target, current, inventory)
             result.update(owned=len(current['operators']), depot_items=len(depot), directory=str(target),
                           skills_masteries_modules='Existing confirmed values retained; scan leaves unknown fields unchanged')
-            home = retain_observation(vision.home(evidence_dir=folder, name='after',
-                                                 cancel_paths=cancellations), folder, 'after')
-            inventory['currency_observations']['after'] = home.get('currency_observations', {})
-            if binding := isolation.active():
-                isolation.verify(settings, binding)
-                inventory['verified_binding'] = binding.fingerprint
-            with file_lock(target / '.account.lock'):
-                write_json(target / 'depot.json', inventory)
+            if after is None:
+                # Legacy scans publish first, then collect the closing currency reading.
+                after = home('after')
+                inventory['currency_observations']['after'] = after.get('currency_observations', {})
+                with file_lock(target / '.account.lock'):
+                    write_json(target / 'depot.json', inventory)
             result['currency_observations'] = inventory['currency_observations']
             result['special_training'] = [{'id': operator['id'], 'name': operator['name'], **operator['special_training']}
                                           for operator in current['operators'] if operator.get('special_training')]
@@ -244,9 +275,12 @@ def sync_account(settings, key='current', refresh=False, timeout=1800):
                 result['currency_guard'] = check(key)
                 if result['currency_guard']['status'] == 'stopped':
                     raise InterventionRequired('currency_guard_stopped: inspect the recorded currency discrepancy')
-            result.update(after=home, state=home['state'], executor='completed')
+            result.update(after=after, state=after['state'], executor='completed')
     except Exception as error:
         record_task_exception(result, error)
     finally:
+        for field in ('error', 'detail'):
+            if isinstance(result.get(field), str):
+                result[field] = identity.redact_uid_diagnostic(result[field])
         write_json(folder / 'result.json', result)
     return result

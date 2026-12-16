@@ -1,5 +1,4 @@
 """Read account bindings and verify the home UID without changing the roster."""
-import importlib
 import json
 import re
 from collections.abc import Callable, Mapping
@@ -7,15 +6,17 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from .. import config
+from ..device.recognition import uid as recognition
 from ..errors import InterventionRequired, uid_verified
 from ..execution import isolation
 from . import account
 
 UidRoi = tuple[int, int, int, int]
-DEFAULT_HOME_UID_ROI: UidRoi = (20, 610, 280, 52)
+DEFAULT_HOME_UID_ROI = recognition.DEFAULT_HOME_UID_ROI
 UID_SHA256_RE = re.compile(r'^[a-f0-9]{64}$')
-UID_MASKED_RE = re.compile(r'^[1-9][0-9]\*{4}[0-9]{2}$')
-UID_DIGITS_RE = re.compile(r'^[1-9][0-9]{5,15}$')
+UID_MASKED_RE = recognition.UID_MASKED_RE
+UID_DIGITS_RE = recognition.UID_DIGITS_RE
+validate_uid_roi = recognition.validate_uid_roi
 _UID_IN_TEXT = re.compile(r'[0-9]{6,}')
 _INVALID_METADATA = 'identity_not_verified: invalid account uid binding metadata'
 
@@ -29,30 +30,16 @@ class AccountBinding:
     roi: UidRoi | None = None
 
 
-def validate_uid_roi(roi: object) -> UidRoi:
-    if not isinstance(roi, (list, tuple)) or len(roi) != 4 or not all(type(n) is int for n in roi):
-        raise ValueError('UID ROI requires four integers')
-    x, y, w, h = roi
-    if not (0 < w <= 500 and 0 < h <= 110 and 0 <= x <= 1280 - w and 0 <= y <= 720 - h):
-        raise ValueError('UID ROI must fit within 1280x720 and be at most 500x110')
-    return x, y, w, h
-
-
 def parse_uid_roi(text: str) -> UidRoi:
     if not isinstance(text, str):
         raise ValueError('UID ROI must be text')
-    text = text.strip()
-    try:
-        values = json.loads(text if text.startswith('[') else f'[{text}]')
-    except ValueError:
-        raise ValueError('UID ROI requires X,Y,W,H or a JSON array') from None
-    return validate_uid_roi(values)
+    return recognition.parse_uid_roi(text)
 
 
 def mask_uid(uid: str) -> str:
     if not isinstance(uid, str) or not UID_DIGITS_RE.fullmatch(uid):
         raise ValueError('Invalid UID format')
-    return f'{uid[:2]}****{uid[-2:]}'
+    return recognition.mask_uid(uid)
 
 
 def configured_uid_roi() -> UidRoi | None:
@@ -82,6 +69,11 @@ def _roster_binding(key: str, roster: object) -> AccountBinding | None:
 
 
 def read_account_binding(key: str = 'current') -> AccountBinding | None:
+    return read_roster_and_binding(key)[1]
+
+
+def read_roster_and_binding(key: str) -> tuple[dict[str, Any] | None, AccountBinding | None]:
+    """Validate the very same roster that the caller will merge under the account lock."""
     path = account.account_folder(key) / 'roster.json'
     selected = isolation.configured()
     verified = None
@@ -92,13 +84,13 @@ def read_account_binding(key: str = 'current') -> AccountBinding | None:
     try:
         data = config.read_json(path)
     except FileNotFoundError:
-        return verified
+        return None, verified
     except (OSError, ValueError):
         raise InterventionRequired(_INVALID_METADATA) from None
     roster = _roster_binding(key, data)
     if verified and roster and verified.uid_sha256 != roster.uid_sha256:
         raise InterventionRequired('identity_not_verified: account roster UID conflicts with verified binding')
-    return verified or roster
+    return data, verified or roster
 
 
 def resolve_uid_roi(explicit_roi: UidRoi | None = None, binding: AccountBinding | None = None) -> UidRoi:
@@ -109,30 +101,46 @@ def resolve_uid_roi(explicit_roi: UidRoi | None = None, binding: AccountBinding 
     return configured_uid_roi() or DEFAULT_HOME_UID_ROI
 
 
+def redact_uid_diagnostic(text: str) -> str:
+    """OCR exceptions can contain a bare number rather than a labeled UID."""
+    return _UID_IN_TEXT.sub('****', recognition.redact_uid_text(text))
+
+
+class UidVerificationFailed(InterventionRequired):
+    """Carry only the safe verdict for a stopped account sync."""
+
+    def __init__(self, result: Mapping[str, Any]):
+        status = redact_uid_diagnostic(str(result.get('status', 'unknown')))
+        reason = redact_uid_diagnostic(str(result.get('reason', 'unverified')))
+        self.verdict = {'status': status, 'reason': reason, 'can_write': False}
+        super().__init__(f'identity_not_verified: uid verification {status} ({reason})')
+
+
 def enforce_uid_verification(result: Mapping[str, Any], *, bound: bool) -> dict[str, Any]:
     if bound and not uid_verified(result):
-        status, reason = result.get('status', 'unknown'), result.get('reason', 'unverified')
-        message = f'identity_not_verified: uid verification {status} ({reason})'
-        raise InterventionRequired(_UID_IN_TEXT.sub('****', message))
+        raise UidVerificationFailed(result)
     return dict(result)
 
 
-def _recognizer():
-    return importlib.import_module('maa_agent.device.recognition.uid')
-
-
 def verify_account_uid(settings: Any, key: str = 'current', *, roi: UidRoi | None = None,
+                       vision: Any = None,
                        observer: Callable[..., Any] | None = None,
                        evaluator: Callable[..., Any] | None = None) -> dict[str, Any]:
-    binding = read_account_binding(key)
+    return _verify(settings, key, read_account_binding(key), roi, vision, observer, evaluator)
+
+
+def _verify(settings, key, binding, roi, vision, observer, evaluator) -> dict[str, Any]:
+    from ..device.recognition.uid import observe_uid_frames, verify_uid_frames
     target_roi = resolve_uid_roi(roi, binding)
     try:
         if observer is None:
-            from ..device.vision import Vision
-            frames = _recognizer().observe_uid_frames(Vision(settings, readonly=True), roi=target_roi)
+            if vision is None:
+                from ..device.vision import Vision
+                vision = Vision(settings, readonly=True)
+            frames = observe_uid_frames(vision, roi=target_roi)
         else:
             frames = observer(settings, roi=target_roi)
-        evaluate = evaluator if evaluator is not None else _recognizer().verify_uid_frames
+        evaluate = evaluator if evaluator is not None else verify_uid_frames
         result = dict(evaluate(frames, account=key, expected_uid_sha256=binding.uid_sha256 if binding else None,
                                expected_uid_masked=binding.uid_masked if binding else None, roi=target_roi,
                                binding_source=binding.source if binding else 'none'))
@@ -155,9 +163,11 @@ def verify_account_uid(settings: Any, key: str = 'current', *, roi: UidRoi | Non
 
 
 def guard_account_write(settings: Any, key: str = 'current', *, roi: UidRoi | None = None,
+                        vision: Any = None,
                         observer: Callable[..., Any] | None = None,
                         evaluator: Callable[..., Any] | None = None) -> dict[str, Any] | None:
-    if read_account_binding(key) is None:
+    binding = read_account_binding(key)
+    if binding is None:
         return None
-    result = verify_account_uid(settings, key, roi=roi, observer=observer, evaluator=evaluator)
+    result = _verify(settings, key, binding, roi, vision, observer, evaluator)
     return enforce_uid_verification(result, bound=True)

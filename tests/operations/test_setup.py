@@ -421,7 +421,7 @@ class SetupTests(CliTest):
         rules = (out / '.codex/rules/maa-agent.rules').read_text(encoding='utf8')
         permissions = config.read_json(out / '.claude/settings.json')['permissions']
         for decision, commands in (
-                ('allow', ['cancel', 'daemon stop', 'support-bundle', 'poll', 'daemon status']),
+                ('allow', ['cancel', 'daemon stop', 'support-bundle', 'poll', 'daemon status', 'verify-uid']),
                 ('prompt', ['fight', 'farm', 'home', 'stage', 'sync-account', 'guard record',
                             'daemon start', 'exit-battle', 'guard acknowledge'])):
             group = 'allow' if decision == 'allow' else 'ask'

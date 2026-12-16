@@ -55,6 +55,30 @@ def redact_uid_text(text: str) -> str:
     return _UID_LABEL.sub(lambda match: match[1] + mask_uid(match[2]), text)
 
 
+def redact_home_observation(observation: Mapping[str, Any], roi: tuple[int, int, int, int]) -> dict[str, Any]:
+    """Protect split OCR labels as well as complete ID lines in account evidence."""
+    result = dict(observation)
+    words = observation.get('words', [])
+    text = observation.get('recognized_text', '')
+    hidden = {match[2] for match in _UID_LABEL.finditer(text)}
+    for word in words:
+        x, y, w, h = word.get('box', (0, 0, 0, 0))
+        if any(x < left + width and x + w > left and y < top + height and y + h > top
+               for left, top, width, height in (DEFAULT_HOME_UID_ROI, roi)):
+            hidden.add(word['text'].strip())
+
+    def safe(text):
+        return '****' if text.strip() in hidden else redact_uid_text(text)
+
+    if 'words' in result:
+        result['words'] = [{**word, 'text': safe(word['text'])} for word in words]
+    if 'recognized_text' in result:
+        result['recognized_text'] = '\n'.join(safe(line) for line in text.split('\n'))
+    if 'stage_text' in result:
+        result['stage_text'] = [safe(line) for line in result['stage_text']]
+    return result
+
+
 def read_frame_uid(
     page_state: str,
     words: Sequence[Mapping[str, Any]],

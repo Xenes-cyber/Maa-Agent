@@ -1,5 +1,22 @@
 # 变更记录
 
+## v0.4.0
+
+基于 [v0.3.0](https://github.com/Xenes-cyber/Maa-Agent/tree/v0.3.0)。本轮通过合成画面和离线工作流验证。
+
+### 第一阶段：只读 UID 核验
+
+- 在首页运行 [`verify-uid`](./farming-and-inspection.md#核对首页账号)，默认核对 `current`，可用 `--account KEY` 选择档案、`--uid-roi X,Y,W,H` 指定区域。连续两帧的 `ID:` 或 `UID:` 读数一致且置信度均达到 0.9 时，才与本地绑定的 SHA-256 摘要比对。用 `schema verify-uid` 查看返回值契约。
+- `sync-account` 在启动扫描前和写入档案前各核验一次已绑定账号。两次都匹配才更新干员和仓库，遇到遮挡、读数缺失、切页或账号冲突时停写并保留原档案。未绑定旧档案沿用原同步流程。
+- 按 [ADR-0003](./adr/0003-uid-hash-and-redaction.md) 仅展示 UID 首尾各两位，完整读数只在内存中处理。绑定、登录和切号仍由用户手动完成。MCP 继续只提供 `observe`、`verify`、`poll` 和 `why` 四个只读工具。
+
+### EP 09 / EP 10 实机反馈修复
+
+- 修正绝境 H 关标题中难度、`OPERATION` 与关卡号粘连造成的 OCR 误判。关卡号缺失时，使用能唯一定位关卡的中文标题补判。补充顶栏快捷菜单（`quick_menu`）、干员选择页（`operator_select`）和磨难难度识别。
+- `--reuse-practice-formation` 补读空槽和未知槽位。仅在队伍、人数和成员均核实且没有多余干员时复用，否则重新编队。
+- 区分可持有的 `Mon3tr`、阿米娅与同名召唤物或关卡实体。`copilot lint` 会对动作引用未声明干员、作业缺少 `SkillDaemon` 给出告警。
+- 独立 Copilot 执行结束后，若战斗画面仍在，短暂等待结算。两阶段演习结算保留首帧确认的失败结论，避免失败横幅消失后误判。
+
 ## v0.3.0
 
 基于 [v0.2.0](https://github.com/Xenes-cyber/Maa-Agent/tree/v0.2.0)。沿用原有目录、档案和执行后端。更新后可以先用本地作业试算。

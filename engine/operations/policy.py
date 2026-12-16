@@ -9,7 +9,7 @@ from ..config import write_json
 # Each prefix is scoped to its actual effects; shell and raw UI retain approval.
 COMMANDS = {
     'allow': [
-        ('schema',), ('observe',), ('verify',), ('poll',), ('runs',), ('why',), ('review-battle-frames',),
+        ('schema',), ('observe',), ('verify',), ('verify-uid',), ('poll',), ('runs',), ('why',), ('review-battle-frames',),
         ('cancel',), ('daemon', 'stop'), ('daemon', 'list'), ('daemon', 'status'), ('support-bundle',),
         ('doctor',), ('copilot', 'search'), ('copilot', 'lint'), ('copilot', 'fetch'),
         ('copilot', 'adapt'), ('copilot', 'strip'), ('guard', 'status'), ('ui', 'shot'),

@@ -19,6 +19,7 @@ from .recognition.prompts import (
 )
 from .recognition.roguelike import FORMATION_PAGES, possible_formation
 from .recognition.sanity import home_sanity_extended_roi, home_sanity_roi
+from .recognition.uid import DEFAULT_HOME_UID_ROI, redact_home_observation
 from .state import STAGE_CODE, interpret, stage_matches
 from .templates import prepare_bundle
 
@@ -492,7 +493,7 @@ class Vision(ReadOnlyCapture):
             time.sleep(1)
         raise ValueError('stage_navigation_limit: target not verified')
 
-    def home(self, timeout=30, *, evidence_dir=None, name=None, cancel_paths=(), settle_seconds=0):
+    def home(self, timeout=30, *, evidence_dir=None, name=None, cancel_paths=(), settle_seconds=0, mask_uid_roi=None):
         if getattr(self, 'readonly', False):
             raise ValueError('readonly_connection: home navigation sends input')
         deadline = time.monotonic() + timeout
@@ -502,7 +503,18 @@ class Vision(ReadOnlyCapture):
         observation = {}
         while time.monotonic() < deadline:
             check_cancel(cancel_paths)
-            observation = self.observe(evidence_dir=evidence_dir, name=name)
+            if mask_uid_roi is None:
+                observation = self.observe(evidence_dir=evidence_dir, name=name)
+            else:
+                # Navigation needs the original words. Only the protected copy reaches disk.
+                observation = self.observe(save=False, maintain_cache=False)
+                image = self.last_image.copy()
+                for x, y, w, h in (DEFAULT_HOME_UID_ROI, mask_uid_roi):
+                    image[y:y + h, x:x + w] = 0
+                evidence = redact_home_observation(observation, mask_uid_roi)
+                save_observation(image, evidence, evidence_dir or RUNTIME / 'observations',
+                                 self.settings.data / 'debug', name=name)
+                observation['screenshot'] = evidence.get('screenshot')
             check_cancel(cancel_paths)
             if time.monotonic() >= deadline:
                 break
