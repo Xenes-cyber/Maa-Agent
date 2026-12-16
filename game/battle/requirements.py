@@ -1,4 +1,7 @@
 """Evaluate operator requirements against one account snapshot per search."""
+from collections import Counter
+
+from .assignment import assign
 from .intel import system_entity
 
 MODULE_BRANCHES = {1: 'X', 2: 'Y', 3: 'A', 4: 'D', 5: 'B'}
@@ -117,10 +120,16 @@ def assess(content, owned, characters):
     groups = []
     for group in content.get('groups') or []:
         alternatives = [_inspect(spec, owned, characters) for spec in group.get('opers') or []]
-        best = min(alternatives, key=_rank, default=None)
-        groups.append({'name': group.get('name'), 'alternatives': alternatives,
-                       'selected': best['name'] if best else None})
-        selected.append(best or {'name': group.get('name'), 'owned': False})
+        groups.append({'name': group.get('name'), 'alternatives': alternatives})
+    reserved = Counter(op['name'] for op in operators if not op['summon'])
+    conflicts = [name for name, count in reserved.items() if count > 1]
+    options = [[op for op in group['alternatives'] if op['name'] not in reserved] for group in groups]
+    for group, best in zip(groups, assign(options, _rank), strict=True):
+        group['selected'] = best['name'] if best else None
+        if best is None and group['alternatives']:
+            conflicts.append(group['name'])
+        else:
+            selected.append(best or {'name': group.get('name'), 'owned': False})
 
     real = [op for op in selected if not op.get('summon')]
     missing = [op['name'] for op in real if not op['owned']]
@@ -130,8 +139,8 @@ def assess(content, owned, characters):
             gaps, unknown = _counts(operator)
             gap_count += gaps
             unknown_count += unknown
-    support = len(missing) == 1 and len(real) <= 13
-    if missing:
+    support = not conflicts and len(missing) == 1 and len(real) <= 13
+    if missing or conflicts:
         meets, band = False, 'borrow_candidate' if support else 'missing'
     elif gap_count:
         meets, band = False, 'train'
@@ -139,7 +148,8 @@ def assess(content, owned, characters):
         meets, band = None, 'unchecked'
     else:
         meets, band = True, 'ready'
-    return {'all_owned': not missing, 'operators': operators, 'groups': groups,
+    return {'all_owned': not (missing or conflicts), 'operators': operators, 'groups': groups,
+            'assignment_conflicts': conflicts,
             'inspection_needed': _inspection_needed(real),
             'missing': missing, 'gap_count': gap_count, 'unknown_count': unknown_count,
             'meets_requirements': meets, 'band': band, 'support_candidate': support,
