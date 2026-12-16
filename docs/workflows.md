@@ -17,7 +17,7 @@ python -m maa_agent copilot match 4-3 --file plan-a.json --file plan-b.json --to
 python -m maa_agent copilot match 4-3 --file plan-a.json --intel stage.json --full
 ```
 
-先看 `status` 和 `candidates`。`matched` 表示已生成候选，`inspection_needed` 表示缺少练度证据，`no_match` 表示当前没有合适方案。报告的 `report_file` 指向完整 JSON，每套作业都有独立的 `file`。默认在 `data/copilot/matches/` 下新建目录，用 `--output-dir DIR` 可改保存位置。`--top` 控制副本数，默认 3，范围 1 至 5。相同编队和动作只保留一套。
+先看 `status` 和 `candidates`。`matched` 表示已生成候选，`inspection_needed` 表示缺少练度证据，`no_match` 表示当前没有合适方案。报告的 `report_file` 指向完整 JSON，每套作业都有独立的 `file`。默认在 `data/copilots/matches/` 下新建目录，用 `--output-dir DIR` 可改保存位置。`--top` 控制副本数，默认 3，范围 1 至 5。相同编队和动作只保留一套。
 
 - **先保留作业原人。** 固定干员和候选组一起分配，组内只选一个人。例如第一组可选末药或苏苏洛，第二组只允许末药，工具会把苏苏洛分给第一组，留末药给第二组。副本保留原组名和动作，原文件不变。
 - **先查证，再换人。** 未知练度不会被当成不足，未完成的扫描不能证明缺人。确认账号并获得翻页许可后，在同一条命令加 `--inspect`，最多检查 5 名干员，然后用更新后的档案重算。`--inspect-limit N` 可以调整人数。也可以[单独预览巡检名单](./farming-and-inspection.md#批量查缺补漏)。

@@ -6,7 +6,7 @@ from uuid import uuid4
 from .. import config
 from ..accounts.account import checked_roster
 from . import copilot, intel, match_sources, requirements, substitution
-from .assignment import alternatives
+from .assignment import alternatives, short_positions
 from .practice import blockers, practice_only
 
 
@@ -23,18 +23,22 @@ def _author_options(choices):
 
 
 def _choose(document, report, owned, data, complete, top):
-    rows = []
+    original = list(_slots(document, report))
+    rows = [_author_options(choices) for _, choices in original]
+    short = short_positions(rows, substitution.rank)
     slots = []
-    for name, choices in _slots(document, report):
-        options = _author_options(choices)
-        reason = 'author' if options else substitution.reason(choices, complete)
+    for index, (name, choices) in enumerate(original):
+        reason = 'author'
         substitutes = []
-        if reason in ('missing', 'below_requirement'):
-            substitutes = substitution.evaluate(document, name, choices, owned, data)
-            options = [option for option in substitutes if option['status'] == 'candidate']
+        gaps = [(spec, op) for spec, op in choices if not op['summon'] and (not op['owned'] or op['differences'])]
+        if index in short and gaps:
+            reason = substitution.reason(gaps, complete)
+            if reason in ('missing', 'below_requirement'):
+                substitutes = substitution.evaluate(document, name, gaps, owned, data,
+                                                    excluded={spec['name'] for spec, _ in choices})
+                rows[index].extend(op for op in substitutes if op['status'] == 'candidate')
         slots.append({'name': name, 'authors': [s['name'] for s, _ in choices],
                       'reason': reason, 'substitutes': substitutes})
-        rows.append(options)
     return slots, alternatives(rows, substitution.rank, top)
 
 
@@ -79,7 +83,7 @@ def _evaluate(inputs, roster, data, map_data, top):
                 info['failed_checks'] = checks
                 continue
             replacements = [{'from': op['replaces'], 'to': op['name'], 'skill': op['spec']['skill'],
-                             'slot': slot['name'], 'reason': slot['reason'], 'warnings': op['warnings']}
+                             'slot': slot['name'], 'reason': op['reason'], 'warnings': op['warnings']}
                             for slot, op in zip(slots, selected, strict=True) if 'replaces' in op]
             candidates.append(({'source_index': index, 'account': verified, 'checks': checks,
                                 'operators': [op['name'] for op in selected], 'replacements': replacements,
@@ -125,7 +129,7 @@ def match(stage, account='current', *, files=None, directory=None, output=None, 
         roster = checked_roster(account)
         match_sources.verify_roster(roster)
         sources, candidates, missing = _evaluate(inputs, roster, data, map_data, top)
-    folder = (output or config.DATA / 'copilot' / 'matches').resolve() / uuid4().hex
+    folder = (output or config.DATA / 'copilots' / 'matches').resolve() / uuid4().hex
     folder.mkdir(parents=True, exist_ok=False)
     saved, documents = [], []
     for number, (candidate, document) in enumerate(_distinct(candidates), 1):

@@ -18,6 +18,13 @@ _ATTRIBUTES = ('atk', 'maxHp', 'def', 'magicResistance', 'attackSpeed', 'baseAtt
 MIN_RATIO = .80
 
 
+def matches_role(role, char):
+    aliases = {'WARRIOR': 'guard', 'PIONEER': 'vanguard', 'TANK': 'defender',
+               'SUPPORT': 'supporter', 'SPECIAL': 'specialist'}
+    profession = char.get('profession') or ''
+    return isinstance(role, str) and role.lower() in {profession.lower(), aliases.get(profession)}
+
+
 def same_branch(source, other):
     return bool(source and other and source.get('subProfessionId')
                 and source.get('profession') == other.get('profession')
@@ -91,7 +98,7 @@ def compare(source, spec, target, row, deployments, data):
         reasons.append('position_mismatch')
     if special(source) or special(target):
         reasons.append('special_mechanism')
-    if spec.get('role'):
+    if spec.get('role') and not matches_role(spec['role'], source):
         reasons.append('explicit_role')
     if not before or not after:
         return {'expected': before, 'actual': after}, [*reasons, 'attributes_unknown'], 10000

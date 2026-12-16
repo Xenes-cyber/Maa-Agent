@@ -70,6 +70,21 @@ def assign(rows, rank):
     return result
 
 
+def short_positions(rows, rank):
+    """Return the unfilled positions and groups competing for those same people."""
+    selected = assign(rows, rank)
+    owner = {op['name']: i for i, op in enumerate(selected) if op}
+    short = {i for i, op in enumerate(selected) if not op}
+    queue = list(short)
+    while queue:
+        for op in rows[queue.pop()]:
+            other = owner.get(op['name'])
+            if other is not None and other not in short:
+                short.add(other)
+                queue.append(other)
+    return short
+
+
 def alternatives(rows, rank, limit):
     """Partition on substitute choices only, leaving all author groups free to rearrange."""
     import heapq
@@ -86,10 +101,15 @@ def alternatives(rows, rank, limit):
             heapq.heappush(queue, (cost, next(serial), options, first, chosen))
 
     push(rows, 0)
+    minimum = None
     for attempt in range(limit):
         if not queue:
             break
         _, _, options, first, chosen = heapq.heappop(queue)
+        count_changed = sum('replaces' in op for op in chosen)
+        if minimum is not None and count_changed > minimum:
+            break
+        minimum = count_changed
         yield chosen
         if attempt + 1 >= limit:
             break

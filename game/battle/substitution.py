@@ -5,14 +5,12 @@ from . import attributes, requirements, skill_fit
 def reason(choices, complete):
     low = False
     for _, checked in choices:
-        if checked['summon']:
-            return 'author'
         if not checked['owned']:
             if not complete:
                 return 'ownership_unknown'
             continue
-        if not checked['differences']:
-            return 'author'
+        if any(d['field'] == 'skill_slot' for d in checked['differences']):
+            return 'skill_unavailable'
         if any(d['field'] == 'identity' for d in checked['differences']):
             return 'identity_not_verified'
         if not any(d['status'] == 'below_requirement' for d in checked['differences']):
@@ -38,7 +36,7 @@ def _one(spec, row, source, target, deployments, actions, data, owned, flexible)
         reasons.append('specific_potential')
     choices = []
     for slot in range(1, min(3, len(target.get('skills') or [])) + 1):
-        replacement = {key: spec[key] for key in ('skill_usage', 'skill_times') if key in spec}
+        replacement = {key: spec[key] for key in ('skill_usage', 'skill_times', 'role') if key in spec}
         replacement.update(name=name, skill=slot, requirements=dict(req))
         checked = requirements.inspect_spec(replacement, owned, data.characters)
         review, issues = skill_fit.compare(source, spec, target, slot, row, actions, data)
@@ -62,17 +60,17 @@ def _one(spec, row, source, target, deployments, actions, data, owned, flexible)
     return min(choices, key=rank)
 
 
-def evaluate(document, label, choices, owned, data):
+def evaluate(document, label, choices, owned, data, *, excluded):
     named = {action.get('name') for action in document['actions']}
     reserved = named | {group['name'] for group in document.get('groups', [])}
     reserved.update(spec['name'] for spec in document.get('opers', []))
-    reserved.update(spec['name'] for spec, _ in choices)
+    reserved.update(excluded)
     deployments = [a for a in document['actions'] if a.get('type', 'Deploy') == 'Deploy' and a.get('name') == label]
     actions = skill_fit.skill_actions(document, label, deployments)
     timing_fields = ('costs', 'cost_changes', 'pre_delay', 'post_delay', 'elapsed_time')
     flexible = not actions and not any(action.get(k) for action in document['actions'] for k in timing_fields)
     best = {}
-    for spec, _ in choices:
+    for spec, checked in choices:
         source = data.characters.get(spec['name'])
         if not source:
             continue
@@ -81,10 +79,11 @@ def evaluate(document, label, choices, owned, data):
             if name in reserved or not attributes.same_branch(source, target) or row.get('elite') is None:
                 continue
             option = _one(spec, row, source, target, deployments, actions, data, owned, flexible)
+            option['reason'] = 'below_requirement' if checked['owned'] else 'missing'
             if name not in best or rank(option) < rank(best[name]):
                 best[name] = option
     return sorted(best.values(), key=rank)
 
 
 def rank(option):
-    return (len(option.get('reasons', [])), option['unchecked'], option.get('score_penalty', 0))
+    return ('replaces' in option, len(option.get('reasons', [])), option['unchecked'], option.get('score_penalty', 0))

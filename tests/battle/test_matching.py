@@ -138,3 +138,12 @@ class MatchingTests(CliTest):
         self.assertEqual(short['candidates'][0]['band'], 'ready')
         self.assertNotIn('sources', short)
         self.assertLess(len(json.dumps(short, ensure_ascii=False).encode()), 24000)
+
+    def test_unavailable_skill_slot_is_flagged_instead_of_assuming_an_operator_can_use_it(self):
+        self.save(self.root / 'character_table.json', {'char_1': {'name': '甲', 'skills': [{'skillId': 's1'}]}})
+        self.strategy([{**self.a, 'skill': 3}])
+        code, result = self.local()
+        self.assertEqual(code, 0)
+        self.assertFalse(result['candidates'])
+        self.assertEqual(result['sources'][0]['slots'][0]['reason'], 'skill_unavailable')
+        self.assertFalse(result['inspection_needed'])

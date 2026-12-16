@@ -176,3 +176,30 @@ class SubstitutionTests(StrategyFixture):
         report = self.evaluate()
         self.assertEqual(report['candidates'], [])
         self.assertEqual(report['sources'][0]['slots'][0]['reason'], 'identity_not_verified')
+
+    def test_an_unavailable_alternative_can_be_replaced_if_two_groups_need_the_same_owned_person(self):
+        self.add('固定人选')
+        self.add('通用奶')
+        first = {'name': '左路', 'opers': [{'name': '固定人选'}]}
+        second = {'name': '右路', 'opers': [{'name': '固定人选'}, self.spec]}
+        self.strategy(opers=[], groups=[first, second], actions=[
+            {**self.deploy, 'name': '左路'}, {**self.deploy, 'name': '右路', 'location': [3, 5]}])
+        result = self.evaluate()
+        self.assertEqual([c['operators'] for c in result['candidates']], [['固定人选', '通用奶']])
+        self.assertEqual(result['candidates'][0]['replacements'][0]['from'], '原奶')
+        self.assertEqual(result['candidates'][0]['replacements'][0]['slot'], '右路')
+        self.operators.append(self.source)
+        complete = self.evaluate()
+        self.assertEqual([c['operators'] for c in complete['candidates']], [['固定人选', '原奶']])
+        self.assertEqual(self.options(complete, 1), {})
+
+    def test_explicit_ordinary_role_is_checked_against_the_data_and_preserved(self):
+        self.add('通用奶')
+        self.spec['role'] = 'Medic'
+        self.strategy()
+        result = self.evaluate()
+        self.assertEqual([c['operators'] for c in result['candidates']], [['通用奶']])
+        self.assertEqual(config.read_json(result['candidates'][0]['file'])['opers'][0]['role'], 'Medic')
+        self.spec['role'] = 'Guard'
+        self.strategy()
+        self.assertFalse(self.evaluate()['candidates'])

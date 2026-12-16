@@ -85,6 +85,9 @@ def inspect_spec(spec, owned, characters):
     module = _module_difference(requirements, actual)
     if module:
         differences.append(module)
+    if char and 'skills' in char and index >= len(char['skills'] or []):
+        differences.append({'field': 'skill_slot', 'required': index + 1, 'actual': len(char['skills'] or []),
+                            'status': 'unknown'})
     if char and 0 <= index < len(char.get('skills') or []):
         phase = char['skills'][index].get('unlockCond', {}).get('phase')
         required_elite = int(phase[-1]) if isinstance(phase, str) and phase.startswith('PHASE_') else None
