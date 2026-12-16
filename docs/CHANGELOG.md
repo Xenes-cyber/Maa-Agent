@@ -1,5 +1,15 @@
 # 变更记录
 
+## v0.3.0
+
+基于 [v0.2.0](https://github.com/Xenes-cyber/Maa-Agent/tree/v0.2.0)。沿用原有目录、档案和执行后端。更新后可以先用本地作业试算。
+
+- [批量巡检](./farming-and-inspection.md#批量查缺补漏)支持按作业、全部缺项或增量筛选。`--dry-run` 预览名单，`--limit` 分批检查，`--resume` 从未完成项继续。双帧一致的技能、专精和模组记录才会写回。
+- [作业匹配](./workflows.md#按账号匹配作业)优先保留原人，整队分配固定位置与候选组。确认缺人或练度不足后才评估同分支人选。每个方案独立保存，附换人理由、风险和复核结果。
+- 修正同一人重复占位、同名关卡实体覆盖干员、默认值 `-1` 引起多余巡检的问题。`copilot search --owned-only` 会过滤无法组成完整无重复队伍的作业。
+- `copilot match --practice` 仅接受明确授权的演习。默认一局，最多三局，只有确认失败或两星结算后才会尝试不同方案。不会自动实战、加备用干员或在战斗中补位。
+- 新增 `schema inspect-missing` 和 `schema copilot-match`。MCP 保持只读。离线验证覆盖模拟账号、合成画面和真实依赖加载，未验证实机通关率。
+
 ## v0.2.0
 
 本轮从 [`v0.1.0-alpha.1`](https://github.com/Xenes-cyber/Maa-Agent/tree/v0.1.0-alpha.1) 继续开发。保留原目录和已有本地档案，前台与后台的默认选择保持不变。

@@ -1,4 +1,7 @@
 """Evaluate operator requirements against one account snapshot per search."""
+from collections import Counter
+
+from .assignment import assign
 from .intel import system_entity
 
 MODULE_BRANCHES = {1: 'X', 2: 'Y', 3: 'A', 4: 'D', 5: 'B'}
@@ -35,7 +38,20 @@ def _module_difference(requirements, actual):
     return None
 
 
-def _inspect(spec, owned, characters):
+def _mastery_level(actual, index):
+    if not actual or not 0 <= index < 3:
+        return None
+    if actual.get('skill_level') is not None and actual['skill_level'] < 7:
+        return actual['skill_level']
+    if actual.get('elite') in (0, 1):
+        return 7  # Known upper bound, not a stored skill reading.
+    mastery = actual.get('masteries') or []
+    if index < len(mastery) and mastery[index] is not None:
+        return 7 + mastery[index]
+    return None
+
+
+def inspect_spec(spec, owned, characters):
     name = spec.get('name')
     char = characters.get(name)
     if system_entity(char):
@@ -44,16 +60,21 @@ def _inspect(spec, owned, characters):
     requirements = spec.get('requirements', {})
     index = spec.get('skill', 0) - 1
     differences = []
+    if char and actual and actual.get('id') and char.get('id') and actual['id'] != char['id']:
+        differences.append({'field': 'identity', 'actual': actual['id'], 'required': char['id'], 'status': 'unknown'})
     for field, required in requirements.items():
-        if field in ('elite', 'level', 'skill_level') or (field == 'potentiality' and required > 1):
+        if field in ('elite', 'level', 'skill_level', 'potentiality', 'potential'):
+            if required <= (1 if field in ('potentiality', 'potential') else 0):
+                continue
             value = actual.get(field) if actual else None
-            if field == 'level' and actual and requirements.get('elite') is not None:
+            if actual and field in ('potential', 'potentiality'):
+                value = actual.get('potentiality', actual.get('potential'))
+            if field == 'level' and actual and requirements.get('elite', -1) >= 0:
                 required_elite = requirements['elite']
                 if actual.get('elite') is not None and actual['elite'] > required_elite:
                     continue
             if field == 'skill_level' and required > 7:
-                mastery = actual.get('masteries') if actual else None
-                value = 7 + mastery[index] if isinstance(mastery, list) and 0 <= index < len(mastery) and mastery[index] is not None else None
+                value = _mastery_level(actual, index)
             if value is None or value < required:
                 differences.append({'field': field, 'required': required, 'actual': value,
                                     'status': 'unknown' if value is None else 'below_requirement'})
@@ -64,12 +85,15 @@ def _inspect(spec, owned, characters):
     module = _module_difference(requirements, actual)
     if module:
         differences.append(module)
+    if char and 'skills' in char and index >= len(char['skills'] or []):
+        differences.append({'field': 'skill_slot', 'required': index + 1, 'actual': len(char['skills'] or []),
+                            'status': 'unknown'})
     if char and 0 <= index < len(char.get('skills') or []):
         phase = char['skills'][index].get('unlockCond', {}).get('phase')
         required_elite = int(phase[-1]) if isinstance(phase, str) and phase.startswith('PHASE_') else None
         if required_elite is not None and actual and actual.get('elite') is not None and actual['elite'] < required_elite:
             differences.append({'field': 'skill_unlock', 'required': required_elite, 'actual': actual['elite'], 'status': 'below_requirement'})
-    meaningful = any(type(value) is int and value > (1 if field == 'potentiality' else 0)
+    meaningful = any(type(value) is int and value > (1 if field in ('potentiality', 'potential') else 0)
                      for field, value in requirements.items())
     return {'name': name, 'owned': actual is not None,
             'elite': actual.get('elite') if actual else None, 'level': actual.get('level') if actual else None,
@@ -91,7 +115,7 @@ def _rank(operator):
     return unavailable, *_counts(operator)
 
 
-def _inspection_needed(operators):
+def inspection_needed(operators):
     missing = {}
     for operator in operators:
         if not operator.get('owned'):
@@ -112,15 +136,21 @@ def _inspection_needed(operators):
 
 
 def assess(content, owned, characters):
-    operators = [_inspect(spec, owned, characters) for spec in content.get('opers') or []]
+    operators = [inspect_spec(spec, owned, characters) for spec in content.get('opers') or []]
     selected = list(operators)
     groups = []
     for group in content.get('groups') or []:
-        alternatives = [_inspect(spec, owned, characters) for spec in group.get('opers') or []]
-        best = min(alternatives, key=_rank, default=None)
-        groups.append({'name': group.get('name'), 'alternatives': alternatives,
-                       'selected': best['name'] if best else None})
-        selected.append(best or {'name': group.get('name'), 'owned': False})
+        alternatives = [inspect_spec(spec, owned, characters) for spec in group.get('opers') or []]
+        groups.append({'name': group.get('name'), 'alternatives': alternatives})
+    reserved = Counter(op['name'] for op in operators if not op['summon'])
+    conflicts = [name for name, count in reserved.items() if count > 1]
+    options = [[op for op in group['alternatives'] if op['name'] not in reserved] for group in groups]
+    for group, best in zip(groups, assign(options, _rank), strict=True):
+        group['selected'] = best['name'] if best else None
+        if best is None and group['alternatives']:
+            conflicts.append(group['name'])
+        else:
+            selected.append(best or {'name': group.get('name'), 'owned': False})
 
     real = [op for op in selected if not op.get('summon')]
     missing = [op['name'] for op in real if not op['owned']]
@@ -130,8 +160,8 @@ def assess(content, owned, characters):
             gaps, unknown = _counts(operator)
             gap_count += gaps
             unknown_count += unknown
-    support = len(missing) == 1 and len(real) <= 13
-    if missing:
+    support = not conflicts and len(missing) == 1 and len(real) <= 13
+    if missing or conflicts:
         meets, band = False, 'borrow_candidate' if support else 'missing'
     elif gap_count:
         meets, band = False, 'train'
@@ -139,8 +169,9 @@ def assess(content, owned, characters):
         meets, band = None, 'unchecked'
     else:
         meets, band = True, 'ready'
-    return {'all_owned': not missing, 'operators': operators, 'groups': groups,
-            'inspection_needed': _inspection_needed(real),
+    return {'all_owned': not (missing or conflicts), 'operators': operators, 'groups': groups,
+            'assignment_conflicts': conflicts,
+            'inspection_needed': inspection_needed(real),
             'missing': missing, 'gap_count': gap_count, 'unknown_count': unknown_count,
             'meets_requirements': meets, 'band': band, 'support_candidate': support,
             'support_requires_authorization': support, 'system_entities': [o['name'] for o in selected if o.get('summon')]}

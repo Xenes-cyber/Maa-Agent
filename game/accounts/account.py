@@ -23,6 +23,13 @@ def account_folder(key='current'):
     return DATA / 'accounts' / key
 
 
+def checked_roster(key):
+    roster = read_json(account_folder(key) / 'roster.json')
+    if roster.get('account', {}).get('key', key) != key:
+        raise InterventionRequired('identity_not_verified: the roster belongs to another account')
+    return roster
+
+
 def latest(events, what):
     matches = [row['body'] for row in events if row.get('body', {}).get('what') == what]
     if not matches or matches[-1].get('details', {}).get('done') is not True:
@@ -129,7 +136,7 @@ def _update_operator_facts(key, name, facts, evidence, operator_id=None, observe
     path = target / 'roster.json'
     if not path.is_file():
         return {'status': 'skipped', 'reason': 'Sync the complete account roster first'}
-    current = read_json(path)
+    current = checked_roster(key)
     matches = [o for o in current['operators'] if o.get('name') == name
                and (operator_id is None or o.get('id') == operator_id)]
     if len(matches) != 1:

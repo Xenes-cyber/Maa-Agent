@@ -63,6 +63,20 @@ def add_training(sub):
 
 
 def add_record_operator(sub):
+    batch = sub.add_parser('inspect-missing', help='Inspect missing roster facts or preview the work offline')
+    mode = batch.add_mutually_exclusive_group()
+    mode.add_argument('--full', action='store_true', help='List every operator and field')
+    mode.add_argument('--compact', action='store_false', dest='full', help='Bound large queues')
+    batch.set_defaults(full=None)
+    batch.add_argument('--account', default='current')
+    batch.add_argument('--plan', action='append', type=Path, help='Only unknown requirements from these local strategies')
+    batch.add_argument('--scope', choices=['all', 'incremental'], help='Inspect all missing details or also refresh stale ones')
+    batch.add_argument('--max-age-days', type=int, default=30, help='Refresh older dated observations in incremental mode')
+    batch.add_argument('--resume', metavar='RUN_ID', help='Continue pending fields from the same account')
+    batch.add_argument('--limit', type=int, help='Inspect at most this many operators')
+    batch.add_argument('--timeout', type=int, default=180, help='Native selection timeout per operator')
+    batch.add_argument('--game-data', type=Path)
+    batch.add_argument('--dry-run', action='store_true', help='Show the inspection queue without connecting a device')
     inspect = sub.add_parser('inspect-operator', help='Confirm training details from two matching operator screens')
     inspect.add_argument('name')
     inspect.add_argument('--account', default='current')
@@ -124,6 +138,11 @@ def dispatch(args):
         if preview is not None:
             return True, preview
         return True, level_operator(Settings.load(), args.name, target, args.account, args.role, args.from_current, args.timeout)
+    if args.command == 'inspect-missing':
+        from ..accounts.inspection_batch import inspect_missing
+        return True, inspect_missing(args.account, plans=args.plan, directory=args.game_data, dry_run=args.dry_run,
+                                     scope=args.scope, days=args.max_age_days, limit=args.limit,
+                                     resume=args.resume, timeout=args.timeout)
     if args.command == 'inspect-operator':
         from ..accounts.inspection import inspect_operator
         return True, inspect_operator(Settings.load(), args.name, args.account, role=args.role,

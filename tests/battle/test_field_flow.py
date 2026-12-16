@@ -178,13 +178,18 @@ class FieldFlowTests(unittest.TestCase):
         self.index({'act56side_01': {'code': 'DS-1'}})
         target = self.root / 'account'
         self.write(target / 'roster.json', {'scan_complete': True, 'operators': [
-            {'name': '芬', 'elite': 1, 'level': 20, 'skill_level': 7}]})
+            {'name': '芬', 'elite': 1, 'level': 20, 'skill_level': 7},
+            {'name': '香草', 'elite': 1, 'level': 40, 'skill_level': 7}]})
         rows = [{'id': 1, 'content': json.dumps({'stage_name': 'act56side_01', 'opers': [{'name': '塔露拉'}]})},
                 {'id': 2, 'content': json.dumps({'stage_name': 'act56side_01', 'opers': [{'name': '芬', 'requirements': {'level': 50}}],
-                                               'groups': [{'name': '先锋', 'opers': [{'name': '芬'}, {'name': '塔露拉'}]}]})}]
+                                               'groups': [{'name': '先锋', 'opers': [{'name': '芬'}, {'name': '塔露拉'}]}]})},
+                {'id': 3, 'content': json.dumps({'stage_name': 'act56side_01', 'opers': [{'name': '芬', 'requirements': {'level': 50}}],
+                                               'groups': [{'name': '先锋', 'opers': [{'name': '芬'}, {'name': '香草'}]}]})}]
         with patch.object(account, 'account_folder', return_value=target), patch.object(copilot, 'request', return_value={'data': rows}):
             result = copilot.search(self.settings, 'DS-1', activity='act56side', account='current', owned_only=True)
-        self.assertEqual([row['id'] for row in result['candidates']], [2])
+        # Row 2 needs 芬 in two slots. Only row 3 has a distinct owned alternative.
+        self.assertEqual([row['id'] for row in result['candidates']], [3])
+        self.assertEqual(result['candidates'][0]['account']['groups'][0]['selected'], '香草')
         gap = result['candidates'][0]['account']['operators'][0]['differences'][0]
         self.assertEqual(gap, {'field': 'level', 'required': 50, 'actual': 20, 'status': 'below_requirement'})
 

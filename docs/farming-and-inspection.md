@@ -76,6 +76,30 @@ Python 接口使用 `device_lock()` 和 `Vision(settings).observe(save=False)`�
 内部心跳可选 `observe(save=False, detail='story')`；页面等待可选 `detail='state'`。完整识别仍是默认行为，区域补读始终复用当前帧。
 干员列表排序、职业栏与分支浮层的操作要点见 [实战经验](lessons.md)。
 
+## 批量查缺补漏
+
+先确认模拟器里登录的账号，完成 `sync-account`。`current` 只是本地档案名。`--dry-run` 只读档案和游戏表，不连接设备，也不写运行记录。
+
+```powershell
+# 只列出这份作业用得上的未知项，可以多次指定 --plan
+python -m maa_agent inspect-missing --account current --plan plan.json --dry-run
+
+# 预览所有缺项，展开完整名单
+python -m maa_agent inspect-missing --scope all --dry-run --full
+
+# 确认允许翻页后，按增量队列检查前五人
+python -m maa_agent inspect-missing --scope incremental --max-age-days 30 --limit 5
+
+# 用上一批返回的 run_id 接着检查。换账号、改名单时重新规划
+python -m maa_agent inspect-missing --account current --resume RUN_ID --limit 5
+```
+
+默认增量模式包括新干员、未知项和有时间记录且已满 30 天的读数。`--scope all` 只检查缺失值。`--plan` 从作业要求提取字段，不能与 `--scope` 一起用。全员检查前请先 `intel sync`，或指定 `--game-data DIR`，以便按真实技能槽和模组解锁条件筛选。游戏表缺失、身份不唯一、详情待同步或需要手动开页的条目会写入 `deferred`。
+
+有待办项且没有 `--dry-run` 时，工具会占用设备，依次打开干员详情。只有目标包含模组才尝试打开管理页。每名干员独立留证，双帧一致的读数才写回。核验完成后返回首页再继续。未读出的字段、冲突和未完成项保留供复核，不能把没有看到的徽章或模组记成零。只读取当前可见卡片，不解锁、不切换装备、不升级。
+
+`pending` 是仍需核对的字段，`inspected` 是已尝试的干员，`deferred` 是暂不能检查的原因。`status=incomplete` 时先看原因，处理不明页面后再续跑。续跑核对档案名与待查干员 ID，并跳过已经补齐的字段。`--timeout` 限制每位干员的原生选人时间，默认 180 秒。用 `cancel RUN_ID` 请求停止，`poll RUN_ID` 查看结果。
+
 ## 按作业要求补查干员
 
 先用本地作业和已有账号档案核对练度。这一步不会打开游戏。

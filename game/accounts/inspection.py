@@ -1,5 +1,6 @@
 """Inspect one selected operator without issuing training or equipment commands."""
 import time
+from contextlib import ExitStack
 from uuid import uuid4
 
 from .. import config
@@ -13,13 +14,13 @@ from ..device.recognition.operator import (
 from ..errors import InterventionRequired
 from ..execution import ownership
 from ..execution.cancellation import check_cancel
-from .account import account_folder, update_operator_facts
+from .account import checked_roster, update_operator_facts
 from .leveling import NAME_ROI, locate_operator
 from .training import confirm_identity
 
 
 def _known_operator(key, name):
-    roster = config.read_json(account_folder(key) / 'roster.json')
+    roster = checked_roster(key)
     found = [row for row in roster['operators'] if row.get('name') == name]
     if len(found) != 1:
         raise ValueError('Inspection needs one matching operator in the selected account')
@@ -113,19 +114,43 @@ def _merge_cards(frames, facts, conflicts):
         raise InterventionRequired('module_levels_not_verified: no consistent module levels')
 
 
-def inspect_operator(settings, name, key='current', *, role=None, from_current=False, full=False, timeout=180):
+def _requested_facts(facts, fields, known):
+    """Do not change unrelated observations just because they appear in the same frame."""
+    values = {}
+    requested = set(fields)
+    needs_rank = known.get('skill_level') is None and any(f.startswith('masteries.') for f in requested)
+    if 'skill_level' in facts and (needs_rank or 'skill_level' in requested):
+        values['skill_level'] = facts['skill_level']
+    levels = [value if f'masteries.{i}' in requested else None
+              for i, value in enumerate(facts.get('masteries', []), 1)]
+    if any(value is not None for value in levels):
+        values['masteries'] = levels
+    modules = {code: value for code, value in facts.get('modules', {}).items()
+               if 'modules.' + code.rsplit('-', 1)[-1].upper() in requested}
+    if modules:
+        values['modules'] = modules
+    return values
+
+
+def inspect_operator(settings, name, key='current', *, role=None, from_current=False, full=False, timeout=180,
+                     parent=None, expected_id=None, fields=None):
     from ..device.vision import Vision
     if type(timeout) is not int or timeout < 1:
         raise ValueError('Inspection timeout must be positive')
     known = _known_operator(key, name)
+    if expected_id is not None and known.get('id') != expected_id:
+        raise InterventionRequired('identity_not_verified: roster changed since the batch was planned')
     if known.get('special_training') and not from_current:
         raise InterventionRequired('special_training_required: open the correct operator first')
     folder = config.RUNS / uuid4().hex
-    cancellations = (folder / 'cancel',)
+    cancellations = (folder / 'cancel',) + ((parent / 'cancel',) if parent else ())
     context = {'kind': 'inspect-operator', 'operator': name, 'account': key}
     result = {'run_id': folder.name, 'context': context, 'executor': 'running',
               'evidence_dir': str(folder), 'confirmed_facts': {}, 'conflicts': []}
-    with ownership.device_lock(settings, account=key), retention.retention_scope(settings.data / 'debug'):
+    with ExitStack() as stack:
+        if parent is None:  # A batch already holds both for the whole queue.
+            stack.enter_context(ownership.device_lock(settings, account=key))
+            stack.enter_context(retention.retention_scope(settings.data / 'debug'))
         config.write_json(folder / 'request.json', {'context': context, 'from_current': from_current, 'full': full})
         config.write_json(folder / 'result.json', result)
         try:
@@ -138,7 +163,7 @@ def inspect_operator(settings, name, key='current', *, role=None, from_current=F
                 if located['executor'] != 'completed':
                     raise InterventionRequired('operator_page_not_verified: native selection failed')
             check_cancel(cancellations)
-            vision = Vision(settings, operator_level=True, readonly=not full)
+            vision = Vision(settings, operator_level=True, readonly=not full and parent is None)
             first = _read_detail(vision, known, folder, 1, cancellations)
             time.sleep(.25)
             second = _read_detail(vision, known, folder, 2, cancellations)
@@ -153,17 +178,24 @@ def inspect_operator(settings, name, key='current', *, role=None, from_current=F
                     raise
                 except Exception as error:
                     result.update(error=str(error), next='inspect_module_page')
+            if fields is not None:
+                facts = _requested_facts(facts, fields, known)
             evidence = folder / 'inspection.json'
             config.write_json(evidence, {'operator': name, 'frames': frames, 'confirmed': facts})
             check_cancel(cancellations)
-            if not facts:
+            if facts:
+                archive = update_operator_facts(key, name, facts, evidence, known.get('id'), inspection=True)
+                result['archive'] = archive
+                result['confirmed_facts'] = archive.get('facts', {})
+                result['conflicts'].extend(archive.get('conflicts', []))
+                if archive['status'] != 'updated':
+                    raise ValueError('operator_details_not_verified: ' + archive['reason'])
+            elif parent is None or result.get('error'):
                 raise ValueError(result.get('error') or 'operator_details_not_verified: no consistent readings')
-            archive = update_operator_facts(key, name, facts, evidence, known.get('id'), inspection=True)
-            result['archive'] = archive
-            result['confirmed_facts'] = archive.get('facts', {})
-            result['conflicts'].extend(archive.get('conflicts', []))
-            if archive['status'] != 'updated':
-                raise ValueError('operator_details_not_verified: ' + archive['reason'])
+            if parent is not None and not result.get('error'):
+                check_cancel(cancellations)
+                vision.home(evidence_dir=folder, name='home', cancel_paths=cancellations)
+                result['returned_home'] = True
             result.update(executor='error' if result.get('error') else 'completed')
         except InterruptedError:
             result.update(executor='cancelled', game_stopped=False)

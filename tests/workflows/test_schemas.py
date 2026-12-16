@@ -61,3 +61,14 @@ class SchemaTests(CliTest):
         code, error = self.invoke('poll', 'not-a-run')
         self.assertEqual(code, 2)
         self.assertLessEqual(set(self.invoke('schema', 'error')[1]['required']), error.keys())
+
+    def test_inspection_and_match_schemas_include_pending_fields_and_practice_limits(self):
+        status, queue = self.invoke('schema', 'inspect-missing')
+        self.assertEqual(status, 0, queue)
+        self.assertIn('pending', queue['required'])
+        self.assertIn('fields', queue['properties']['pending']['items']['required'])
+        status, report = self.invoke('schema', 'copilot-match')
+        self.assertEqual(status, 0, report)
+        self.assertIn('report_file', report['required'])
+        self.assertNotIn('practice', report['required'])
+        self.assertEqual(report['properties']['practice']['properties']['attempts']['maxItems'], 3)

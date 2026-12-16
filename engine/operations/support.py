@@ -16,7 +16,8 @@ _CHECKS = ('configuration', 'maa_core', 'resources', 'maafw', 'pillow', 'numpy',
 _COUNTS = ('steps', 'tried', 'ocr', 'waits', 'screencap_failures', 'errors', 'taskchains')
 _EXECUTORS = ('queued', 'starting', 'running', 'completed', 'failed', 'error', 'timed_out', 'cancelled', 'stalled')
 _OUTCOMES = ('full_clear', 'partial_clear', 'failed', 'unknown', 'unverified', 'cleared', 'success', 'not_applicable')
-_KINDS = ('account-sync', 'advance-chain', 'advance-stage', 'copilot', 'daily', 'fight', 'inspect-operator',
+_KINDS = ('account-sync', 'advance-chain', 'advance-stage', 'copilot', 'copilot-practice', 'daily', 'fight',
+          'inspect-missing', 'inspect-operator',
           'level-operator', 'navigation', 'reclamation', 'recovery', 'resume', 'roguelike', 'save-auto-deploy',
           'story', 'training', 'training-batch', 'ui', 'ui-batch', 'ui-session')
 _ERRORS = ('bad_arguments', 'chain_preflight', 'currency_guard_stopped', 'device_busy', 'environment',

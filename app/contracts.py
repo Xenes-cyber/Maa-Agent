@@ -330,3 +330,72 @@ class NavigationStep(TypedDict, total=False):
     timeout: Annotated[float, ('minimum', 0)]
     text: Name
     values: list[int]
+
+
+class NeededFacts(TypedDict):
+    name: Name
+    fields: Annotated[list[Name], ('minItems', 1)]
+
+
+class PendingInspection(NeededFacts):
+    id: Name
+
+
+class InspectionBatch(TypedDict):
+    account: Name
+    status: Literal['preview', 'complete', 'incomplete']
+    dry_run: bool
+    pending: list[PendingInspection]
+    deferred: list[Object]
+    inspected: list[Object]
+    incremental: bool
+    max_age_days: Positive
+    resumed_from: str | None
+    run_id: NotRequired[str]
+    executor: NotRequired[Executor]
+    pending_count: NotRequired[int]
+    inspected_count: NotRequired[int]
+    deferred_count: NotRequired[int]
+    truncated: NotRequired[bool]
+
+
+class PracticeAttempt(TypedDict):
+    file: Name
+    executor: Executor
+    game_result: GameResult
+    evidence_dir: Name
+
+
+class PracticeResult(TypedDict):
+    attempts: Annotated[list[PracticeAttempt], ('maxItems', 3)]
+    limit: NotRequired[Annotated[int, ('minimum', 1), ('maximum', 3)]]
+    successful_file: NotRequired[Name]
+
+
+class MatchCandidate(TypedDict):
+    source_index: Annotated[int, ('minimum', 0)]
+    file: Name
+    operators: list[Name]
+    replacements: list[Object]
+    practice_blockers: list[str]
+    band: NotRequired[Literal['ready', 'unchecked']]
+    map_checked: NotRequired[bool]
+    checks: NotRequired[Object]
+    account: NotRequired[Object]
+
+
+class StrategyMatch(TypedDict):
+    stage: Name
+    account: Name
+    difficulty: Literal['standard', 'adverse']
+    report_file: Name
+    status: Literal['matched', 'inspection_needed', 'no_match']
+    inspection_needed: list[NeededFacts]
+    candidates: Annotated[list[MatchCandidate], ('maxItems', 5)]
+    source_count: NotRequired[int]
+    rejected_count: NotRequired[int]
+    truncated: NotRequired[bool]
+    run_id: NotRequired[str]
+    executor: NotRequired[Executor]
+    game_result: NotRequired[GameResult]
+    practice: NotRequired[PracticeResult]

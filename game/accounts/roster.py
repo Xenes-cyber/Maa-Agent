@@ -192,7 +192,7 @@ def lookup(roster, all_opers, name):
 
 def write_summary(account, roster, depot=None):
     elite = [o for o in roster['operators'] if o['elite'] >= 2]
-    lines = ['# 当前账号精二干员', '', f'扫描时间：{roster["observed_at"]}。精二 {len(elite)} 名；已拥有 {len(roster["operators"])} 名。',
+    lines = ['# 当前账号精二干员', '', f'扫描时间：{roster.get("observed_at", "待确认")}。精二 {len(elite)} 名；已拥有 {len(roster["operators"])} 名。',
              '', '等级和精英阶段来自 MAA 识别；技能、专精和模组以 roster.json 中已确认记录为准。']
     if depot is not None:
         lines.extend(['', f'仓库同步时间：{depot.get("observed_at", "待确认")}；物品种类：{len(depot.get("items", {}))}。'])

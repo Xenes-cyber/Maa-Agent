@@ -188,13 +188,20 @@ def _report_result(args, result):
     status = result_exit(result, args.command, getattr(args, 'operation', None))
     indent = 2
     operation = (args.command, getattr(args, 'operation', None))
-    if operation in (('copilot', 'search'), ('intel', 'stage')):
-        from .command_groups.summaries import search_summary, stage_summary
+    if operation in (('copilot', 'search'), ('intel', 'stage'), ('copilot', 'match'), ('inspect-missing', None)):
+        from .command_groups.summaries import (
+            inspection_summary,
+            match_summary,
+            search_summary,
+            stage_summary,
+        )
         full = args.full if args.full is not None else option('MAA_AGENT_FULL_OUTPUT', '').strip().lower() in ('1', 'true')
         if full:
             output = result
         else:
-            output = search_summary(result) if args.command == 'copilot' else stage_summary(result)
+            render = {('copilot', 'search'): search_summary, ('copilot', 'match'): match_summary,
+                      ('intel', 'stage'): stage_summary, ('inspect-missing', None): inspection_summary}
+            output = render[operation](result)
             indent = None
     elif args.command == 'schema':
         output = result

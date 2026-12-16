@@ -3,6 +3,7 @@ import hashlib
 import json
 import re
 from datetime import UTC, datetime
+from functools import cached_property
 from pathlib import Path
 from urllib.request import urlopen
 
@@ -34,6 +35,25 @@ def table(name, directory=None, required=True):
     if required:
         raise ConfigurationError(f'game_data_missing: run intel sync or set MAA_AGENT_GAME_DATA_DIR; table={name}')
     return {}
+
+
+class CombatData:
+    """One lazy snapshot per match, shared by roster, skill and tile checks."""
+
+    def __init__(self, directory=None):
+        self.directory = directory
+
+    @cached_property
+    def characters(self):
+        return character_index(self.directory)
+
+    @cached_property
+    def ranges(self):
+        return table('range_table', self.directory, False)
+
+    @cached_property
+    def skills(self):
+        return table('skill_table', self.directory, False)
 
 
 def _digest(path):
@@ -120,8 +140,20 @@ def sync(source=None, directory=None, *, resume=False):
 
 
 def character_index(directory=None):
-    return {char['name']: {**char, 'id': key} for key, char in table('character_table', directory, False).items()
-            if isinstance(char, dict) and char.get('name')}
+    # For example, the stage trap named 阿米娅 must never hide the recruitable operator.
+    result = {}
+    for key, char in table('character_table', directory, False).items():
+        if not isinstance(char, dict) or not char.get('name'):
+            continue
+        entry = {**char, 'id': key}
+        previous = result.get(char['name'])
+        if previous is None or _character_rank(entry) < _character_rank(previous):
+            result[char['name']] = entry
+    return result
+
+
+def _character_rank(char):
+    return system_entity(char), bool(char.get('isNotObtainable')), char['id']
 
 
 def system_entity(char):
@@ -230,9 +262,8 @@ def lint_map(document, intel, directory=None):
                          'basis': 'Static coverage uses only routes with known endpoints'})
     if document['stage_name'] != stage_id:
         errors.append({'kind': 'stage_mismatch', 'expected': stage_id, 'actual': document['stage_name']})
-    characters = character_index(directory)
-    ranges = table('range_table', directory, False)
-    skills = table('skill_table', directory, False)
+    tables = directory if isinstance(directory, CombatData) else CombatData(directory)
+    characters, ranges, skills = tables.characters, tables.ranges, tables.skills
     cells = {(c['x'], c['y']): c for c in intel['tiles']['cells']}
     groups = {g['name']: (g.get('opers') or []) for g in (document.get('groups') or [])}
     specs = {s['name']: s for s in (document.get('opers') or [])}

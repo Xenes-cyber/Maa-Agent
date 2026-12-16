@@ -12,6 +12,31 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
+def matched_copilot(root):
+    """Pass a real output of the matcher to the released parsers, with disposable inputs."""
+    from unittest.mock import patch
+
+    from maa_agent.accounts import account
+    from maa_agent.battle.copilot import copilot_request
+    from maa_agent.battle.matching import match
+    from maa_agent.config import write_json
+
+    path = root / 'group-source.json'
+    write_json(path, {'stage_name': 'main_01-07', 'opers': [{'name': '芬', 'skill': 1}],
+                      'groups': [{'name': '医疗', 'opers': [{'name': '末药'}, {'name': '芙蓉', 'skill': 1}]}],
+                      'actions': [{'type': 'Deploy', 'name': '医疗', 'location': [3, 2], 'direction': 'Right'},
+                                  {'type': 'SkillDaemon'}]})
+    with patch.object(account, 'DATA', root / 'test-account'):
+        write_json(account.account_folder() / 'roster.json', {'scan_complete': True, 'operators': [
+            {'name': name, 'elite': 1, 'level': 55} for name in ('芬', '芙蓉')]})
+        report = match('1-7', files=[path], directory=root / 'tables', output=root / 'copies')
+    plan = report['candidates'][0]
+    if plan['operators'] != ['芬', '芙蓉'] or plan['practice_blockers']:
+        raise RuntimeError('Unexpected matched practice squad')
+    task, _ = copilot_request(plan['file'])
+    return {**task['tasks'][0], 'name': 'MatchedPractice'}
+
+
 def validate(args):
     from maa_agent.battle.copilot import copilot_request
     from maa_agent.config import Settings, write_json
@@ -84,10 +109,11 @@ def validate(args):
             raise RuntimeError('Core rejected custom infrastructure shift parameters')
         current_fight = {'type': 'Fight', 'params': {**tasks[1]['params'], 'stage': ''}}
         support_copilot = copilot_request(copilot_path, formation=True, borrow_missing=True)[0]['tasks'][0]
-        for task in (current_fight, support_copilot):
+        matched = matched_copilot(root)
+        for task in (current_fight, support_copilot, matched):
             if native.lib.AsstAppendTask(native.handle, task['type'].encode(),
                                          json.dumps(task['params'], ensure_ascii=False).encode()) <= 0:
-                raise RuntimeError(f'Core rejected current-stage/support parameters: {task["type"]}')
+                raise RuntimeError(f'Core rejected current-stage/support/match parameters: {task["type"]}')
         if native.lib.AsstRunning(native.handle):
             raise RuntimeError('Offline Core validation must remain idle')
         feature_tasks = []
@@ -163,7 +189,7 @@ def validate(args):
             f'[hot_update]\napi_url = "http://127.0.0.1:{server.server_port}"\ncheck_interval = 0\n'
             '[resource]\nauto_update = false\n', encoding='utf-8')
         request = root / 'tasks.json'
-        write_json(request, {'tasks': [*tasks, support_copilot]})
+        write_json(request, {'tasks': [*tasks, support_copilot, matched]})
         command('run', request, '--dry-run', '--batch', '--no-summary')
     finally:
         server.shutdown()
@@ -172,7 +198,7 @@ def validate(args):
     print(json.dumps({'core_version': core_version, 'cli_version': found_cli[1],
                       'resource_loaded': True, 'tasks_accepted': [task['type'] for task in tasks],
                       'daily_tasks_accepted': [task['type'] for task in daily_tasks],
-                      'custom_infrast_accepted': True,
+                      'custom_infrast_accepted': True, 'matched_copilot_accepted': True,
                       'current_stage_fight_accepted': True, 'borrow_missing_copilot_accepted': True,
                       'cli_dry_run': True, 'device_connected': False, 'tasks_started': False,
                       **({'field_tasks_accepted': feature_tasks, 'resume_overlay_loaded': True,

@@ -26,6 +26,7 @@ OUTPUTS: dict[str, Any] = {
     'error': c.Failure, 'observe': c.Observation, 'result': c.TaskResult, 'handoff': c.Handoff,
     'poll': c.Poll, 'daemon-status': c.DaemonStatus, 'plan-training': c.TrainingEstimate, 'intel-stage': c.StageSummary,
     'copilot-search': c.SearchSummary, 'spending-preview': c.SpendingPreview,
+    'copilot-match': c.StrategyMatch, 'inspect-missing': c.InspectionBatch,
 }
 _PRIMITIVES = {str: 'string', int: 'integer', float: 'number', bool: 'boolean', type(None): 'null'}
 
