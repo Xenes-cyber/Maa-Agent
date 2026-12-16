@@ -204,3 +204,29 @@ class InspectionBatchTests(CliTest):
         self.assertTrue(brief['truncated'])
         self.assertEqual(len(self.batch('--dry-run', '--full')[1]['pending']), 400)
         self.load.assert_not_called()
+
+    def test_confirmed_low_skill_closes_unavailable_mastery_jobs_without_fabricating_zero(self):
+        self.tables()
+        row = {**self.other, 'masteries': None, 'modules': None}
+        self.save(self.roster, {'operators': [row]})
+        frame = {'words': [word('干员乙', (65, 500, 108, 36)), word('RANK 5', (1100, 330, 80, 20))]}
+        self.screens(frame, frame)
+        code, result = self.batch('--scope', 'all')
+        self.assertEqual(code, 0, result)
+        self.assertEqual(result['pending'], [])
+        self.assertEqual(result['status'], 'complete')
+        saved = config.read_json(self.roster)['operators'][0]
+        self.assertEqual(saved['skill_level'], 5)
+        self.assertIsNone(saved['masteries'])
+
+    def test_targeted_mastery_retains_other_slots_and_does_not_record_unrequested_modules(self):
+        self.tables()
+        plan = config.read_json(self.plan)
+        plan['opers'][0]['requirements'] = {'skill_level': 10}
+        self.save(self.plan, plan)
+        self.screens(detail(), detail())
+        code, result = self.batch('--plan', self.plan)
+        self.assertEqual(code, 0, result)
+        after = config.read_json(self.roster)['operators'][0]
+        self.assertEqual(after['modules'], {'Y': 2})
+        self.assertEqual(after['masteries'], [2, 3, None])

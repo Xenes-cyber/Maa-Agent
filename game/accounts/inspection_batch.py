@@ -156,11 +156,13 @@ def _inspect_queue(report, limit, timeout):
                 config.write_json(result_file, report)
                 full = any(field.startswith('modules.') for field in job['fields'])
                 result = inspect_operator(settings, job['name'], key, full=full, timeout=timeout,
-                                          parent=folder, expected_id=job['id'])
+                                          parent=folder, expected_id=job['id'], fields=job['fields'])
                 facts = result['confirmed_facts']
                 report['inspected'].append({'name': job['name'], 'run_id': result['run_id'],
                                             'confirmed_facts': facts, 'conflicts': result['conflicts']})
                 remaining = [field for field in job['fields'] if value_at(facts, field) is None]
+                if facts.get('skill_level', 7) < 7:
+                    remaining = [field for field in remaining if not field.startswith('masteries.')]
                 if remaining:
                     job['fields'] = remaining
                 else:

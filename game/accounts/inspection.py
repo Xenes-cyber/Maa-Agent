@@ -114,8 +114,26 @@ def _merge_cards(frames, facts, conflicts):
         raise InterventionRequired('module_levels_not_verified: no consistent module levels')
 
 
+def _requested_facts(facts, fields, known):
+    """Do not change unrelated observations just because they appear in the same frame."""
+    values = {}
+    requested = set(fields)
+    needs_rank = known.get('skill_level') is None and any(f.startswith('masteries.') for f in requested)
+    if 'skill_level' in facts and (needs_rank or 'skill_level' in requested):
+        values['skill_level'] = facts['skill_level']
+    levels = [value if f'masteries.{i}' in requested else None
+              for i, value in enumerate(facts.get('masteries', []), 1)]
+    if any(value is not None for value in levels):
+        values['masteries'] = levels
+    modules = {code: value for code, value in facts.get('modules', {}).items()
+               if 'modules.' + code.rsplit('-', 1)[-1].upper() in requested}
+    if modules:
+        values['modules'] = modules
+    return values
+
+
 def inspect_operator(settings, name, key='current', *, role=None, from_current=False, full=False, timeout=180,
-                     parent=None, expected_id=None):
+                     parent=None, expected_id=None, fields=None):
     from ..device.vision import Vision
     if type(timeout) is not int or timeout < 1:
         raise ValueError('Inspection timeout must be positive')
@@ -160,17 +178,20 @@ def inspect_operator(settings, name, key='current', *, role=None, from_current=F
                     raise
                 except Exception as error:
                     result.update(error=str(error), next='inspect_module_page')
+            if fields is not None:
+                facts = _requested_facts(facts, fields, known)
             evidence = folder / 'inspection.json'
             config.write_json(evidence, {'operator': name, 'frames': frames, 'confirmed': facts})
             check_cancel(cancellations)
-            if not facts:
+            if facts:
+                archive = update_operator_facts(key, name, facts, evidence, known.get('id'), inspection=True)
+                result['archive'] = archive
+                result['confirmed_facts'] = archive.get('facts', {})
+                result['conflicts'].extend(archive.get('conflicts', []))
+                if archive['status'] != 'updated':
+                    raise ValueError('operator_details_not_verified: ' + archive['reason'])
+            elif parent is None or result.get('error'):
                 raise ValueError(result.get('error') or 'operator_details_not_verified: no consistent readings')
-            archive = update_operator_facts(key, name, facts, evidence, known.get('id'), inspection=True)
-            result['archive'] = archive
-            result['confirmed_facts'] = archive.get('facts', {})
-            result['conflicts'].extend(archive.get('conflicts', []))
-            if archive['status'] != 'updated':
-                raise ValueError('operator_details_not_verified: ' + archive['reason'])
             if parent is not None and not result.get('error'):
                 check_cancel(cancellations)
                 vision.home(evidence_dir=folder, name='home', cancel_paths=cancellations)
