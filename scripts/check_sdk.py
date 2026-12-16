@@ -109,6 +109,43 @@ def check_formation_frames(observer, frame, controls_by_file):
     frame.fill(0)
 
 
+def check_uid_frames(observer):
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from maa_agent.device.recognition.uid import (
+        DEFAULT_HOME_UID_ROI,
+        observe_uid_frames,
+        uid_sha256,
+        verify_uid_frames,
+    )
+
+    digits = ''.join(('12', '3456', '78'))
+    labels = iter([
+        [{'text': 'ID: ' + digits, 'box': [24, 620, 180, 24], 'score': .99}],
+        [{'text': digits, 'box': [92, 620, 112, 24], 'score': .95},
+         {'text': 'UID：', 'box': [24, 620, 58, 24], 'score': .99}],
+    ])
+
+    # Use the offline controller and Vision's real state/ROI passes with synthetic OCR.
+    def recognize(kind, params, image):
+        assert kind == 'OCR' and image is observer.last_image
+        if params.roi == (0, 0, 1280, 720):
+            words = [{'text': text, 'box': [900, y, 120, 32], 'score': .99}
+                     for text, y in [('公开招募', 400), ('干员寻访', 465), ('仓库', 540)]]
+        else:
+            assert params.roi == DEFAULT_HOME_UID_ROI
+            words = next(labels)
+        return SimpleNamespace(raw_detail={'all': words})
+
+    with patch.object(observer, 'templates', {}), patch.object(observer, 'recognize', recognize):
+        frames = observe_uid_frames(observer)
+    result = verify_uid_frames(frames, expected_uid_sha256=uid_sha256(digits))
+    assert result['status'] == 'matched' and result['can_write'] and not result['game_input']
+    assert result['frames_checked'] == 2 and result['observed_uid_masked'] == '12****78'
+    assert digits not in json.dumps(result) and 'uid_sha256' not in result
+
+
 def run(root):
     from types import SimpleNamespace
     from unittest.mock import patch
@@ -170,6 +207,7 @@ def run(root):
         raise RuntimeError('Offline multi-template recovery recognition failed')
     observer.settings = SimpleNamespace(data=root)
     observer.controller = controller
+    check_uid_frames(observer)
     check_formation_frames(observer, frame, controls)
     observer.templates = {'battle': 'sdk-template.png'}
     frame[20:44, 1160:1192] = template
@@ -179,7 +217,8 @@ def run(root):
         raise RuntimeError(f'Offline battle capture failed: {shot}')
     print(json.dumps({'sdk_version': Library.version(), 'capture_shape': list(captured.shape),
                       'template_box': match.raw_detail['best']['box'], 'recovery_variants_checked': True,
-                      'formation_frames_checked': True, 'battle_hud_checked': True, 'doctor_frames_checked': True, 'offline': True}))
+                      'formation_frames_checked': True, 'battle_hud_checked': True, 'doctor_frames_checked': True,
+                      'uid_verification_checked': True, 'offline': True}))
     tasker.post_stop().wait()
     del observer, tasker, controller, resource
 
