@@ -19,7 +19,7 @@ COMMANDS = {
         ('mcp',), ('setup',), ('install-skills',), ('daily',), ('fight',), ('farm',), ('sync-account',), ('home',), ('stage',),
         ('reclamation',), ('save-auto-deploy',), ('runs', 'archive'), ('ui', 'click'), ('ui', 'clickword'),
         ('ui', 'swipe'), ('ui', 'batch'), ('ui', 'session'), ('raise-operator',), ('record-operator',),
-        ('inspect-missing',),
+        ('inspect-missing',), ('copilot', 'match'),
         ('inspect-operator',), ('navigate',), ('resume',), ('exit-battle',), ('gc',), ('sync-resources',),
         ('guard', 'record'), ('guard', 'acknowledge'), ('guard', 'check'), ('advance-stage',),
         ('advance-chain',), ('run-copilot',), ('annihilation',), ('roguelike',), ('daemon', 'start'),

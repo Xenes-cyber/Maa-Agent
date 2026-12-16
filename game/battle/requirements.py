@@ -51,7 +51,7 @@ def _mastery_level(actual, index):
     return None
 
 
-def _inspect(spec, owned, characters):
+def inspect_spec(spec, owned, characters):
     name = spec.get('name')
     char = characters.get(name)
     if system_entity(char):
@@ -60,6 +60,8 @@ def _inspect(spec, owned, characters):
     requirements = spec.get('requirements', {})
     index = spec.get('skill', 0) - 1
     differences = []
+    if char and actual and actual.get('id') and char.get('id') and actual['id'] != char['id']:
+        differences.append({'field': 'identity', 'actual': actual['id'], 'required': char['id'], 'status': 'unknown'})
     for field, required in requirements.items():
         if field in ('elite', 'level', 'skill_level', 'potentiality', 'potential'):
             if required <= (1 if field in ('potentiality', 'potential') else 0):
@@ -67,7 +69,7 @@ def _inspect(spec, owned, characters):
             value = actual.get(field) if actual else None
             if actual and field in ('potential', 'potentiality'):
                 value = actual.get('potentiality', actual.get('potential'))
-            if field == 'level' and actual and requirements.get('elite') is not None:
+            if field == 'level' and actual and requirements.get('elite', -1) >= 0:
                 required_elite = requirements['elite']
                 if actual.get('elite') is not None and actual['elite'] > required_elite:
                     continue
@@ -110,7 +112,7 @@ def _rank(operator):
     return unavailable, *_counts(operator)
 
 
-def _inspection_needed(operators):
+def inspection_needed(operators):
     missing = {}
     for operator in operators:
         if not operator.get('owned'):
@@ -131,11 +133,11 @@ def _inspection_needed(operators):
 
 
 def assess(content, owned, characters):
-    operators = [_inspect(spec, owned, characters) for spec in content.get('opers') or []]
+    operators = [inspect_spec(spec, owned, characters) for spec in content.get('opers') or []]
     selected = list(operators)
     groups = []
     for group in content.get('groups') or []:
-        alternatives = [_inspect(spec, owned, characters) for spec in group.get('opers') or []]
+        alternatives = [inspect_spec(spec, owned, characters) for spec in group.get('opers') or []]
         groups.append({'name': group.get('name'), 'alternatives': alternatives})
     reserved = Counter(op['name'] for op in operators if not op['summon'])
     conflicts = [name for name, count in reserved.items() if count > 1]
@@ -166,7 +168,7 @@ def assess(content, owned, characters):
         meets, band = True, 'ready'
     return {'all_owned': not (missing or conflicts), 'operators': operators, 'groups': groups,
             'assignment_conflicts': conflicts,
-            'inspection_needed': _inspection_needed(real),
+            'inspection_needed': inspection_needed(real),
             'missing': missing, 'gap_count': gap_count, 'unknown_count': unknown_count,
             'meets_requirements': meets, 'band': band, 'support_candidate': support,
             'support_requires_authorization': support, 'system_entities': [o['name'] for o in selected if o.get('summon')]}

@@ -99,3 +99,47 @@ def search_summary(record) -> SearchSummary:
     if file is None:
         summary.update(cache_error=failure, next='retry_with_full')
     return summary
+
+
+def inspection_summary(result):
+    """Keep progress and whole jobs. Dry runs stay completely write-free."""
+    out = {**result, 'truncated': False}
+    for key in ('pending', 'inspected', 'deferred'):
+        rows = result[key]
+        out[key] = _preview(rows, lambda row: row, 6000)
+        out[key + '_count'] = len(rows)
+        out['truncated'] |= len(rows) > len(out[key])
+    return out
+
+
+def _match_candidate(candidate):
+    return {'file': candidate['file'], 'source_index': candidate['source_index'],
+            'operators': candidate['operators'], 'band': candidate['account']['band'],
+            'map_checked': 'map_check' in candidate['checks'], 'replacements': candidate['replacements']}
+
+
+def match_summary(result):
+    candidates = _preview(result['candidates'], _match_candidate, 12000)
+    missing = _preview(result['inspection_needed'], lambda row: row, 3200)
+    issues = Counter()
+    for source in result['sources']:
+        for slot in source['slots']:
+            if slot['reason'] != 'author':
+                issues[slot['reason']] += 1
+        if 'failed_checks' in source:
+            issues['validation_failed'] += 1
+        if source['account']['assignment_conflicts']:
+            issues['assignment_conflict'] += 1
+    out = {key: result[key] for key in ('stage', 'account', 'difficulty', 'report_file', 'status',
+                                       'executor', 'game_result', 'error_code', 'run_id', 'next') if key in result}
+    out.update(source_count=len(result['sources']), rejected_count=len(result['rejected']),
+               candidates=candidates, candidate_count=len(result['candidates']),
+               inspection_needed=missing, inspection_needed_count=len(result['inspection_needed']),
+               issues=dict(issues), truncated=(len(missing) < len(result['inspection_needed'])
+                                               or len(candidates) < len(result['candidates'])))
+    if result.get('error'):
+        out['error'] = _text(result['error'], 300)
+    if 'inspection' in result:
+        brief = inspection_summary(result['inspection'])
+        out['inspection'] = _fields(brief, ('run_id', 'status', 'executor', 'inspected_count', 'pending_count', 'deferred_count'))
+    return out

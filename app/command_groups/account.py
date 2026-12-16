@@ -64,6 +64,10 @@ def add_training(sub):
 
 def add_record_operator(sub):
     batch = sub.add_parser('inspect-missing', help='Inspect missing roster facts or preview the work offline')
+    mode = batch.add_mutually_exclusive_group()
+    mode.add_argument('--full', action='store_true', help='List every operator and field')
+    mode.add_argument('--compact', action='store_false', dest='full', help='Bound large queues')
+    batch.set_defaults(full=None)
     batch.add_argument('--account', default='current')
     batch.add_argument('--plan', action='append', type=Path, help='Only unknown requirements from these local strategies')
     batch.add_argument('--scope', choices=['all', 'incremental'], help='Inspect all missing details or also refresh stale ones')

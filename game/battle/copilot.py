@@ -60,17 +60,17 @@ def copilot_request(path, formation=True, formation_index=4, document=None, *, b
     return CopilotTask(task, content), content['stage_name']
 
 
-def _operator_specs(content):
+def operator_specs(content):
     yield from content.get('opers') or []
     for group in content.get('groups') or []:
         yield from group.get('opers') or []
 
 
-def lint(content, intel=None, game_data=None):
+def lint(content, intel=None, game_data=None, *, tables=None):
     content = validate(content)
     warnings = []
     requirements = []
-    for operator in _operator_specs(content):
+    for operator in operator_specs(content):
         if operator.get('requirements'):
             requirements.append({'name': operator.get('name'), 'requirements': operator['requirements']})
     for index, action in enumerate(content['actions']):
@@ -84,7 +84,7 @@ def lint(content, intel=None, game_data=None):
     directory = root(game_data) / 'intel'
     local = directory / f'{content["stage_name"]}.json'
     if intel is not None or local.resolve().is_relative_to(directory.resolve()) and local.is_file():
-        result['map_check'] = lint_map(content, intel if intel is not None else local, game_data)
+        result['map_check'] = lint_map(content, intel if intel is not None else local, tables or game_data)
         result['valid'] = result['map_check']['valid']
     return result
 
@@ -153,7 +153,8 @@ def request(endpoint, params=None):
     return result['data']
 
 
-def search(settings, code, page=1, limit=20, activity=None, stage_id=None, account=None, owned_only=False, difficulty='standard', keyword=None):
+def search(settings, code, page=1, limit=20, activity=None, stage_id=None, account=None, owned_only=False,
+           difficulty='standard', keyword=None, *, include_content=False, maps=None):
     from ..device.state import STAGE_CODE
     if page < 1 or not 1 <= limit <= 100:
         raise ValueError('page requires a positive value; limit uses 1..100')
@@ -162,7 +163,7 @@ def search(settings, code, page=1, limit=20, activity=None, stage_id=None, accou
         embedded = parts[0]
         keyword = ' '.join(filter(None, (keyword, re.sub(re.escape(embedded), '', code, count=1, flags=re.I).strip())))
         code = embedded
-    ids = stage_ids(settings, code, activity=activity, stage_id=stage_id, difficulty=difficulty)
+    ids = stage_ids(settings, code, activity=activity, stage_id=stage_id, difficulty=difficulty, maps=maps)
     roster = None
     if account is not None or owned_only:
         from ..accounts.account import account_folder
@@ -185,6 +186,8 @@ def search(settings, code, page=1, limit=20, activity=None, stage_id=None, accou
         for row in result['data']:
             try:
                 content = decode_content(row)
+                if include_content and (type(row.get('id')) is not int or row['id'] < 1):
+                    raise UpstreamFormat('Invalid strategy ID')
             except ValueError as error:
                 rejected.append({'id': row.get('id') if isinstance(row, dict) else None, 'error': str(error)})
                 continue
@@ -193,6 +196,8 @@ def search(settings, code, page=1, limit=20, activity=None, stage_id=None, accou
                 candidate = {'id': row['id'], 'stage_id': content['stage_name'],
                                    'doc': content.get('doc'), 'opers': content.get('opers', []),
                                    'groups': content.get('groups', []), 'difficulty': content.get('difficulty')}
+                if include_content:
+                    candidate['content'] = content
                 if roster is not None:
                     if owned is None:
                         owned = index_roster(roster)
@@ -219,7 +224,7 @@ def decode_content(row):
         groups = content.get('groups', [])
         if any(not isinstance(g, dict) or not isinstance(g.get('opers', []), list) for g in groups):
             raise ValueError('groups require operator arrays')
-        specs = list(_operator_specs(content))
+        specs = list(operator_specs(content))
         if any(not isinstance(o, dict) or not isinstance(o.get('name'), str) or
                not isinstance(o.get('requirements', {}), dict) for o in specs):
             raise ValueError('operator names and requirements need review')
@@ -268,7 +273,7 @@ def adapt(path, output, replacements=(), actions=None, difficulty=None, relax=Fa
     if (keep_settings and relax) or (patches and actions is not None):
         raise ValueError('Conflicting operator or action editing options')
     content = validate(read_json(path))
-    changes = [replace_operator(_operator_specs(content), content['actions'], value,
+    changes = [replace_operator(operator_specs(content), content['actions'], value,
                                 keep=keep_settings, relax=relax) for value in replacements]
     if actions is not None:
         content['actions'] = actions
@@ -279,7 +284,7 @@ def adapt(path, output, replacements=(), actions=None, difficulty=None, relax=Fa
         content['difficulty'] = difficulty
     if relax:
         requirements = []
-        for operator in _operator_specs(content):
+        for operator in operator_specs(content):
             if 'requirements' in operator:
                 requirements.append({'name': operator.get('name'), 'requirements': operator.pop('requirements')})
         changes.append({'relaxed_requirements': requirements})

@@ -176,3 +176,31 @@ class InspectionBatchTests(CliTest):
         self.assertEqual(len(result['pending']), 2)
         vision.home.assert_not_called()
         self.assertEqual(self.roster.read_bytes(), before)
+
+    def test_match_inspect_is_explicit_and_rechecks_the_same_plan_after_observation(self):
+        args = ('copilot', 'match', '1-7', '--file', self.plan, '--game-data', self.root,
+                '--output-dir', self.root / 'matched', '--full')
+        preview = self.invoke(*args)[1]
+        self.assertEqual(preview['status'], 'inspection_needed')
+        self.load.assert_not_called()
+        page = {'words': [word('基础数值', (40, 68, 150, 32)), word('ABC-X', (815, 190, 50, 21)),
+                          word('MAX', (816, 228, 44, 16))]}
+        self.stack.enter_context(patch('maa_agent.device.vision.wait'))
+        self.screens(detail(), detail(), page, page, detail())
+        code, report = self.invoke(*args, '--inspect')
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report['inspection']['status'], 'complete')
+        self.assertEqual(report['inspection_needed'], [])
+        self.assertEqual(report['candidates'][0]['account']['band'], 'ready')
+        self.assertEqual(report['candidates'][0]['replacements'], [])
+        self.assertEqual(len(report['inspection']['inspected']), 1)
+
+    def test_queue_preview_is_bounded_and_full_can_list_the_entire_roster_offline(self):
+        self.save(self.roster, {'operators': [{**self.other, 'name': f'干员{i}', 'id': f'char_{i}'} for i in range(400)]})
+        code, brief = self.batch('--dry-run')
+        self.assertEqual(code, 0)
+        self.assertEqual(brief['pending_count'], 400)
+        self.assertLess(len(brief['pending']), 400)
+        self.assertTrue(brief['truncated'])
+        self.assertEqual(len(self.batch('--dry-run', '--full')[1]['pending']), 400)
+        self.load.assert_not_called()

@@ -20,16 +20,25 @@ def add_strategies(sub):
     copilot = sub.add_parser('copilot', help='Search, fetch, lint and adapt editable community strategies')
     operations = copilot.add_subparsers(dest='operation', required=True)
     search = operations.add_parser('search')
-    _output_mode(search)
-    search.add_argument('stage')
-    search.add_argument('--page', type=int, default=1)
-    search.add_argument('--limit', type=int, default=20)
-    search.add_argument('--activity')
-    search.add_argument('--stage-id')
-    search.add_argument('--account')
+    match = operations.add_parser('match', help='Rank account-specific squads and save separate strategies')
+    for parser in (search, match):
+        _output_mode(parser)
+        parser.add_argument('stage')
+        parser.add_argument('--page', type=int, default=1)
+        parser.add_argument('--limit', type=int, default=20)
+        parser.add_argument('--activity')
+        parser.add_argument('--stage-id')
+        parser.add_argument('--account', default='current' if parser is match else None)
+        parser.add_argument('--difficulty', choices=['standard', 'adverse'], default='standard')
+        parser.add_argument('--keyword', help='Full-text title/notes filter combined with the selected stage')
     search.add_argument('--owned-only', action='store_true')
-    search.add_argument('--difficulty', choices=['standard', 'adverse'], default='standard')
-    search.add_argument('--keyword', help='Full-text title/notes filter combined with the selected stage')
+    match.add_argument('--file', action='append', type=Path, help='Use local strategies instead of PRTS. Repeatable')
+    match.add_argument('--game-data', type=Path)
+    match.add_argument('--intel', type=Path)
+    match.add_argument('--inspect', action='store_true', help='Open unknown operator details, then recheck the same plans')
+    match.add_argument('--inspect-limit', type=int, default=5, help='Maximum operators to inspect per match')
+    match.add_argument('--top', type=int, default=3, help='Save up to 1..5 different candidate squads')
+    match.add_argument('--output-dir', type=Path, help='Create a fresh subdirectory here for the report and copies')
     fetch = operations.add_parser('fetch')
     fetch.add_argument('id', type=int)
     fetch.add_argument('--output', type=Path)
@@ -165,6 +174,12 @@ def dispatch(args):
             result = copilot.search(None, args.stage, args.page, args.limit,
                                     activity=args.activity, stage_id=args.stage_id,
                                     account=args.account, owned_only=args.owned_only, difficulty=args.difficulty, keyword=args.keyword)
+        elif args.operation == 'match':
+            from ..battle.matching import match
+            result = match(args.stage, args.account, files=args.file, directory=args.game_data, output=args.output_dir,
+                           inspect=args.inspect, inspect_limit=args.inspect_limit,
+                           map_file=args.intel, top=args.top, page=args.page, limit=args.limit, keyword=args.keyword,
+                           activity=args.activity, stage_id=args.stage_id, difficulty=args.difficulty)
         elif args.operation == 'fetch':
             result = copilot.fetch(args.id, args.output)
         elif args.operation == 'lint':

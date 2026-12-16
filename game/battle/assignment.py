@@ -68,3 +68,36 @@ def assign(rows, rank):
         if column in choices[position - 1]:
             result[position - 1] = choices[position - 1][column][1]
     return result
+
+
+def alternatives(rows, rank, limit):
+    """Partition on substitute choices only, leaving all author groups free to rearrange."""
+    import heapq
+    from itertools import count
+
+    serial = count()
+    queue = []
+    positions = [i for i, options in enumerate(rows) if any('replaces' in op for op in options)]
+
+    def push(options, first):
+        chosen = assign(options, rank)
+        if all(chosen):
+            cost = tuple(map(sum, zip(*(rank(op) for op in chosen), strict=True)))
+            heapq.heappush(queue, (cost, next(serial), options, first, chosen))
+
+    push(rows, 0)
+    for attempt in range(limit):
+        if not queue:
+            break
+        _, _, options, first, chosen = heapq.heappop(queue)
+        yield chosen
+        if attempt + 1 >= limit:
+            break
+        prefix = list(options)
+        for i in range(first, len(positions)):
+            pos = positions[i]
+            other = list(prefix)
+            other[pos] = [op for op in options[pos] if op['name'] != chosen[pos]['name']]
+            if other[pos]:
+                push(other, i)
+            prefix[pos] = [chosen[pos]]
