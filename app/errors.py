@@ -147,6 +147,9 @@ def result_exit(result, command, operation=None):
     if result.get('valid') is False:
         result.setdefault('error_code', 'invalid_copilot')
         return 2
+    if command == 'copilot' and operation == 'match' and saved_error_code(result) == 'intervention_required':
+        result.setdefault('error_code', 'intervention_required')
+        return 3
     if result.get('game_result') in ('failed', 'partial_clear'):
         if command == 'roguelike' and result.get('executor') == 'completed':
             return 0

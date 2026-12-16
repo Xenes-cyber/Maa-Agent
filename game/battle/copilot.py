@@ -67,7 +67,8 @@ def operator_specs(content):
 
 
 def lint(content, intel=None, game_data=None, *, tables=None):
-    from .intel import CombatData, lint_map, root, system_entity
+    from .intel import CombatData, lint_map, root
+    from .requirements import is_summon
     content = validate(content)
     warnings = []
     requirements = []
@@ -85,14 +86,13 @@ def lint(content, intel=None, game_data=None, *, tables=None):
     for index, action in enumerate(content['actions']):
         name = action.get('name')
         if (action.get('type', 'Deploy') in ('Deploy', 'Retreat', 'Skill', 'SkillUsage')
-                and isinstance(name, str) and name and name not in declared_opers and name not in declared_groups
-                and not name.startswith(('token_', 'trap_'))):
-            tables = tables or CombatData(game_data)
-            if not system_entity(tables.characters.get(name)):
-                if groups := group_members.get(name):
-                    warnings.append({'kind': 'group_member_reference', 'action': index, 'name': name, 'groups': groups,
-                                     'message': f'Reference the group ({", ".join(groups)}) instead of its member {name}'})
-                else:
+                and isinstance(name, str) and name and name not in declared_groups):
+            if groups := group_members.get(name):
+                warnings.append({'kind': 'group_member_reference', 'action': index, 'name': name, 'groups': groups,
+                                 'message': f'Reference the group ({", ".join(groups)}) instead of its member {name}'})
+            elif name not in declared_opers:
+                tables = tables or CombatData(game_data)
+                if not is_summon(action, tables.characters.get(name)):
                     warnings.append({'kind': 'undeclared_operator', 'action': index, 'name': name,
                                      'message': f'Declare {name} in opers or groups, or correct the action target'})
         if action.get('type') == 'Skill' and 'location' in action and not any(k in action for k in ('costs', 'pre_delay')):

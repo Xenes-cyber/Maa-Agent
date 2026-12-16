@@ -48,6 +48,9 @@ def slot_names(words):
     cards = {}
     regional = set()
     for word in words:
+        if word.get('source') == 'formation_unknown_slot_ocr' and word.get('score', 0) < .8 and word['text'].strip():
+            regional.add(word['text'])
+            continue
         if word.get('score', 0) < .7 or not (name := card_name(word['text'])):
             continue
         number = word.get('formation_slot')
@@ -74,9 +77,9 @@ def empty_card(image, number):
         return tuple(map(int, image[round(y * height / 720), round(x * width / 1280)][:3]))
 
     def white(color):
-        return min(color) >= 180 and max(color) - min(color) < 40
+        return min(color) >= 165 and max(color) - min(color) < 40
 
-    offsets = sorted(range(-16, 17, 2), key=abs)
+    offsets = sorted(range(-20, 21, 2), key=abs)
     for dx in offsets:
         for dy in offsets:
             cx, cy = left + 65 + dx, top + 135 + dy
@@ -90,6 +93,7 @@ def empty_card(image, number):
                 continue
             corners = (pixel(cx + x, cy + y) for radius in (9, 15, 38)
                        for x in (-radius, radius) for y in (-radius, radius))
-            if all(max(c) - min(c) < 45 and max(c) <= min(center) - 30 for c in corners):
+            contrast = 50 if min(center) < 180 else 30
+            if all(max(c) - min(c) < 45 and max(c) <= min(center) - contrast for c in corners):
                 return True
     return False

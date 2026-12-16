@@ -120,6 +120,17 @@ class PracticeTests(StrategyFixture):
                 self.assertEqual(result['practice']['attempts'][0]['game_result'], 'failed')
                 self.vision.controller.post_click.assert_not_called()
 
+    def test_blocked_retry_keeps_confirmed_loss_and_reports_intervention(self):
+        faded = {'state': 'settlement', 'stars': None}
+        self.observe.side_effect = [stage(), stage(), FORM, FAIL, faded, faded]
+        code, result = self.run_match('--practice', '--attempts', '2')
+        self.assertEqual((code, result['game_result']), (3, 'failed'))
+        self.assertIn('practice_loss_not_verified', result['error'])
+        self.assertEqual([a['game_result'] for a in result['practice']['attempts']], ['failed'])
+        self.assertEqual(self.invoke('poll', result['run_id'])[1]['game_result'], 'failed')
+        self.vision.controller.post_click.assert_not_called()
+        self.core.assert_called_once()
+
     def test_untrusted_direct_inputs_and_uncertain_roster_block_before_device_setup(self):
         for unsafe in [{'type': 'Click', 'rect': [1100, 600, 20, 20]},
                        {'type': 'Deploy', 'name': '未定义', 'location': [3, 2]}]:
@@ -173,6 +184,7 @@ class PracticeTests(StrategyFixture):
         self.observe.side_effect = [stage(), stage(), FORM, FAIL, FAIL, FAIL, stage(code='1-8')]
         code, result = self.run_match('--practice', '--attempts', '3')
         self.assertEqual(code, 3, result.get('error'))
+        self.assertEqual(result['game_result'], 'failed')
         self.core.assert_called_once()
         self.vision.click_match.assert_called_once()
 

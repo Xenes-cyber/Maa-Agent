@@ -11,7 +11,7 @@ from maa_agent.accounts import account
 from maa_agent.artifacts import retention
 from maa_agent.battle import copilot, workflow
 from maa_agent.config import Settings
-from maa_agent.device.state import interpret
+from maa_agent.device.state import interpret, verdict
 from maa_agent.device.vision import Vision
 from maa_agent.execution import ownership, runner
 from maa_agent.operations import doctor, resources
@@ -79,6 +79,20 @@ class FieldFlowTests(unittest.TestCase):
                                             vision=vision, owns_lock=True, activity='act56side')
         self.assertEqual(result['executor'], 'error')
         execute.assert_not_called()
+
+    def test_failure_banner_survives_fade_and_blocks_later_stars(self):
+        vision = Mock()
+        for state, stars in (('unknown', None), ('settlement', None), ('settlement', 2),
+                             ('settlement', 3), ('auto_deploy_save_prompt', 3)):
+            with self.subTest(state=state, stars=stars):
+                vision.observe.side_effect = [{'state': 'in_battle'}, interpret([word('行动失败')]),
+                                              {'state': state, 'stars': stars}]
+                with patch.object(workflow.time, 'sleep'):
+                    after = workflow.settle(vision, self.root, False, save_auto_deploy=True)
+                self.assertEqual(verdict(after), 'unknown' if stars else 'failed')
+                self.assertEqual(after['failure_evidence']['recognized_text'], '行动失败')
+                self.assertEqual(after.get('settlement_conflict', False), bool(stars))
+                vision.click_match.assert_not_called()
 
     def test_loading_story_and_reward_are_waited_out_after_settlement(self):
         vision = Mock()
@@ -196,30 +210,31 @@ class FieldFlowTests(unittest.TestCase):
     def test_practice_formation_reuse_requires_slot_count_and_complete_members(self):
         document = {'opers': [{'name': '芬'}], 'groups': [{'opers': [{'name': '克洛丝'}, {'name': '能天使'}]}]}
         observation = {'state': 'formation', 'formation_index': 4, 'formation_count': 2,
-                       'words': [word('芬'), word('克洛丝')]}
+                       'formation_occupied_slots': [0, 1], 'words': [word('芬', 120, 320, 35), word('克洛丝', 270, 320, 75)]}
         self.assertTrue(workflow.formation_reusable(document, observation)['verified'])
         self.assertFalse(workflow.formation_reusable(document, {**observation, 'formation_index': 1})['verified'])
         self.assertFalse(workflow.formation_reusable(document, {**observation, 'formation_count': 3})['verified'])
 
-    def test_unknown_slot_reuse_counts_distinct_cards_and_ignores_ui_and_repeat_reads(self):
+    def test_reuse_requires_resolved_slots_and_one_member_per_card(self):
         document = {'opers': [{'name': '芬'}], 'groups': [{'opers': [{'name': '克洛丝'}, {'name': '能天使'}]}]}
         words = [word('芬', 120, 320, 35), word('克洛', 270, 320, 55), word('丝', 325, 320, 24),
                  {**word('芬', 120, 320, 35), 'source': 'formation_name_region'},
                  {**word('克洛丝', 265, 318, 135), 'source': 'formation_unknown_slot_ocr'},
                  word('快捷编队'), word('开始行动', 1100, 630), word('编队4', 280, 680), word('助战干员'),
                  word('＋', 430, 320, 30), word('LV.60', 475, 320, 50)]
-        observation = {'state': 'formation', 'formation_index': 4, 'formation_count': None,
-                       'formation_occupied_slots': [0, 1], 'formation_unknown_slots': [2], 'words': words}
+        observation = {'state': 'formation', 'formation_index': 4, 'formation_count': 2,
+                       'formation_occupied_slots': [0, 1], 'formation_unknown_slots': [], 'words': words}
         result = workflow.formation_reusable(document, observation)
         self.assertTrue(result['verified'])
-        self.assertIsNone(result['observed_count'])
         self.assertEqual(result['members'], sorted(['芬', '克洛丝']))
-        self.assertIn('unknown_slots', result['reason'])
-        self.assertTrue(workflow.formation_reusable(document, {
-            **observation, 'formation_occupied_slots': [0], 'formation_unknown_slots': [1, 2]})['verified'])
         for change in ({'formation_index': 3}, {'state': 'operator_select'}, {'formation_count': 3},
                        {'formation_occupied_slots': [0, 1, 3]}, {'formation_occupied_slots': [0, 3]},
-                       {'formation_unknown_slots': []}, {'words': [words[0], word('克洛丝', 1050, 300, 80)]}):
+                       {'formation_unknown_slots': [2]}, {'formation_count': None},
+                       {'formation_count_source': 'conflicting_slot_and_ocr_count'},
+                       {'formation_ocr_count': 3}, {'formation_slot_count': 3},
+                       {'words': [*words, {**word('令', 430, 320, 30, .69), 'source': 'formation_unknown_slot_ocr'}]},
+                       {'words': [*words, word('3/12')]}, {'words': [words[0], word('克洛丝', 120, 320, 80)]},
+                       {'words': [words[0], word('克洛丝', 1050, 300, 80)]}):
             with self.subTest(change=change):
                 self.assertFalse(workflow.formation_reusable(document, {**observation, **change})['verified'])
 
@@ -237,13 +252,15 @@ class FieldFlowTests(unittest.TestCase):
         for words in (expected[:1], [expected[0], word('芬', 270, 320, 35)]):
             self.assertFalse(workflow.formation_reusable(document, {**observation, 'words': words})['verified'])
 
-    def test_tagged_name_reads_count_even_when_their_boxes_are_local_to_the_crop(self):
+    def test_local_name_boxes_require_explicit_slot_numbers(self):
         document = {'opers': [{'name': '芬'}, {'name': '令'}]}
         words = [{**word('芬', 10, 4, 25), 'source': 'formation_name_region'},
                  {**word('令', 15, 4, 25), 'source': 'formation_unknown_slot_ocr'}]
-        observation = {'state': 'formation', 'formation_index': 4, 'formation_count': None,
-                       'formation_occupied_slots': [0, 1], 'formation_unknown_slots': [2]}
-        self.assertTrue(workflow.formation_reusable(document, {**observation, 'words': words})['verified'])
+        observation = {'state': 'formation', 'formation_index': 4, 'formation_count': 2,
+                       'formation_occupied_slots': [0, 1], 'formation_unknown_slots': []}
+        self.assertFalse(workflow.formation_reusable(document, {**observation, 'words': words})['verified'])
+        tagged = [{**w, 'formation_slot': n} for n, w in enumerate(words)]
+        self.assertTrue(workflow.formation_reusable(document, {**observation, 'words': tagged})['verified'])
         extra = {**word('阿米娅', 5, 4, 80), 'source': 'formation_unknown_slot_ocr'}
         located = [word('芬', 120, 320, 35), word('令', 275, 320, 35)]
         self.assertFalse(workflow.formation_reusable(document, {**observation, 'words': [*located, extra]})['verified'])
@@ -256,7 +273,7 @@ class FieldFlowTests(unittest.TestCase):
         vision.open_stage.return_value = {'state': 'stage_ready', 'stage_text': ['DS-1'],
                                            'ap_cost': 21, 'sanity': 100, 'words': [word('演习', 1000, 640)]}
         vision.observe.return_value = {'state': 'formation', 'formation_index': 4, 'formation_count': 1,
-                                       'words': [word('芬')]}
+                                       'formation_occupied_slots': [0], 'words': [word('芬', 120, 320, 35)]}
         phase = {'executor': 'completed', 'game_result': 'full_clear', 'after': {'state': 'settlement', 'stars': 3}}
         with patch.object(workflow, 'tap_text'), patch.object(workflow, 'dismiss_settlement'), \
              patch.object(workflow, 'run_phase', return_value=phase) as run:
@@ -265,6 +282,16 @@ class FieldFlowTests(unittest.TestCase):
         self.assertEqual(result['game_result'], 'full_clear')
         self.assertTrue(result['formation_reuse']['verified'])
         self.assertEqual([call.args[5] for call in run.call_args_list], [True, False])
+
+        phase['after']['settlement_conflict'] = True
+        with patch.object(workflow, 'tap_text') as tap, patch.object(workflow, 'dismiss_settlement') as leave, \
+             patch.object(workflow, 'run_phase', return_value=phase) as run, \
+             patch('maa_agent.artifacts.diagnostics.failure_evidence', return_value={}):
+            result = workflow.advance_stage(self.settings, 'DS-1', file, skip_story=False, vision=vision, owns_lock=True)
+        self.assertNotIn('real', result)
+        self.assertEqual([call.args[2] for call in tap.call_args_list], ['演习'])
+        leave.assert_not_called()
+        run.assert_called_once()
 
     def test_story_completion_waits_for_a_transition_before_returning(self):
         words = [word('DS-ST-2'), word('STORY'), word('开始剧情', 1050, 650)]

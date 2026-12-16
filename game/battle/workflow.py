@@ -7,7 +7,7 @@ from uuid import uuid4
 from ..artifacts.retention import retain_observation, retention_scope
 from ..config import RUNS, write_json
 from ..device.actions import tap_text
-from ..device.state import button_matches, stage_matches, verdict
+from ..device.state import button_matches, formation_counts, stage_matches, verdict
 from ..errors import InterventionRequired, task_error
 from ..execution.cancellation import check_cancel
 from ..execution.ownership import device_lock
@@ -140,29 +140,28 @@ def formation_reusable(document, observation):
     count = len(required) + len(groups)
     observed = observation.get('formation_count')
     words = observation.get('words', [])
-    if observed is None:
-        cards, regional = slot_names(words)
-        located = set().union(*cards.values())
-        names = located | regional
-        occupied = set(observation.get('formation_occupied_slots', []))
-        # Each located name must account for one card. Include LV markers even with unreadable names.
-        count_verified = (bool(observation.get('formation_unknown_slots')) and count > 0
-                          and len(names) == count and len(occupied | cards.keys()) <= count
-                          and len(located) == len(cards)
-                          and all(len(labels) == 1 for labels in cards.values()))
-        reason = 'squad_and_members_verified_with_unknown_slots'
-    else:
-        names = {w['text'].replace(' ', '') for w in words if w.get('score', 0) >= .7}
-        count_verified = observed == count
-        reason = 'squad_and_members_verified'
+    cards, unresolved = slot_names(words)
+    names = set().union(*cards.values())
+    occupied = observation.get('formation_occupied_slots', [])
+    empty = observation.get('formation_empty_slots')
+    count_verified = (type(observed) is int and observed == count > 0
+                      and not observation.get('formation_unknown_slots')
+                      and not observation.get('formation_unknown_slot_texts')
+                      and 'conflict' not in (observation.get('formation_count_source') or '')
+                      and observation.get('formation_ocr_count', count) == observation.get('formation_slot_count', count) == count
+                      and formation_counts(words) <= {count})
+    cards_verified = (not unresolved and len(occupied) == len(cards) == len(names) == count
+                      and set(occupied) == cards.keys() <= set(range(12))
+                      and (empty is None or set(empty) == set(range(12)) - cards.keys())
+                      and all(len(labels) == 1 for labels in cards.values()))
     selected = set(required).union(*(group & names for group in groups))
     verified = (observation['state'] == 'formation' and observation.get('formation_index') == 4
-                and count_verified and set(required) <= names
+                and count_verified and cards_verified and set(required) <= names
                 and all(len(group & names) == 1 for group in groups) and len(selected) == count)
     return {'verified': verified, 'formation_index': observation.get('formation_index'),
             'expected_count': count, 'observed_count': observed,
             'members': sorted(selected & names),
-            'reason': reason if verified else 'squad_count_or_names_unconfirmed_rebuilding_formation'}
+            'reason': 'squad_and_members_verified' if verified else 'squad_count_or_names_unconfirmed_rebuilding_formation'}
 
 
 def settle(vision, folder, skip_story, seconds=90, *, save_auto_deploy=False, cancel_paths=()):
@@ -179,10 +178,13 @@ def settle(vision, folder, skip_story, seconds=90, *, save_auto_deploy=False, ca
     check_cancel(cancellations)
     final = vision.observe(evidence_dir=folder, name='after')
     check_cancel(cancellations)
-    if after['state'] == 'failure' and final['state'] == 'settlement' and final.get('stars') in (0, None):
-        # The failure banner can fade between the state read and the retained result frame.
-        final = {**final, 'outcome': 'failed'}
-    if final['state'] == 'auto_deploy_save_prompt':
+    # Failure ends the wait, but the banner can fade before the retained frame.
+    failure = next((frame for frame in (after, final) if frame['state'] == 'failure'), None)
+    if failure:
+        conflict = any(frame.get('stars') in (2, 3) for frame in (after, final))
+        final = {**final, 'failure_observed': True, 'failure_evidence': failure,
+                 'settlement_conflict': conflict, 'outcome': 'unknown' if conflict else 'failed'}
+    elif final['state'] == 'auto_deploy_save_prompt':
         final = confirm_proxy_save(vision, final, save_auto_deploy, cancellations)
     return retain_observation(final, folder, 'after')
 
@@ -253,7 +255,7 @@ def _reopen_after_practice(vision, folder, code, difficulty, skip_story, practic
     if practice.get('game_result') != 'full_clear':
         raise ValueError('practice_not_three_stars: inspect or adapt the strategy before spending sanity')
     after = practice['after']
-    if after['state'] != 'settlement':
+    if after['state'] != 'settlement' or verdict(after) != 'full_clear':
         raise InterventionRequired('practice_settlement_not_verified')
     dismiss_settlement(vision, folder / 'practice', skip_story, cancel_paths=cancel_paths)
     before = vision.open_stage(code, cancel_paths=(folder / 'cancel', *cancel_paths))

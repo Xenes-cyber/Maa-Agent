@@ -2,6 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from maa_agent.battle import workflow
 from maa_agent.battle.formation import empty_card, tab_evidence
 from maa_agent.device.recognition.prompts import defer_video_download
 from maa_agent.device.state import interpret
@@ -47,6 +48,8 @@ class FormationEvidenceTests(unittest.TestCase):
         self.assertFalse(empty_card(Pixels(), 0))
 
     def test_dim_shifted_cross_requires_contrast_and_a_neutral_card(self):
+        self.assertTrue(empty_card(Pixels(cross=(195, 193), ink=(175, 172, 175), background=(90, 85, 85)), 0))
+        self.assertFalse(empty_card(Pixels(cross=(195, 193), ink=(175, 172, 175)), 0))
         for number, center in ((0, (188, 198)), (11, (937, 518))):
             with self.subTest(number=number):
                 self.assertTrue(empty_card(Pixels(cross=center, ink=(191, 195, 193), background=(85, 81, 77)), number))
@@ -95,6 +98,51 @@ class FormationEvidenceTests(unittest.TestCase):
         self.assertEqual(evidence['formation_occupied_slots'], [0, 1, 6])
         self.assertEqual(len(evidence['formation_empty_slots']), 9)
         self.assertTrue(names)
+
+    @patch.dict('sys.modules', {'maa.pipeline': SimpleNamespace(JTemplateMatch=dict, JOCR=dict)})
+    def test_observe_never_reconciles_conflicting_counts_or_a_faint_extra_name(self):
+        doc = {'opers': [{'name': '芬'}, {'name': '令'}]}
+        vision = Vision.__new__(Vision)
+        vision.templates = {'formation_card': 'lv'}
+        vision.controller = Mock()
+        vision.controller.post_screencap.return_value = Mock(done=True, succeeded=True, get=Pixels)
+        for labels, extra in ((['3/12'], False), (['2/12', '3/12'], False), (['2/12'], True)):
+            with self.subTest(labels=labels, extra=extra):
+                bar = [word(t, 900, 50) for t in ['快捷编队', '助战干员', *labels]]
+                vision.recognize = Mock(side_effect=[SimpleNamespace(raw_detail={'all': bar})] +
+                                        [SimpleNamespace(hit=n < 2) for n in range(12)])
+                faint = {**word('阿米娅', 425, 320), 'score': .69}
+                vision.read_words = Mock(side_effect=[[word('芬', 115, 320)], [word('令', 270, 320)], [faint]])
+                with patch('maa_agent.device.vision.empty_card', side_effect=lambda _, n, extra=extra: n >= 2 + extra):
+                    page = vision.observe(save=False, maintain_cache=False)
+                self.assertIsNone(page['formation_count'])
+                self.assertFalse(workflow.formation_reusable(doc, page)['verified'])
+                if extra:
+                    self.assertEqual(page['formation_unknown_slots'], [2])
+                    self.assertEqual(page['words'][-1]['text'], '阿米娅')
+                else:
+                    self.assertIn('conflict', page['formation_count_source'])
+
+    def test_clear_names_and_empty_slots_can_resolve_a_missing_lv_template(self):
+        vision = Vision.__new__(Vision)
+        vision.templates = {}
+        vision.read_words = Mock(return_value=[word('令', 120, 320)])
+        with patch.dict('sys.modules', {'maa.pipeline': SimpleNamespace(JTemplateMatch=dict)}), \
+             patch('maa_agent.device.vision.empty_card', side_effect=lambda _, n: n != 0):
+            page, words = vision.formation_evidence(Pixels())
+        self.assertEqual(page['formation_count'], 1)
+        self.assertEqual(page['formation_empty_slots'], list(range(1, 12)))
+        self.assertEqual(words[0]['formation_slot'], 0)
+
+    def test_mixed_confidence_name_does_not_resolve_an_unmarked_slot(self):
+        vision = Vision.__new__(Vision)
+        vision.templates = {}
+        vision.read_words = Mock(return_value=[word('克洛', 120, 320), {**word('丝', 180, 320), 'score': .69}])
+        with patch.dict('sys.modules', {'maa.pipeline': SimpleNamespace(JTemplateMatch=dict)}), \
+             patch('maa_agent.device.vision.empty_card', side_effect=lambda _, n: n != 0):
+            page, words = vision.formation_evidence(Pixels())
+        self.assertEqual(page['formation_unknown_slots'], [0])
+        self.assertIn('丝', [w['text'] for w in words])
 
     def test_unknown_slots_keep_the_rebuild_path(self):
         vision = Vision.__new__(Vision)

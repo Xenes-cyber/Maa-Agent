@@ -104,10 +104,12 @@ def _attempts(settings, vision, result, folder, plans, roster, timeout):
         _verify_account(context, roster)
         path = folder / f'practice-{index}'
         path.mkdir()
-        result['game_result'] = 'unknown'
-        config.write_json(folder / 'result.json', result)
         _enter(settings, vision, path, context, roster, doc['stage_name'], index > 1, cancel)
         check_cancel(cancel)
+        # A blocked retry leaves the previous attempt as the last played game.
+        result['game_result'] = 'unknown'
+        result.pop('after', None)
+        config.write_json(folder / 'result.json', result)
         phase = workflow.run_phase(settings, vision, doc, path, timeout, True, False)
         config.write_json(path / 'result.json', phase)
         outcome = phase.get('game_result', 'unknown')
@@ -151,7 +153,7 @@ def practice_only(report, documents, roster, attempts, timeout):
     except InterruptedError:
         result.update(executor='cancelled', game_stopped=False)
     except Exception as error:
-        result.update(executor='error', game_result='unknown', **task_error(error))
+        result.update(executor='error', **task_error(error))
     finally:
         config.write_json(folder / 'result.json', result)
     return result

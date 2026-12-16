@@ -51,16 +51,24 @@ def _mastery_level(actual, index):
     return None
 
 
+def is_summon(spec, char, owned=()):
+    """An action's skill slot is not evidence of an obtainable operator."""
+    name = spec.get('name', '')
+    if name in owned or not system_entity(char or {'id': name}):
+        return False
+    defaults = {'elite': 0, 'level': 1, 'skill_level': 1, 'module': 0, 'module_level': 0,
+                'potential': 1, 'potentiality': 1}
+    training = spec.get('requirements') or {}
+    return not any(training.get(field, 0) > minimum for field, minimum in defaults.items())
+
+
 def inspect_spec(spec, owned, characters):
     name = spec.get('name')
     char = characters.get(name)
     requirements = spec.get('requirements', {})
+    if is_summon(spec, char, owned):
+        return {'name': name, 'owned': None, 'summon': True, 'differences': [], 'requirements_checked': True}
     if system_entity(char):
-        training = any(requirements.get(field, 0) > 0 for field in
-                       ('elite', 'level', 'skill_level', 'module', 'module_level', 'potential', 'potentiality'))
-        skill = spec.get('skill') in (1, 2, 3) and not name.startswith('trap_')
-        if name not in owned and not training and not skill:
-            return {'name': name, 'owned': None, 'summon': True, 'differences': [], 'requirements_checked': True}
         # A namesake token or stage device has its own ID and skill list.
         char = None
     actual = owned.get(name)

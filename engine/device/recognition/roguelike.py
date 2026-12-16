@@ -113,8 +113,12 @@ def formation_return_target(frame):
     return None
 
 
+def has_formation_controls(flags):
+    return bool(flags.get('roguelike_quick_formation') or any(map(flags.get, _LIST_CONTROLS)))
+
+
 def _formation_hint(compact, flags):
-    return '快捷编队' in compact or any(map(flags.get, _SQUAD_CONTROLS + _LIST_CONTROLS))
+    return '快捷编队' in compact or has_formation_controls(flags) or bool(flags.get('roguelike_start_action'))
 
 
 def possible_formation(frame):

@@ -3,6 +3,7 @@ import re
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import cast
 
 from ..artifacts.observations import save_observation
 from ..battle.formation import card_name, cells, empty_card, tab_evidence
@@ -19,9 +20,27 @@ from .recognition.prompts import (
 )
 from .recognition.roguelike import FORMATION_PAGES, possible_formation
 from .recognition.sanity import home_sanity_extended_roi, home_sanity_roi
-from .recognition.uid import DEFAULT_HOME_UID_ROI, redact_home_observation
-from .state import STAGE_CODE, interpret, stage_matches
+from .recognition.uid import (
+    DEFAULT_HOME_UID_ROI,
+    parse_uid_roi,
+    redact_home_observation,
+    validate_uid_roi,
+)
+from .state import STAGE_CODE, extract_stage_codes, interpret, stage_matches
 from .templates import prepare_bundle
+
+
+def _home_uid_rois(bound_roi=None):
+    configured = option('MAA_AGENT_VERIFIED_UID_ROI', '').strip()
+    effective = parse_uid_roi(configured) if configured else DEFAULT_HOME_UID_ROI
+    return (effective,) if bound_roi is None else (effective, validate_uid_roi(bound_roi))
+
+
+def _masked_frame(image, rois):
+    masked = image.copy()
+    for x, y, w, h in (DEFAULT_HOME_UID_ROI, *rois):
+        masked[y:y + h, x:x + w] = 0
+    return masked
 
 
 def wait(job, seconds=30):
@@ -48,6 +67,11 @@ def _capture_image(controller):
 
 def stage_header_evidence(words, metadata):
     """Infer codes only from header evidence; keep original OCR untouched."""
+    return _resolve_stage_header(words, metadata) or []
+
+
+def _resolve_stage_header(words, metadata):
+    """None denotes contradictory evidence, distinct from an unreadable header."""
     header = [w for w in words if w.get('score', 0) >= .75
               and w['box'][0] >= 750 and 65 <= w['box'][1] <= 145]
     evidence = []
@@ -58,25 +82,31 @@ def stage_header_evidence(words, metadata):
         prefix = re.search(r'(?<![A-Z0-9-])((?:[A-Z]+\d*|\d+)(?:-[A-Z]+)*)-', ''.join(text.split()).upper())
         if prefix:
             prefixes.add(prefix[1])
-        if word['score'] >= .8 and re.fullmatch(r'(?:[A-Z]+\d*|\d+)(?:-[A-Z]+)*-[\d|Il]+', text):
-            start, _, suffix = text.rpartition('-')
-            code = start + '-' + suffix.translate(str.maketrans({'|':'1','I':'1','l':'1'}))
+        for code in extract_stage_codes(text):
             direct_codes.add(code)
-            evidence.append({**word, 'text':code, 'source_text':word['text'], 'source':'stage_header_ocr'})
+            if word['score'] >= .8:
+                evidence.append({**word, 'text':code, 'source_text':word['text'], 'source':'stage_header_ocr'})
     title_only = not direct_codes and not prefixes
     titles = {}
     for word in header:
         title = word['text']
         if word['score'] >= .8 and (not title_only or len(title) >= 2 and re.search(r'[\u4e00-\u9fff]', title)):
             titles.setdefault(title, word)
-    candidates = {m['code']: titles[m['name']] for m in metadata
-                  if m.get('name') in titles and isinstance(m.get('code'), str) and m['code']
-                  and (title_only or m['code'].rpartition('-')[0] in prefixes)}
-    codes = set(candidates)
-    if len(direct_codes) > 1 or len(codes) > 1 or (codes and direct_codes and codes != direct_codes):
-        return []
-    if len(codes) == 1:
-        code, word = next(iter(candidates.items()))
+    candidates = [m for m in metadata if m.get('name') in titles and isinstance(m.get('code'), str) and m['code']
+                  and (direct_codes or title_only or m['code'].rpartition('-')[0] in prefixes)]
+    if len(direct_codes | {m['code'] for m in candidates}) > 1:
+        return None
+    if not direct_codes and len(candidates) > 1:
+        # Different events can reuse both the code and the title.
+        def same_family(key):
+            return all(m.get(key) for m in candidates) and len({
+                re.sub(r'^(?:main|tough|easy)(?:_|$)', '', m[key].split('#', 1)[0]) for m in candidates
+            }) == 1
+
+        if not (same_family('stageId') or same_family('levelId')):
+            return None
+    if candidates:
+        code, word = candidates[0]['code'], titles[candidates[0]['name']]
         evidence.append({**word, 'text':code, 'source_text':word['text'], 'source':'stage_title_metadata'})
     return evidence
 
@@ -186,7 +216,8 @@ class Vision(ReadOnlyCapture):
         result = self.recognize('TemplateMatch', params, image)
         return result.raw_detail.get('best') if result.hit else None
 
-    def observe(self, save=True, evidence_dir=None, *, detail='full', name=None, maintain_cache=True) -> Observation:
+    def observe(self, save=True, evidence_dir=None, *, detail='full', name=None, maintain_cache=True,
+                mask_uid_roi=None) -> Observation:
         from maa.pipeline import JOCR
         if detail not in ('full', 'state', 'story'):
             raise ValueError('Observation detail uses full, state or story')
@@ -203,16 +234,18 @@ class Vision(ReadOnlyCapture):
         result: PageFacts = interpret(words, match_flags)
         if detail == 'full' and result['state'] in ('stage_ready', 'story_ready'):
             result = self._stage_details(image, words, match_flags, result)
-        if detail == 'full' and result['state'] == 'home':
-            result = self._home_details(image, words, match_flags, result, observed_at)
         if detail == 'full' and result['state'] == 'formation':
             evidence, names = self.formation_evidence(image)
             words.extend(names)
             if evidence.get('formation_index') is None and (index := result.get('formation_index')) is not None:
                 evidence.update(formation_index=index, formation_index_source='ocr')
-            if evidence.get('formation_count') is None and (count := result.get('formation_count')) is not None:
-                evidence.update(formation_count=count, formation_count_source='ocr')
-            result = {**result, **evidence}
+            count = result.get('formation_count')
+            if result.get('formation_count_source') == 'conflicting_ocr_counts':
+                evidence.update(formation_count=None, formation_count_source='conflicting_ocr_counts')
+            elif count is not None and (slots := evidence.get('formation_count')) not in (None, count):
+                evidence = {**evidence, 'formation_count': None, 'formation_count_source': 'conflicting_slot_and_ocr_count',
+                            'formation_ocr_count': count, 'formation_slot_count': slots}
+            result = cast(PageFacts, {**result, **evidence})
         if detail == 'full' and result['state'] == 'navigable_page':
             # Hard-stage red/black badges can disappear in full-screen OCR.
             # A second pass isolates their white text, retaining only full H codes.
@@ -223,12 +256,22 @@ class Vision(ReadOnlyCapture):
             extra = self.recognize('OCR',JOCR(roi=(0,100,1280,450),threshold=.85),filtered)
             words.extend(w for w in extra.raw_detail.get('all',[]) if w.get('score',0) >= .85 and re.fullmatch(r'H\d+-\d+',w.get('text','')))
             result = interpret(words, match_flags)
+        uid_rois = _home_uid_rois(mask_uid_roi) if result['state'] == 'home' else ()
+        if detail == 'full' and uid_rois:
+            result = self._home_details(image, words, match_flags, result, observed_at, uid_rois)
         observation: Observation = {
             **result, 'matches': matches, 'words': words,
             'observed_at': observed_at, 'observation_detail': detail, 'screenshot': None,
         }
         if save and evidence_dir is None and str(option('MAA_AGENT_MAX_OBSERVATIONS', '')) == '0':
             save = False
+        for roi in uid_rois:
+            observation = cast(Observation, redact_home_observation(observation, roi))
+        if save and uid_rois:
+            # Never persist an opaque capture that cannot be masked independently.
+            save = hasattr(image, 'copy')
+            if save:
+                image = _masked_frame(image, uid_rois)
         if save:
             save_observation(image, observation, evidence_dir or RUNTIME / 'observations',
                              self.settings.data / 'debug', name=name)
@@ -246,14 +289,17 @@ class Vision(ReadOnlyCapture):
         header = self.recognize('OCR',JOCR(roi=(750,65,500,100),threshold=.8),image)
         if not hasattr(self, '_stage_metadata'):
             self._stage_metadata = metadata(self.settings)
-        words.extend(stage_header_evidence(words + header.raw_detail.get('all', []), self._stage_metadata))
+        evidence = _resolve_stage_header(words + header.raw_detail.get('all', []), self._stage_metadata)
+        words.extend(evidence or [])
         result = interpret(words, match_flags)
         if result['state'] == 'stage_ready' and result.get('ap_cost') is None:
             words.extend(self.cost_words(image))
             result = interpret(words, match_flags)
+        if evidence is None:
+            result['stage_text'] = []
         return result
 
-    def _home_details(self, image, words, match_flags, result: PageFacts, observed_at) -> PageFacts:
+    def _home_details(self, image, words, match_flags, result: PageFacts, observed_at, uid_rois=()) -> PageFacts:
         if result.get('sanity') is None and home_sanity_roi(words) is None:
             for contrast in (False, True):
                 words.extend(self.read_words((600, 0, 680, 350), contrast=contrast, image=image))
@@ -280,14 +326,23 @@ class Vision(ReadOnlyCapture):
                 result = interpret(words, flags)
                 result.update(sanity_roi=numeric_roi, sanity_extended_roi=extended)
         from ..accounts.currency import FIELDS, observations
-        currency = observations(words, observed_at)
+        protected = (DEFAULT_HOME_UID_ROI, *(uid_rois or _home_uid_rois()))
+
+        def currency_words():
+            for word in words:
+                x, y, w, h = word['box']
+                if not any(x < left + width and x + w > left and y < top + height and y + h > top
+                           for left, top, width, height in protected):
+                    yield word
+
+        currency = observations(currency_words(), observed_at)
         for field, value in currency.items():
             if value['value'] is None and (value['has_numeric_hint'] or getattr(self, 'currency_retry_missing', False)):
                 roi = FIELDS[field]['roi']
                 for contrast in (False, True):
                     extra = self.read_words(roi, contrast=contrast, image=image)
                     words.extend({**word, 'source': 'home_currency_ocr', 'read_pass': 'contrast' if contrast else 'normal'} for word in extra)
-                currency[field] = observations(words, observed_at)[field]
+                currency[field] = observations(currency_words(), observed_at)[field]
         result['currency_observations'] = currency
         result['currencies'] = {key: value['value'] for key, value in currency.items()}
         return result
@@ -306,24 +361,23 @@ class Vision(ReadOnlyCapture):
         from maa.pipeline import JTemplateMatch
         evidence = tab_evidence(image)
         occupied, empty, unknown, names = [], [], [], []
-        if 'formation_card' not in self.templates:
-            evidence.update(formation_count=None, formation_count_source='card_template_unavailable')
-            return evidence, names
+        template = self.templates.get('formation_card')
         for number, level_roi, name_roi in cells():
-            match = self.recognize('TemplateMatch', JTemplateMatch(
-                template=[self.templates['formation_card']], threshold=[.82], roi=level_roi), image)
-            if not match.hit and empty_card(image, number):
+            marker = template is not None and self.recognize('TemplateMatch', JTemplateMatch(
+                template=[template], threshold=[.82], roi=level_roi), image).hit
+            if not marker and empty_card(image, number):
                 empty.append(number)
                 continue
-            source = 'formation_name_region' if match.hit else 'formation_unknown_slot_ocr'
+            source = 'formation_name_region' if marker else 'formation_unknown_slot_ocr'
             found = self.read_words(name_roi, image=image)
             names.extend({**w, 'source': source, 'formation_slot': number} for w in found)
-            line = sorted([w for w in found if w.get('score', 0) >= .6], key=lambda w: w['box'][0])
+            line = sorted((w for w in found if w['text'].strip()), key=lambda w: w['box'][0])
+            name = ''.join(w['text'].replace(' ', '') for w in line)
+            confidence = min((w.get('score', 0) for w in line), default=0)
             if len(line) > 1:
-                names.append({'text': ''.join(w['text'].replace(' ', '') for w in line),
-                              'score': min(w['score'] for w in line), 'box': list(name_roi),
+                names.append({'text': name, 'score': confidence, 'box': list(name_roi),
                               'source': source, 'formation_slot': number})
-            if match.hit or any(w['score'] >= .8 and card_name(w['text']) for w in line):
+            if marker or (confidence >= .8 and card_name(name)):
                 occupied.append(number)
             else:
                 unknown.append(number)
@@ -507,10 +561,8 @@ class Vision(ReadOnlyCapture):
                 observation = self.observe(evidence_dir=evidence_dir, name=name)
             else:
                 # Navigation needs the original words. Only the protected copy reaches disk.
-                observation = self.observe(save=False, maintain_cache=False)
-                image = self.last_image.copy()
-                for x, y, w, h in (DEFAULT_HOME_UID_ROI, mask_uid_roi):
-                    image[y:y + h, x:x + w] = 0
+                observation = self.observe(save=False, maintain_cache=False, mask_uid_roi=mask_uid_roi)
+                image = _masked_frame(self.last_image, _home_uid_rois(mask_uid_roi))
                 evidence = redact_home_observation(observation, mask_uid_roi)
                 save_observation(image, evidence, evidence_dir or RUNTIME / 'observations',
                                  self.settings.data / 'debug', name=name)

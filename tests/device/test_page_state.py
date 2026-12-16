@@ -1,11 +1,14 @@
 import json
+import os
 import tempfile
 import unittest
 from contextlib import nullcontext
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from maa_agent.battle.copilot import copilot_request
+from maa_agent.device.recognition.roguelike import possible_formation
 from maa_agent.device.state import interpret, stage_matches, verdict
 from maa_agent.device.vision import Vision, stage_header_evidence
 from maa_agent.execution import runner
@@ -17,6 +20,55 @@ def word(text,x=900,y=100,w=100,score=.99):
 
 
 class StateTests(unittest.TestCase):
+    @patch.dict('sys.modules', {'maa.pipeline': SimpleNamespace(JOCR=dict)})
+    @patch.dict(os.environ, MAA_AGENT_VERIFIED_UID_ROI='930,38,48,50')
+    def test_home_observation_protects_both_uid_regions_and_keeps_original_frame(self):
+        class Frame:
+            shape = (720, 1280, 3)
+
+            def __init__(self):
+                self.masked = set()
+
+            def copy(self):
+                return Frame()
+
+            def __setitem__(self, region, value):
+                y, x = region
+                self.masked.add((x.start, y.start, x.stop, y.stop, value))
+
+        vision = Vision.__new__(Vision)
+        vision.templates = {}
+        vision.settings = SimpleNamespace(data=Path('.'))
+        vision.controller = Mock()
+        frame = Frame()
+        vision.controller.post_screencap.return_value = Mock(done=True, succeeded=True, get=lambda: frame)
+        home = [word(t) for t in ('公开招募', '干员寻访', '仓库')]
+        digits = [word('12345678', 60, 620), word('87654321', 880, 45, 60)]
+        vision.recognize = Mock(return_value=SimpleNamespace(raw_detail={'all': home + digits + [word('42', 1100, 30)]}))
+        vision.currency_retry_missing = True
+        vision.read_words = Mock(side_effect=lambda roi, **kw: digits[1:] if roi[0] == 876 else [])
+        with patch('maa_agent.device.vision.save_observation') as save:
+            for persist, detail in ((False, 'state'), (False, 'full'), (True, 'full')):
+                with self.subTest(persist=persist, detail=detail):
+                    page = vision.observe(persist, detail=detail, evidence_dir=Path('.'), maintain_cache=False)
+                    self.assertEqual(page['state'], 'home')
+                    self.assertNotRegex(json.dumps(page), '12345678|87654321')
+                    if detail == 'full':
+                        self.assertIsNone(page['currencies']['orundum'])
+                        self.assertFalse(page['currency_observations']['orundum']['has_numeric_hint'])
+                        self.assertEqual(page['currencies']['originite'], 42)
+            image, saved = save.call_args.args[:2]
+            self.assertEqual(image.masked, {(20, 610, 300, 662, 0), (930, 38, 978, 88, 0)})
+            self.assertEqual(saved, page)
+            self.assertIs(vision.last_image, frame)
+            self.assertFalse(frame.masked)
+            bound = vision.home(evidence_dir=Path('.'), mask_uid_roi=(1080, 8, 100, 72))
+            self.assertIsNone(bound['currencies']['originite'])
+            self.assertIsNone(save.call_args.args[1]['currencies']['originite'])
+            vision.recognize.return_value.raw_detail['all'] = [word('行动结束'), *digits]
+            self.assertEqual(vision.observe(evidence_dir=Path('.'))['words'][1:], digits)
+            self.assertIs(save.call_args.args[0], frame)
+
     def test_home_confirms_only_the_specific_base_exit_prompt(self):
         vision = Vision.__new__(Vision)
         vision.observe = Mock(side_effect=[{'state':'unknown','recognized_text':'是否确认离开罗德岛基建？'},
@@ -48,7 +100,7 @@ class StateTests(unittest.TestCase):
         self.assertEqual(interpret(words, {'battle': True})['state'], 'in_battle')
 
     def test_quick_menu_without_collapse_label_takes_priority_over_map_hints(self):
-        bar = [word('首页', 30, 260), word('编队', 180, 260), word('干员', 330, 260)]
+        bar = [word('首页', 30, 120), word('编队', 180, 120), word('干员', 330, 120)]
         for flags in ({'menu': True}, {'roguelike_back': True}, {'menu': True, 'roguelike_score': True}):
             with self.subTest(flags=flags):
                 self.assertEqual(interpret(bar, flags)['state'], 'quick_menu')
@@ -58,6 +110,22 @@ class StateTests(unittest.TestCase):
         home = [word(label) for label in ('公开招募', '干员寻访', '仓库')]
         self.assertEqual(interpret(bar + home)['state'], 'home')
         self.assertEqual(interpret(bar + home + [word('收起')])['state'], 'quick_menu')
+        for labels in (('首页', '编队', '干员', '收起'), ('等级', '稀有度', '信赖值')):
+            self.assertNotIn(interpret([word(t, y=260) for t in labels])['state'], ('quick_menu', 'operator_select'))
+
+    def test_top_bar_never_hides_roguelike_formation_controls(self):
+        bar = [word(t) for t in ('首页', '编队', '干员', '收起', '等级', '稀有度', '信赖值')]
+        for state, controls in [('roguelike_operator_list', ('formation_confirm', 'formation_clear')),
+                                ('roguelike_formation', ('quick_formation', 'start_action'))]:
+            flags = {'roguelike_' + key: True for key in controls}
+            for complete in (False, True):
+                with self.subTest(state=state, complete=complete):
+                    flags['roguelike_return'] = complete
+                    frame = interpret(bar, flags)
+                    self.assertNotEqual(frame['state'], 'quick_menu')
+                    self.assertTrue(possible_formation({**frame, 'matches': flags}))
+                    if complete:
+                        self.assertEqual(frame['state'], state)
 
     def test_operator_sort_bar_preserves_explicit_roguelike_and_other_pages(self):
         labels = [word(t) for t in ('等级', '稀有度', '信赖值')]
@@ -75,10 +143,11 @@ class StateTests(unittest.TestCase):
         for marker in (word('磨难险地', y=230), word('磨难环境'), word('磨难'), word('磨难OPERATIONH10-1')):
             with self.subTest(marker=marker):
                 self.assertEqual(interpret(ready + [marker])['difficulty'], 'adverse')
-        for title in ('10-1', '历经磨难', '磨难之路'):
+        for title in ('10-1', '历经磨难', '磨难之路', '该关卡开启磨难环境后可获得额外奖励'):
             with self.subTest(title=title):
                 self.assertIsNone(interpret(ready + [word(title)])['difficulty'])
-        self.assertIsNone(interpret(ready + [word('磨难', y=300)])['difficulty'])
+        for label in ('磨难', '磨难险地', '磨难环境', '该关卡开启磨难环境后可获得额外奖励'):
+            self.assertIsNone(interpret(ready + [word(label, y=350)])['difficulty'])
         self.assertIsNone(interpret(ready + [word('磨难'), word('标准环境')])['difficulty'])
         self.assertEqual(interpret(ready + [word('磨难环境'), word('险地作战')])['difficulty'], 'standard')
         self.assertEqual(interpret(ready + [word('标准作战')])['difficulty'], 'adverse')
@@ -110,6 +179,16 @@ class StateTests(unittest.TestCase):
             {**title, 'text': 'H9-6', 'source_text': '急雨行动-3', 'source': 'stage_title_metadata'}])
         self.assertEqual(stage_header_evidence([title], metadata + [{'code': 'H9-5', 'name': title['text']}]), [])
 
+    def test_same_code_and_title_require_one_stage_family_without_direct_ocr(self):
+        title = word('同名关卡')
+        base = {'name': title['text'], 'code': 'DS-1', 'stageId': 'main_act1_01', 'levelId': 'level_a'}
+        for stage, level, unique in (('tough_act1_01#f#', 'level_b', True), ('easy_act1_01', None, True),
+                                     ('alternate', 'level_a', True), ('act2_01', 'level_b', False),
+                                     ('act2_01', None, False)):
+            with self.subTest(stage=stage, level=level):
+                rows = [base, {**base, 'stageId': stage, 'levelId': level}]
+                self.assertEqual(bool(stage_header_evidence([title], rows)), unique)
+
     def test_title_fallback_requires_clear_header_and_respects_visible_codes(self):
         title = word('急雨行动-3')
         metadata = [{'code': 'H9-6', 'name': name} for name in ('急雨行动-3', '雨', 'Rain')]
@@ -118,7 +197,27 @@ class StateTests(unittest.TestCase):
                       [word('H10-?'), title], [word('磨ERATIONH10-1'), title], [word('磨ERATION H10 - 1'), title]):
             with self.subTest(words=words):
                 self.assertEqual(stage_header_evidence(words, metadata), [])
-        self.assertEqual([w['text'] for w in stage_header_evidence([word('H10-1'), title], metadata)], ['H10-1'])
+        self.assertEqual(stage_header_evidence([word('H10-1'), title], metadata), [])
+
+    def test_direct_header_codes_block_contradictory_titles_and_regional_reads(self):
+        title = word('急雨行动')
+        metadata = [{'name': title['text'], 'code': 'H10-2'}]
+        for text in ('磨难H10-1', '磨ERATIONH10-1', 'OPERATIONH10-1', '磨难H10-1／H10-2', 'H10-1 H10-2'):
+            with self.subTest(text=text):
+                self.assertEqual(stage_header_evidence([word(text), title], metadata), [])
+        self.assertEqual(stage_header_evidence([word('磨难H10-1')], [])[0]['text'], 'H10-1')
+        vision = Vision.__new__(Vision)
+        vision.templates = {}
+        vision._stage_metadata = metadata
+        vision.controller = Mock()
+        vision.controller.post_screencap.return_value = Mock(done=True, succeeded=True, get=lambda: SimpleNamespace(shape=(720, 1280)))
+        words = [word('磨难H10-1'), word('地图'), word('开始行动', 1100, 650), word('100/120', y=20), word('-18', 1160, 660)]
+        vision.recognize = Mock(side_effect=[SimpleNamespace(raw_detail={'all': batch}) for batch in (words, [title])])
+        with patch.dict('sys.modules', {'maa.pipeline': SimpleNamespace(JOCR=dict)}):
+            page = vision.observe(save=False, maintain_cache=False)
+        self.assertEqual(page['state'], 'stage_ready')
+        for code in ('H10-1', 'H10-2'):
+            self.assertFalse(stage_matches(code, page['stage_text']))
 
     def test_metadata_rejects_ambiguity_conflicts_and_map_text(self):
         metadata = [{'code':'AB-1','name':'Same title'}]
@@ -166,13 +265,19 @@ class StateTests(unittest.TestCase):
         self.assertFalse(stage_matches('剧场', ['灰石剧场']))
 
     def test_hard_stage_codes_accept_joined_heading_fragments_with_both_boundaries(self):
-        for number, heading in enumerate(('ERATION', 'PRATION', 'PERATION'), 1):
+        for number, heading in enumerate(('ERATION', 'PRATION', 'PERATION', 'ORATION', 'RATION'), 1):
             code = f'H10-{number}'
             with self.subTest(heading=heading):
                 self.assertTrue(stage_matches(code, [f'磨{heading}{code}']))
         for text in ('AH10-1', '1H10-1', '-H10-1', '1ERATIONH10-1', '磨ERATIONH10-10', '磨PRATIONH10-1A'):
             with self.subTest(text=text):
                 self.assertFalse(stage_matches('H10-1', [text]))
+        for text in ('SECTION10-1', 'CAUTION10-1', 'ACTION10-1'):
+            with self.subTest(text=text):
+                self.assertFalse(stage_matches('10-1', [text]))
+        self.assertTrue(stage_matches('H10-1', ['OPERATIONH10-1']))
+        for expected in ('H10-1', 'H10-2'):
+            self.assertFalse(stage_matches(expected, ['磨难H10-1', 'H10-2']))
 
     def test_stage_navigation_accepts_merged_operation_title(self):
         vision = Vision.__new__(Vision)
