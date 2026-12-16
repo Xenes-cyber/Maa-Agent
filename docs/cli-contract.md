@@ -72,8 +72,8 @@ Draft202012Validator(schema).validate(result)
 | `setup --detect` | `selected`、`missing`、`ambiguous`、`can_write` | 确认目标和路径后才用 `setup --write`，看 `written` |
 | `doctor [--observe]` | `ok`、`checks[].status`、`checks[].fix` | 检查失败项，观察检查可能跳过 |
 | `observe [--full]` | `state`、`screenshot`、`observed_at` | `--full` 取完整识别信息，观察不会移交设备控制权 |
-| `verify-uid [--account KEY] [--uid-roi X,Y,W,H]` | `status`、`can_write`、`reason`、`binding_source` | 只读核对首页 UID。仅 `matched` 且 `can_write=true`、无错误时退出 `0`。`mismatch`、`occluded`、`missing`、`wrong_page`、`unbound` 均退出 `3`，请[核对首页和档案绑定](farming-and-inspection.md#核对首页账号) |
-| `sync-account [--account KEY]` | `executor`、`uid_verification.before`、`uid_verification.after` | 已绑定档案分别记录扫描前和落盘前的核验结果。任一次核验失败即停写，退出 `3`。未绑定旧档案省略 `uid_verification` |
+| `verify-uid [--account KEY] [--uid-roi X,Y,W,H]` | `status`、`can_write`、`reason`、`binding_source` | 只读核对首页 UID。仅 `matched` 且 `can_write=true`、无错误时退出 `0`。`mismatch`、`occluded`、`missing`、`wrong_page`、`unbound` 和识别异常均退出 `3`，请[核对首页和档案绑定](farming-and-inspection.md#核对首页账号) |
+| `sync-account [--account KEY]` | `executor`、`uid_verification.before`、`uid_verification.after` | 已绑定档案在扫描前和发布前核对同一绑定，核验包含读取货币的首页原帧。核验失败或识别异常时保留原档案，退出 `3`。未绑定旧档案省略 `uid_verification` |
 | `runs --active`、`poll RUN_ID` | `runs[].run_id`、`executor`、`handoff.next` | 活跃列表按已保存的执行状态过滤，历史截图先看 `handoff.last_observation.screenshot_available` |
 | `copilot search CODE`、`intel stage CODE` | `file`、`truncated`、`candidate_count` 或 `wave_count` | 读取摘要后再按需取完整数据，见下方迁移方法 |
 | `inspect-missing --dry-run` | `status`、`pending`、`deferred` | 按字段确认名单。实际执行后用 `run_id` 续跑，`incomplete` 表示仍有缺项 |
@@ -90,6 +90,12 @@ Draft202012Validator(schema).validate(result)
 | `raise-operator PLAN --confirm TOKEN` | `training_status`、`pending`、`verified` | `waiting_for_training` 仍在训练，批量读取 `operators[]` |
 | `why RUN_ID`、`review-battle-frames RUN_ID` | `totals`、`facts`、`truncated` 或 `frames`、`timelines` | 对照日志时间和采样区间，旧图可能已清理 |
 | `support-bundle RUN_ID` | `file`、`members`、`uploaded` | 本地诊断摘要，解压检查后再自行分享 |
+
+### 首页观察与 UID 核验
+
+`observe` 和 `verify` 的首页截图会遮住默认与配置的 UID 区域。CLI 的 `--no-save --full` 和 MCP 的 `full=true` 同样返回脱敏后的首页文字。
+
+`verify-uid` 返回 `matched` 时，`binding_source` 为 `roster` 或 `verified_isolation`，`frames_checked` 至少为 2，`page_states` 至少包含两项且全部为 `home`。识别器或框架报错时，命令返回 `error` 契约，`error_code=intervention_required`，`error` 固定为 `identity_not_verified: uid recognition failed`。同步期间发生同类异常时，对应阶段记录 `status=error`、`reason=uid_recognition_failed` 和 `can_write=false`。两条命令均退出 `3`。命令行区域参数格式有误时退出 `2`。
 
 ## 后台提交
 

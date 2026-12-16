@@ -12,9 +12,10 @@ from contextlib import redirect_stdout, suppress
 from dataclasses import dataclass
 from functools import partial
 
-from ..artifacts.observations import compact
+from ..artifacts.observations import compact, protect_home
 from ..config import Settings
 from ..contracts import ImageInfo
+from ..device.recognition.uid import redact_uid_text
 from ..device.state import verdict
 from ..errors import error_code
 
@@ -163,9 +164,10 @@ class ReadOnlyTools:
                 self._vision = Vision(settings, readonly=True)
                 self._key = key
             result = self._vision.observe(save=False, maintain_cache=False)
+            result, frame = protect_home(result, self._vision.last_image if args.get('image') else None)
             if name == 'verify':
                 result['outcome'] = verdict(result, args.get('expected_kills', 400))
-            image = self._image(self._vision.last_image, args, result) if args.get('image') else None
+            image = self._image(frame, args, result) if args.get('image') else None
             return dict(result) if args.get('full') else compact(result), image
         except Exception:
             self.close()
@@ -200,7 +202,7 @@ async def _serve():
                                                   data=base64.b64encode(image).decode('ascii')))
             return types.CallToolResult(content=content, structuredContent=data)
         except Exception as error:
-            data = {'error_code': error_code(error)[0], 'error': str(error)}
+            data = {'error_code': error_code(error)[0], 'error': redact_uid_text(str(error))}
             return types.CallToolResult(isError=True, content=[
                 types.TextContent(type='text', text=json.dumps(data, ensure_ascii=False))])
 

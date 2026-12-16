@@ -14,7 +14,7 @@ Tell your AI assistant what to do in Arknights on your Windows PC.
 
 [简体中文](../README.md) | **English**
 
-[Getting Started](#getting-started) · [Main Features](#main-features) · [Source Map](#source-map) · [Docs](#docs) · [Agent Guide](../AGENTS.md) · [v0.3.0 changes](./CHANGELOG.md)
+[Getting Started](#getting-started) · [Main Features](#main-features) · [Source Map](#source-map) · [Docs](#docs) · [Agent Guide](../AGENTS.md) · [v0.4.0 changes](./CHANGELOG.md)
 
 </div>
 
@@ -171,7 +171,8 @@ The [Chinese README](../README.md) is the primary guide. Most detailed guides ar
 
 - [x] [Inspect missing skills, masteries and modules](./farming-and-inspection.md#批量查缺补漏)
 - [x] [Match and adapt strategies for the current roster](./workflows.md#按账号匹配作业)
-- [ ] Detect account IDs and switch accounts automatically
+- [x] [Phase 1: Read the home screen UID and verify it against a bound account](./onboarding.md)
+- [ ] Switch accounts automatically
 - [ ] A lightweight desktop interface
 - [ ] Contingency Contract
 

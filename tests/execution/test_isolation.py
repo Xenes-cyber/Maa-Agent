@@ -65,6 +65,18 @@ class IsolationTests(CliTest):
                         self.fail('different spellings cannot bypass ownership')
         self.assertFalse(any('12345678' in file.name for file in self.locks.iterdir()))
 
+    def test_home_id_labels_and_split_lines_use_the_same_rules_as_verify_uid(self):
+        with self.bind() as settings:
+            for prefix in ('ID:', 'uId：'):
+                self.vision.return_value.read_words.return_value = [
+                    word('12345678', (85, 621, 160, 20)), word(prefix, (24, 620, 55, 20))]
+                with ownership.device_lock(settings, account='alpha'):
+                    self.assertTrue(self.vision.return_value.observe.called)
+            self.vision.return_value.read_words.return_value = [
+                word('UID: 123456', (24, 611, 150, 20)), word('78', (180, 638, 40, 20))]
+            with self.assertRaises(InterventionRequired), ownership.device_lock(settings):
+                self.fail('two lines supplied a single identity')
+
     def test_unconfirmed_or_mismatched_identity_never_gets_an_input_controller(self):
         with self.bind() as settings:
             for override in ({'MAA_AGENT_VERIFIED_UID': ''}, {'MAA_AGENT_VERIFIED_ADDRESS': 'other'},

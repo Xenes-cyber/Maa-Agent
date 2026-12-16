@@ -56,6 +56,21 @@ class UidToolsTests(unittest.TestCase):
         self.assertEqual(redacted, 'account uId ：\t12****78, ID:98****32; id 12****78 / ID: 123')
         self.assertEqual(uid.redact_uid_text(redacted), redacted)
 
+    def test_nested_diagnostics_hide_bare_and_split_ocr_without_changing_task_facts(self):
+        split = DIGITS[:4] + ' ' + DIGITS[4:]
+        original = {'run_id': 'abc123456def', 'account': 'ops_202612',
+                    'observed_at': '2026-12-13T09:30:00.123456Z',
+                    'before': {'state': 'home', 'words': home()[1], 'recognized_text': 'ID:\n' + OTHER},
+                    'evidence': [{'capture_error': 'OCR ' + split}, {'error': 'read ' + OTHER}],
+                    'detail': {'message': 'UID: ' + DIGITS}}
+        safe = uid.redact_diagnostics(original)
+        self.assertFalse(any(raw in json.dumps(safe) for raw in (DIGITS, OTHER, split)))
+        self.assertIn(MASK, safe['detail']['message'])
+        self.assertEqual(original['evidence'][0]['capture_error'], 'OCR ' + split)
+        for key in ('run_id', 'account', 'observed_at'):
+            self.assertEqual(safe[key], original[key])
+        self.assertNotIn(OTHER, uid.redact_uid_text('bad --uid-roi ' + OTHER))
+
     def test_roi_accepts_csv_json_and_exact_screen_edges(self):
         self.assertEqual(uid.DEFAULT_HOME_UID_ROI, ROI)
         self.assertEqual(uid.MIN_UID_CONFIDENCE, .9)
@@ -109,6 +124,14 @@ class UidFrameTests(unittest.TestCase):
             self.assertFalse(digits in json.dumps(result))
             self.assertEqual(result['status'], 'ok')
             self.assertEqual(result['uid_masked'], MASK)
+
+    def test_split_digits_require_one_line_and_distinct_horizontal_positions(self):
+        start = word('UID: ' + DIGITS[:6], (24, 612, 130, 20))
+        for box in ((160, 637, 70, 20), (160, 626, 70, 20), (50, 614, 70, 20)):
+            with self.subTest(box=box):
+                self.assertEqual(self.read('home', [start, word('7890', box)])['status'], 'occluded')
+        aligned = [word('7890', (153, 614, 70, 20)), start]
+        self.assertEqual(self.read('home', aligned)['status'], 'ok')
 
     def test_touching_edges_and_malformed_boxes_supply_no_reading(self):
         boxes = (None, [], [24, 620, 30], [24, 620, '50', 20], [24, 620, 0, 10], [24, 620, 5, -1],
@@ -179,6 +202,11 @@ class UidVerificationTests(unittest.TestCase):
             self.assertEqual(result['expected_uid_masked'], mask)
         result = self.verify([home(), home()], OTHER, expected_uid_masked=OTHER)
         self.assertIsNone(result['expected_uid_masked'])
+
+    def test_contradictory_binding_mask_blocks_an_exact_identity_match(self):
+        result = self.verify([home(), home()], expected_uid_masked='98****32', binding_source='roster')
+        self.assertEqual((result['status'], result['reason']), ('mismatch', 'binding_mask_mismatch'))
+        self.assertIs(result['can_write'], False)
 
     def test_unbound_account_has_only_the_observed_mask(self):
         result = self.verify([home(), home()], None, expected_uid_masked='98****32')

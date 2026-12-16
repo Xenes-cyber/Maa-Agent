@@ -165,7 +165,8 @@ python -m venv .venv
 
 - [x] [自动检查并补录未知的技能、专精和模组](./docs/farming-and-inspection.md#批量查缺补漏)
 - [x] [按账号匹配作业、评估干员替换和生成演习副本](./docs/workflows.md#按账号匹配作业)
-- [ ] 自动识别 UID 和切换多个账号
+- [x] [第一阶段：只读识别首页 UID，核对已绑定的账号档案](./docs/farming-and-inspection.md#核对首页账号)
+- [ ] 多账号自动切换
 - [ ] 轻量本地图形界面
 - [ ] 危机合约
 

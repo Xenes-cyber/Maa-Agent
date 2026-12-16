@@ -3,10 +3,11 @@ import json
 import sys
 from uuid import uuid4
 
-from .artifacts.observations import compact
+from .artifacts.observations import compact, protect_home
 from .battle.copilot import copilot_request
 from .config import RUNS, Settings, option, read_json
 from .contracts import Failure
+from .device.recognition.uid import redact_uid_text
 from .device.state import stage_matches, verdict
 from .execution.ownership import device_lock
 from .execution.runner import (
@@ -22,7 +23,8 @@ from .execution.runner import (
 class JSONParser(argparse.ArgumentParser):
     def error(self, message):
         if sys.stdout is not None:
-            print(json.dumps({'error': message, 'error_code': 'bad_arguments', 'next': 'check_command_help'}, ensure_ascii=False))
+            print(json.dumps({'error': redact_uid_text(message), 'error_code': 'bad_arguments',
+                              'next': 'check_command_help'}, ensure_ascii=False))
         self.exit(2)
 
 
@@ -35,6 +37,8 @@ def _parser():
     parser = JSONParser(description='Evidence-based MAA tools. Outputs JSON; never uses computer-use.')
     sub = parser.add_subparsers(dest='command', required=True)
     add_entry_commands(sub)
+    sub.choices['verify'].add_argument('--no-save', action='store_true')
+    sub.choices['verify'].add_argument('--full', action='store_true')
     sub.add_parser('_worker', help=argparse.SUPPRESS).add_argument('run_id')
     for name in _FOLDER_WORKERS:
         sub.add_parser(name, help=argparse.SUPPRESS).add_argument('folder')
@@ -128,6 +132,7 @@ def _device_command(args):
         # Read-only capture can run while our CLI worker is active.
         vision = Vision(settings, readonly=True)
         result = vision.observe(save=False) if getattr(args, 'no_save', False) else vision.observe()
+        result, _ = protect_home(result)
         if args.command == 'verify':
             result['outcome'] = verdict(result, args.expected_kills)
         return result
@@ -138,7 +143,7 @@ def _device_command(args):
             return vision.open_stage(args.code)
         home = vision.home()
         if args.command != 'annihilation':
-            return home
+            return protect_home(home)[0]
         folder = RUNS / 'navigation' / uuid4().hex
         task = {'tasks': [{'type': 'Custom', 'params': {'task_names': [name]}}
                           for name in ('Terminal-Entry', 'Annihilation')]}
@@ -162,7 +167,7 @@ def _entry_command(args):
             from .device.vision import Vision
             current = Vision(Settings.load(), readonly=True).observe()
             current['outcome'] = verdict(current, result['handoff']['context'].get('expected_kills', 400))
-            result['current_observation'] = current
+            result['current_observation'] = protect_home(current)[0]
         return result
     if args.command == 'cancel':
         request_cancel(run_folder(args.run_id))
@@ -220,7 +225,7 @@ def _report_error(error):
     from .errors import ApprovalRequired, error_code
 
     code, status = error_code(error)
-    detail: Failure = {'error': str(error), 'error_code': code, 'next': 'inspect_evidence'}
+    detail: Failure = {'error': redact_uid_text(str(error)), 'error_code': code, 'next': 'inspect_evidence'}
     if isinstance(error, ApprovalRequired):
         detail['next'] = 'preview_and_ask_user'
     owners = getattr(error, 'owners', None)

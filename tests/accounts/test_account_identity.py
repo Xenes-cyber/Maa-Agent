@@ -12,14 +12,23 @@ from maa_agent import config
 from tests.regression_helpers import IsolatedTest
 
 
+def matched(**fields):
+    return {'status': 'matched', 'can_write': True, 'game_input': False, 'binding_source': 'roster',
+            'page_states': ['home', 'home'], 'frames_checked': 2, **fields}
+
+
 class UidExitTests(unittest.TestCase):
     def test_only_an_explicit_error_free_match_succeeds(self):
-        match = {'status': 'matched', 'can_write': True}
+        match = matched()
         self.assertEqual(result_exit(match, 'verify-uid'), 0)
         self.assertNotIn('error_code', match)
         for result in ({}, {'status': 'matched'}, dict(match, can_write=1), dict(match, can_write=False),
                        dict(match, error='failed'), dict(match, error_code='intervention_required'),
-                       dict(match, game_input=True), dict(match, binding_source='none'),
+                       dict(match, game_input=True), dict(match, binding_source='none'), matched(binding_source='other'),
+                       matched(frames_checked=1), matched(frames_checked=True), matched(page_states=['home']),
+                       matched(page_states=['home', 'battle']), matched(page_states=None),
+                       *({k: v for k, v in match.items() if k != field}
+                         for field in ('frames_checked', 'page_states', 'binding_source')),
                        dict(match, status='mismatch'), {'status': 'unbound'}):
             with self.subTest(result=result):
                 self.assertEqual(result_exit(result, 'verify-uid'), 3)
@@ -37,7 +46,7 @@ class UidExitTests(unittest.TestCase):
                     identity.enforce_uid_verification(result, bound=True)
                 self.assertEqual(str(caught.exception), f'identity_not_verified: uid verification {status} (unverified)')
                 self.assertEqual(identity.enforce_uid_verification(result, bound=False), result)
-        match = {'status': 'matched', 'can_write': True}
+        match = matched()
         for invalid in (dict(match, can_write=1), dict(match, error='failed'), dict(match, error_code='environment')):
             with self.subTest(result=invalid), self.assertRaises(InterventionRequired):
                 identity.enforce_uid_verification(invalid, bound=True)
@@ -111,8 +120,8 @@ class AccountIdentityTests(IsolatedTest):
             identity.read_account_binding('alice')
 
     def test_rejects_plaintext_field_without_disclosing_its_value(self):
-        for value in ('never-echo-this', None):
-            self.save(self.roster, {'account': {**self.metadata, 'uid': value}})
+        for key, value in (('uid', None), ('uid', 'never-echo-this'), ('verified_uid', 'private'), ('raw_uid', 'private')):
+            self.save(self.roster, {'account': {**self.metadata, key: value}})
             with self.assertRaises(InterventionRequired) as caught:
                 identity.read_account_binding('alice')
             self.assertEqual(str(caught.exception),
@@ -189,7 +198,8 @@ class AccountIdentityTests(IsolatedTest):
 
     def test_recognizer_must_not_return_plaintext_in_fields_or_diagnostics(self):
         uid = '1' * 8
-        for fields in ({'observed_uid_masked': uid}, {'reason': f'UID {uid}'}, {'page_states': [uid]}, {'uid': uid}):
+        for fields in ({'observed_uid_masked': uid}, {'reason': f'UID {uid}'}, {'page_states': [uid]}, {'uid': uid},
+                       {'evidence': {'capture_error': 'OCR ' + uid[:4] + '\n' + uid[4:]}}):
             evaluate = Mock(return_value={'status': 'missing', 'can_write': False, **fields})
             with self.assertRaises(InterventionRequired) as caught:
                 identity.verify_account_uid(self.settings, observer=Mock(return_value=[]), evaluator=evaluate)
@@ -198,7 +208,7 @@ class AccountIdentityTests(IsolatedTest):
     def test_numeric_suffix_in_the_selected_account_name_is_not_ocr(self):
         key = 'ops_202612'
         self.save(account.account_folder(key) / 'roster.json', {'account': dict(self.metadata, key=key)})
-        evaluate = Mock(return_value={'account': key, 'status': 'matched', 'can_write': True})
+        evaluate = Mock(return_value=matched(account=key))
         result = identity.verify_account_uid(self.settings, key, observer=Mock(return_value=[]), evaluator=evaluate)
         self.assertEqual(result['account'], key)
         self.assertEqual(result_exit(result, 'verify-uid'), 0)
@@ -211,12 +221,56 @@ class AccountIdentityTests(IsolatedTest):
                 identity.verify_account_uid(self.settings, observer=observe, evaluator=evaluate)
             self.assertFalse(uid in str(caught.exception))
 
+    def test_all_ocr_and_evaluator_failures_use_one_safe_intervention(self):
+        self.save(self.roster, {'account': self.metadata})
+        for verify in (identity.verify_account_uid, identity.guard_account_write):
+            for message in ('bad OCR 12345 67890', 'Framework operation failed'):
+                for failed in ('observer', 'evaluator'):
+                    with self.subTest(verify=verify.__name__, failed=failed, message=message):
+                        hooks = {'observer': Mock(return_value=[]), 'evaluator': Mock(return_value=matched())}
+                        hooks[failed].side_effect = RuntimeError(message)
+                        with self.assertRaises(InterventionRequired) as caught:
+                            verify(self.settings, 'alice', **hooks)
+                        self.assertEqual(str(caught.exception), 'identity_not_verified: uid recognition failed')
+
+    def test_pinned_binding_rejects_drift_before_or_during_observation(self):
+        self.save(self.roster, {'account': self.metadata})
+        pinned = identity.read_account_binding('alice')
+        for verify in (identity.verify_account_uid, identity.guard_account_write):
+            for change in ({'uid_sha256': 'b' * 64}, {'uid_roi': [20, 600, 220, 40]}):
+                with self.subTest(verify=verify.__name__, field=next(iter(change))):
+                    observe = Mock()
+                    self.save(self.roster, {'account': {**self.metadata, **change}})
+                    with self.assertRaises(InterventionRequired):
+                        verify(self.settings, 'alice', expected_binding=pinned, observer=observe)
+                    observe.assert_not_called()
+            self.save(self.roster, {'account': self.metadata})
+
+            def remove_binding(*args, **kwargs):
+                self.save(self.roster, {'account': {'key': 'alice'}})
+                return []
+
+            with self.assertRaises(InterventionRequired):
+                verify(self.settings, 'alice', expected_binding=pinned, observer=remove_binding,
+                       evaluator=Mock(return_value=matched()))
+
+    def test_verified_device_must_be_the_selected_address(self):
+        selected = identity.isolation.Binding('127.0.0.1:1234', 'offline', 'alice', '1' * 8, (20, 610, 280, 52))
+        observe = Mock(return_value=[])
+        with patch.object(identity.isolation, 'configured', return_value=selected):
+            for verify in (identity.verify_account_uid, identity.guard_account_write):
+                with self.subTest(verify=verify.__name__), self.assertRaisesRegex(
+                        InterventionRequired, 'identity_not_verified: device differs from the selected binding'):
+                    verify(self.settings, 'alice', observer=observe,
+                           evaluator=Mock(return_value=matched(binding_source='verified_isolation')))
+        observe.assert_not_called()
+
     def test_default_recognizer_uses_readonly_vision_and_only_the_digest_and_mask(self):
         self.save(self.roster, {'account': self.metadata})
         roi = (5, 10, 200, 50)
         recognizer = Mock()
         recognizer.observe_uid_frames.return_value = ['first', 'second']
-        recognizer.verify_uid_frames.return_value = {'status': 'matched', 'can_write': True}
+        recognizer.verify_uid_frames.return_value = matched()
         with patch('maa_agent.device.vision.Vision') as vision, \
                 patch.dict(sys.modules, {'maa_agent.device.recognition.uid': recognizer}):
             result = identity.verify_account_uid(self.settings, 'alice', roi=roi)
@@ -225,7 +279,7 @@ class AccountIdentityTests(IsolatedTest):
         recognizer.verify_uid_frames.assert_called_once_with(
             ['first', 'second'], account='alice', expected_uid_sha256='a' * 64, expected_uid_masked='12****78',
             roi=roi, binding_source='roster')
-        self.assertEqual(result, {'status': 'matched', 'can_write': True})
+        self.assertEqual(result, matched())
 
     def test_write_guard_skips_devices_for_legacy_accounts_and_blocks_unverified_writes(self):
         observe = Mock(return_value=[])
@@ -244,6 +298,6 @@ class AccountIdentityTests(IsolatedTest):
             evaluate.return_value = {'status': status, 'reason': 'unverified', 'can_write': False}
             with self.subTest(status=status), self.assertRaisesRegex(InterventionRequired, f'uid verification {status}'):
                 guard()
-        evaluate.return_value = {'status': 'matched', 'can_write': True}
+        evaluate.return_value = matched()
         self.assertEqual(guard(), evaluate.return_value)
         self.assertEqual(self.roster.read_bytes(), before)

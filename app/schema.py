@@ -55,15 +55,17 @@ def _constraints(shape: Any, obj: c.Object) -> None:
         obj['dependentSchemas'] = {'omission_reason': {'required': ['omitted'], 'properties': {'omitted': {'const': True}}}}
         fields['roi']['prefixItems'] = [{'minimum': 0}, {'minimum': 0}, {'minimum': 1}, {'minimum': 1}]
     elif shape is c.UidVerification:
+        from .device.recognition.uid import UID_ALIAS_RE
         obj['additionalProperties'] = False
-        fields['account']['not'] = {'pattern': r'^[1-9][0-9]{5,15}$'}
+        fields['account']['not'] = {'pattern': UID_ALIAS_RE.pattern}
         for field in (fields['reason'], fields['page_states']['items'], fields['error_code'], fields['next']):
             field['not'] = {'pattern': r'[0-9]{6}'}
         fields['roi']['prefixItems'] = [{'type': 'integer', 'minimum': low, 'maximum': high}
                                         for low, high in ((0, 1279), (0, 719), (1, 500), (1, 110))]
-        obj.update(_when('status', 'matched', properties={
+        obj.update(_when('status', 'matched', required=['binding_source'], properties={
             'can_write': {'const': True}, 'error_code': False, 'observed_uid_masked': {'type': 'string'},
-            'expected_uid_masked': {'type': 'string'}, 'binding_source': {'not': {'const': 'none'}}}))
+            'expected_uid_masked': {'type': 'string'}, 'binding_source': {'enum': ['roster', 'verified_isolation']},
+            'frames_checked': {'minimum': 2}, 'page_states': {'minItems': 2, 'items': {'const': 'home'}}}))
         obj['else'] = {'properties': {'can_write': {'const': False}}}
     elif shape is c.SpendingPreview:
         obj['allOf'] = [

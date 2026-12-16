@@ -1,10 +1,11 @@
 """Store full observations and prepare their public, compact form."""
 from collections.abc import Mapping
-from typing import Any, overload
+from typing import Any, cast, overload
 from uuid import uuid4
 
 from ..config import write_json
-from ..contracts import Object
+from ..contracts import Object, Observation
+from ..device.recognition import uid
 from . import retention
 
 
@@ -29,13 +30,27 @@ def compact(value: object) -> object:
     return value
 
 
+def protect_home(result: Observation, image: Any = None) -> tuple[Observation, Any]:
+    """Publish only masked home evidence; keep Vision's OCR and pixels for recognition."""
+    if result.get('state') != 'home':
+        return result, image
+    roi = uid.configured_uid_roi() or uid.DEFAULT_HOME_UID_ROI
+    if image is not None:
+        image = image.copy()
+        for x, y, width, height in {uid.DEFAULT_HOME_UID_ROI, roi}:
+            image[y:y + height, x:x + width] = 0
+    return cast(Observation, uid.redact_home_observation(result, roi)), image
+
+
 def save_observation(image, result, folder, debug_dir, *, name=None):
     from PIL import Image
 
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f'{name or uuid4().hex}.png'
+    public, image = protect_home(result, image)
     Image.fromarray(image[:, :, ::-1]).save(path)
     result['screenshot'] = str(path)
-    write_json(path.with_suffix('.json'), result)
+    public['screenshot'] = str(path)
+    write_json(path.with_suffix('.json'), public)
     retention.retention_checkpoint(protected=(path,), maa_debug_dir=debug_dir)
     return result

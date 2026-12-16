@@ -1,12 +1,14 @@
+import json
+import os
 import subprocess
 import sys
 from dataclasses import replace
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from maa_agent.config import Settings
 from maa_agent.operations import mcp
 
-from tests.regression_helpers import CliTest
+from tests.regression_helpers import CliTest, word
 
 
 class McpTests(CliTest):
@@ -76,11 +78,33 @@ class McpTests(CliTest):
         self.assertIsNone(image)
         self.load.assert_not_called()
 
-    def test_image_comes_from_the_recognized_frame_and_never_a_path(self):
-        self.current.observe.return_value = {'state': 'home', 'screenshot': 'ignore.png'}
+    def test_home_uses_a_masked_copy_of_the_recognized_frame_even_with_full_ocr(self):
+        digits = '1' * 10
+        source = {'state': 'home', 'screenshot': 'ignore.png', 'recognized_text': 'ID:\n' + digits,
+                  'words': [word(digits, (430, 315, 130, 20))], 'stage_text': ['UID:' + digits]}
+        self.current.observe.return_value = source
+        image = self.current.last_image = MagicMock()
+        with patch.dict(os.environ, MAA_AGENT_VERIFIED_UID_ROI='400,300,200,50'), \
+                patch.object(mcp, 'png_bytes', return_value=b'png') as encode:
+            for name in ('observe', 'verify'):
+                for full in (True, False):
+                    result, actual = self.tools.call(name, {'image': True, 'full': full})
+                    self.assertEqual(actual, b'png')
+                    self.assertNotIn(digits, json.dumps(result))
+                    self.assertEqual('words' in result, full)
+                    encode.assert_called_with(image.copy.return_value)
+        image.__setitem__.assert_not_called()
+        image.copy.return_value.__setitem__.assert_any_call((slice(610, 662), slice(20, 300)), 0)
+        image.copy.return_value.__setitem__.assert_any_call((slice(300, 350), slice(400, 600)), 0)
+        self.assertEqual(source['words'][0]['text'], digits)
+
+    def test_settlement_pixels_and_ocr_come_from_the_original_frame(self):
+        source = {'state': 'settlement', 'screenshot': 'ignore.png', 'words': [word('1' * 8)]}
+        self.current.observe.return_value = source
         image = self.current.last_image = Mock()
         with patch.object(mcp, 'png_bytes', return_value=b'png') as encode:
-            _, actual = self.tools.call('observe', {'image': True})
+            result, actual = self.tools.call('observe', {'image': True, 'full': True})
+        self.assertEqual(result, source)
         encode.assert_called_once_with(image)
         self.current.observe.assert_called_once_with(save=False, maintain_cache=False)
         self.assertEqual(actual, b'png')

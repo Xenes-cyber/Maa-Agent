@@ -158,6 +158,12 @@ class RuntimeOptimizationTests(unittest.TestCase):
     def observer(self):
         class Frame:
             shape = (720, 1280, 3)
+            def copy(self):
+                return Frame()
+            def __setitem__(self, key, value):
+                if self is frame:
+                    raise AssertionError('Mask the evidence copy only')
+                self.mask = (key, value)
             def __getitem__(self, key):
                 return self
         class Picture:

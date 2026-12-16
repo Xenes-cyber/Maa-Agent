@@ -1,12 +1,14 @@
 """Offline UID checks from the public CLI through retained account and run files."""
+import io
 import json
 import os
-from contextlib import nullcontext
-from unittest.mock import Mock, call, patch
+from contextlib import contextmanager, nullcontext
+from dataclasses import replace
+from unittest.mock import MagicMock, Mock, call, patch
 from zipfile import ZipFile
 
 from maa_agent.accounts import account, roster
-from maa_agent.artifacts import retention
+from maa_agent.artifacts import observations, retention
 from maa_agent.device.recognition import uid
 from maa_agent.device.vision import Vision
 from maa_agent.errors import InterventionRequired
@@ -53,11 +55,10 @@ class UidFixture(CliTest):
         self.save(folder / 'depot.json', {'account': key, 'scan_complete': True, 'items': {'4001': 10}})
 
     def show(self, *statuses, box=(44, 620, 175, 24)):
-        self.statuses = statuses
-        sequence = iter(frame for status in statuses for frame in frames(status, box))
+        self.sequence = iter(frame for status in statuses for frame in frames(status, box))
 
         def observe(**kwargs):
-            state, self.vision.last_image = next(sequence)
+            state, self.vision.last_image = next(self.sequence)
             return {'state': state}
 
         self.vision.observe.side_effect = observe
@@ -132,10 +133,100 @@ class UidCliTests(UidFixture):
 
     def test_ocr_failure_uses_the_error_contract_without_its_raw_text(self):
         self.seed()
-        self.vision.observe.side_effect = RuntimeError('UID: ' + DIGITS)
-        code, data = self.invoke('verify-uid')
-        self.check_schema(data, 'error')
-        self.assertEqual((code, data['error_code']), (3, 'intervention_required'))
+        for message in ('UID: ' + DIGITS, 'OCR 12345 67890', 'Framework operation failed'):
+            with self.subTest(message=message):
+                self.vision.observe.side_effect = RuntimeError(message)
+                code, data = self.invoke('verify-uid')
+                self.check_schema(data, 'error')
+                self.assertEqual((code, data['error_code']), (3, 'intervention_required'))
+                self.assertEqual(data['error'], 'identity_not_verified: uid recognition failed')
+
+    def test_argument_and_runtime_errors_hide_uid_digits(self):
+        for args in (('verify-uid', '--uid-roi', '20', DIGITS, '30', '50'),
+                     ('verify-uid', '--uid', DIGITS), ('verify', '--expected-kills', 'ID:' + DIGITS)):
+            code, data = self.invoke(*args)
+            self.assertEqual(code, 2)
+            self.assert_private(json.dumps(data))
+        self.vision.observe.side_effect = ValueError('OCR: ' + DIGITS)
+        code, data = self.invoke('observe')
+        self.assertEqual(code, 2)
+        self.assert_private(json.dumps(data))
+
+    def test_account_uid_aliases_stop_before_creating_any_run(self):
+        self.replace(account, 'RUNS', self.root / 'runs')
+        with patch.object(account, 'check_cancel', side_effect=InterruptedError):
+            for name in (DIGITS, 'uid_' + DIGITS, 'ID_' + DIGITS, 'my_UID-' + DIGITS):
+                for command in ('verify-uid', 'sync-account'):
+                    with self.subTest(command=command, alias=name[:3]):
+                        code, data = self.invoke(command, '--account', name)
+                        self.assertIn(code, (2, 3))
+                        self.assert_private(json.dumps(data))
+                        self.assertFalse(account.RUNS.exists())
+        self.device.assert_not_called()
+
+
+class HomePrivacyTests(UidFixture):
+    def setUp(self):
+        super().setUp()
+        os.environ['MAA_AGENT_VERIFIED_UID_ROI'] = '400,300,200,50'
+        self.stack.enter_context(patch.object(retention, 'trim_cache'))
+        self.home = {'state': 'home', 'recognized_text': 'ID:\n' + DIGITS + '\n' + OTHER,
+                     'words': [word(DIGITS, (25, 620, 160, 22)), word(OTHER, (420, 312, 160, 22))],
+                     'stage_text': ['UID: ' + OTHER], 'evidence': {'capture_error': 'OCR ' + DIGITS}}
+        self.vision.observe.return_value = self.home
+
+    def test_observe_and_verify_protect_all_public_ocr_including_unsaved_frames(self):
+        for args in (('observe', '--no-save', '--full'), ('observe',), ('verify',), ('verify', '--no-save', '--full')):
+            with self.subTest(args=args):
+                code, data = self.invoke(*args)
+                self.assertEqual(code, 0)
+                self.assert_private(json.dumps(data))
+                self.assertEqual('words' in data, '--full' in args)
+                self.assertEqual(self.home['words'][0]['text'], DIGITS)
+                if '--no-save' in args:
+                    self.vision.observe.assert_called_with(save=False)
+
+    def test_saved_home_masks_both_regions_and_retains_original_image_and_ocr_for_the_caller(self):
+        image, pil = MagicMock(), Mock()
+        with patch.dict('sys.modules', {'PIL': pil}):
+            returned = observations.save_observation(image, self.home, self.root, self.root, name='before')
+        self.assertEqual(returned['words'][0]['text'], DIGITS)
+        self.assertEqual(returned['screenshot'], str(self.root / 'before.png'))
+        self.assert_private((self.root / 'before.json').read_text(encoding='utf-8'))
+        image.__setitem__.assert_not_called()
+        masked = image.copy.return_value
+        masked.__setitem__.assert_any_call((slice(610, 662), slice(20, 300)), 0)
+        masked.__setitem__.assert_any_call((slice(300, 350), slice(400, 600)), 0)
+        pil.Image.fromarray.assert_called_once_with(masked.__getitem__.return_value)
+
+    def test_copilot_home_preflight_and_nested_failure_evidence_are_private(self):
+        self.save(self.root / 'request.json', {'context': {'kind': 'copilot', 'expected_stage': '1-7'}})
+        with patch.object(runner, 'run_folder', return_value=self.root), \
+                patch.object(runner, 'device_lock', return_value=nullcontext()), patch.object(runner, 'execute') as run:
+            runner.worker('abc')
+            run.assert_not_called()
+        for name in ('before.json', 'result.json'):
+            self.assert_private((self.root / name).read_text(encoding='utf-8'))
+        self.assertFalse(config.read_json(self.root / 'result.json')['preflight_passed'])
+        self.vision.observe.side_effect = RuntimeError('OCR ' + OTHER)
+        with patch.object(runner, 'run_folder', return_value=self.root), \
+                patch.object(runner, 'device_lock', return_value=nullcontext()):
+            runner.worker('abc')
+        self.assert_private((self.root / 'result.json').read_text(encoding='utf-8'))
+
+    def test_capture_exception_is_private_in_failure_file_and_executor_result(self):
+        process = Mock(stdout=io.BytesIO(), returncode=1)
+        process.poll.return_value = 1
+        with patch.object(runner.subprocess, 'Popen', return_value=process), \
+                patch('maa_agent.device.vision.ReadOnlyCapture'):
+            result = runner.execute(self.settings, {'tasks': []}, self.root,
+                                    capture=Mock(side_effect=RuntimeError('OCR ' + OTHER)))
+        self.assertIn('capture_error', result['evidence'])
+        self.assert_private(json.dumps(result))
+        self.assert_private((self.root / 'failure-evidence.json').read_text(encoding='utf-8'))
+
+
+class OfflineAccountTests(UidFixture):
 
     def test_bound_account_local_commands_stay_offline(self):
         self.seed()
@@ -182,8 +273,11 @@ class SyncUidTests(UidFixture):
         self.vision.home.side_effect = self.home
 
     def home(self, *, name, **kwargs):
-        statuses = getattr(self, 'statuses', ('unbound',))
-        digits = OTHER if statuses[0 if name == 'before' else -1] == 'mismatch' else DIGITS
+        if hasattr(self, 'sequence'):
+            _, self.vision.last_image = next(self.sequence)
+        else:
+            self.vision.last_image = [word('ID:' + DIGITS, (44, 620, 175, 24))]
+        digits = OTHER if self.vision.last_image and OTHER in self.vision.last_image[0]['text'] else DIGITS
         return {'state': 'home', 'recognized_text': 'ID:\n' + digits,
                 'words': [word('ID:', (30, 610, 40, 30)), word(digits, (80, 610, 140, 30))],
                 'currency_observations': {'lmd': {'value': 10 if name == 'before' else 42}}}
@@ -238,11 +332,12 @@ class SyncUidTests(UidFixture):
         self.assertEqual(data['executor'], 'completed')
         self.device.assert_called_once_with(self.settings)
         self.assertEqual([c.kwargs['name'] for c in self.vision.home.call_args_list], ['before', 'after'])
-        pair = ['vision.observe', 'vision.read_words'] * 2
+        pair = ['vision.read_words', 'vision.observe', 'vision.read_words']
         self.assertEqual([c[0] for c in sequence.mock_calls],
                          ['vision.home', *pair, 'core', 'vision.home', *pair])
         for phase in ('before', 'after'):
             report = data['uid_verification'][phase]
+            self.assertEqual(report['frames_checked'], 2)
             self.assertEqual((report['status'], report['observed_uid_masked']), ('matched', '12****78'))
         self.assertTrue((self.folder / 'scan.json').is_file())
         for name in ('roster.json', 'elite2.json'):
@@ -250,9 +345,100 @@ class SyncUidTests(UidFixture):
             self.assertEqual(current['operators'][0]['level'], 40)
             self.assertNotIn('uid', current['account'])
             self.assertTrue(self.binding.items() <= current['account'].items())
+            self.assertTrue(current['account']['identity_verified'])
+            self.assertIn('已绑定 UID', current['account']['description'])
         inventory = config.read_json(self.folder / 'depot.json')
         self.assertEqual(inventory['items'], {'4001': 42})
         self.assertEqual(inventory['currency_observations']['after']['lmd']['value'], 42)
+
+    def test_foreign_currency_frame_followed_by_matching_frames_cannot_reach_depot_or_guard(self):
+        self.seed()
+        self.save(self.folder / 'currency-record.json', {})
+        original = (self.folder / 'depot.json').read_bytes()
+
+        def home(**kwargs):
+            observation = self.home(**kwargs)
+            if kwargs['name'] == foreign:
+                self.vision.last_image = [word('UID:' + OTHER, (44, 620, 175, 24))]
+                observation.update(words=self.vision.last_image, recognized_text='UID:' + OTHER,
+                                   currency_observations={'lmd': {'value': 999}})
+            return observation
+
+        self.vision.home.side_effect = home
+        for foreign in ('before', 'after'):
+            with self.subTest(phase=foreign), patch('maa_agent.accounts.guard.check', return_value={'status': 'clear'}) as check:
+                self.show('matched', 'matched')
+                result = self.sync(3)
+                self.assertFalse(result['uid_verification'][foreign]['can_write'])
+                self.assertEqual(result['uid_verification'][foreign]['reason'], 'uid_changed_between_frames')
+                self.assertEqual((self.folder / 'depot.json').read_bytes(), original)
+                check.assert_not_called()
+
+    def test_transient_binding_swap_at_both_checks_cannot_authorize_a_scan(self):
+        self.seed()
+        self.show('mismatch', 'mismatch')
+        path = self.folder / 'roster.json'
+        original = config.read_json(path)
+        other = {**original, 'account': {**original['account'], 'uid_sha256': uid.uid_sha256(OTHER)}}
+        depot = (self.folder / 'depot.json').read_bytes()
+
+        def swap(**kwargs):
+            self.save(path, other)
+            return self.home(**kwargs)
+
+        @contextmanager
+        def restored_at_lock(*args):
+            self.save(path, original)
+            yield
+
+        self.vision.home.side_effect = swap
+        with patch.object(account, 'file_lock', side_effect=restored_at_lock):
+            result = self.sync(3)
+        self.assertIn('identity_not_verified', result['error'])
+        self.core.assert_not_called()
+        self.assertEqual((self.folder / 'depot.json').read_bytes(), depot)
+        self.assertFalse((self.folder / 'scan.json').exists())
+
+    def test_framework_error_records_a_safe_structured_verdict_for_the_failed_phase(self):
+        self.seed()
+        self.show('matched', 'matched')
+        self.vision.read_words.side_effect = RuntimeError('Framework OCR 12345 67890')
+        result = self.sync(3)
+        self.assertEqual(result['error'], 'identity_not_verified: uid recognition failed')
+        self.assertEqual(result['uid_verification']['before'],
+                         {'status': 'error', 'can_write': False, 'reason': 'uid_recognition_failed'})
+        self.core.assert_not_called()
+        self.assertNotIn('12345 67890', (account.RUNS / result['run_id'] / 'result.json').read_text(encoding='utf-8'))
+
+    def test_home_framework_failure_before_the_closing_pair_also_stops_publication(self):
+        self.seed()
+        self.show('matched')
+        original = (self.folder / 'depot.json').read_bytes()
+
+        def home(**kwargs):
+            if kwargs['name'] == 'after':
+                raise RuntimeError('Framework OCR 12345 67890')
+            return self.home(**kwargs)
+
+        self.vision.home.side_effect = home
+        result = self.sync(3)
+        self.assertEqual(result['error'], 'identity_not_verified: uid recognition failed')
+        self.assertEqual(result['uid_verification']['after']['reason'], 'uid_recognition_failed')
+        self.assertEqual((self.folder / 'depot.json').read_bytes(), original)
+
+    def test_framework_initialization_failure_on_a_bound_account_is_a_safe_intervention(self):
+        self.seed()
+        self.device.side_effect = RuntimeError('Framework OCR 12345 67890')
+        result = self.sync(3)
+        self.assertEqual(result['error'], 'identity_not_verified: uid recognition failed')
+        self.assertEqual(result['uid_verification']['before']['reason'], 'uid_recognition_failed')
+        self.core.assert_not_called()
+
+    def test_executor_nested_capture_errors_are_private(self):
+        self.seed(bound=False)
+        self.core.return_value['evidence'] = {'capture_error': 'framework ' + DIGITS}
+        result = self.sync(0)
+        self.assertIn('capture_error', result['evidence'])
 
     def test_home_diagnostics_and_executor_errors_keep_uid_private(self):
         self.seed()
@@ -261,8 +447,8 @@ class SyncUidTests(UidFixture):
         self.core.assert_not_called()
 
         self.vision.home.side_effect = None
-        self.vision.home.return_value = {'state': 'home', 'recognized_text': 'ID:\n ' + DIGITS}
         self.show('matched')
+        self.vision.home.return_value = self.home(name='before')
         self.core.return_value = {'executor': 'failed', 'error': 'OCR UID: ' + DIGITS}
         self.assertEqual(self.sync(2)['native_executor'], 'failed')
 
@@ -296,10 +482,12 @@ class SyncUidTests(UidFixture):
             if kwargs.get('detail') == 'state':
                 return sample(**kwargs)
             self.assertIs(kwargs.get('save'), False)
+            observation = self.home(name='before')
             self.vision.last_image = image
-            return self.home(name='before')
+            return observation
 
         self.vision.observe.side_effect = observe
+        self.vision.read_words.side_effect = lambda roi, image: [word('ID:' + DIGITS, ROI)]
         image.copy.return_value = Mock()
         image.copy.return_value.__setitem__ = Mock()
         with patch('maa_agent.device.vision.save_observation') as save:
@@ -326,10 +514,89 @@ class SyncUidTests(UidFixture):
         self.assertNotIn('uid_verification', result)
         self.assertFalse(self.binding.keys() & config.read_json(self.folder / 'roster.json')['account'].keys())
 
+    def test_unbound_custom_roi_and_date_alias_survive_sync(self):
+        key = 'ops_202612'
+        self.seed(key, bound=False)
+        os.environ['MAA_AGENT_VERIFIED_UID_ROI'] = '[400,300,240,50]'
+        result = self.sync(0, key)
+        self.assertEqual(result['account'], key)
+        self.assertEqual([c.kwargs['mask_uid_roi'] for c in self.vision.home.call_args_list],
+                         [(400, 300, 240, 50)] * 2)
+
+    def test_failed_publication_restores_exact_bytes_and_removes_new_files(self):
+        self.seed()
+        (self.folder / 'scan.json').write_bytes(b'previous scan\r\n')
+        (self.folder / 'README.md').write_bytes(b'previous summary\r\n')
+        files = ('scan.json', 'roster.json', 'elite2.json', 'depot.json', 'README.md')
+
+        def contents():
+            return {p.name: p.read_bytes() for p in self.folder.iterdir() if p.name in files}
+
+        original = contents()
+
+        def write(path, data):
+            if path.name == failed:
+                raise PermissionError('publish failed')
+            config.write_json(path, data)
+
+        def summary(*args):
+            (self.folder / 'README.md').write_bytes(b'partial')
+            raise OSError('summary failed')
+
+        for failed in files:
+            with self.subTest(failed=failed), patch.object(account, 'write_json', side_effect=write), \
+                    patch.object(roster, 'write_summary', side_effect=summary):
+                self.show('matched', 'matched')
+                self.assertEqual(self.sync(5)['executor'], 'error')
+                self.assertEqual(contents(), original)
+
+    def test_legacy_closing_write_stops_on_new_binding_or_replaced_inventory(self):
+        path = self.folder / 'depot.json'
+
+        def home(**kwargs):
+            if kwargs['name'] == 'after':
+                if change == 'binding':
+                    self.save(self.folder / 'roster.json', {'account': self.binding, 'operators': [OPERATOR]})
+                else:
+                    latest = config.read_json(path)
+                    latest.update({change: 'newer' if change == 'observed_at' else {'4001': 999}})
+                    self.save(path, latest)
+                expected.append(path.read_bytes())
+            return self.home(**kwargs)
+
+        self.vision.home.side_effect = home
+        for change in ('binding', 'observed_at', 'items'):
+            with self.subTest(change=change):
+                self.seed(bound=False)
+                expected = []
+                self.sync(3)
+                self.assertEqual(path.read_bytes(), expected[0])
+
+    def test_cancellation_while_waiting_for_either_account_lock_prevents_that_write(self):
+        @contextmanager
+        def cancel_on_entry(path):
+            with config.file_lock(path):
+                entries.append(path)
+                if len(entries) == stop:
+                    next(account.RUNS.glob('*/request.json')).with_name('cancel').touch()
+                yield
+
+        for stop in (1, 2):
+            with self.subTest(lock=stop), patch.object(account, 'file_lock', side_effect=cancel_on_entry):
+                self.replace(account, 'RUNS', self.root / f'runs-{stop}')
+                self.replace(runner, 'RUNS', account.RUNS)
+                self.seed(bound=False)
+                entries = []
+                self.assertEqual(self.sync(1)['executor'], 'cancelled')
+                depot = config.read_json(self.folder / 'depot.json')
+                self.assertEqual(depot['items']['4001'], 10 if stop == 1 else 42)
+                self.assertNotIn('after', depot.get('currency_observations', {}))
+
     def test_verified_isolation_rechecks_before_publication(self):
         self.seed('alpha', bound=False)
         self.show('matched', 'matched')
         binding = isolation.Binding('127.0.0.1:16384', 'offline', 'alpha', DIGITS, ROI)
+        self.load.return_value = self.settings = replace(self.settings, device=binding.address)
         folder = account.account_folder('alpha')
 
         def verify(settings, active):

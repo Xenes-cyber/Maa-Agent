@@ -11,6 +11,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from ..artifacts.evidence import attach_evidence, restore_evidence
+from ..artifacts.observations import protect_home
 from ..artifacts.retention import retain_observation, retention_scope
 from ..config import (
     RUNS,
@@ -22,6 +23,7 @@ from ..config import (
     write_json,
 )
 from ..contracts import Handoff, Poll
+from ..device.recognition.uid import redact_diagnostics, redact_uid_text
 from ..device.state import stage_matches, verdict
 from ..errors import InterventionRequired, saved_error_code, task_error
 from . import TERMINAL_EXECUTORS, isolation, leases
@@ -44,6 +46,15 @@ def validate_frame_interval(interval: float, message='record-frames uses zero (d
         raise ValueError(message)
 
 
+def _write_result(folder, result):
+    write_json(folder / 'result.json', redact_diagnostics(result))
+
+
+def _retain_frame(observation, folder, name):
+    public, _ = protect_home(observation)
+    return retain_observation(public, folder, name)
+
+
 def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, capture=None, frame_interval: float = 0, cancel_paths=()):
     """Caller owns device_lock. No shell interpolation and bounded cancellation."""
     folder.mkdir(parents=True, exist_ok=True)
@@ -62,13 +73,26 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
             prepared['error'] = error
     capture_setup = threading.Thread(target=prepare_capture, name='maa-readonly-capture-setup', daemon=True)
     asynchronous = []
+
+    def record_failure(take):
+        # failure_evidence writes the capture result before returning it to the executor.
+        def safe_capture(path):
+            try:
+                if take is None:
+                    from ..device.vision import ReadOnlyCapture
+                    return ReadOnlyCapture(settings).capture(path)
+                return redact_diagnostics(take(path))
+            except Exception as error:
+                raise RuntimeError(redact_uid_text(str(error))) from None
+        return failure_evidence(settings, folder, window['started_at'], safe_capture)
+
     def capture_failure():
         capture_setup.join(1.5)
         def snapshot(path):
             if 'controller' in prepared:
                 return prepared['controller'].capture(path)
             raise RuntimeError(str(prepared.get('error', 'Read-only screenshot connection still initializing')))
-        asynchronous.append(failure_evidence(settings, folder, window['started_at'], snapshot))
+        asynchronous.append(record_failure(snapshot))
     with (retention_scope(settings.data / 'debug'), ExitStack() as claims,
           ProcessLog(folder / 'cli.log', on_failure=capture_failure) as log):
         window = {'started_at': now(), 'debug_dir': str(settings.data / 'debug')}
@@ -95,15 +119,16 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
                 if cancelled or time.monotonic() > deadline:
                     reason = 'cancelled' if cancelled else 'timed_out'
                     if reason == 'timed_out':
-                        evidence = failure_evidence(settings, folder, window['started_at'], capture)
+                        evidence = record_failure(capture)
                     break
                 if frame_interval and capture is not None and time.monotonic() >= next_frame:
                     from ..artifacts.timeline import timed_frame
                     try:
                         frame = capture(folder / 'frames' / f'{len(frames):05d}.png')
-                        frames.append(timed_frame(frame, window['started_at'], time.monotonic() - started))
+                        frames.append(redact_diagnostics(timed_frame(frame, window['started_at'], time.monotonic() - started)))
                     except Exception as error:
-                        frames.append({'path': '', 'elapsed_seconds': round(time.monotonic() - started, 3), 'capture_error': str(error)})
+                        frames.append({'path': '', 'elapsed_seconds': round(time.monotonic() - started, 3),
+                                       'capture_error': redact_uid_text(str(error))})
                     write_json(folder / 'frames.json', {'time_base': 'executor_wall_seconds', 'frames': frames})
                     next_frame = time.monotonic() + frame_interval
                 if on_tick is not None and time.monotonic() >= next_tick:
@@ -136,13 +161,13 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
     if process is None:
         raise RuntimeError('CLI process did not start')
     if process.returncode and evidence is None and reason != 'cancelled':
-        evidence = failure_evidence(settings, folder, window['started_at'], capture)
+        evidence = record_failure(capture)
     result = {'executor': reason or ('completed' if process.returncode == 0 else 'failed'),
             'exit_code': process.returncode,
             'log_capture_complete': not log.drain_incomplete,
             'game_result': 'unknown', 'game_stopped': False}
     if evidence is not None:
-        attach_evidence(result, evidence)
+        attach_evidence(result, redact_diagnostics(evidence))
     return result
 
 
@@ -177,7 +202,7 @@ def start_job(task, context, timeout, sync=False):
         result = read_json(folder / 'result.json')
         if isinstance(result, dict) and result.get('executor') == 'queued':
             result.update(executor='error', **task_error(error), next='inspect_evidence')
-            write_json(folder / 'result.json', result)
+            _write_result(folder, result)
         raise
     if sync:
         return poll(run_id)
@@ -227,9 +252,9 @@ def _observe_after_execution(vision, folder, result, context):
             proxy_options = {'save_auto_deploy': True} if context.get('save_auto_deploy') is True else {}
             after = settle(vision, folder, True, **proxy_options)
         else:
-            after = retain_observation(vision.observe(evidence_dir=folder, name='after'), folder, 'after')
+            after = _retain_frame(vision.observe(evidence_dir=folder, name='after'), folder, 'after')
         result['after'] = after
-        write_json(folder / 'result.json', {**result, 'executor': 'running'})
+        _write_result(folder, {**result, 'executor': 'running'})
         if result['executor'] != 'completed' or after['state'] not in waiting:
             break
     return after
@@ -240,7 +265,7 @@ def _finish_battle(vision, folder, result, context):
     after = _observe_after_execution(vision, folder, result, context)
     if after['state'] == 'auto_deploy_save_prompt':
         after = confirm_proxy_save(vision, after, context.get('save_auto_deploy') is True, (folder / 'cancel',))
-        result['after'] = retain_observation(after, folder, 'after')
+        result['after'] = _retain_frame(after, folder, 'after')
     result['game_result'] = verdict(after, context.get('expected_kills', 400))
     if context.get('save_auto_deploy') is True and result['executor'] == 'completed' and result['game_result'] == 'full_clear':
         result['settlement_return'] = dismiss_settlement(vision, folder, context.get('skip_story', False), save_auto_deploy=True)
@@ -266,13 +291,13 @@ def worker(run_id):
                 result.update(executor='cancelled', game_stopped=False)
                 return
             vision = Vision(settings)
-            before = retain_observation(vision.observe(evidence_dir=folder, name='before'), folder, 'before')
+            before = _retain_frame(vision.observe(evidence_dir=folder, name='before'), folder, 'before')
             context = request['context']
             result.update(before=before, context=context, preflight_passed=False)
-            write_json(folder / 'result.json', result)
+            _write_result(folder, result)
             _preflight(settings, request, result)
             result.update(executor='running', preflight_passed=True)
-            write_json(folder / 'result.json', result)
+            _write_result(folder, result)
             if (folder / 'cancel').exists():
                 result.update(executor='cancelled', game_stopped=False)
                 return
@@ -291,7 +316,7 @@ def worker(run_id):
         if isinstance(error, ProxySaveWaiting):
             result.update(after=error.observation, game_result=verdict(error.observation), next='save-auto-deploy')
     finally:
-        write_json(folder / 'result.json', result)
+        _write_result(folder, result)
 
 
 def active_settlements(result: dict) -> dict:
@@ -342,7 +367,7 @@ def poll(run_id: str, *, wait: float = 0) -> Poll:
     if (folder / 'verification.json').exists():
         result['verification'] = read_json(folder / 'verification.json')
     result['handoff'] = handoff_summary(folder, result)
-    return result
+    return redact_diagnostics(result)
 
 
 def handoff_summary(folder: Path, result: dict) -> Handoff:

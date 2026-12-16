@@ -15,6 +15,18 @@ from ..operations.downloads import fetch_bytes, public_url
 ACCOUNT = DATA / 'accounts/current'
 CATALOG = DATA / 'catalog/prts-operators.json'
 SOURCE = 'https://prts.wiki/w/' + quote('干员一览')
+PLAINTEXT_UID_KEYS = {'uid', 'verified_uid', 'raw_uid', 'plaintext_uid', 'uid_raw', 'uid_plaintext'}
+
+
+def account_metadata(key, previous=None):
+    metadata = {name: value for name, value in (previous or {}).items() if name.casefold() not in PLAINTEXT_UID_KEYS}
+    metadata['key'] = key
+    if metadata.get('uid_sha256') and metadata.get('uid_masked'):
+        metadata.update(identity_verified=True, description='已绑定 UID；同步时核对首页账号')
+    else:
+        metadata.setdefault('identity_verified', False)
+        metadata.setdefault('description', '当前 MuMu 账号，尚未绑定 UID；切换账号后须另建档案')
+    return metadata
 
 
 class OperatorParser(HTMLParser):
@@ -148,8 +160,7 @@ def build_roster(event, catalog, observed_at):
                             'name': entry['name'], 'basis': 'same_name_and_rarity; distinct upstream IDs retained'})
         else:
             unresolved.append(entry)
-    return {'schema_version': 1, 'account': {'key': 'current', 'identity_verified': False,
-            'description': '当前 MuMu 账号，尚未绑定 UID；切换账号后须另建档案'},
+    return {'schema_version': 1, 'account': account_metadata('current'),
             'observed_at': observed_at, 'scan_complete': True,
             'ownership_source': 'MAA OperBox', 'metadata_source': catalog['source'],
             'metadata_sources': catalog.get('metadata_sources', [catalog['source']]),
@@ -222,7 +233,8 @@ def _import_scan(log_path, account):
     roster = build_roster(event, catalog, stamp + ' (host local time)')
     if (account / 'roster.json').exists():
         previous = read_json(account / 'roster.json')
-        roster['account'] = previous.get('account', roster['account'])
+        metadata = previous.get('account', {})
+        roster['account'] = account_metadata(metadata.get('key', 'current'), metadata)
         retain_confirmed_details(roster, previous)
     roster['evidence'] = {'cli_log': str(log_path.resolve()),
                           'raw_scan': 'scan.json'}

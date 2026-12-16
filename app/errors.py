@@ -107,8 +107,12 @@ def saved_error_code(result):
 
 
 def uid_verified(result):
+    frames, states = result.get('frames_checked'), result.get('page_states')
     return (result.get('status') == 'matched' and result.get('can_write') is True
-            and result.get('game_input', False) is False and result.get('binding_source') != 'none'
+            and result.get('game_input', False) is False
+            and result.get('binding_source') in ('roster', 'verified_isolation')
+            and type(frames) is int and frames >= 2
+            and isinstance(states, list) and len(states) >= 2 and all(state == 'home' for state in states)
             and not result.get('error') and not result.get('error_code'))
 
 

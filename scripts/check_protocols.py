@@ -35,6 +35,12 @@ def synthetic_server():
                 self.last_image += min(self.count - 10, 2)
             if self.count >= 13:
                 self.last_image[500:525, 401:426] = 255
+            if self.count >= 15:
+                digits = '1' * 10
+                self.last_image[610:662, 20:300] = 123
+                self.last_image[300:350, 400:600] = 200
+                return {'state': 'home', 'observed_at': '2026-12-13T00:00:00Z', 'screenshot': None,
+                        'recognized_text': 'ID:\n' + digits, 'words': [{'text': digits, 'box': [410, 310, 150, 25]}]}
             return {'observed_at': '2026-12-13T00:00:00Z', 'screenshot': None,
                     'state': 'settlement', 'stars': 3 if self.count < 14 else 2, 'words': [{'text': '中文测试'}], 'count': self.count}
 
@@ -46,7 +52,8 @@ def synthetic_server():
 async def check_server(root, *, synthetic):
     arguments = (['-c', 'from scripts.check_protocols import synthetic_server; synthetic_server()', 'mcp']
                  if synthetic else ['-m', 'maa_agent', 'mcp'])
-    server = StdioServerParameters(command=sys.executable, args=arguments, env={'MAA_AGENT_ROOT': str(root)})
+    server = StdioServerParameters(command=sys.executable, args=arguments, env={
+        'MAA_AGENT_ROOT': str(root), 'MAA_AGENT_VERIFIED_UID_ROI': '400,300,200,50'})
     async with stdio_client(server) as streams, ClientSession(*streams) as client:
         await client.initialize()
         advertised = (await client.list_tools()).tools
@@ -111,6 +118,13 @@ async def check_server(root, *, synthetic):
                 else:
                     reference = observed['image_info']['sha256']
             assert (await client.call_tool('observe', {'image': True, 'roi': [1, 1, 1280, 720]})).isError
+            for name in ('observe', 'verify'):
+                response = await client.call_tool(name, {'image': True, 'full': True})
+                assert not response.isError and response.structuredContent['state'] == 'home'
+                assert '1' * 10 not in json.dumps(response.structuredContent)
+                with Image.open(io.BytesIO(base64.b64decode(response.content[1].data))) as decoded:
+                    assert decoded.getpixel((20, 610)) == decoded.getpixel((599, 349)) == (0, 0, 0)
+                    assert decoded.getpixel((399, 300)) == (92, 52, 12)
         else:
             result = await client.call_tool('poll', {'run_id': 'abc', 'wait': 1})
             assert not result.isError and result.structuredContent['game_result'] == 'failed', result.content
@@ -118,6 +132,26 @@ async def check_server(root, *, synthetic):
             assert (await client.call_tool('why', {'run_id': 'abc', 'log_dir': '.'})).isError
             assert (await client.call_tool('cancel', {'run_id': 'abc'})).isError
             assert not (root / 'data/runs/abc/cancel').exists()
+
+
+def check_home_evidence(root):
+    import numpy as np
+    from maa_agent.artifacts.observations import save_observation
+
+    pixels = np.full((720, 1280, 3), (10, 50, 90), dtype=np.uint8)
+    digits = '1' * 10
+    with patch.dict(os.environ, MAA_AGENT_VERIFIED_UID_ROI='400,300,200,50'), \
+            patch('maa_agent.artifacts.retention.retention_checkpoint'):
+        for state in ('home', 'settlement'):
+            observation = {'state': state, 'words': [{'text': digits, 'box': [410, 310, 150, 25]}]}
+            returned = save_observation(pixels, observation, root, root, name=state)
+            assert returned['words'][0]['text'] == digits and np.all(pixels == (10, 50, 90))
+            assert (digits in (root / f'{state}.json').read_text(encoding='utf-8')) == (state == 'settlement')
+            expected = pixels[:, :, ::-1].copy()
+            if state == 'home':
+                expected[610:662, 20:300] = expected[300:350, 400:600] = 0
+            with Image.open(root / f'{state}.png') as decoded:
+                assert np.array_equal(decoded, expected)
 
 
 def check_schemas(root):
@@ -148,7 +182,10 @@ def check_schemas(root):
                'page_states': ['home', 'home'], 'observed_uid_masked': '12****78', 'expected_uid_masked': '12****78',
                'frames_checked': 2, 'roi': [20, 610, 280, 52], 'game_input': False, 'binding_source': 'roster'}
     uid.validate(matched)
+    uid.validate({**matched, 'binding_source': 'verified_isolation'})
     uid.validate({**matched, 'account': 'ops_202612'})
+    for field in ('binding_source', 'frames_checked', 'page_states'):
+        assert not uid.is_valid({key: value for key, value in matched.items() if key != field}), field
     for state in ('mismatch', 'occluded', 'missing', 'wrong_page', 'unbound'):
         blocked = {**matched, 'status': state, 'reason': state, 'can_write': False,
                    'observed_uid_masked': '98****76' if state == 'mismatch' else None,
@@ -160,6 +197,8 @@ def check_schemas(root):
         uid.validate(blocked)
         assert not uid.is_valid({**blocked, 'can_write': True}), state
     for invalid in ({'observed_uid_masked': '1' * 8}, {'expected_uid_masked': '1' * 8}, {'can_write': False},
+                    {'frames_checked': 1}, {'page_states': ['home']}, {'page_states': ['home', 'battle']},
+                    {'account': 'uid_' + '1' * 8}, {'account': 'ID_' + '1' * 8},
                     {'uid': '1' * 8}, {'account': '1' * 8}, {'reason': 'UID ' + '1' * 8}, {'page_states': ['1' * 8]},
                     {'error_code': 'environment'}, {'binding_source': 'none'}, {'roi': [False, 0, 1, 1]},
                     {'roi': [0, 0, '1', 1]}, {'roi': [0, 0, 501, 1]}, {'roi': [0, 0, 1, 111]},
@@ -251,6 +290,7 @@ async def check():
         (run / 'result.json').write_text(json.dumps({'executor': 'failed', 'game_result': 'failed',
                                                      'run_id': 'abc', 'settlements': [{'body': {}}]}), encoding='utf-8')
         check_schemas(root)
+        check_home_evidence(root)
         async with asyncio.timeout(60):
             await check_server(root, synthetic=False)
             await check_server(root, synthetic=True)
