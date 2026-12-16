@@ -216,9 +216,13 @@ class AccountIdentityTests(IsolatedTest):
         for fields in ({'observed_uid_masked': uid}, {'reason': f'UID {uid}'}, {'page_states': [uid]}, {'uid': uid},
                        {'evidence': {'capture_error': 'OCR ' + uid[:4] + '\n' + uid[4:]}},
                        {'diagnostics': {'words': [
-                           {'text': '2026-12-16', 'box': [190, 620, 108, 22], 'score': .99},
+                           {'text': '2026-12-16', 'box': [190, 620, 108, 22], 'score': .99}, {},
                            {'text': '-78', 'box': [301, 620, 40, 22], 'score': .99},
-                       ]}}):
+                       ]}},
+                       {'diagnostics': {'words': (
+                           {'text': '2026-12-16', 'box': [190, 620, 108, 22], 'score': .99}, {},
+                           {'text': '-78', 'box': [301, 620, 40, 22], 'score': .99},
+                       )}}):
             evaluate = Mock(return_value={'status': 'missing', 'can_write': False, **fields})
             with self.assertRaises(InterventionRequired) as caught:
                 identity.verify_account_uid(self.settings, observer=Mock(return_value=[]), evaluator=evaluate)

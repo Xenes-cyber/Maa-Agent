@@ -160,69 +160,73 @@ def _spatial_word_entries(words: Sequence[Any]) -> list[tuple[int, tuple[float, 
 def _same_row(
     first: tuple[float, float, float, float],
     second: tuple[float, float, float, float],
+    *,
+    ratio: float = 0.75,
+    floor: float = 12.0,
 ) -> bool:
     _, y0, _, h0 = first
     _, y1, _, h1 = second
     cy0, cy1 = y0 + h0 / 2, y1 + h1 / 2
-    return abs(cy0 - cy1) <= max(min(h0, h1) * 0.75, 12.0)
+    return abs(cy0 - cy1) <= max(min(h0, h1) * ratio, floor)
 
 
 def _horizontal_segments(
     entries: Sequence[tuple[int, tuple[float, float, float, float] | None, str]],
 ) -> list[list[tuple[int, tuple[float, float, float, float] | None, str]]]:
-    """Build order-invariant, non-chaining local horizontal runs seeded at each word."""
+    """Build order-invariant, non-chaining local horizontal runs at tight and loose row tolerances."""
     boxed: list[tuple[int, tuple[float, float, float, float], str]] = [
         (index, box, text) for index, box, text in entries if box is not None
     ]
     segments: list[list[tuple[int, tuple[float, float, float, float] | None, str]]] = []
     seen: set[tuple[int, ...]] = set()
-    for seed in boxed:
-        seed_idx, seed_box, _ = seed
-        seed_cy = seed_box[1] + seed_box[3] / 2
-        row = [item for item in boxed if _same_row(seed_box, item[1])]
-        row.sort(key=lambda item: (item[1][0], abs(item[1][1] + item[1][3] / 2 - seed_cy), item[0]))
-        # Drop only vertically stacked boxes from a different line, keeping same-line OCR padding overlaps.
-        clean: list[tuple[int, tuple[float, float, float, float], str]] = []
-        for item in row:
-            if not clean:
+    for ratio, floor in ((0.5, 8.0), (0.75, 12.0)):
+        for seed in boxed:
+            seed_idx, seed_box, _ = seed
+            seed_cy = seed_box[1] + seed_box[3] / 2
+            row = [item for item in boxed if _same_row(seed_box, item[1], ratio=ratio, floor=floor)]
+            row.sort(key=lambda item: (item[1][0], abs(item[1][1] + item[1][3] / 2 - seed_cy), item[0]))
+            # Drop only vertically stacked boxes from a different line, keeping same-line OCR padding overlaps.
+            clean: list[tuple[int, tuple[float, float, float, float], str]] = []
+            for item in row:
+                if not clean:
+                    clean.append(item)
+                    continue
+                prev_box = clean[-1][1]
+                cur_box = item[1]
+                prev_cy = prev_box[1] + prev_box[3] / 2
+                cur_cy = cur_box[1] + cur_box[3] / 2
+                overlap_x = min(prev_box[0] + prev_box[2], cur_box[0] + cur_box[2]) - max(prev_box[0], cur_box[0])
+                vertically_stacked = (overlap_x > min(prev_box[2], cur_box[2]) * 0.5
+                                      and abs(prev_cy - cur_cy) > min(prev_box[3], cur_box[3]) * 0.4)
+                if vertically_stacked:
+                    prev_dist = abs(prev_cy - seed_cy)
+                    cur_dist = abs(cur_cy - seed_cy)
+                    if item[0] == seed_idx or (clean[-1][0] != seed_idx and cur_dist < prev_dist):
+                        clean[-1] = item
+                    continue
                 clean.append(item)
+            pos = next((i for i, item in enumerate(clean) if item[0] == seed_idx), None)
+            if pos is None:
                 continue
-            prev_box = clean[-1][1]
-            cur_box = item[1]
-            prev_cy = prev_box[1] + prev_box[3] / 2
-            cur_cy = cur_box[1] + cur_box[3] / 2
-            overlap_x = min(prev_box[0] + prev_box[2], cur_box[0] + cur_box[2]) - max(prev_box[0], cur_box[0])
-            vertically_stacked = (overlap_x > min(prev_box[2], cur_box[2]) * 0.5
-                                  and abs(prev_cy - cur_cy) > min(prev_box[3], cur_box[3]) * 0.4)
-            if vertically_stacked:
-                prev_dist = abs(prev_cy - seed_cy)
-                cur_dist = abs(cur_cy - seed_cy)
-                if item[0] == seed_idx or (clean[-1][0] != seed_idx and cur_dist < prev_dist):
-                    clean[-1] = item
-                continue
-            clean.append(item)
-        pos = next((i for i, item in enumerate(clean) if item[0] == seed_idx), None)
-        if pos is None:
-            continue
-        left = pos
-        while left > 0:
-            prev_box, cur_box = clean[left - 1][1], clean[left][1]
-            gap = cur_box[0] - (prev_box[0] + prev_box[2])
-            if gap > max(80.0, max(prev_box[3], cur_box[3]) * 3.0):
-                break
-            left -= 1
-        right = pos
-        while right + 1 < len(clean):
-            cur_box, next_box = clean[right][1], clean[right + 1][1]
-            gap = next_box[0] - (cur_box[0] + cur_box[2])
-            if gap > max(80.0, max(cur_box[3], next_box[3]) * 3.0):
-                break
-            right += 1
-        run = clean[left:right + 1]
-        key = tuple(item[0] for item in run)
-        if key not in seen:
-            seen.add(key)
-            segments.append(list(run))
+            left = pos
+            while left > 0:
+                prev_box, cur_box = clean[left - 1][1], clean[left][1]
+                gap = cur_box[0] - (prev_box[0] + prev_box[2])
+                if gap > max(80.0, max(prev_box[3], cur_box[3]) * 3.0):
+                    break
+                left -= 1
+            right = pos
+            while right + 1 < len(clean):
+                cur_box, next_box = clean[right][1], clean[right + 1][1]
+                gap = next_box[0] - (cur_box[0] + cur_box[2])
+                if gap > max(80.0, max(cur_box[3], next_box[3]) * 3.0):
+                    break
+                right += 1
+            run = clean[left:right + 1]
+            key = tuple(item[0] for item in run)
+            if key not in seen:
+                seen.add(key)
+                segments.append(list(run))
     segments.sort(key=lambda seg: (seg[0][1][1], seg[0][1][0]) if seg[0][1] is not None else (0.0, 0.0))
     for entry in entries:
         if entry[1] is None:
@@ -414,16 +418,16 @@ def _diagnostic_word_indices(words: Sequence[Any]) -> set[int]:
     return matched
 
 
-def _is_ocr_word_list(value: Any) -> bool:
+def _has_ocr_words(value: Any) -> bool:
     if not isinstance(value, (list, tuple)) or not value:
         return False
-    return all(isinstance(item, Mapping) and isinstance(item.get('text'), str) for item in value)
+    return any(isinstance(item, Mapping) and isinstance(item.get('text'), str) for item in value)
 
 
-def _is_word_sequence(value: Any) -> bool:
+def _has_word_items(value: Any) -> bool:
     if not isinstance(value, (list, tuple)) or not value:
         return False
-    return all(isinstance(item, str) or (isinstance(item, Mapping) and isinstance(item.get('text'), str))
+    return any(isinstance(item, str) or (isinstance(item, Mapping) and isinstance(item.get('text'), str))
                for item in value)
 
 
@@ -431,11 +435,11 @@ def has_uid_in_value(value: Any) -> bool:
     """Detect raw, split or spatially adjacent OCR UIDs anywhere in a structured payload."""
     if isinstance(value, Mapping):
         words = value.get('words')
-        if isinstance(words, (list, tuple)) and _is_word_sequence(words) and _diagnostic_word_indices(words):
+        if isinstance(words, (list, tuple)) and _has_word_items(words) and _diagnostic_word_indices(words):
             return True
         return any(has_uid_in_value(key) or has_uid_in_value(item) for key, item in value.items())
     if isinstance(value, (list, tuple)):
-        if _is_ocr_word_list(value) and _diagnostic_word_indices(value):
+        if _has_ocr_words(value) and _diagnostic_word_indices(value):
             return True
         return any(has_uid_in_value(item) for item in value)
     return has_uid_in_text(str(value))
@@ -448,6 +452,21 @@ def _mask_token(raw: str) -> str:
 
 def redact_diagnostics(value: Any) -> Any:
     """Redact error payloads at any depth while preserving task IDs, times and quantities."""
+    def clean_sequence(items: list[Any] | tuple[Any, ...], flagged: set[int]) -> Any:
+        cleaned_items = []
+        for idx, entry in enumerate(items):
+            if idx in flagged:
+                if isinstance(entry, str):
+                    cleaned_items.append(_mask_token(entry))
+                elif isinstance(entry, Mapping):
+                    cleaned_entry = clean(entry, True)
+                    cleaned_items.append({**cleaned_entry, 'text': _mask_token(str(entry.get('text', '')))})
+                else:
+                    cleaned_items.append(clean(entry, True))
+            else:
+                cleaned_items.append(clean(entry, True))
+        return tuple(cleaned_items) if isinstance(items, tuple) else cleaned_items
+
     def clean(item: Any, diagnostic: bool) -> Any:
         if isinstance(item, Mapping):
             home = bool('state' in item and protected_uid_rois(item, allow_invalid_config=True))
@@ -456,34 +475,16 @@ def redact_diagnostics(value: Any) -> Any:
                 sensitive = (key in _DIAGNOSTIC_FIELDS or home and key in _HOME_OCR_FIELDS
                              or isinstance(key, str) and key.endswith(('_error', '_errors')))
                 is_sensitive = diagnostic or sensitive
-                if is_sensitive and key == 'words' and isinstance(field, list) and _is_word_sequence(field):
-                    flagged = _diagnostic_word_indices(field)
-                    cleaned_words = []
-                    for idx, word in enumerate(field):
-                        if idx in flagged:
-                            if isinstance(word, str):
-                                cleaned_words.append(_mask_token(word))
-                            else:
-                                cleaned_entry = clean(word, True)
-                                cleaned_words.append({**cleaned_entry, 'text': _mask_token(str(word.get('text', '')))})
-                        else:
-                            cleaned_words.append(clean(word, True))
-                    result[key] = cleaned_words
+                if is_sensitive and key == 'words' and isinstance(field, (list, tuple)) and _has_word_items(field):
+                    result[key] = clean_sequence(field, _diagnostic_word_indices(field))
                 else:
                     result[key] = clean(field, is_sensitive)
             return result
-        if isinstance(item, list):
-            if diagnostic and _is_ocr_word_list(item):
-                flagged = _diagnostic_word_indices(item)
-                cleaned_items = []
-                for idx, word in enumerate(item):
-                    cleaned_entry = clean(word, True)
-                    if idx in flagged and isinstance(cleaned_entry, Mapping):
-                        cleaned_items.append({**cleaned_entry, 'text': _mask_token(str(word.get('text', '')))})
-                    else:
-                        cleaned_items.append(cleaned_entry)
-                return cleaned_items
-            return [clean(field, diagnostic) for field in item]
+        if isinstance(item, (list, tuple)):
+            if diagnostic and _has_ocr_words(item):
+                return clean_sequence(item, _diagnostic_word_indices(item))
+            cleaned = [clean(field, diagnostic) for field in item]
+            return tuple(cleaned) if isinstance(item, tuple) else cleaned
         if diagnostic and isinstance(item, str):
             return redact_uid_text(item)
         return item

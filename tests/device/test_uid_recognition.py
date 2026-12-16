@@ -65,13 +65,18 @@ class UidToolsTests(unittest.TestCase):
             self.assertEqual(uid.redact_uid_text(extended), '****')
             self.assertTrue(uid.has_uid_in_text(extended))
         self.assertEqual(uid.redact_uid_text('2026-12-16 - 2026-12-18'), '2026-12-16 - 2026-12-18')
-        structured = {'diagnostics': {'words': [
-            {'text': '2026-12-16', 'box': [190, 620, 108, 22], 'score': .99},
-            {'text': '-78', 'box': [301, 620, 40, 22], 'score': .99},
-        ]}}
-        self.assertTrue(uid.has_uid_in_value(structured))
-        self.assertNotIn('2026-12-16', json.dumps(uid.redact_diagnostics(structured)))
-        self.assertNotIn('-78', json.dumps(uid.redact_diagnostics(structured)))
+        for words in (
+            [{'text': '2026-12-16', 'box': [190, 620, 108, 22], 'score': .99}, {},
+             {'text': '-78', 'box': [301, 620, 40, 22], 'score': .99}],
+            ({'text': '2026-12-16', 'box': [190, 620, 108, 22], 'score': .99}, {},
+             {'text': '-78', 'box': [301, 620, 40, 22], 'score': .99}),
+        ):
+            structured = {'diagnostics': {'words': words}}
+            self.assertTrue(uid.has_uid_in_value(structured))
+            redacted_payload = uid.redact_diagnostics(structured)
+            self.assertIs(type(redacted_payload['diagnostics']['words']), type(words))
+            self.assertNotIn('2026-12-16', json.dumps(redacted_payload))
+            self.assertNotIn('-78', json.dumps(redacted_payload))
 
     def test_nested_diagnostics_hide_bare_and_split_ocr_without_changing_task_facts(self):
         split = DIGITS[:4] + ' ' + DIGITS[4:]

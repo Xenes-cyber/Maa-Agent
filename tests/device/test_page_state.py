@@ -117,7 +117,7 @@ class StateTests(unittest.TestCase):
             for box in ((305, 620, 329, 645, 0), (332, 620, 356, 645, 0), (360, 620, 408, 645, 0)):
                 self.assertIn(box, save.call_args.args[0].masked)
 
-            # Nearby multi-row words must not transitively chain rows and break ROI-straddling UID detection.
+            # Nearby multi-row words (including an interleaved lower word) must not break UID detection.
             vision.recognize.return_value.raw_detail['all'] = [
                 {'text': '5678', 'box': [301, 620, 50, 26], 'score': .99},
                 {'text': '1234', 'box': [254, 620, 44, 22], 'score': .99},
@@ -128,6 +128,16 @@ class StateTests(unittest.TestCase):
             self.assertEqual(observed['state'], 'unknown')
             self.assertEqual([w['text'] for w in observed['words']], ['****', '****', '提示', '其他'])
             self.assertIn((301, 620, 351, 646, 0), save.call_args.args[0].masked)
+
+            vision.recognize.return_value.raw_detail['all'] = [
+                {'text': '1234', 'box': [254, 620, 44, 22], 'score': .99},
+                {'text': '5678', 'box': [316, 620, 50, 22], 'score': .99},
+                {'text': '下', 'box': [300, 635, 14, 22], 'score': .99},
+            ]
+            observed = vision.observe(True, detail='full', evidence_dir=Path('.'), maintain_cache=False)
+            self.assertEqual(observed['state'], 'unknown')
+            self.assertEqual([w['text'] for w in observed['words']], ['****', '****', '下'])
+            self.assertIn((316, 620, 366, 642, 0), save.call_args.args[0].masked)
 
             # Same-line padded overlaps, vertical jitter and 3-token standalone-hyphen splits must all be masked.
             for split_words, expected_box in (
