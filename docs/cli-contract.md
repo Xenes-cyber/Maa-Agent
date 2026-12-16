@@ -11,6 +11,7 @@
 | 养成预算、执行输入 | `training-plan`、`raise-plan`。预算可用顶层 `modules`，执行需要完整步骤 |
 | 连推、导航输入 | `manifest`、`route` |
 | 任务和观察输出 | `result`、`poll`、`daemon-status`、`handoff`、`observe`、`error`。`observe` 包含可选的 [MCP 图片信息](agent-integration.md#只看关心的区域) |
+| 只读账号核验 | `verify-uid` 只接受契约列出的字段。`observed_uid_masked` 和 `expected_uid_masked` 只显示首尾各两位，未知时为 `null`。`game_input` 固定为 `false` |
 | 巡检队列、整队匹配与可选演习 | `inspect-missing`、`copilot-match`，兼容完整记录与终端摘要 |
 | 养成预算与默认战斗摘要 | `plan-training`、`intel-stage`、`copilot-search` |
 | 消耗预览 | `spending-preview`。确认必需时返回 `confirmation_token` 和 `expires_in_seconds` |
@@ -71,6 +72,7 @@ Draft202012Validator(schema).validate(result)
 | `setup --detect` | `selected`、`missing`、`ambiguous`、`can_write` | 确认目标和路径后才用 `setup --write`，看 `written` |
 | `doctor [--observe]` | `ok`、`checks[].status`、`checks[].fix` | 检查失败项，观察检查可能跳过 |
 | `observe [--full]` | `state`、`screenshot`、`observed_at` | `--full` 取完整识别信息，观察不会移交设备控制权 |
+| `verify-uid [--account KEY]` | `status`、`can_write`、`reason`、`binding_source` | 只读核对首页 UID。仅 `matched` 且 `can_write=true`、无错误时退出 `0`。`mismatch`、`occluded`、`missing`、`wrong_page`、`unbound` 均退出 `3`，请[核对首页和档案绑定](farming-and-inspection.md#核对首页账号) |
 | `runs --active`、`poll RUN_ID` | `runs[].run_id`、`executor`、`handoff.next` | 活跃列表按已保存的执行状态过滤，历史截图先看 `handoff.last_observation.screenshot_available` |
 | `copilot search CODE`、`intel stage CODE` | `file`、`truncated`、`candidate_count` 或 `wave_count` | 读取摘要后再按需取完整数据，见下方迁移方法 |
 | `inspect-missing --dry-run` | `status`、`pending`、`deferred` | 按字段确认名单。实际执行后用 `run_id` 续跑，`incomplete` 表示仍有缺项 |

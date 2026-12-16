@@ -106,7 +106,18 @@ def saved_error_code(result):
     return error_code(RuntimeError(message))[0]
 
 
+def uid_verified(result):
+    return (result.get('status') == 'matched' and result.get('can_write') is True
+            and result.get('game_input', False) is False and result.get('binding_source') != 'none'
+            and not result.get('error') and not result.get('error_code'))
+
+
 def result_exit(result, command, operation=None):
+    if command == 'verify-uid':
+        if uid_verified(result):
+            return 0
+        result.setdefault('error_code', 'intervention_required')
+        return 3
     if command in ('poll', 'why', 'review-battle-frames', 'observe', 'verify', 'runs') \
             or command == 'daemon' and operation in ('status', 'list'):
         return 0

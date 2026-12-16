@@ -26,7 +26,7 @@ OUTPUTS: dict[str, Any] = {
     'error': c.Failure, 'observe': c.Observation, 'result': c.TaskResult, 'handoff': c.Handoff,
     'poll': c.Poll, 'daemon-status': c.DaemonStatus, 'plan-training': c.TrainingEstimate, 'intel-stage': c.StageSummary,
     'copilot-search': c.SearchSummary, 'spending-preview': c.SpendingPreview,
-    'copilot-match': c.StrategyMatch, 'inspect-missing': c.InspectionBatch,
+    'copilot-match': c.StrategyMatch, 'inspect-missing': c.InspectionBatch, 'verify-uid': c.UidVerification,
 }
 _PRIMITIVES = {str: 'string', int: 'integer', float: 'number', bool: 'boolean', type(None): 'null'}
 
@@ -54,6 +54,17 @@ def _constraints(shape: Any, obj: c.Object) -> None:
         obj['dependentRequired'] = {'sha256': ['omitted'], 'omitted': ['sha256']}
         obj['dependentSchemas'] = {'omission_reason': {'required': ['omitted'], 'properties': {'omitted': {'const': True}}}}
         fields['roi']['prefixItems'] = [{'minimum': 0}, {'minimum': 0}, {'minimum': 1}, {'minimum': 1}]
+    elif shape is c.UidVerification:
+        obj['additionalProperties'] = False
+        fields['account']['not'] = {'pattern': r'^[1-9][0-9]{5,15}$'}
+        for field in (fields['reason'], fields['page_states']['items'], fields['error_code'], fields['next']):
+            field['not'] = {'pattern': r'[0-9]{6}'}
+        fields['roi']['prefixItems'] = [{'type': 'integer', 'minimum': low, 'maximum': high}
+                                        for low, high in ((0, 1279), (0, 719), (1, 500), (1, 110))]
+        obj.update(_when('status', 'matched', properties={
+            'can_write': {'const': True}, 'error_code': False, 'observed_uid_masked': {'type': 'string'},
+            'expected_uid_masked': {'type': 'string'}, 'binding_source': {'not': {'const': 'none'}}}))
+        obj['else'] = {'properties': {'can_write': {'const': False}}}
     elif shape is c.SpendingPreview:
         obj['allOf'] = [
             _when('confirmation_required', True, required=['confirmation_token', 'expires_in_seconds', 'next']),

@@ -9,6 +9,8 @@ Object = dict[str, Any]
 Name = Annotated[str, ('pattern', r'\S')]
 Positive = Annotated[int, ('minimum', 1)]
 Rectangle = Annotated[list[int], ('minItems', 4), ('maxItems', 4)]
+UidStatus = Literal['matched', 'mismatch', 'occluded', 'missing', 'wrong_page', 'unbound']
+MaskedUid = Annotated[str, ('pattern', r'^[1-9][0-9]\*{4}[0-9]{2}$')]
 
 
 class Failure(TypedDict):
@@ -73,6 +75,22 @@ class Observation(PageFacts):
     matches: NotRequired[Object]
     image_info: NotRequired[ImageInfo]
     observation_detail: NotRequired[Literal['full', 'state', 'story', 'pixels']]
+
+
+class UidVerification(TypedDict):
+    account: Name
+    status: UidStatus
+    can_write: bool
+    reason: Name
+    page_states: list[str]
+    observed_uid_masked: MaskedUid | None
+    expected_uid_masked: MaskedUid | None
+    frames_checked: Annotated[int, ('minimum', 0)]
+    roi: Rectangle
+    game_input: Literal[False]
+    binding_source: NotRequired[Literal['roster', 'verified_isolation', 'none']]
+    error_code: NotRequired[str]
+    next: NotRequired[str]
 
 
 class LastObservation(TypedDict):

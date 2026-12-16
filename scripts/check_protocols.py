@@ -142,6 +142,31 @@ def check_schemas(root):
         document = cli('schema', name)
         Draft202012Validator.check_schema(document)
         validators[name] = Draft202012Validator(document)
+
+    uid = validators['verify-uid']
+    matched = {'account': 'current', 'status': 'matched', 'can_write': True, 'reason': 'uid_matches',
+               'page_states': ['home', 'home'], 'observed_uid_masked': '12****78', 'expected_uid_masked': '12****78',
+               'frames_checked': 2, 'roi': [20, 610, 280, 52], 'game_input': False, 'binding_source': 'roster'}
+    uid.validate(matched)
+    uid.validate({**matched, 'account': 'ops_202612'})
+    for state in ('mismatch', 'occluded', 'missing', 'wrong_page', 'unbound'):
+        blocked = {**matched, 'status': state, 'reason': state, 'can_write': False,
+                   'observed_uid_masked': '98****76' if state == 'mismatch' else None,
+                   'error_code': 'intervention_required', 'next': 'inspect_home_and_account_binding'}
+        if state == 'unbound':
+            blocked.update(expected_uid_masked=None, binding_source='none')
+        if state == 'wrong_page':
+            blocked['page_states'] = ['battle']
+        uid.validate(blocked)
+        assert not uid.is_valid({**blocked, 'can_write': True}), state
+    for invalid in ({'observed_uid_masked': '1' * 8}, {'expected_uid_masked': '1' * 8}, {'can_write': False},
+                    {'uid': '1' * 8}, {'account': '1' * 8}, {'reason': 'UID ' + '1' * 8}, {'page_states': ['1' * 8]},
+                    {'error_code': 'environment'}, {'binding_source': 'none'}, {'roi': [False, 0, 1, 1]},
+                    {'roi': [0, 0, '1', 1]}, {'roi': [0, 0, 501, 1]}, {'roi': [0, 0, 1, 111]},
+                    {'observed_uid_masked': None}, {'expected_uid_masked': None}, {'game_input': True},
+                    {'status': 'unknown'}, {'frames_checked': -1}, {'roi': [-1, 0, 1, 1]}, {'roi': [0, 0, 0, 1]}):
+        assert not uid.is_valid({**matched, **invalid})
+
     write_json(root / 'data/accounts/current/roster.json', {
         'operators': [{'id': 'char_1', 'name': '甲', 'elite': 2, 'level': 60}], 'scan_complete': True})
     write_json(root / 'match.json', {'stage_name': 'main_01-07', 'opers': [{'name': '甲', 'requirements': {'elite': 2}}],
