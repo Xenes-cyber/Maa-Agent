@@ -54,10 +54,16 @@ def _mastery_level(actual, index):
 def inspect_spec(spec, owned, characters):
     name = spec.get('name')
     char = characters.get(name)
-    if system_entity(char):
-        return {'name': spec['name'], 'owned': None, 'summon': True, 'differences': [], 'requirements_checked': True}
-    actual = owned.get(name)
     requirements = spec.get('requirements', {})
+    if system_entity(char):
+        training = any(requirements.get(field, 0) > 0 for field in
+                       ('elite', 'level', 'skill_level', 'module', 'module_level', 'potential', 'potentiality'))
+        skill = spec.get('skill') in (1, 2, 3) and not name.startswith('trap_')
+        if name not in owned and not training and not skill:
+            return {'name': name, 'owned': None, 'summon': True, 'differences': [], 'requirements_checked': True}
+        # A namesake token or stage device has its own ID and skill list.
+        char = None
+    actual = owned.get(name)
     index = spec.get('skill', 0) - 1
     differences = []
     if char and actual and actual.get('id') and char.get('id') and actual['id'] != char['id']:

@@ -44,8 +44,8 @@ def stage_matches(expected, texts):
     if not expected:
         return False
     if re.fullmatch(STAGE_CODE, expected):
-        # OCR can join the OPERATION heading to the code, reading it as PEFTON on JT8-3.
-        pattern = r'(?<![A-Z0-9-])(?:OPERATION|PEFTON)?' + re.escape(expected) + r'(?![A-Z0-9-])'
+        # OCR can fuse a cropped OPERATION heading (or PEFTON on JT8-3) with the code.
+        pattern = r'(?<![A-Z0-9-])(?:[A-Z]{2,8}TION|PEFTON)?' + re.escape(expected) + r'(?![A-Z0-9-])'
         return any(re.search(pattern, re.sub(r'\s+', '', t).upper()) for t in texts)
     return any(expected == re.sub(r'\s+', '', t).upper() for t in texts)
 
@@ -68,7 +68,6 @@ def _themed_home(words):
 
 
 def _base_page(raw_words, words, compact, flags):
-    themed_home = _themed_home(words)
     if '作战简报' in compact and '已歼灭' in compact:
         return 'battle_report'
     if '行动失败' in compact or '任务失败' in compact or 'MISSIONFAILED' in compact.upper():
@@ -79,8 +78,12 @@ def _base_page(raw_words, words, compact, flags):
         return 'in_battle'
     if flags.get('stars_3') or flags.get('stars_2'):
         return 'settlement'
-    if '收起' in compact and '首页' in compact:
-        return 'quick_menu'
+    home = all(t in compact for t in ('公开招募', '干员寻访', '仓库')) or _themed_home(words)
+    if '首页' in compact:
+        bar = ''.join(''.join(w['text'].split()) for w in words if w['box'][1] < 370)
+        entries = ('编队', '干员', '终端', '基建', '采购中心', '任务', '好友')
+        if '收起' in compact or (not home and '首页' in bar and sum(t in bar for t in entries) >= 2):
+            return 'quick_menu'
     if '快捷编队' in compact and any(t in compact for t in ('开始行动', '助战干员', 'SUPPORTUNIT')):
         return 'formation'
     if '悖论模拟' in compact and '开始模拟' in compact:
@@ -89,8 +92,10 @@ def _base_page(raw_words, words, compact, flags):
         return 'story_ready'
     if button_matches(raw_words, '开始行动') and ('敌方情报' in compact or '地图' in compact):
         return 'stage_ready'
-    if all(t in compact for t in ['公开招募', '干员寻访', '仓库']) or themed_home:
+    if home:
         return 'home'
+    if all(t in compact for t in ('等级', '稀有度', '信赖值')):
+        return 'operator_select'
     if '资源收集' in compact or '剿灭作战' in compact and '开始行动' not in compact:
         return 'terminal'
     return 'navigable_page' if flags.get('menu') else 'unknown'
@@ -200,6 +205,11 @@ def _read_stage(result, raw_words, compact):
         result['difficulty'] = 'adverse'
     elif '险地作战' in compact and '标准作战' not in compact:
         result['difficulty'] = 'standard'
+    elif '标准' not in compact and (
+            '磨难险地' in compact or '磨难环境' in compact or
+            any(re.search(r'(?<![\u4e00-\u9fff])磨难(?![\u4e00-\u9fff])', ''.join(t.split()))
+                for t in result['stage_text'])):
+        result['difficulty'] = 'adverse'
 
 
 def interpret(words, flags=None) -> PageFacts:
@@ -247,7 +257,8 @@ def interpret(words, flags=None) -> PageFacts:
 
 
 def verdict(observation, expected_kills=400):
-    if observation['state'] == 'failure':
+    if observation['state'] == 'failure' or (
+            observation['state'] == 'settlement' and observation.get('outcome') == 'failed'):
         return 'failed'
     if observation['state'] in ('settlement', 'auto_deploy_save_prompt'):
         if observation.get('stars') == 3:

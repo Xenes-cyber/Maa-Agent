@@ -201,6 +201,53 @@ class FieldFlowTests(unittest.TestCase):
         self.assertFalse(workflow.formation_reusable(document, {**observation, 'formation_index': 1})['verified'])
         self.assertFalse(workflow.formation_reusable(document, {**observation, 'formation_count': 3})['verified'])
 
+    def test_unknown_slot_reuse_counts_distinct_cards_and_ignores_ui_and_repeat_reads(self):
+        document = {'opers': [{'name': '芬'}], 'groups': [{'opers': [{'name': '克洛丝'}, {'name': '能天使'}]}]}
+        words = [word('芬', 120, 320, 35), word('克洛', 270, 320, 55), word('丝', 325, 320, 24),
+                 {**word('芬', 120, 320, 35), 'source': 'formation_name_region'},
+                 {**word('克洛丝', 265, 318, 135), 'source': 'formation_unknown_slot_ocr'},
+                 word('快捷编队'), word('开始行动', 1100, 630), word('编队4', 280, 680), word('助战干员'),
+                 word('＋', 430, 320, 30), word('LV.60', 475, 320, 50)]
+        observation = {'state': 'formation', 'formation_index': 4, 'formation_count': None,
+                       'formation_occupied_slots': [0, 1], 'formation_unknown_slots': [2], 'words': words}
+        result = workflow.formation_reusable(document, observation)
+        self.assertTrue(result['verified'])
+        self.assertIsNone(result['observed_count'])
+        self.assertEqual(result['members'], sorted(['芬', '克洛丝']))
+        self.assertIn('unknown_slots', result['reason'])
+        self.assertTrue(workflow.formation_reusable(document, {
+            **observation, 'formation_occupied_slots': [0], 'formation_unknown_slots': [1, 2]})['verified'])
+        for change in ({'formation_index': 3}, {'state': 'operator_select'}, {'formation_count': 3},
+                       {'formation_occupied_slots': [0, 1, 3]}, {'formation_occupied_slots': [0, 3]},
+                       {'formation_unknown_slots': []}, {'words': [words[0], word('克洛丝', 1050, 300, 80)]}):
+            with self.subTest(change=change):
+                self.assertFalse(workflow.formation_reusable(document, {**observation, **change})['verified'])
+
+    def test_extra_or_duplicate_card_name_rebuilds_even_with_unknown_count(self):
+        document = {'opers': [{'name': '芬'}], 'groups': [{'opers': [{'name': '克洛丝'}, {'name': '能天使'}]}]}
+        observation = {'state': 'formation', 'formation_index': 4, 'formation_count': None,
+                       'formation_occupied_slots': [0, 1], 'formation_unknown_slots': [2]}
+        expected = [word('芬', 120, 320, 35), word('克洛丝', 270, 320, 75)]
+        for name, source in (('令', 'formation_unknown_slot_ocr'), ('芬', 'formation_name_region'),
+                             ('能天使', ''), ('阿米娅', ''), ('Mon3tr', 'formation_name_region')):
+            words = [*expected, {**word(name, 430, 320, 90), 'source': source}]
+            with self.subTest(name=name):
+                result = workflow.formation_reusable(document, {**observation, 'words': words})
+                self.assertFalse(result['verified'])
+        for words in (expected[:1], [expected[0], word('芬', 270, 320, 35)]):
+            self.assertFalse(workflow.formation_reusable(document, {**observation, 'words': words})['verified'])
+
+    def test_tagged_name_reads_count_even_when_their_boxes_are_local_to_the_crop(self):
+        document = {'opers': [{'name': '芬'}, {'name': '令'}]}
+        words = [{**word('芬', 10, 4, 25), 'source': 'formation_name_region'},
+                 {**word('令', 15, 4, 25), 'source': 'formation_unknown_slot_ocr'}]
+        observation = {'state': 'formation', 'formation_index': 4, 'formation_count': None,
+                       'formation_occupied_slots': [0, 1], 'formation_unknown_slots': [2]}
+        self.assertTrue(workflow.formation_reusable(document, {**observation, 'words': words})['verified'])
+        extra = {**word('阿米娅', 5, 4, 80), 'source': 'formation_unknown_slot_ocr'}
+        located = [word('芬', 120, 320, 35), word('令', 275, 320, 35)]
+        self.assertFalse(workflow.formation_reusable(document, {**observation, 'words': [*located, extra]})['verified'])
+
     def test_verified_practice_formation_is_reused_only_for_the_real_phase(self):
         self.index({'map': {'code': 'DS-1'}})
         file = self.write(self.root / 'copilot.json', {'stage_name': 'map', 'opers': [{'name': '芬'}],

@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from ..artifacts.observations import save_observation
-from ..battle.formation import cells, empty_card, tab_evidence
+from ..battle.formation import card_name, cells, empty_card, tab_evidence
 from ..config import RUNTIME, file_lock, option
 from ..contracts import Observation, PageFacts
 from ..errors import InterventionRequired, PendingOperation
@@ -54,7 +54,7 @@ def stage_header_evidence(words, metadata):
     prefixes = set()
     for word in header:
         text = word['text'].translate(str.maketrans({'—':'-', '–':'-'}))
-        prefix = re.match(r'((?:[A-Z]+\d*|\d+)(?:-[A-Z]+)*)-', text)
+        prefix = re.search(r'(?<![A-Z0-9-])((?:[A-Z]+\d*|\d+)(?:-[A-Z]+)*)-', ''.join(text.split()).upper())
         if prefix:
             prefixes.add(prefix[1])
         if word['score'] >= .8 and re.fullmatch(r'(?:[A-Z]+\d*|\d+)(?:-[A-Z]+)*-[\d|Il]+', text):
@@ -62,19 +62,20 @@ def stage_header_evidence(words, metadata):
             code = start + '-' + suffix.translate(str.maketrans({'|':'1','I':'1','l':'1'}))
             direct_codes.add(code)
             evidence.append({**word, 'text':code, 'source_text':word['text'], 'source':'stage_header_ocr'})
+    title_only = not direct_codes and not prefixes
     titles = {}
     for word in header:
-        if word['score'] >= .8:
-            titles.setdefault(word['text'], word)
-    candidates = {(m.get('code'), m.get('name')) for m in metadata
-                  if isinstance(m.get('code'), str) and m['code'].rpartition('-')[0] in prefixes
-                  and m.get('name') in titles}
-    codes = {code for code, _ in candidates}
+        title = word['text']
+        if word['score'] >= .8 and (not title_only or len(title) >= 2 and re.search(r'[\u4e00-\u9fff]', title)):
+            titles.setdefault(title, word)
+    candidates = {m['code']: titles[m['name']] for m in metadata
+                  if m.get('name') in titles and isinstance(m.get('code'), str) and m['code']
+                  and (title_only or m['code'].rpartition('-')[0] in prefixes)}
+    codes = set(candidates)
     if len(direct_codes) > 1 or len(codes) > 1 or (codes and direct_codes and codes != direct_codes):
         return []
-    if len(candidates) == 1:
-        code, title = next(iter(candidates))
-        word = titles[title]
+    if len(codes) == 1:
+        code, word = next(iter(candidates.items()))
         evidence.append({**word, 'text':code, 'source_text':word['text'], 'source':'stage_title_metadata'})
     return evidence
 
@@ -301,7 +302,7 @@ class Vision(ReadOnlyCapture):
         wait(self.controller.post_click(x+w//2,y+h//2))
 
     def formation_evidence(self, image):
-        from maa.pipeline import JOCR, JTemplateMatch
+        from maa.pipeline import JTemplateMatch
         evidence = tab_evidence(image)
         occupied, empty, unknown, names = [], [], [], []
         if 'formation_card' not in self.templates:
@@ -310,18 +311,19 @@ class Vision(ReadOnlyCapture):
         for number, level_roi, name_roi in cells():
             match = self.recognize('TemplateMatch', JTemplateMatch(
                 template=[self.templates['formation_card']], threshold=[.82], roi=level_roi), image)
-            if match.hit:
-                occupied.append(number)
-                detail = self.recognize('OCR', JOCR(roi=name_roi, threshold=.6), image)
-                found = detail.raw_detail.get('all', [])
-                names.extend(found)
-                line = sorted([w for w in found if w.get('score', 0) >= .6], key=lambda w: w['box'][0])
-                if len(line) > 1:
-                    names.append({'text': ''.join(w['text'].replace(' ', '') for w in line),
-                                  'score': min(w['score'] for w in line), 'box': list(name_roi),
-                                  'source': 'formation_name_region'})
-            elif empty_card(image, number):
+            if not match.hit and empty_card(image, number):
                 empty.append(number)
+                continue
+            source = 'formation_name_region' if match.hit else 'formation_unknown_slot_ocr'
+            found = self.read_words(name_roi, image=image)
+            names.extend({**w, 'source': source, 'formation_slot': number} for w in found)
+            line = sorted([w for w in found if w.get('score', 0) >= .6], key=lambda w: w['box'][0])
+            if len(line) > 1:
+                names.append({'text': ''.join(w['text'].replace(' ', '') for w in line),
+                              'score': min(w['score'] for w in line), 'box': list(name_roi),
+                              'source': source, 'formation_slot': number})
+            if match.hit or any(w['score'] >= .8 and card_name(w['text']) for w in line):
+                occupied.append(number)
             else:
                 unknown.append(number)
         evidence.update(formation_count=len(occupied) if not unknown else None,

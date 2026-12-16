@@ -67,20 +67,43 @@ def operator_specs(content):
 
 
 def lint(content, intel=None, game_data=None, *, tables=None):
+    from .intel import CombatData, lint_map, root, system_entity
     content = validate(content)
     warnings = []
     requirements = []
     for operator in operator_specs(content):
         if operator.get('requirements'):
             requirements.append({'name': operator.get('name'), 'requirements': operator['requirements']})
+    declared_opers = {op.get('name') for op in content.get('opers', [])}
+    declared_groups = set()
+    group_members = {}
+    for group in content.get('groups', []):
+        if group.get('name'):
+            declared_groups.add(group['name'])
+            for name in {member.get('name') for member in group.get('opers') or []}:
+                group_members.setdefault(name, []).append(group['name'])
     for index, action in enumerate(content['actions']):
+        name = action.get('name')
+        if (action.get('type', 'Deploy') in ('Deploy', 'Retreat', 'Skill', 'SkillUsage')
+                and isinstance(name, str) and name and name not in declared_opers and name not in declared_groups
+                and not name.startswith(('token_', 'trap_'))):
+            tables = tables or CombatData(game_data)
+            if not system_entity(tables.characters.get(name)):
+                if groups := group_members.get(name):
+                    warnings.append({'kind': 'group_member_reference', 'action': index, 'name': name, 'groups': groups,
+                                     'message': f'Reference the group ({", ".join(groups)}) instead of its member {name}'})
+                else:
+                    warnings.append({'kind': 'undeclared_operator', 'action': index, 'name': name,
+                                     'message': f'Declare {name} in opers or groups, or correct the action target'})
         if action.get('type') == 'Skill' and 'location' in action and not any(k in action for k in ('costs', 'pre_delay')):
             warnings.append({'action': index, 'message': 'Review device charge and skill timing for this location-based Skill'})
         if action.get('cost_changes', 0) >= 90:
             warnings.append({'action': index, 'message': 'Review the DP wait against the 99 DP cap'})
+    if not any(action.get('type') == 'SkillDaemon' for action in content['actions']):
+        warnings.append({'kind': 'missing_skill_daemon',
+                         'message': 'Add SkillDaemon to keep managing skills until battle ends; the executor may exit early'})
     result = {'valid': True, 'stage_id': content['stage_name'], 'requirements': requirements,
               'difficulty': content.get('difficulty'), 'warnings': warnings}
-    from .intel import lint_map, root
     directory = root(game_data) / 'intel'
     local = directory / f'{content["stage_name"]}.json'
     if intel is not None or local.resolve().is_relative_to(directory.resolve()) and local.is_file():

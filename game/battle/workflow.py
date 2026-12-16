@@ -13,6 +13,7 @@ from ..execution.cancellation import check_cancel
 from ..execution.ownership import device_lock
 from ..execution.runner import execute, validate_frame_interval
 from .copilot import copilot_request, metadata, stage_ids
+from .formation import slot_names
 from .preflight import prepare_chain
 from .progress import ChainProgress
 
@@ -134,18 +135,34 @@ def dismiss_settlement(vision, folder, skip_story, timeout=60, require_transitio
 
 
 def formation_reusable(document, observation):
-    names = {w['text'].replace(' ', '') for w in observation.get('words', []) if w.get('score', 0) >= .7}
     required = [spec.get('name') for spec in document.get('opers', [])]
     groups = [set(spec.get('name') for spec in group.get('opers', [])) for group in document.get('groups', [])]
-    selected = set(required) | set().union(*(group & names for group in groups)) if groups else set(required)
     count = len(required) + len(groups)
+    observed = observation.get('formation_count')
+    words = observation.get('words', [])
+    if observed is None:
+        cards, regional = slot_names(words)
+        located = set().union(*cards.values())
+        names = located | regional
+        occupied = set(observation.get('formation_occupied_slots', []))
+        # Each located name must account for one card. Include LV markers even with unreadable names.
+        count_verified = (bool(observation.get('formation_unknown_slots')) and count > 0
+                          and len(names) == count and len(occupied | cards.keys()) <= count
+                          and len(located) == len(cards)
+                          and all(len(labels) == 1 for labels in cards.values()))
+        reason = 'squad_and_members_verified_with_unknown_slots'
+    else:
+        names = {w['text'].replace(' ', '') for w in words if w.get('score', 0) >= .7}
+        count_verified = observed == count
+        reason = 'squad_and_members_verified'
+    selected = set(required).union(*(group & names for group in groups))
     verified = (observation['state'] == 'formation' and observation.get('formation_index') == 4
-                and observation.get('formation_count') == count and set(required) <= names
+                and count_verified and set(required) <= names
                 and all(len(group & names) == 1 for group in groups) and len(selected) == count)
     return {'verified': verified, 'formation_index': observation.get('formation_index'),
-            'expected_count': count, 'observed_count': observation.get('formation_count'),
+            'expected_count': count, 'observed_count': observed,
             'members': sorted(selected & names),
-            'reason': 'squad_and_members_verified' if verified else 'squad_count_or_names_unconfirmed_rebuilding_formation'}
+            'reason': reason if verified else 'squad_count_or_names_unconfirmed_rebuilding_formation'}
 
 
 def settle(vision, folder, skip_story, seconds=90, *, save_auto_deploy=False, cancel_paths=()):
@@ -162,6 +179,9 @@ def settle(vision, folder, skip_story, seconds=90, *, save_auto_deploy=False, ca
     check_cancel(cancellations)
     final = vision.observe(evidence_dir=folder, name='after')
     check_cancel(cancellations)
+    if after['state'] == 'failure' and final['state'] == 'settlement' and final.get('stars') in (0, None):
+        # The failure banner can fade between the state read and the retained result frame.
+        final = {**final, 'outcome': 'failed'}
     if final['state'] == 'auto_deploy_save_prompt':
         final = confirm_proxy_save(vision, final, save_auto_deploy, cancellations)
     return retain_observation(final, folder, 'after')

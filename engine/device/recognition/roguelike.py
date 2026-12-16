@@ -121,7 +121,7 @@ def possible_formation(frame):
     state = frame['state']
     if state in FORMATION_PAGES or state == 'formation':
         return True
-    return state in ('unknown', 'navigable_page', 'roguelike_map') and _formation_hint(
+    return state in ('unknown', 'navigable_page', 'operator_select', 'roguelike_map') and _formation_hint(
         re.sub(r'\s', '', frame.get('recognized_text', '')), frame.get('matches', {}))
 
 
@@ -135,10 +135,10 @@ def classify(state, raw_words, compact, flags):
             return 'roguelike_theme_blocked'
         if (archive := archive_page(raw_words, flags)):
             return archive
-    if state in ('unknown', 'navigable_page', 'formation') and _formation_hint(compact, flags):
+    if state in ('unknown', 'navigable_page', 'operator_select', 'formation') and _formation_hint(compact, flags):
         # A partial list can contain both 干员 and 编队. Never infer the map from it.
         return _formation_page(compact, flags)
-    if state in ('home', 'in_battle', 'stage_ready', 'formation'):
+    if state in ('home', 'quick_menu', 'in_battle', 'stage_ready', 'formation'):
         return None
     if flags.get('roguelike_pass') or flags.get('roguelike_failed') or flags.get('roguelike_score'):
         return 'roguelike_settlement'

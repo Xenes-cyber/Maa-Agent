@@ -47,6 +47,43 @@ class StateTests(unittest.TestCase):
         self.assertEqual(interpret(weak)['state'], 'unknown')
         self.assertEqual(interpret(words, {'battle': True})['state'], 'in_battle')
 
+    def test_quick_menu_without_collapse_label_takes_priority_over_map_hints(self):
+        bar = [word('首页', 30, 260), word('编队', 180, 260), word('干员', 330, 260)]
+        for flags in ({'menu': True}, {'roguelike_back': True}, {'menu': True, 'roguelike_score': True}):
+            with self.subTest(flags=flags):
+                self.assertEqual(interpret(bar, flags)['state'], 'quick_menu')
+        self.assertEqual(interpret([word('首页'), word('终端'), word('采购中心')])['state'], 'quick_menu')
+        self.assertEqual(interpret(bar[:2], {'menu': True})['state'], 'navigable_page')
+        self.assertEqual(interpret(bar[1:], {'menu': True})['state'], 'roguelike_map')
+        home = [word(label) for label in ('公开招募', '干员寻访', '仓库')]
+        self.assertEqual(interpret(bar + home)['state'], 'home')
+        self.assertEqual(interpret(bar + home + [word('收起')])['state'], 'quick_menu')
+
+    def test_operator_sort_bar_preserves_explicit_roguelike_and_other_pages(self):
+        labels = [word(t) for t in ('等级', '稀有度', '信赖值')]
+        self.assertEqual(interpret(labels, {'menu': True})['state'], 'operator_select')
+        self.assertEqual(interpret(labels + [word('编队'), word('干员')], {'menu': True})['state'], 'operator_select')
+        self.assertEqual(interpret(labels[:-1], {'menu': True})['state'], 'navigable_page')
+        self.assertEqual(interpret(labels, {'battle': True})['state'], 'in_battle')
+        self.assertEqual(interpret(labels + [word('快捷编队'), word('助战干员')])['state'], 'formation')
+        self.assertEqual(interpret(labels + [word(t) for t in ('公开招募', '干员寻访', '仓库')])['state'], 'home')
+        flags = {'roguelike_return': True, 'roguelike_formation_confirm': True, 'roguelike_formation_clear': True}
+        self.assertEqual(interpret(labels, flags)['state'], 'roguelike_operator_list')
+
+    def test_adverse_stage_markers_keep_switch_direction_and_exclude_story_titles(self):
+        ready = [word('地图', 1000, 400), word('开始行动', 1100, 650)]
+        for marker in (word('磨难险地', y=230), word('磨难环境'), word('磨难'), word('磨难OPERATIONH10-1')):
+            with self.subTest(marker=marker):
+                self.assertEqual(interpret(ready + [marker])['difficulty'], 'adverse')
+        for title in ('10-1', '历经磨难', '磨难之路'):
+            with self.subTest(title=title):
+                self.assertIsNone(interpret(ready + [word(title)])['difficulty'])
+        self.assertIsNone(interpret(ready + [word('磨难', y=300)])['difficulty'])
+        self.assertIsNone(interpret(ready + [word('磨难'), word('标准环境')])['difficulty'])
+        self.assertEqual(interpret(ready + [word('磨难环境'), word('险地作战')])['difficulty'], 'standard')
+        self.assertEqual(interpret(ready + [word('标准作战')])['difficulty'], 'adverse')
+        self.assertIsNone(interpret([word('磨难环境')])['difficulty'])
+
     def test_chinese_mission_failure(self):
         result = interpret([word('任务失败')])
         self.assertEqual(result['state'], 'failure')
@@ -65,6 +102,23 @@ class StateTests(unittest.TestCase):
         result = stage_header_evidence(words, metadata)
         self.assertEqual([w['text'] for w in result], ['AB-10'])
         self.assertEqual(result[0]['source'], 'stage_title_metadata')
+
+    def test_chinese_header_alone_resolves_one_code_across_difficulties(self):
+        title = word('急雨行动-3', score=.8)
+        metadata = [{'code': 'H9-6', 'name': title['text'], 'stageId': mode} for mode in ('main', 'tough')]
+        self.assertEqual(stage_header_evidence([title], metadata), [
+            {**title, 'text': 'H9-6', 'source_text': '急雨行动-3', 'source': 'stage_title_metadata'}])
+        self.assertEqual(stage_header_evidence([title], metadata + [{'code': 'H9-5', 'name': title['text']}]), [])
+
+    def test_title_fallback_requires_clear_header_and_respects_visible_codes(self):
+        title = word('急雨行动-3')
+        metadata = [{'code': 'H9-6', 'name': name} for name in ('急雨行动-3', '雨', 'Rain')]
+        for words in ([word('雨')], [word('Rain')], [word('急雨行动-3', score=.79)],
+                      [word('急雨行动-3', x=350)], [word('急雨行动-3', y=230)],
+                      [word('H10-?'), title], [word('磨ERATIONH10-1'), title], [word('磨ERATION H10 - 1'), title]):
+            with self.subTest(words=words):
+                self.assertEqual(stage_header_evidence(words, metadata), [])
+        self.assertEqual([w['text'] for w in stage_header_evidence([word('H10-1'), title], metadata)], ['H10-1'])
 
     def test_metadata_rejects_ambiguity_conflicts_and_map_text(self):
         metadata = [{'code':'AB-1','name':'Same title'}]
@@ -110,6 +164,15 @@ class StateTests(unittest.TestCase):
             with self.subTest(expected=expected, text=text):
                 self.assertTrue(stage_matches(expected, [text]))
         self.assertFalse(stage_matches('剧场', ['灰石剧场']))
+
+    def test_hard_stage_codes_accept_joined_heading_fragments_with_both_boundaries(self):
+        for number, heading in enumerate(('ERATION', 'PRATION', 'PERATION'), 1):
+            code = f'H10-{number}'
+            with self.subTest(heading=heading):
+                self.assertTrue(stage_matches(code, [f'磨{heading}{code}']))
+        for text in ('AH10-1', '1H10-1', '-H10-1', '1ERATIONH10-1', '磨ERATIONH10-10', '磨PRATIONH10-1A'):
+            with self.subTest(text=text):
+                self.assertFalse(stage_matches('H10-1', [text]))
 
     def test_stage_navigation_accepts_merged_operation_title(self):
         vision = Vision.__new__(Vision)
@@ -186,9 +249,28 @@ class StateTests(unittest.TestCase):
         self.worker_case('错误关卡', 'in_battle', 'unknown', False)
 
     def test_worker_waits_through_black_transition_before_verifying(self):
-        self.worker_case('灰石剧场', 'settlement', 'full_clear', True, transition=True)
+        self.worker_case('灰石剧场', 'settlement', 'full_clear', True, transition='unknown')
 
-    def worker_case(self, visible_stage, after_state, expected_result, starts, transition=False):
+    def test_completed_copilot_waits_for_settlement_while_battle_is_still_visible(self):
+        self.worker_case('灰石剧场', 'settlement', 'full_clear', True, transition='in_battle')
+
+    def test_copilot_short_wait_honors_cancellation_and_terminal_executors(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(runner.time, 'sleep') as sleep:
+            folder = Path(temp)
+            vision = Mock()
+            vision.observe.return_value = {'state': 'in_battle'}
+            for executor in ('cancelled', 'timed_out', 'failed'):
+                result = {'executor': executor}
+                runner._finish_battle(vision, folder, result, {'kind': 'copilot'})
+                self.assertEqual(result['executor'], executor)
+                sleep.assert_not_called()
+            sleep.side_effect = lambda seconds: (folder / 'cancel').touch()
+            vision.observe.reset_mock()
+            with self.assertRaises(InterruptedError):
+                runner._finish_battle(vision, folder, {'executor': 'completed'}, {'kind': 'copilot'})
+            vision.observe.assert_called_once()
+
+    def worker_case(self, visible_stage, after_state, expected_result, starts, transition=None):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)
             source = folder / 'copilot.json'
@@ -207,13 +289,15 @@ class StateTests(unittest.TestCase):
                  patch('maa_agent.device.vision.Vision') as vision, \
                  patch.object(runner,'execute',return_value={'executor':'completed'}) as execute, \
                  patch.object(runner.time,'sleep'):
-                vision.return_value.observe.side_effect = [before,{'state':'unknown'},after] if transition else [before,after]
+                vision.return_value.observe.side_effect = [before, {'state': transition}, after] if transition else [before] + [after] * 4
                 runner.worker('abc')
                 result = json.loads((folder/'result.json').read_text(encoding='utf-8'))
                 self.assertEqual(execute.called,starts)
                 self.assertEqual(result['game_result'],expected_result)
                 self.assertEqual(result['preflight_passed'],starts)
                 if starts and not transition:
+                    self.assertEqual(vision.return_value.observe.call_count, 5)
+                    self.assertEqual(result['executor'], 'completed')
                     self.assertEqual(result['next'],'monitor_or_resume')
                 if transition:
                     self.assertEqual(result['next'],'review_result')

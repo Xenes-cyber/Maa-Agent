@@ -108,6 +108,18 @@ class PracticeTests(StrategyFixture):
         self.vision.controller.post_click.assert_not_called()
         self.assertEqual(self.invoke('poll', result['run_id'])[0], 0)
 
+    def test_failure_followed_by_zero_star_settlement_preserves_the_loss(self):
+        for stars in (0, None):
+            with self.subTest(stars=stars):
+                final = {'state': 'settlement', 'stars': stars, 'recognized_text': '行动结束'}
+                self.observe.side_effect = [stage(), stage(), FORM, FAIL, final]
+                code, result = self.run_match('--practice')
+                self.assertEqual(code, 1, result.get('error'))
+                self.assertEqual((result['executor'], result['game_result']), ('completed', 'failed'))
+                self.assertEqual(result['after']['state'], 'settlement')
+                self.assertEqual(result['practice']['attempts'][0]['game_result'], 'failed')
+                self.vision.controller.post_click.assert_not_called()
+
     def test_untrusted_direct_inputs_and_uncertain_roster_block_before_device_setup(self):
         for unsafe in [{'type': 'Click', 'rect': [1100, 600, 20, 20]},
                        {'type': 'Deploy', 'name': '未定义', 'location': [3, 2]}]:

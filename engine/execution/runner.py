@@ -212,11 +212,16 @@ def _preflight(settings, request, result):
 
 
 def _observe_after_execution(vision, folder, result, context):
-    # A successful CLI can exit during the black transition before settlement.
+    # A copilot can exit just before the battle HUD fades. Story mode already waits in settle().
+    waiting = {'unknown'}
+    if context.get('kind') == 'copilot' and not context.get('skip_story'):
+        waiting.add('in_battle')
     # Publish each frame so the last observation survives a later capture failure.
     for attempt in range(4):
         if attempt:
+            check_cancel((folder / 'cancel',))
             time.sleep(2)
+            check_cancel((folder / 'cancel',))
         if not attempt and context.get('skip_story') and result['executor'] == 'completed':
             from ..battle.workflow import settle
             proxy_options = {'save_auto_deploy': True} if context.get('save_auto_deploy') is True else {}
@@ -225,7 +230,7 @@ def _observe_after_execution(vision, folder, result, context):
             after = retain_observation(vision.observe(evidence_dir=folder, name='after'), folder, 'after')
         result['after'] = after
         write_json(folder / 'result.json', {**result, 'executor': 'running'})
-        if result['executor'] != 'completed' or after['state'] != 'unknown':
+        if result['executor'] != 'completed' or after['state'] not in waiting:
             break
     return after
 
