@@ -41,3 +41,9 @@ class MatchingTests(CliTest):
         self.assertEqual(report['assignment_conflicts'], ['第二个位置'])
         self.assertFalse(report['all_owned'] or report['support_candidate'] or report['meets_requirements'])
         self.assertEqual(report['band'], 'missing')
+
+    def test_ignored_author_defaults_do_not_trigger_inspection_or_mask_absence(self):
+        self.strategy([{'name': '甲', 'requirements': {'elite': 1, 'skill_level': -1, 'potential': -1}},
+                       {'name': '丙', 'requirements': {'level': 0}}])
+        self.assertEqual(self.lint()['inspection_needed'], [])
+        self.assertEqual(self.lint()['unknown_count'], 0)

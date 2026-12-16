@@ -38,6 +38,19 @@ def _module_difference(requirements, actual):
     return None
 
 
+def _mastery_level(actual, index):
+    if not actual or not 0 <= index < 3:
+        return None
+    if actual.get('skill_level') is not None and actual['skill_level'] < 7:
+        return actual['skill_level']
+    if actual.get('elite') in (0, 1):
+        return 7  # Known upper bound, not a stored skill reading.
+    mastery = actual.get('masteries') or []
+    if index < len(mastery) and mastery[index] is not None:
+        return 7 + mastery[index]
+    return None
+
+
 def _inspect(spec, owned, characters):
     name = spec.get('name')
     char = characters.get(name)
@@ -48,15 +61,18 @@ def _inspect(spec, owned, characters):
     index = spec.get('skill', 0) - 1
     differences = []
     for field, required in requirements.items():
-        if field in ('elite', 'level', 'skill_level') or (field == 'potentiality' and required > 1):
+        if field in ('elite', 'level', 'skill_level', 'potentiality', 'potential'):
+            if required <= (1 if field in ('potentiality', 'potential') else 0):
+                continue
             value = actual.get(field) if actual else None
+            if actual and field in ('potential', 'potentiality'):
+                value = actual.get('potentiality', actual.get('potential'))
             if field == 'level' and actual and requirements.get('elite') is not None:
                 required_elite = requirements['elite']
                 if actual.get('elite') is not None and actual['elite'] > required_elite:
                     continue
             if field == 'skill_level' and required > 7:
-                mastery = actual.get('masteries') if actual else None
-                value = 7 + mastery[index] if isinstance(mastery, list) and 0 <= index < len(mastery) and mastery[index] is not None else None
+                value = _mastery_level(actual, index)
             if value is None or value < required:
                 differences.append({'field': field, 'required': required, 'actual': value,
                                     'status': 'unknown' if value is None else 'below_requirement'})
@@ -72,7 +88,7 @@ def _inspect(spec, owned, characters):
         required_elite = int(phase[-1]) if isinstance(phase, str) and phase.startswith('PHASE_') else None
         if required_elite is not None and actual and actual.get('elite') is not None and actual['elite'] < required_elite:
             differences.append({'field': 'skill_unlock', 'required': required_elite, 'actual': actual['elite'], 'status': 'below_requirement'})
-    meaningful = any(type(value) is int and value > (1 if field == 'potentiality' else 0)
+    meaningful = any(type(value) is int and value > (1 if field in ('potentiality', 'potential') else 0)
                      for field, value in requirements.items())
     return {'name': name, 'owned': actual is not None,
             'elite': actual.get('elite') if actual else None, 'level': actual.get('level') if actual else None,

@@ -224,7 +224,7 @@ def decode_content(row):
                not isinstance(o.get('requirements', {}), dict) for o in specs):
             raise ValueError('operator names and requirements need review')
         if any(type(required) is not int for spec in specs for field, required in spec.get('requirements', {}).items()
-               if field in ('elite', 'level', 'skill_level', 'module', 'module_level', 'potentiality')):
+               if field in ('elite', 'level', 'skill_level', 'module', 'module_level', 'potentiality', 'potential')):
             raise ValueError('training requirements require integer values')
         if any(type(spec.get('skill', 1)) is not int for spec in specs):
             raise ValueError('skill indices require integers')

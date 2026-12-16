@@ -120,8 +120,20 @@ def sync(source=None, directory=None, *, resume=False):
 
 
 def character_index(directory=None):
-    return {char['name']: {**char, 'id': key} for key, char in table('character_table', directory, False).items()
-            if isinstance(char, dict) and char.get('name')}
+    # For example, the stage trap named 阿米娅 must never hide the recruitable operator.
+    result = {}
+    for key, char in table('character_table', directory, False).items():
+        if not isinstance(char, dict) or not char.get('name'):
+            continue
+        entry = {**char, 'id': key}
+        previous = result.get(char['name'])
+        if previous is None or _character_rank(entry) < _character_rank(previous):
+            result[char['name']] = entry
+    return result
+
+
+def _character_rank(char):
+    return system_entity(char), bool(char.get('isNotObtainable')), char['id']
 
 
 def system_entity(char):
