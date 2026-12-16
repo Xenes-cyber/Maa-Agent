@@ -23,8 +23,9 @@ _UID_ROI_PREFIX_RE = re.compile(r'(?ai:^U?ID(?:\s*[:：]|\s+(?=[0-9*])))')
 UID_IN_TEXT_RE = re.compile(r'((?ai:U?ID)[\s_:：-]*)?([0-9](?:[\s-]*[0-9]){5,})')
 _DATE_OR_UID_RE = re.compile(
     r'(?P<label>(?ai:U?ID)[\s_:：-]*)(?P<labeled_digits>[0-9](?:[\s-]*[0-9]){5,})'
-    r'|(?P<timestamp>(?<!\d)(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])'
-    r'(?:[T\s](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?(?!\d))'
+    r'|(?P<timestamp>(?<!\d)(?<!\d-)(?<!\d-\s)(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])'
+    r'(?:[T\s](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?'
+    r'(?!\d)(?!\s*-\d)(?!-\s*\d))'
     r'|(?P<bare_digits>[0-9](?:[\s-]*[0-9]){5,})'
 )
 _DIAGNOSTIC_FIELDS = {'error', 'errors', 'detail', 'message', 'reason', 'warnings', 'diagnostics'}
@@ -153,44 +154,68 @@ def _spatial_word_entries(words: Sequence[Any]) -> list[tuple[int, tuple[float, 
     return entries
 
 
-def _adjacent_boxes(
+def _same_row(
     first: tuple[float, float, float, float],
     second: tuple[float, float, float, float],
 ) -> bool:
-    x0, y0, w0, h0 = first
-    x1, y1, w1, h1 = second
+    _, y0, _, h0 = first
+    _, y1, _, h1 = second
     cy0, cy1 = y0 + h0 / 2, y1 + h1 / 2
-    if abs(cy0 - cy1) > max(min(h0, h1) * 0.75, 12.0):
-        return False
-    horizontal_gap = max(x0, x1) - min(x0 + w0, x1 + w1)
-    return horizontal_gap <= max(80.0, max(h0, h1) * 3.0)
+    return abs(cy0 - cy1) <= max(min(h0, h1) * 0.6, 10.0)
 
 
 def _horizontal_segments(
     entries: Sequence[tuple[int, tuple[float, float, float, float] | None, str]],
 ) -> list[list[tuple[int, tuple[float, float, float, float] | None, str]]]:
-    """Group nearby, vertically aligned words into order-invariant local segments."""
+    """Build order-invariant, non-chaining local horizontal runs seeded at each word."""
     boxed: list[tuple[int, tuple[float, float, float, float], str]] = [
         (index, box, text) for index, box, text in entries if box is not None
     ]
     segments: list[list[tuple[int, tuple[float, float, float, float] | None, str]]] = []
-    visited = [False] * len(boxed)
-    for start in range(len(boxed)):
-        if visited[start]:
+    seen: set[tuple[int, ...]] = set()
+    for seed in boxed:
+        seed_idx, seed_box, _ = seed
+        seed_cy = seed_box[1] + seed_box[3] / 2
+        row = [item for item in boxed if _same_row(seed_box, item[1])]
+        row.sort(key=lambda item: (item[1][0], abs(item[1][1] + item[1][3] / 2 - seed_cy), item[0]))
+        # Keep non-stacked horizontal progression, preferring words vertically closest to the seed.
+        clean: list[tuple[int, tuple[float, float, float, float], str]] = []
+        for item in row:
+            if not clean:
+                clean.append(item)
+                continue
+            prev_box = clean[-1][1]
+            cur_box = item[1]
+            overlap_x = min(prev_box[0] + prev_box[2], cur_box[0] + cur_box[2]) - max(prev_box[0], cur_box[0])
+            if overlap_x > min(prev_box[2], cur_box[2]) * 0.35:
+                prev_dist = abs(prev_box[1] + prev_box[3] / 2 - seed_cy)
+                cur_dist = abs(cur_box[1] + cur_box[3] / 2 - seed_cy)
+                if item[0] == seed_idx or (clean[-1][0] != seed_idx and cur_dist < prev_dist):
+                    clean[-1] = item
+                continue
+            clean.append(item)
+        pos = next((i for i, item in enumerate(clean) if item[0] == seed_idx), None)
+        if pos is None:
             continue
-        visited[start] = True
-        stack = [start]
-        component: list[tuple[int, tuple[float, float, float, float], str]] = []
-        while stack:
-            current = stack.pop()
-            component.append(boxed[current])
-            cur_box = boxed[current][1]
-            for nxt in range(len(boxed)):
-                if not visited[nxt] and _adjacent_boxes(cur_box, boxed[nxt][1]):
-                    visited[nxt] = True
-                    stack.append(nxt)
-        component.sort(key=lambda item: (item[1][0], item[1][1]))
-        segments.append(list(component))
+        left = pos
+        while left > 0:
+            prev_box, cur_box = clean[left - 1][1], clean[left][1]
+            gap = cur_box[0] - (prev_box[0] + prev_box[2])
+            if gap > max(80.0, max(prev_box[3], cur_box[3]) * 3.0):
+                break
+            left -= 1
+        right = pos
+        while right + 1 < len(clean):
+            cur_box, next_box = clean[right][1], clean[right + 1][1]
+            gap = next_box[0] - (cur_box[0] + cur_box[2])
+            if gap > max(80.0, max(cur_box[3], next_box[3]) * 3.0):
+                break
+            right += 1
+        run = clean[left:right + 1]
+        key = tuple(item[0] for item in run)
+        if key not in seen:
+            seen.add(key)
+            segments.append(list(run))
     segments.sort(key=lambda seg: (seg[0][1][1], seg[0][1][0]) if seg[0][1] is not None else (0.0, 0.0))
     for entry in entries:
         if entry[1] is None:

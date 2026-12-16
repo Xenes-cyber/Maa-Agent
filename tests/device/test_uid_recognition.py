@@ -61,6 +61,10 @@ class UidToolsTests(unittest.TestCase):
         self.assertEqual(uid.redact_uid_text('数据已更新，请同步 2026-12-16'), '数据已更新，请同步 2026-12-16')
         self.assertEqual(uid.redact_uid_text('at 2026-12-16 14:28:03 saw 1234-5678'),
                          'at 2026-12-16 14:28:03 saw ****')
+        for extended in ('2026-12-16-78', '2026-12-16-1234', '12-2026-12-16'):
+            self.assertEqual(uid.redact_uid_text(extended), '****')
+            self.assertTrue(uid.has_uid_in_text(extended))
+        self.assertEqual(uid.redact_uid_text('2026-12-16 - 2026-12-18'), '2026-12-16 - 2026-12-18')
 
     def test_nested_diagnostics_hide_bare_and_split_ocr_without_changing_task_facts(self):
         split = DIGITS[:4] + ' ' + DIGITS[4:]
