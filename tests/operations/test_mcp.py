@@ -107,6 +107,11 @@ class McpTests(CliTest):
                              'words': [word(digits, (430, 315, 130, 20))]}),
             ('unknown_preredacted', {'state': 'unknown', 'recognized_text': '****',
                                      'words': [word('****', (30, 615, 180, 24))]}),
+            ('unknown_reversed_split', {'state': 'unknown', 'recognized_text': '5678\nID:1234',
+                                        'words': [word('5678', (122, 620, 50, 22)),
+                                                  word('ID:1234', (30, 620, 90, 22))]}),
+            ('unknown_extending_box_preredacted', {'state': 'unknown', 'recognized_text': '****',
+                                                   'words': [word('****', (278, 620, 160, 22))]}),
         )
         with patch.dict(os.environ, MAA_AGENT_VERIFIED_UID_ROI='400,300,200,50'), \
                 patch.object(mcp, 'png_bytes', return_value=b'png') as encode:
@@ -118,10 +123,14 @@ class McpTests(CliTest):
                         result, actual = self.tools.call(name, {'image': True, 'full': True})
                         self.assertEqual(actual, b'png')
                         self.assertNotIn(digits, json.dumps(result))
+                        self.assertNotIn('1234', json.dumps(result))
+                        self.assertNotIn('5678', json.dumps(result))
                         encode.assert_called_with(image.copy.return_value)
                     image.__setitem__.assert_not_called()
                     image.copy.return_value.__setitem__.assert_any_call((slice(610, 662), slice(20, 300)), 0)
                     image.copy.return_value.__setitem__.assert_any_call((slice(300, 350), slice(400, 600)), 0)
+                    if label == 'unknown_extending_box_preredacted':
+                        image.copy.return_value.__setitem__.assert_any_call((slice(620, 642), slice(278, 438)), 0)
 
     def test_settlement_pixels_and_ocr_come_from_the_original_frame(self):
         source = {'state': 'settlement', 'screenshot': 'ignore.png', 'words': [word('1' * 8)]}

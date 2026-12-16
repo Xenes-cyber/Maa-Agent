@@ -10,7 +10,7 @@ from zipfile import ZipFile
 from maa_agent.accounts import account, roster
 from maa_agent.artifacts import observations, retention
 from maa_agent.device.recognition import uid
-from maa_agent.device.vision import Vision
+from maa_agent.device.vision import ReadOnlyCapture, Vision
 from maa_agent.errors import InterventionRequired
 from maa_agent.execution import isolation, runner
 from maa_agent.operations import support
@@ -154,13 +154,16 @@ class UidCliTests(UidFixture):
 
     def test_account_uid_aliases_stop_before_creating_any_run(self):
         self.replace(account, 'RUNS', self.root / 'runs')
+        spaced = f'{DIGITS[:4]} {DIGITS[4:]}'
         with patch.object(account, 'check_cancel', side_effect=InterruptedError):
-            for name in (DIGITS, 'uid_' + DIGITS, 'ID_' + DIGITS, 'my_UID-' + DIGITS):
+            for name in (DIGITS, spaced, 'uid_' + DIGITS, 'ID_' + DIGITS, 'my_UID-' + DIGITS,
+                         'UID ' + spaced, 'ID: ' + spaced, 'my_UID-' + spaced):
                 for command in ('verify-uid', 'sync-account'):
-                    with self.subTest(command=command, alias=name[:3]):
+                    with self.subTest(command=command, alias=name[:6]):
                         code, data = self.invoke(command, '--account', name)
                         self.assertIn(code, (2, 3))
                         self.assert_private(json.dumps(data))
+                        self.assertNotIn(spaced, json.dumps(data))
                         self.assertFalse(account.RUNS.exists())
         self.device.assert_not_called()
 
@@ -237,6 +240,13 @@ class HomePrivacyTests(UidFixture):
             ('unknown_with_split_roi_digits', {'state': 'unknown', 'recognized_text': DIGITS[:5] + '\n' + DIGITS[5:],
                                                'words': [word(DIGITS[:5], (25, 620, 80, 22)),
                                                          word(DIGITS[5:], (110, 620, 80, 22))]}),
+            ('unknown_reversed_split_roi', {'state': 'unknown', 'recognized_text': DIGITS[5:] + '\nID:' + DIGITS[:5],
+                                            'words': [word(DIGITS[5:], (122, 620, 50, 22)),
+                                                      word('ID:' + DIGITS[:5], (30, 620, 90, 22))]}),
+            ('unknown_extending_box', {'state': 'unknown', 'recognized_text': 'ID:' + DIGITS,
+                                       'words': [word('ID:' + DIGITS, (278, 620, 160, 22))]}),
+            ('unknown_spaced_home_cue', {'state': 'unknown', 'recognized_text': '公开 招募',
+                                         'words': [word('招募', (1000, 479, 50, 25)), word('公开', (950, 479, 50, 25))]}),
             ('unknown_with_bare_roi_digits', {'state': 'unknown', 'recognized_text': DIGITS + '\n' + OTHER,
                                               'words': [word(DIGITS, (25, 620, 160, 22)), word(OTHER, (420, 312, 160, 22))]}),
             ('unknown_with_partial_home_labels', {'state': 'unknown', 'recognized_text': '公开招募\n干员',
@@ -249,13 +259,22 @@ class HomePrivacyTests(UidFixture):
                     code, data = self.invoke(*args)
                     self.assertEqual(code, 0)
                     self.assert_private(json.dumps(data))
+                    if label == 'unknown_reversed_split_roi':
+                        self.assertNotIn(DIGITS[:5], json.dumps(data))
+                        self.assertNotIn(DIGITS[5:], json.dumps(data))
                 image, pil = MagicMock(), Mock()
                 with patch.dict('sys.modules', {'PIL': pil}):
                     observations.save_observation(image, frame, self.root, self.root, name=label)
-                self.assert_private((self.root / f'{label}.json').read_text(encoding='utf-8'))
+                saved_text = (self.root / f'{label}.json').read_text(encoding='utf-8')
+                self.assert_private(saved_text)
+                if label == 'unknown_reversed_split_roi':
+                    self.assertNotIn(DIGITS[:5], saved_text)
+                    self.assertNotIn(DIGITS[5:], saved_text)
                 masked = image.copy.return_value
                 masked.__setitem__.assert_any_call((slice(610, 662), slice(20, 300)), 0)
                 masked.__setitem__.assert_any_call((slice(300, 350), slice(400, 600)), 0)
+                if label == 'unknown_extending_box':
+                    masked.__setitem__.assert_any_call((slice(620, 642), slice(278, 438)), 0)
                 run_dir = self.root / f'copilot-{label}'
                 self.save(run_dir / 'request.json', {'context': {'kind': 'copilot', 'expected_stage': '1-7'}})
                 with patch.object(runner, 'run_folder', return_value=run_dir), \
@@ -264,7 +283,55 @@ class HomePrivacyTests(UidFixture):
                     runner.worker('abc')
                     run.assert_not_called()
                 for name in ('before.json', 'result.json'):
-                    self.assert_private((run_dir / name).read_text(encoding='utf-8'))
+                    text = (run_dir / name).read_text(encoding='utf-8')
+                    self.assert_private(text)
+                    if label == 'unknown_reversed_split_roi':
+                        self.assertNotIn(DIGITS[:5], text)
+                        self.assertNotIn(DIGITS[5:], text)
+
+    def test_pixel_only_captures_mask_uid_regions_on_disk_while_preserving_in_memory_frame(self):
+        class Frame:
+            shape = (720, 1280, 3)
+
+            def __init__(self):
+                self.masked = set()
+
+            def copy(self):
+                return Frame()
+
+            def __setitem__(self, region, value):
+                y, x = region
+                self.masked.add((x.start, y.start, x.stop, y.stop, value))
+
+            def __getitem__(self, item):
+                return self
+
+        frame = Frame()
+        controller = Mock()
+        controller.post_screencap.return_value = Mock(done=True, succeeded=True, get=lambda: frame)
+
+        # Vision.pixels(save=True) masks on disk and keeps Vision.last_image untouched.
+        vision = Vision.__new__(Vision)
+        vision.settings, vision.controller = self.settings, controller
+        pil = Mock()
+        with patch.dict('sys.modules', {'PIL': pil}):
+            vision.pixels(save=True, evidence_dir=self.root)
+        saved_pixels = pil.Image.fromarray.call_args.args[0]
+        self.assertEqual(saved_pixels.masked, {(20, 610, 300, 662, 0), (400, 300, 600, 350, 0)})
+        self.assertIs(vision.last_image, frame)
+        self.assertFalse(frame.masked)
+
+        # ReadOnlyCapture.capture masks on disk and passes raw frame to inspect_frame.
+        reader = ReadOnlyCapture.__new__(ReadOnlyCapture)
+        reader.settings, reader.controller = self.settings, controller
+        inspected = []
+        pil = Mock()
+        with patch.dict('sys.modules', {'PIL': pil}):
+            reader.capture(self.root / 'raw.png', inspect_frame=lambda img: inspected.append(img) or {'ok': True})
+        saved_raw = pil.Image.fromarray.call_args.args[0]
+        self.assertEqual(saved_raw.masked, {(20, 610, 300, 662, 0), (400, 300, 600, 350, 0)})
+        self.assertIs(inspected[0], frame)
+        self.assertFalse(frame.masked)
 
 
 class OfflineAccountTests(UidFixture):

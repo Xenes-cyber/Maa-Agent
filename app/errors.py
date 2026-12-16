@@ -3,6 +3,11 @@ import re
 from subprocess import TimeoutExpired
 
 _UID_MASKED = re.compile(r'^[1-9][0-9]\*{4}[0-9]{2}$')
+_UID_ALIAS = re.compile(
+    r'^[0-9](?:[\s-]*[0-9]){5,15}$'
+    r'|(?:^|[\W_])[Uu]?[Ii][Dd][\s_:：-]*[0-9](?:[\s_-]*[0-9]){5,15}(?![0-9])'
+)
+_UID_SIX_DIGITS = re.compile(r'[0-9]{6}')
 
 
 class CommandError(ValueError):
@@ -112,7 +117,14 @@ def saved_error_code(result):
 def uid_verified(result):
     frames, states = result.get('frames_checked'), result.get('page_states')
     observed, expected = result.get('observed_uid_masked'), result.get('expected_uid_masked')
-    return (result.get('status') == 'matched' and result.get('can_write') is True
+    account, reason, roi = result.get('account'), result.get('reason'), result.get('roi')
+    valid_roi = (isinstance(roi, (list, tuple)) and len(roi) == 4 and all(type(n) is int for n in roi)
+                 and 0 < roi[2] <= 500 and 0 < roi[3] <= 110
+                 and 0 <= roi[0] <= 1280 - roi[2] and 0 <= roi[1] <= 720 - roi[3])
+    return (isinstance(account, str) and bool(account.strip()) and not _UID_ALIAS.search(account.strip())
+            and isinstance(reason, str) and bool(reason.strip()) and not _UID_SIX_DIGITS.search(reason)
+            and valid_roi
+            and result.get('status') == 'matched' and result.get('can_write') is True
             and result.get('game_input') is False
             and isinstance(observed, str) and bool(_UID_MASKED.fullmatch(observed))
             and isinstance(expected, str) and bool(_UID_MASKED.fullmatch(expected))

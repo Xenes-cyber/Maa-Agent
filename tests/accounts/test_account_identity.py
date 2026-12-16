@@ -13,7 +13,8 @@ from tests.regression_helpers import IsolatedTest
 
 
 def matched(**fields):
-    return {'status': 'matched', 'can_write': True, 'game_input': False, 'binding_source': 'roster',
+    return {'account': 'alice', 'status': 'matched', 'can_write': True, 'reason': 'uid_matched',
+            'game_input': False, 'binding_source': 'roster', 'roi': [20, 610, 280, 52],
             'observed_uid_masked': '12****78', 'expected_uid_masked': '12****78',
             'page_states': ['home', 'home'], 'frames_checked': 2, **fields}
 
@@ -26,6 +27,9 @@ class UidExitTests(unittest.TestCase):
         for result in ({}, {'status': 'matched'}, dict(match, can_write=1), dict(match, can_write=False),
                        dict(match, error='failed'), dict(match, error_code='intervention_required'),
                        dict(match, error_code=None), dict(match, error_code=''),
+                       dict(match, account=''), dict(match, account='UID 1234 5678'),
+                       dict(match, reason=''), dict(match, reason='seen 123456'),
+                       dict(match, roi=[0, 0, 0, 10]), dict(match, roi=[0, 0, 501, 10]),
                        dict(match, game_input=True), dict(match, binding_source='none'), matched(binding_source='other'),
                        matched(observed_uid_masked=None), matched(expected_uid_masked=None),
                        matched(observed_uid_masked='12345678'), matched(expected_uid_masked='01****78'),
@@ -33,8 +37,8 @@ class UidExitTests(unittest.TestCase):
                        matched(frames_checked=1), matched(frames_checked=True), matched(page_states=['home']),
                        matched(page_states=['home', 'battle']), matched(page_states=None),
                        *({k: v for k, v in match.items() if k != field}
-                         for field in ('game_input', 'observed_uid_masked', 'expected_uid_masked',
-                                       'frames_checked', 'page_states', 'binding_source')),
+                         for field in ('account', 'reason', 'roi', 'game_input', 'observed_uid_masked',
+                                       'expected_uid_masked', 'frames_checked', 'page_states', 'binding_source')),
                        dict(match, status='mismatch'), {'status': 'unbound'}):
             with self.subTest(result=result):
                 self.assertEqual(result_exit(result, 'verify-uid'), 3)
@@ -238,6 +242,24 @@ class AccountIdentityTests(IsolatedTest):
                         with self.assertRaises(InterventionRequired) as caught:
                             verify(self.settings, 'alice', **hooks)
                         self.assertEqual(str(caught.exception), 'identity_not_verified: uid recognition failed')
+
+    def test_observer_intervention_reason_and_existing_error_code_are_preserved(self):
+        self.save(self.roster, {'account': self.metadata})
+        with self.assertRaises(InterventionRequired) as caught:
+            identity.guard_account_write(
+                self.settings, 'alice',
+                observer=Mock(side_effect=InterventionRequired('battle_active: saw 12345678')),
+            )
+        self.assertIn('battle_active:', str(caught.exception))
+        self.assertNotIn('12345678', str(caught.exception))
+        result = identity.verify_account_uid(
+            self.settings, 'alice',
+            observer=Mock(return_value=[]),
+            evaluator=Mock(return_value={'status': 'missing', 'can_write': False, 'error_code': 'environment'}),
+        )
+        self.assertEqual(result['error_code'], 'environment')
+        self.assertEqual(result_exit(result, 'verify-uid'), 3)
+        self.assertEqual(result['error_code'], 'environment')
 
     def test_pinned_binding_rejects_drift_before_or_during_observation(self):
         self.save(self.roster, {'account': self.metadata})

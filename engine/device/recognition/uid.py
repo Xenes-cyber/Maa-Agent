@@ -1,6 +1,7 @@
 """Read home UID labels in memory and report only masked account identities."""
 import hashlib
 import json
+import math
 import re
 from collections.abc import Mapping, Sequence
 from itertools import combinations
@@ -10,11 +11,15 @@ DEFAULT_HOME_UID_ROI: tuple[int, int, int, int] = (20, 610, 280, 52)
 MIN_UID_CONFIDENCE: float = 0.9
 UID_DIGITS_RE = re.compile(r'^[1-9][0-9]{5,15}$')
 UID_MASKED_RE = re.compile(r'^[1-9][0-9]\*{4}[0-9]{2}$')
-UID_ALIAS_RE = re.compile(r'^[0-9]{6,16}$|(?:^|[\W_])[Uu]?[Ii][Dd][\s_:：-]*[0-9]{6,16}(?![0-9])')
+UID_ALIAS_RE = re.compile(
+    r'^[0-9](?:[\s-]*[0-9]){5,15}$'
+    r'|(?:^|[\W_])[Uu]?[Ii][Dd][\s_:：-]*[0-9](?:[\s_-]*[0-9]){5,15}(?![0-9])'
+)
 _UID_LABEL = re.compile(r'((?ai:U?ID)\s*[:：]?\s*)([1-9][0-9]{5,15})')
 _UID_SPACED_LABEL = re.compile(r'(?ai:U?ID)[\s_:：-]*[0-9](?:\s*[0-9]){5,}')
 _UID_MASKED_LABEL = re.compile(r'(?ai:U?ID)\s*[:：]?\s*(?:[1-9][0-9]\*{4}[0-9]{2}|\*{4})')
 _UID_PREFIX_RE = re.compile(r'^(?ai:U?ID)\s*[:：]?$')
+_UID_ROI_PREFIX_RE = re.compile(r'(?ai:^U?ID\s*[:：])')
 UID_IN_TEXT_RE = re.compile(r'((?ai:U?ID)[\s_:：-]*)?([0-9](?:\s*[0-9]){5,})')
 _DIAGNOSTIC_FIELDS = {'error', 'errors', 'detail', 'message', 'reason', 'warnings', 'diagnostics'}
 _HOME_OCR_FIELDS = {'recognized_text', 'words', 'stage_text', 'matches'}
@@ -82,15 +87,83 @@ def redact_uid_text(text: str) -> str:
     return UID_IN_TEXT_RE.sub(replace, text)
 
 
-def _box_overlaps(box: object, regions: Sequence[tuple[int, int, int, int]]) -> bool:
+def _valid_box(box: object) -> tuple[float, float, float, float] | None:
     if (not isinstance(box, (list, tuple)) or len(box) != 4
             or not all(isinstance(n, (int, float)) and not isinstance(n, bool) for n in box)):
+        return None
+    bx, by, bw, bh = box
+    return (float(bx), float(by), float(bw), float(bh)) if bw > 0 and bh > 0 else None
+
+
+def _clamp_box(box: object) -> tuple[int, int, int, int] | None:
+    parsed = _valid_box(box)
+    if parsed is None:
+        return None
+    bx, by, bw, bh = parsed
+    x0 = max(0, min(1280, math.floor(bx)))
+    y0 = max(0, min(720, math.floor(by)))
+    x1 = max(0, min(1280, math.ceil(bx + bw)))
+    y1 = max(0, min(720, math.ceil(by + bh)))
+    return (x0, y0, x1 - x0, y1 - y0) if x1 > x0 and y1 > y0 else None
+
+
+def _box_overlaps(box: object, regions: Sequence[tuple[int, int, int, int]]) -> bool:
+    parsed = _valid_box(box)
+    if parsed is None:
         return False
-    x, y, w, h = box
-    return w > 0 and h > 0 and any(
+    x, y, w, h = parsed
+    return any(
         x < left + width and x + w > left and y < top + height and y + h > top
         for left, top, width, height in regions
     )
+
+
+def _box_contained(box: tuple[int, int, int, int], regions: Sequence[tuple[int, int, int, int]]) -> bool:
+    x, y, w, h = box
+    return any(
+        left <= x and x + w <= left + width and top <= y and y + h <= top + height
+        for left, top, width, height in regions
+    )
+
+
+def _spatial_word_entries(words: Sequence[Any]) -> list[tuple[int, tuple[float, float, float, float] | None, str]]:
+    entries: list[tuple[int, tuple[float, float, float, float] | None, str]] = []
+    for index, word in enumerate(words):
+        if isinstance(word, str) and word:
+            entries.append((index, None, word))
+        elif isinstance(word, Mapping) and isinstance(word.get('text'), str) and word['text']:
+            entries.append((index, _valid_box(word.get('box')), word['text']))
+    return entries
+
+
+def _line_sorted_entries(
+    entries: Sequence[tuple[int, tuple[float, float, float, float] | None, str]],
+) -> list[tuple[int, tuple[float, float, float, float] | None, str]]:
+    boxed: list[tuple[int, tuple[float, float, float, float], str]] = [
+        (index, box, text) for index, box, text in entries if box is not None
+    ]
+    if not boxed:
+        return list(entries)
+    boxed.sort(key=lambda item: (item[1][1] + item[1][3] / 2, item[1][0]))
+    lines: list[list[tuple[int, tuple[float, float, float, float], str]]] = []
+    for entry in boxed:
+        box = entry[1]
+        cy = box[1] + box[3] / 2
+        placed = False
+        for line in lines:
+            ref = line[0][1]
+            if abs(cy - (ref[1] + ref[3] / 2)) <= max(min(box[3], ref[3]) * 0.75, 12.0):
+                line.append(entry)
+                placed = True
+                break
+        if not placed:
+            lines.append([entry])
+    ordered: list[tuple[int, tuple[float, float, float, float] | None, str]] = []
+    for line in lines:
+        line.sort(key=lambda item: item[1][0])
+        ordered.extend(line)
+    ordered.extend(entry for entry in entries if entry[1] is None)
+    return ordered
 
 
 def _observation_texts(observation: Mapping[str, Any]) -> list[str]:
@@ -103,14 +176,12 @@ def _observation_texts(observation: Mapping[str, Any]) -> list[str]:
         texts.extend(line for line in stage_text if isinstance(line, str) and line)
     words = observation.get('words')
     if isinstance(words, Sequence) and not isinstance(words, (str, bytes)):
-        word_lines: list[str] = []
-        for word in words:
-            if isinstance(word, str) and word:
-                word_lines.append(word)
-            elif isinstance(word, Mapping) and isinstance(word.get('text'), str) and word['text']:
-                word_lines.append(word['text'])
-        if word_lines:
-            texts.append('\n'.join(word_lines))
+        entries = _spatial_word_entries(words)
+        if entries:
+            texts.append('\n'.join(text for _, _, text in entries))
+            ordered = _line_sorted_entries(entries)
+            texts.append(' '.join(text for _, _, text in ordered))
+            texts.append('\n'.join(text for _, _, text in ordered))
     return texts
 
 
@@ -119,34 +190,66 @@ def _observation_has_uid_label(observation: Mapping[str, Any]) -> bool:
                for text in _observation_texts(observation))
 
 
+def _uid_word_indices(
+    words: Sequence[Any],
+    regions: Sequence[tuple[int, int, int, int]],
+) -> set[int]:
+    """Identify every word overlapping UID regions or forming a UID label/run."""
+    matched: set[int] = set()
+    entries = _spatial_word_entries(words)
+    for index, box, text in entries:
+        stripped = text.strip()
+        if (box is not None and _box_overlaps(box, regions)
+                or stripped == '****'
+                or _UID_LABEL.search(text) or _UID_SPACED_LABEL.search(text)
+                or _UID_MASKED_LABEL.search(text) or UID_IN_TEXT_RE.search(text)
+                or UID_MASKED_RE.fullmatch(stripped)):
+            matched.add(index)
+    ordered = _line_sorted_entries(entries)
+    for start in range(len(ordered)):
+        for span in (2, 3):
+            if start + span > len(ordered):
+                continue
+            group = ordered[start:start + span]
+            joined = ' '.join(text.strip() for _, _, text in group)
+            if _UID_LABEL.search(joined) or _UID_SPACED_LABEL.search(joined) or _UID_MASKED_LABEL.search(joined):
+                matched.update(index for index, _, _ in group)
+    return matched
+
+
 def _observation_has_home_uid_evidence(
     observation: Mapping[str, Any],
     regions: Sequence[tuple[int, int, int, int]],
 ) -> bool:
     words = observation.get('words')
     if isinstance(words, Sequence) and not isinstance(words, (str, bytes)):
-        roi_texts: list[str] = []
-        for word in words:
-            if not isinstance(word, Mapping) or not _box_overlaps(word.get('box'), regions):
-                continue
-            text = word.get('text')
-            if not isinstance(text, str):
-                continue
+        roi_entries: list[tuple[int, tuple[float, float, float, float], str]] = []
+        for index, box, text in _spatial_word_entries(words):
             stripped = text.strip()
-            if (stripped == '****' or UID_IN_TEXT_RE.search(text)
-                    or _UID_PREFIX_RE.fullmatch(stripped) or UID_MASKED_RE.fullmatch(stripped)):
+            if stripped == '****' or UID_MASKED_RE.fullmatch(stripped):
+                return True
+            if box is None or not _box_overlaps(box, regions):
+                continue
+            if (UID_IN_TEXT_RE.search(text)
+                    or _UID_PREFIX_RE.fullmatch(stripped) or _UID_ROI_PREFIX_RE.search(stripped)):
                 return True
             if stripped:
-                roi_texts.append(stripped)
-        if roi_texts and UID_IN_TEXT_RE.search(' '.join(roi_texts)):
-            return True
+                roi_entries.append((index, box, stripped))
+        if roi_entries:
+            by_line = _line_sorted_entries(roi_entries)
+            by_x = sorted(roi_entries, key=lambda item: (item[1][0], item[1][1]))
+            for ordered in (by_line, by_x):
+                joined = ' '.join(text for _, _, text in ordered)
+                if UID_IN_TEXT_RE.search(joined) or _UID_SPACED_LABEL.search(joined) or _UID_LABEL.search(joined):
+                    return True
     combined = '\n'.join(_observation_texts(observation))
     if not combined:
         return False
+    compact = re.sub(r'\s+', '', combined)
     state = observation.get('state')
-    if state in ('unknown', None) and any(cue in combined for cue in _HOME_STRONG_CUES):
+    if state in ('unknown', None) and any(cue in compact for cue in _HOME_STRONG_CUES):
         return True
-    return sum(cue in combined for cue in _HOME_TEXT_CUES) >= 2
+    return sum(cue in compact for cue in _HOME_TEXT_CUES) >= 2
 
 
 def protected_uid_rois(
@@ -177,6 +280,26 @@ def protected_uid_rois(
     return ()
 
 
+def protected_mask_boxes(
+    observation: Mapping[str, Any],
+    rois: Sequence[tuple[int, int, int, int]],
+) -> tuple[tuple[int, int, int, int], ...]:
+    """Expand fixed UID ROIs with any UID word boxes that extend past ROI bounds."""
+    base = list(dict.fromkeys((DEFAULT_HOME_UID_ROI, *rois)))
+    extra: list[tuple[int, int, int, int]] = []
+    words = observation.get('words')
+    if isinstance(words, Sequence) and not isinstance(words, (str, bytes)):
+        indices = _uid_word_indices(words, base)
+        for index in indices:
+            word = words[index]
+            if not isinstance(word, Mapping):
+                continue
+            clamped = _clamp_box(word.get('box'))
+            if clamped is not None and not _box_contained(clamped, base):
+                extra.append(clamped)
+    return tuple(dict.fromkeys((*base, *extra)))
+
+
 def redact_diagnostics(value: Any) -> Any:
     """Redact error payloads at any depth while preserving task IDs, times and quantities."""
     def clean(item, diagnostic):
@@ -204,20 +327,36 @@ def redact_home_observation(observation: Mapping[str, Any], roi: tuple[int, int,
     text = observation.get('recognized_text', '')
     hidden = {match[2] for match in _UID_LABEL.finditer(text)}
     regions = (DEFAULT_HOME_UID_ROI, roi)
-    for word in words:
-        if isinstance(word, str) or not isinstance(word, Mapping):
-            continue
-        if _box_overlaps(word.get('box'), regions):
-            stripped = str(word.get('text', '')).strip()
-            if stripped:
-                hidden.add(stripped)
+    indices = _uid_word_indices(words, regions) if isinstance(words, Sequence) and not isinstance(words, (str, bytes)) else set()
+    for index in indices:
+        word = words[index]
+        raw = word if isinstance(word, str) else word.get('text', '') if isinstance(word, Mapping) else ''
+        stripped = str(raw).strip()
+        if stripped:
+            hidden.add(stripped)
+    substrings = sorted(
+        (token for token in hidden if sum(ch.isdigit() for ch in token) >= 3 or _UID_ROI_PREFIX_RE.search(token)),
+        key=len, reverse=True,
+    )
 
-    def safe(text):
-        return '****' if text.strip() in hidden else redact_uid_text(text)
+    def safe(line: str) -> str:
+        if line.strip() in hidden:
+            return '****'
+        cleaned = line
+        for token in substrings:
+            cleaned = cleaned.replace(token, '****')
+        return redact_uid_text(cleaned)
 
-    if 'words' in result:
-        result['words'] = [safe(word) if isinstance(word, str) else {**word, 'text': safe(word['text'])}
-                           for word in words]
+    if 'words' in result and isinstance(words, Sequence) and not isinstance(words, (str, bytes)):
+        redacted_words: list[Any] = []
+        for idx, word in enumerate(words):
+            if isinstance(word, str):
+                redacted_words.append('****' if idx in indices else safe(word))
+            elif isinstance(word, Mapping):
+                redacted_words.append({**word, 'text': '****' if idx in indices else safe(str(word.get('text', '')))})
+            else:
+                redacted_words.append(word)
+        result['words'] = redacted_words
     if 'recognized_text' in result:
         result['recognized_text'] = '\n'.join(safe(line) for line in text.split('\n'))
     if 'stage_text' in result:

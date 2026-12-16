@@ -23,6 +23,7 @@ from .recognition.sanity import home_sanity_extended_roi, home_sanity_roi
 from .recognition.uid import (
     DEFAULT_HOME_UID_ROI,
     parse_uid_roi,
+    protected_mask_boxes,
     protected_uid_rois,
     redact_home_observation,
     validate_uid_roi,
@@ -39,7 +40,7 @@ def _home_uid_rois(bound_roi=None):
 
 def _masked_frame(image, rois):
     masked = image.copy()
-    for x, y, w, h in (DEFAULT_HOME_UID_ROI, *rois):
+    for x, y, w, h in dict.fromkeys((DEFAULT_HOME_UID_ROI, *rois)):
         masked[y:y + h, x:x + w] = 0
     return masked
 
@@ -134,7 +135,9 @@ class ReadOnlyCapture:
         image = _capture_image(self.controller)
         observed_at = datetime.now(UTC).isoformat()
         path.parent.mkdir(parents=True, exist_ok=True)
-        Image.fromarray(image[:, :, ::-1]).save(path)
+        # Pixel-only captures have no OCR page state; mask UID ROIs on disk while keeping raw pixels for inspect_frame.
+        public_image = _masked_frame(image, _home_uid_rois()) if hasattr(image, 'copy') else image
+        Image.fromarray(public_image[:, :, ::-1]).save(path)
         from ..artifacts.retention import retention_checkpoint
         retention_checkpoint(protected=(path,), maa_debug_dir=self.settings.data / 'debug')
         frame = {'path': str(path.resolve()), 'observed_at': observed_at}
@@ -199,7 +202,11 @@ class Vision(ReadOnlyCapture):
         result = {'state': 'unknown', 'observation_detail': 'pixels', 'words': [], 'matches': {},
                   'observed_at': datetime.now(UTC).isoformat(), 'screenshot': None}
         if save:
-            return save_observation(image, result, evidence_dir or RUNTIME / 'observations', self.settings.data / 'debug')
+            # Without OCR, page state is unknown; never persist an unmasked home UID region.
+            if not hasattr(image, 'copy'):
+                return result
+            public_image = _masked_frame(image, _home_uid_rois())
+            return save_observation(public_image, result, evidence_dir or RUNTIME / 'observations', self.settings.data / 'debug')
         return result
 
     def match(self, name, image):
@@ -266,13 +273,14 @@ class Vision(ReadOnlyCapture):
         if save and evidence_dir is None and str(option('MAA_AGENT_MAX_OBSERVATIONS', '')) == '0':
             save = False
         uid_rois = protected_uid_rois(observation, mask_uid_roi)
+        mask_boxes = protected_mask_boxes(observation, uid_rois) if uid_rois else ()
         for roi in uid_rois:
             observation = cast(Observation, redact_home_observation(observation, roi))
-        if save and uid_rois:
+        if save and mask_boxes:
             # Never persist an opaque capture that cannot be masked independently.
             save = hasattr(image, 'copy')
             if save:
-                image = _masked_frame(image, uid_rois)
+                image = _masked_frame(image, mask_boxes)
         if save:
             save_observation(image, observation, evidence_dir or RUNTIME / 'observations',
                              self.settings.data / 'debug', name=name)
@@ -563,7 +571,8 @@ class Vision(ReadOnlyCapture):
             else:
                 # Navigation needs the original words. Only the protected copy reaches disk.
                 observation = self.observe(save=False, maintain_cache=False, mask_uid_roi=mask_uid_roi)
-                image = _masked_frame(self.last_image, _home_uid_rois(mask_uid_roi))
+                rois = _home_uid_rois(mask_uid_roi)
+                image = _masked_frame(self.last_image, protected_mask_boxes(observation, rois))
                 evidence = redact_home_observation(observation, mask_uid_roi)
                 save_observation(image, evidence, evidence_dir or RUNTIME / 'observations',
                                  self.settings.data / 'debug', name=name)

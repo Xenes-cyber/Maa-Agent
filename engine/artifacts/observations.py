@@ -35,9 +35,10 @@ def protect_home(result: Observation, image: Any = None) -> tuple[Observation, A
     rois = uid.protected_uid_rois(result)
     if not rois:
         return result, image
+    mask_boxes = uid.protected_mask_boxes(result, rois)
     if image is not None:
         image = image.copy()
-        for x, y, width, height in {uid.DEFAULT_HOME_UID_ROI, *rois}:
+        for x, y, width, height in mask_boxes:
             image[y:y + height, x:x + width] = 0
     protected: Any = result
     for roi in rois:

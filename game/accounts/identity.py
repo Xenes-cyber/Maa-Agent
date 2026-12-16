@@ -170,6 +170,10 @@ def _verify(settings, key, expected_binding, roi, vision, observer, evaluator, *
                                binding_source=binding.source if binding else 'none'))
     except InterruptedError:
         raise
+    except UidVerificationFailed:
+        raise
+    except InterventionRequired as error:
+        raise InterventionRequired(redact_uid_diagnostic(str(error))) from None
     except Exception:
         raise UidVerificationFailed() from None
     if expected_binding is not None:
@@ -178,7 +182,9 @@ def _verify(settings, key, expected_binding, roi, vision, observer, evaluator, *
         if binding is None or not uid_verified(result):
             raise InterventionRequired('identity_not_verified: inconsistent uid verification result')
     else:
-        result.update(can_write=False, error_code='intervention_required', next='inspect_home_and_account_binding')
+        result.update(can_write=False, next='inspect_home_and_account_binding')
+        if not result.get('error_code'):
+            result['error_code'] = 'intervention_required'
     # Check even nested OCR diagnostics. A known local alias can contain a date.
     evidence = result.copy()
     if evidence.get('account') == key:

@@ -58,7 +58,8 @@ class StateTests(unittest.TestCase):
                         self.assertFalse(page['currency_observations']['orundum']['has_numeric_hint'])
                         self.assertEqual(page['currencies']['originite'], 42)
             image, saved = save.call_args.args[:2]
-            self.assertEqual(image.masked, {(20, 610, 300, 662, 0), (930, 38, 978, 88, 0)})
+            expected_masks = {(20, 610, 300, 662, 0), (930, 38, 978, 88, 0), (880, 45, 940, 70, 0)}
+            self.assertEqual(image.masked, expected_masks)
             self.assertEqual(saved, page)
             self.assertIs(vision.last_image, frame)
             self.assertFalse(frame.masked)
@@ -68,7 +69,7 @@ class StateTests(unittest.TestCase):
             vision.recognize.return_value.raw_detail['all'] = [word('行动结束'), *digits]
             self.assertEqual(vision.observe(evidence_dir=Path('.'))['words'][1:], digits)
             self.assertIs(save.call_args.args[0], frame)
-            # Home overlays and degraded home OCR must still mask UID regions and redact OCR.
+            # Home overlays and degraded home OCR must still mask UID regions and extended UID boxes.
             for degraded in (
                 [word('首页', 30, 120), word('编队', 180, 120), word('干员', 330, 120), word('收起', 450, 120), *digits],
                 [word('公开招募', 952, 479), *digits],
@@ -78,8 +79,18 @@ class StateTests(unittest.TestCase):
                 observed = vision.observe(True, detail='full', evidence_dir=Path('.'), maintain_cache=False)
                 self.assertIn(observed['state'], ('quick_menu', 'unknown'))
                 self.assertNotRegex(json.dumps(observed), '12345678|87654321')
-                self.assertEqual(save.call_args.args[0].masked, {(20, 610, 300, 662, 0), (930, 38, 978, 88, 0)})
+                self.assertEqual(save.call_args.args[0].masked, expected_masks)
                 self.assertFalse(frame.masked)
+            # Reversed split OCR and boxes extending past the default ROI must also be redacted and masked.
+            vision.recognize.return_value.raw_detail['all'] = [
+                word('5678', 122, 620, 50), word('ID:1234', 30, 620, 90),
+                word('ID:98765432', 278, 620, 160),
+            ]
+            observed = vision.observe(True, detail='full', evidence_dir=Path('.'), maintain_cache=False)
+            self.assertEqual(observed['state'], 'unknown')
+            self.assertNotRegex(json.dumps(observed), '1234|5678|98765432')
+            self.assertIn((278, 620, 438, 645, 0), save.call_args.args[0].masked)
+            self.assertFalse(frame.masked)
 
     def test_home_confirms_only_the_specific_base_exit_prompt(self):
         vision = Vision.__new__(Vision)
