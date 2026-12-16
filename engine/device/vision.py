@@ -130,14 +130,14 @@ class ReadOnlyCapture:
         wait(self.controller.post_connection())
 
     def capture(self, path, *, inspect_frame=None):
-        from PIL import Image
         path = Path(path)
         image = _capture_image(self.controller)
         observed_at = datetime.now(UTC).isoformat()
-        path.parent.mkdir(parents=True, exist_ok=True)
         # Pixel-only captures have no OCR page state; never persist an unmasked home UID region.
         if not hasattr(image, 'copy'):
             raise ValueError('Capture frame must support copying before masking UID regions')
+        from PIL import Image
+        path.parent.mkdir(parents=True, exist_ok=True)
         public_image = _masked_frame(image, _home_uid_rois())
         Image.fromarray(public_image[:, :, ::-1]).save(path)
         from ..artifacts.retention import retention_checkpoint

@@ -7,7 +7,7 @@ _UID_ALIAS = re.compile(
     r'^\s*[0-9](?:[\s-]*[0-9]){5,15}\s*$'
     r'|(?:^|[\W_])[Uu]?[Ii][Dd][\s_:：-]*[0-9](?:[\s_-]*[0-9]){5,15}(?![0-9])'
 )
-_UID_SIX_DIGITS = re.compile(r'[0-9]{6}')
+_UID_SIX_DIGITS = re.compile(r'[0-9](?:[\s-]*[0-9]){5}')
 _UID_VERIFIED_KEYS = frozenset({
     'account', 'status', 'can_write', 'reason', 'page_states',
     'observed_uid_masked', 'expected_uid_masked', 'frames_checked',

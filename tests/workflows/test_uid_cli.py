@@ -344,7 +344,7 @@ class HomePrivacyTests(UidFixture):
 
         controller.post_screencap.return_value = Mock(done=True, succeeded=True, get=Uncopyable)
         target = self.root / 'uncopyable.png'
-        with self.assertRaises(ValueError):
+        with patch.dict('sys.modules', {'PIL': Mock()}), self.assertRaises(ValueError):
             reader.capture(target)
         self.assertFalse(target.exists())
 

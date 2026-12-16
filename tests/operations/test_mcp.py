@@ -1,4 +1,3 @@
-import io
 import json
 import os
 import subprocess
@@ -7,11 +6,9 @@ from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 
-import numpy as np
 from maa_agent.config import Settings
 from maa_agent.device.vision import Vision as RealVision
 from maa_agent.operations import mcp
-from PIL import Image
 
 from tests.regression_helpers import CliTest, word
 
@@ -138,7 +135,20 @@ class McpTests(CliTest):
                         image.copy.return_value.__setitem__.assert_any_call((slice(620, 642), slice(278, 438)), 0)
 
     def test_mcp_real_vision_observe_masks_two_pass_settlement_uid_and_4token_split_png(self):
-        raw = np.full((720, 1280, 3), (10, 50, 90), dtype=np.uint8)
+        class Frame:
+            shape = (720, 1280, 3)
+
+            def __init__(self):
+                self.masked = set()
+
+            def copy(self):
+                return Frame()
+
+            def __setitem__(self, region, value):
+                y, x = region
+                self.masked.add((x.start, y.start, x.stop, y.stop, value))
+
+        raw = Frame()
         vision = RealVision.__new__(RealVision)
         vision.settings, vision.templates = self.load.return_value, {}
         vision.controller = Mock()
@@ -148,26 +158,33 @@ class McpTests(CliTest):
         cases = (
             ('settlement_with_uid', [word('行动结束', (500, 100, 180, 30)),
                                      word('ID:12345678', (278, 620, 160, 22))],
-             (350, 630), (0, 0, 0), ('12345678',)),
-            ('four_token_split', [word('ID:', (260, 620, 35, 22)), word('12', (305, 620, 24, 22)),
+             {(20, 610, 300, 662, 0), (278, 620, 438, 642, 0)}, ('12345678',)),
+            ('four_token_split', [word('提示', (900, 605, 80, 22)),
+                                  word('ID:', (260, 620, 35, 22)), word('12', (305, 620, 24, 22)),
                                   word('34', (332, 620, 24, 22)), word('5678', (360, 620, 48, 22))],
-             (380, 630), (0, 0, 0), ('12', '34', '5678')),
+             {(20, 610, 300, 662, 0), (305, 620, 329, 642, 0), (332, 620, 356, 642, 0), (360, 620, 408, 642, 0)},
+             ('12', '34', '5678')),
             ('plain_settlement', [word('行动结束', (500, 100, 180, 30)),
                                   word('12345678', (278, 620, 160, 22))],
-             (350, 630), (90, 50, 10), ()),
+             set(), ()),
         )
-        with patch.dict('sys.modules', {'maa.pipeline': SimpleNamespace(JOCR=dict)}):
-            for label, ocr_words, probe, expected_rgb, forbidden in cases:
+        with patch.dict('sys.modules', {'maa.pipeline': SimpleNamespace(JOCR=dict)}), \
+                patch.object(mcp, 'png_bytes', return_value=b'png') as encode:
+            for label, ocr_words, expected_masks, forbidden in cases:
                 with self.subTest(case=label):
                     vision.recognize = Mock(return_value=SimpleNamespace(raw_detail={'all': list(ocr_words)}))
                     result, png = self.tools.call('observe', {'image': True, 'full': True})
-                    self.assertIsNotNone(png)
+                    self.assertEqual(png, b'png')
                     ocr_text = json.dumps({'recognized_text': result.get('recognized_text'), 'words': result.get('words')})
                     for token in forbidden:
                         self.assertNotIn(token, ocr_text)
-                    with Image.open(io.BytesIO(png)) as decoded:
-                        self.assertEqual(decoded.getpixel(probe), expected_rgb)
-                    self.assertTrue(np.all(raw == (10, 50, 90)))
+                    encoded_frame = encode.call_args.args[0]
+                    if expected_masks:
+                        self.assertIsNot(encoded_frame, raw)
+                        self.assertTrue(expected_masks <= encoded_frame.masked)
+                    else:
+                        self.assertIs(encoded_frame, raw)
+                    self.assertFalse(raw.masked)
 
     def test_settlement_pixels_and_ocr_come_from_the_original_frame(self):
         source = {'state': 'settlement', 'screenshot': 'ignore.png', 'words': [word('1' * 8)]}

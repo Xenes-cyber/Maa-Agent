@@ -33,6 +33,7 @@ class UidExitTests(unittest.TestCase):
                        dict(match, roi=[0, 0, 0, 10]), dict(match, roi=[0, 0, 501, 10]),
                        dict(match, roi=[1279, 719, 2, 1]),
                        dict(match, next=42), dict(match, next='check 123456'),
+                       dict(match, next='check UID 1234-5678'),
                        dict(match, extra='value'), dict(match, error=''),
                        dict(match, game_input=True), dict(match, binding_source='none'), matched(binding_source='other'),
                        matched(observed_uid_masked=None), matched(expected_uid_masked=None),

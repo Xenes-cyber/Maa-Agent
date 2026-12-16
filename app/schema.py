@@ -59,7 +59,7 @@ def _constraints(shape: Any, obj: c.Object) -> None:
         obj['additionalProperties'] = False
         fields['account']['not'] = {'pattern': UID_ALIAS_RE.pattern}
         for field in (fields['reason'], fields['page_states']['items'], fields['error_code'], fields['next']):
-            field['not'] = {'pattern': r'[0-9]{6}'}
+            field['not'] = {'pattern': r'[0-9](?:[\s-]*[0-9]){5}'}
         fields['roi']['prefixItems'] = [{'type': 'integer', 'minimum': low, 'maximum': high}
                                         for low, high in ((0, 1279), (0, 719), (1, 500), (1, 110))]
         obj.update(_when('status', 'matched', required=['binding_source'], properties={

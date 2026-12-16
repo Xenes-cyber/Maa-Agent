@@ -153,6 +153,36 @@ def check_home_evidence(root):
             with Image.open(root / f'{state}.png') as decoded:
                 assert np.array_equal(decoded, expected)
 
+    # Real numpy/PIL two-pass check: Vision.observe(save=False) -> protect_home(..., last_image) -> decoded PNG.
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from maa_agent.artifacts.observations import protect_home
+    from maa_agent.device.vision import Vision
+    from maa_agent.operations.mcp import png_bytes
+
+    vision = Vision.__new__(Vision)
+    vision.settings, vision.templates = SimpleNamespace(data=root), {}
+    vision.controller = Mock()
+    vision.controller.post_screencap.return_value = Mock(done=True, succeeded=True, get=lambda: pixels)
+    with patch.dict('sys.modules', {'maa.pipeline': SimpleNamespace(JOCR=dict)}), \
+            patch.dict(os.environ, MAA_AGENT_VERIFIED_UID_ROI=''):
+        for ocr_words, probe, expected_rgb in (
+            ([{'text': '行动结束', 'box': [500, 100, 180, 30], 'score': 0.99},
+              {'text': 'ID:12345678', 'box': [278, 620, 160, 22], 'score': 0.99}], (350, 630), (0, 0, 0)),
+            ([{'text': '提示', 'box': [900, 605, 80, 22], 'score': 0.99},
+              {'text': '5678', 'box': [301, 620, 50, 26], 'score': 0.99},
+              {'text': '1234', 'box': [254, 620, 44, 22], 'score': 0.99}], (310, 630), (0, 0, 0)),
+            ([{'text': '行动结束', 'box': [500, 100, 180, 30], 'score': 0.99},
+              {'text': '12345678', 'box': [278, 620, 160, 22], 'score': 0.99}], (350, 630), (90, 50, 10)),
+        ):
+            vision.recognize = Mock(return_value=SimpleNamespace(raw_detail={'all': ocr_words}))
+            observed = vision.observe(save=False, maintain_cache=False)
+            _, frame = protect_home(observed, vision.last_image, extra_masks=vision.last_mask_boxes)
+            with Image.open(io.BytesIO(png_bytes(frame))) as decoded:
+                assert decoded.getpixel(probe) == expected_rgb
+            assert np.all(pixels == (10, 50, 90))
+
 
 def check_schemas(root):
     from jsonschema import Draft202012Validator

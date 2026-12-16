@@ -93,34 +93,41 @@ class StateTests(unittest.TestCase):
             self.assertIn((278, 620, 438, 645, 0), save.call_args.args[0].masked)
             self.assertFalse(frame.masked)
 
+            # Distant unrelated words must not split ROI-straddling UID tokens into separate lines.
+            distant = word('提示', 900, 605, 80)
             vision.recognize.return_value.raw_detail['all'] = [
-                word('5678', 301, 620, 50), word('1234', 254, 620, 44),
+                distant,
+                {'text': '5678', 'box': [301, 620, 50, 26], 'score': .99},
+                {'text': '1234', 'box': [254, 620, 44, 22], 'score': .99},
             ]
             observed = vision.observe(True, detail='full', evidence_dir=Path('.'), maintain_cache=False)
             self.assertEqual(observed['state'], 'unknown')
-            self.assertNotRegex(json.dumps(observed), '1234|5678')
-            self.assertIn((301, 620, 351, 645, 0), save.call_args.args[0].masked)
+            self.assertEqual([w['text'] for w in observed['words']], ['提示', '****', '****'])
+            self.assertIn((301, 620, 351, 646, 0), save.call_args.args[0].masked)
 
             vision.recognize.return_value.raw_detail['all'] = [
+                distant,
                 word('ID:', 260, 620, 35), word('12', 305, 620, 24),
                 word('34', 332, 620, 24), word('5678', 360, 620, 48),
             ]
             observed = vision.observe(True, detail='full', evidence_dir=Path('.'), maintain_cache=False)
             self.assertEqual(observed['state'], 'unknown')
-            self.assertEqual(observed['recognized_text'], 'ID:****\n****\n****\n****')
-            self.assertEqual([w['text'] for w in observed['words']], ['ID:****', '****', '****', '****'])
+            self.assertEqual(observed['recognized_text'], '提示\nID:****\n****\n****\n****')
+            self.assertEqual([w['text'] for w in observed['words']], ['提示', 'ID:****', '****', '****', '****'])
             for box in ((305, 620, 329, 645, 0), (332, 620, 356, 645, 0), (360, 620, 408, 645, 0)):
                 self.assertIn(box, save.call_args.args[0].masked)
 
-            # Modal prompts and buttons on other lines must stay intact for home recovery.
+            # Modal prompts with dates and buttons on other lines must stay intact and unmasked.
             vision.recognize.return_value.raw_detail['all'] = [
-                word('数据已更新，请同步', 420, 300, 260),
+                word('数据已更新，请同步 2026-12-16', 420, 300, 320),
                 word('确认', 600, 480, 80),
                 word('ID:12345678', 30, 620, 180),
             ]
             observed = vision.observe(True, detail='full', evidence_dir=Path('.'), maintain_cache=False)
             self.assertEqual(observed['state'], 'data_sync_prompt')
             self.assertNotIn('12345678', json.dumps(observed))
+            self.assertEqual(observed['words'][0]['text'], '数据已更新，请同步 2026-12-16')
+            self.assertNotIn((420, 300, 740, 325, 0), save.call_args.args[0].masked)
             target = modal_target(observed)
             self.assertIsNotNone(target)
             self.assertEqual(target['text'], '确认')

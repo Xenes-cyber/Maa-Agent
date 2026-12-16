@@ -21,7 +21,12 @@ _UID_MASKED_LABEL = re.compile(r'(?ai:U?ID)\s*[:：]?\s*(?:[1-9][0-9]\*{4}[0-9]{
 _UID_PREFIX_RE = re.compile(r'^(?ai:U?ID)\s*[:：]?$')
 _UID_ROI_PREFIX_RE = re.compile(r'(?ai:^U?ID(?:\s*[:：]|\s+(?=[0-9*])))')
 UID_IN_TEXT_RE = re.compile(r'((?ai:U?ID)[\s_:：-]*)?([0-9](?:[\s-]*[0-9]){5,})')
-_ISO_DATE_RE = re.compile(r'^(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$')
+_DATE_OR_UID_RE = re.compile(
+    r'(?P<label>(?ai:U?ID)[\s_:：-]*)(?P<labeled_digits>[0-9](?:[\s-]*[0-9]){5,})'
+    r'|(?P<timestamp>(?<!\d)(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])'
+    r'(?:[T\s](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?(?!\d))'
+    r'|(?P<bare_digits>[0-9](?:[\s-]*[0-9]){5,})'
+)
 _DIAGNOSTIC_FIELDS = {'error', 'errors', 'detail', 'message', 'reason', 'warnings', 'diagnostics'}
 _HOME_OCR_FIELDS = {'recognized_text', 'words', 'stage_text', 'matches'}
 _HOME_PROTECTED_STATES = frozenset({
@@ -79,15 +84,24 @@ def mask_uid(uid: str) -> str:
     return f'{digits[:2]}****{digits[-2:]}'
 
 
+def _uid_spans(text: str) -> list[tuple[int, int]]:
+    return [match.span() for match in _DATE_OR_UID_RE.finditer(text) if match.group('timestamp') is None]
+
+
+def has_uid_in_text(text: str) -> bool:
+    return bool(_uid_spans(text))
+
+
 def redact_uid_text(text: str) -> str:
-    def replace(match):
-        label = match[1] or ''
-        digits = re.sub(r'[\s-]+', '', match[2])
-        if not label and _ISO_DATE_RE.fullmatch(match[2]):
-            return match[0]
+    def replace(match: re.Match[str]) -> str:
+        if match.group('timestamp') is not None:
+            return match.group(0)
+        label = match.group('label') or ''
+        raw = match.group('labeled_digits') or match.group('bare_digits') or ''
+        digits = re.sub(r'[\s-]+', '', raw)
         return label + (mask_uid(digits) if label and normalize_uid(digits) else '****')
 
-    return UID_IN_TEXT_RE.sub(replace, text)
+    return _DATE_OR_UID_RE.sub(replace, text)
 
 
 def _valid_box(box: object) -> tuple[float, float, float, float] | None:
@@ -139,61 +153,56 @@ def _spatial_word_entries(words: Sequence[Any]) -> list[tuple[int, tuple[float, 
     return entries
 
 
-def _group_lines(
+def _adjacent_boxes(
+    first: tuple[float, float, float, float],
+    second: tuple[float, float, float, float],
+) -> bool:
+    x0, y0, w0, h0 = first
+    x1, y1, w1, h1 = second
+    cy0, cy1 = y0 + h0 / 2, y1 + h1 / 2
+    if abs(cy0 - cy1) > max(min(h0, h1) * 0.75, 12.0):
+        return False
+    horizontal_gap = max(x0, x1) - min(x0 + w0, x1 + w1)
+    return horizontal_gap <= max(80.0, max(h0, h1) * 3.0)
+
+
+def _horizontal_segments(
     entries: Sequence[tuple[int, tuple[float, float, float, float] | None, str]],
 ) -> list[list[tuple[int, tuple[float, float, float, float] | None, str]]]:
+    """Group nearby, vertically aligned words into order-invariant local segments."""
     boxed: list[tuple[int, tuple[float, float, float, float], str]] = [
         (index, box, text) for index, box, text in entries if box is not None
     ]
-    lines: list[list[tuple[int, tuple[float, float, float, float] | None, str]]] = []
-    if boxed:
-        boxed.sort(key=lambda item: (item[1][1] + item[1][3] / 2, item[1][0]))
-        grouped: list[list[tuple[int, tuple[float, float, float, float], str]]] = []
-        for entry in boxed:
-            box = entry[1]
-            cy = box[1] + box[3] / 2
-            placed = False
-            for line in grouped:
-                ref = line[0][1]
-                if abs(cy - (ref[1] + ref[3] / 2)) <= max(min(box[3], ref[3]) * 0.75, 12.0):
-                    line.append(entry)
-                    placed = True
-                    break
-            if not placed:
-                grouped.append([entry])
-        for line in grouped:
-            line.sort(key=lambda item: item[1][0])
-            lines.append(list(line))
+    segments: list[list[tuple[int, tuple[float, float, float, float] | None, str]]] = []
+    visited = [False] * len(boxed)
+    for start in range(len(boxed)):
+        if visited[start]:
+            continue
+        visited[start] = True
+        stack = [start]
+        component: list[tuple[int, tuple[float, float, float, float], str]] = []
+        while stack:
+            current = stack.pop()
+            component.append(boxed[current])
+            cur_box = boxed[current][1]
+            for nxt in range(len(boxed)):
+                if not visited[nxt] and _adjacent_boxes(cur_box, boxed[nxt][1]):
+                    visited[nxt] = True
+                    stack.append(nxt)
+        component.sort(key=lambda item: (item[1][0], item[1][1]))
+        segments.append(list(component))
+    segments.sort(key=lambda seg: (seg[0][1][1], seg[0][1][0]) if seg[0][1] is not None else (0.0, 0.0))
     for entry in entries:
         if entry[1] is None:
-            lines.append([entry])
-    return lines
-
-
-def _line_segments(
-    line: Sequence[tuple[int, tuple[float, float, float, float] | None, str]],
-) -> list[list[tuple[int, tuple[float, float, float, float] | None, str]]]:
-    if len(line) <= 1 or line[0][1] is None:
-        return [list(line)]
-    segments: list[list[tuple[int, tuple[float, float, float, float] | None, str]]] = [[line[0]]]
-    for entry in line[1:]:
-        prev_box = segments[-1][-1][1]
-        cur_box = entry[1]
-        if prev_box is not None and cur_box is not None:
-            gap = cur_box[0] - (prev_box[0] + prev_box[2])
-            limit = max(80.0, max(prev_box[3], cur_box[3]) * 3.0)
-            if gap > limit:
-                segments.append([entry])
-                continue
-        segments[-1].append(entry)
+            segments.append([entry])
     return segments
 
 
 def _segment_matches(
     segment: Sequence[tuple[int, tuple[float, float, float, float] | None, str]],
-    pattern: re.Pattern[str],
+    pattern: re.Pattern[str] | None,
 ) -> list[set[int]]:
-    """Return participating word indices for each regex match span on one horizontal segment."""
+    """Return participating word indices for each match span on one horizontal segment."""
     spans: list[tuple[int, int, int]] = []
     parts: list[str] = []
     offset = 0
@@ -210,9 +219,9 @@ def _segment_matches(
     if not parts:
         return []
     joined = ' '.join(parts)
+    match_spans = _uid_spans(joined) if pattern is None else [match.span() for match in pattern.finditer(joined)]
     groups: list[set[int]] = []
-    for match in pattern.finditer(joined):
-        m_start, m_end = match.span()
+    for m_start, m_end in match_spans:
         participating = {idx for start, end, idx in spans if start < m_end and end > m_start}
         if participating:
             groups.append(participating)
@@ -232,8 +241,8 @@ def _observation_texts(observation: Mapping[str, Any]) -> list[str]:
         entries = _spatial_word_entries(words)
         if entries:
             texts.append('\n'.join(text for _, _, text in entries))
-            lines = _group_lines(entries)
-            texts.append('\n'.join(' '.join(text for _, _, text in line) for line in lines))
+            segments = _horizontal_segments(entries)
+            texts.append('\n'.join(' '.join(text for _, _, text in segment) for segment in segments))
     return texts
 
 
@@ -256,18 +265,17 @@ def _uid_word_indices(
             in_roi.add(index)
             matched.add(index)
         elif (stripped == '****' or _UID_LABEL.search(text) or _UID_SPACED_LABEL.search(text)
-              or _UID_MASKED_LABEL.search(text) or UID_IN_TEXT_RE.search(text)
+              or _UID_MASKED_LABEL.search(text) or has_uid_in_text(text)
               or UID_MASKED_RE.fullmatch(stripped)):
             matched.add(index)
-    for line in _group_lines(entries):
-        for segment in _line_segments(line):
-            for pattern in (_UID_SPACED_LABEL, _UID_LABEL, _UID_MASKED_LABEL):
-                for group in _segment_matches(segment, pattern):
+    for segment in _horizontal_segments(entries):
+        for pattern in (_UID_SPACED_LABEL, _UID_LABEL, _UID_MASKED_LABEL):
+            for group in _segment_matches(segment, pattern):
+                matched.update(group)
+        if any(index in in_roi for index, _, _ in segment):
+            for group in _segment_matches(segment, None):
+                if group & in_roi:
                     matched.update(group)
-            if any(index in in_roi for index, _, _ in segment):
-                for group in _segment_matches(segment, UID_IN_TEXT_RE):
-                    if group & in_roi:
-                        matched.update(group)
     return matched
 
 
@@ -286,16 +294,15 @@ def _observation_has_home_uid_evidence(
             if box is None or not _box_overlaps(box, regions):
                 continue
             in_roi.add(index)
-            if (UID_IN_TEXT_RE.search(text)
+            if (has_uid_in_text(text)
                     or _UID_PREFIX_RE.fullmatch(stripped) or _UID_ROI_PREFIX_RE.search(stripped)):
                 return True
         if in_roi:
-            for line in _group_lines(entries):
-                for segment in _line_segments(line):
-                    if any(index in in_roi for index, _, _ in segment):
-                        for pattern in (_UID_SPACED_LABEL, _UID_LABEL, UID_IN_TEXT_RE):
-                            if any(group & in_roi for group in _segment_matches(segment, pattern)):
-                                return True
+            for segment in _horizontal_segments(entries):
+                if any(index in in_roi for index, _, _ in segment):
+                    for pattern in (_UID_SPACED_LABEL, _UID_LABEL, None):
+                        if any(group & in_roi for group in _segment_matches(segment, pattern)):
+                            return True
     combined = '\n'.join(_observation_texts(observation))
     if not combined:
         return False

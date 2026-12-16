@@ -119,7 +119,7 @@ def _contains_uid(value: Any) -> bool:
         return any(_contains_uid(key) or _contains_uid(item) for key, item in value.items())
     if isinstance(value, (list, tuple)):
         return any(_contains_uid(item) for item in value)
-    return bool(recognition.UID_IN_TEXT_RE.search(str(value)))
+    return recognition.has_uid_in_text(str(value))
 
 
 class UidVerificationFailed(InterventionRequired):
