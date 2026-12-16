@@ -129,17 +129,23 @@ class StateTests(unittest.TestCase):
             self.assertEqual([w['text'] for w in observed['words']], ['****', '****', '提示', '其他'])
             self.assertIn((301, 620, 351, 646, 0), save.call_args.args[0].masked)
 
-            # Date-like prefixes of longer hyphenated UIDs must still be redacted and masked (single & cross-ROI split).
-            for hyphen_words, expected_box in (
+            # Same-line padded overlaps, vertical jitter and 3-token standalone-hyphen splits must all be masked.
+            for split_words, expected_box in (
+                ([{'text': '12345', 'box': [250, 620, 55, 22], 'score': .99},
+                  {'text': '6', 'box': [301, 620, 10, 22], 'score': .99}], (301, 620, 311, 642, 0)),
+                ([{'text': '1234', 'box': [254, 620, 44, 22], 'score': .99},
+                  {'text': '5678', 'box': [301, 632, 50, 26], 'score': .99}], (301, 632, 351, 658, 0)),
                 ([{'text': '2026-12-16-78', 'box': [254, 620, 140, 22], 'score': .99}], (254, 620, 394, 642, 0)),
                 ([{'text': '2026-12-16', 'box': [190, 620, 108, 22], 'score': .99},
                   {'text': '-78', 'box': [301, 620, 40, 22], 'score': .99}], (301, 620, 341, 642, 0)),
+                ([{'text': '2026-12-16', 'box': [190, 620, 108, 22], 'score': .99},
+                  {'text': '-', 'box': [301, 620, 10, 22], 'score': .99},
+                  {'text': '78', 'box': [312, 620, 29, 22], 'score': .99}], (312, 620, 341, 642, 0)),
             ):
-                vision.recognize.return_value.raw_detail['all'] = hyphen_words
+                vision.recognize.return_value.raw_detail['all'] = split_words
                 observed = vision.observe(True, detail='full', evidence_dir=Path('.'), maintain_cache=False)
                 self.assertEqual(observed['state'], 'unknown')
-                self.assertNotIn('2026-12-16', json.dumps({'recognized_text': observed['recognized_text'],
-                                                           'words': observed['words']}))
+                self.assertEqual([w['text'] for w in observed['words']], ['****'] * len(split_words))
                 self.assertIn(expected_box, save.call_args.args[0].masked)
 
             # Modal prompts with dates and buttons on other lines must stay intact and unmasked.

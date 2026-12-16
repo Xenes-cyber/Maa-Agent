@@ -21,11 +21,14 @@ _UID_MASKED_LABEL = re.compile(r'(?ai:U?ID)\s*[:：]?\s*(?:[1-9][0-9]\*{4}[0-9]{
 _UID_PREFIX_RE = re.compile(r'^(?ai:U?ID)\s*[:：]?$')
 _UID_ROI_PREFIX_RE = re.compile(r'(?ai:^U?ID(?:\s*[:：]|\s+(?=[0-9*])))')
 UID_IN_TEXT_RE = re.compile(r'((?ai:U?ID)[\s_:：-]*)?([0-9](?:[\s-]*[0-9]){5,})')
+_ISO_TIMESTAMP = (
+    r'(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])'
+    r'(?:[T\s](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?'
+)
 _DATE_OR_UID_RE = re.compile(
     r'(?P<label>(?ai:U?ID)[\s_:：-]*)(?P<labeled_digits>[0-9](?:[\s-]*[0-9]){5,})'
-    r'|(?P<timestamp>(?<!\d)(?<!\d-)(?<!\d-\s)(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])'
-    r'(?:[T\s](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?'
-    r'(?!\d)(?!\s*-\d)(?!-\s*\d))'
+    rf'|(?P<timestamp>(?<!\d)(?<!\d-)(?<!\d-\s)(?<!\d\s-\s)(?:{_ISO_TIMESTAMP}\s+-\s+{_ISO_TIMESTAMP}|{_ISO_TIMESTAMP})'
+    r'(?!\d)(?!\s*-\s*\d))'
     r'|(?P<bare_digits>[0-9](?:[\s-]*[0-9]){5,})'
 )
 _DIAGNOSTIC_FIELDS = {'error', 'errors', 'detail', 'message', 'reason', 'warnings', 'diagnostics'}
@@ -161,7 +164,7 @@ def _same_row(
     _, y0, _, h0 = first
     _, y1, _, h1 = second
     cy0, cy1 = y0 + h0 / 2, y1 + h1 / 2
-    return abs(cy0 - cy1) <= max(min(h0, h1) * 0.6, 10.0)
+    return abs(cy0 - cy1) <= max(min(h0, h1) * 0.75, 12.0)
 
 
 def _horizontal_segments(
@@ -178,7 +181,7 @@ def _horizontal_segments(
         seed_cy = seed_box[1] + seed_box[3] / 2
         row = [item for item in boxed if _same_row(seed_box, item[1])]
         row.sort(key=lambda item: (item[1][0], abs(item[1][1] + item[1][3] / 2 - seed_cy), item[0]))
-        # Keep non-stacked horizontal progression, preferring words vertically closest to the seed.
+        # Drop only vertically stacked boxes from a different line, keeping same-line OCR padding overlaps.
         clean: list[tuple[int, tuple[float, float, float, float], str]] = []
         for item in row:
             if not clean:
@@ -186,10 +189,14 @@ def _horizontal_segments(
                 continue
             prev_box = clean[-1][1]
             cur_box = item[1]
+            prev_cy = prev_box[1] + prev_box[3] / 2
+            cur_cy = cur_box[1] + cur_box[3] / 2
             overlap_x = min(prev_box[0] + prev_box[2], cur_box[0] + cur_box[2]) - max(prev_box[0], cur_box[0])
-            if overlap_x > min(prev_box[2], cur_box[2]) * 0.35:
-                prev_dist = abs(prev_box[1] + prev_box[3] / 2 - seed_cy)
-                cur_dist = abs(cur_box[1] + cur_box[3] / 2 - seed_cy)
+            vertically_stacked = (overlap_x > min(prev_box[2], cur_box[2]) * 0.5
+                                  and abs(prev_cy - cur_cy) > min(prev_box[3], cur_box[3]) * 0.4)
+            if vertically_stacked:
+                prev_dist = abs(prev_cy - seed_cy)
+                cur_dist = abs(cur_cy - seed_cy)
                 if item[0] == seed_idx or (clean[-1][0] != seed_idx and cur_dist < prev_dist):
                     clean[-1] = item
                 continue
@@ -386,18 +393,96 @@ def protected_mask_boxes(
     return tuple(dict.fromkeys((*base, *extra)))
 
 
+def _diagnostic_word_indices(words: Sequence[Any]) -> set[int]:
+    """Find split OCR words that combine into a UID inside structured diagnostic payloads."""
+    entries = _spatial_word_entries(words)
+    if not entries:
+        return set()
+    matched: set[int] = set()
+    for index, _, text in entries:
+        if has_uid_in_text(text):
+            matched.add(index)
+    for segment in _horizontal_segments(entries):
+        for pattern in (_UID_SPACED_LABEL, _UID_LABEL, None):
+            for group in _segment_matches(segment, pattern):
+                matched.update(group)
+    unboxed = [entry for entry in entries if entry[1] is None]
+    if len(unboxed) > 1:
+        for pattern in (_UID_SPACED_LABEL, _UID_LABEL, None):
+            for group in _segment_matches(unboxed, pattern):
+                matched.update(group)
+    return matched
+
+
+def _is_ocr_word_list(value: Any) -> bool:
+    if not isinstance(value, (list, tuple)) or not value:
+        return False
+    return all(isinstance(item, Mapping) and isinstance(item.get('text'), str) for item in value)
+
+
+def _is_word_sequence(value: Any) -> bool:
+    if not isinstance(value, (list, tuple)) or not value:
+        return False
+    return all(isinstance(item, str) or (isinstance(item, Mapping) and isinstance(item.get('text'), str))
+               for item in value)
+
+
+def has_uid_in_value(value: Any) -> bool:
+    """Detect raw, split or spatially adjacent OCR UIDs anywhere in a structured payload."""
+    if isinstance(value, Mapping):
+        words = value.get('words')
+        if isinstance(words, (list, tuple)) and _is_word_sequence(words) and _diagnostic_word_indices(words):
+            return True
+        return any(has_uid_in_value(key) or has_uid_in_value(item) for key, item in value.items())
+    if isinstance(value, (list, tuple)):
+        if _is_ocr_word_list(value) and _diagnostic_word_indices(value):
+            return True
+        return any(has_uid_in_value(item) for item in value)
+    return has_uid_in_text(str(value))
+
+
+def _mask_token(raw: str) -> str:
+    prefix = _UID_ROI_PREFIX_RE.match(raw.strip())
+    return f'{prefix[0]}****' if prefix else '****'
+
+
 def redact_diagnostics(value: Any) -> Any:
     """Redact error payloads at any depth while preserving task IDs, times and quantities."""
-    def clean(item, diagnostic):
+    def clean(item: Any, diagnostic: bool) -> Any:
         if isinstance(item, Mapping):
             home = bool('state' in item and protected_uid_rois(item, allow_invalid_config=True))
             result = {}
             for key, field in item.items():
                 sensitive = (key in _DIAGNOSTIC_FIELDS or home and key in _HOME_OCR_FIELDS
                              or isinstance(key, str) and key.endswith(('_error', '_errors')))
-                result[key] = clean(field, diagnostic or sensitive)
+                is_sensitive = diagnostic or sensitive
+                if is_sensitive and key == 'words' and isinstance(field, list) and _is_word_sequence(field):
+                    flagged = _diagnostic_word_indices(field)
+                    cleaned_words = []
+                    for idx, word in enumerate(field):
+                        if idx in flagged:
+                            if isinstance(word, str):
+                                cleaned_words.append(_mask_token(word))
+                            else:
+                                cleaned_entry = clean(word, True)
+                                cleaned_words.append({**cleaned_entry, 'text': _mask_token(str(word.get('text', '')))})
+                        else:
+                            cleaned_words.append(clean(word, True))
+                    result[key] = cleaned_words
+                else:
+                    result[key] = clean(field, is_sensitive)
             return result
         if isinstance(item, list):
+            if diagnostic and _is_ocr_word_list(item):
+                flagged = _diagnostic_word_indices(item)
+                cleaned_items = []
+                for idx, word in enumerate(item):
+                    cleaned_entry = clean(word, True)
+                    if idx in flagged and isinstance(cleaned_entry, Mapping):
+                        cleaned_items.append({**cleaned_entry, 'text': _mask_token(str(word.get('text', '')))})
+                    else:
+                        cleaned_items.append(cleaned_entry)
+                return cleaned_items
             return [clean(field, diagnostic) for field in item]
         if diagnostic and isinstance(item, str):
             return redact_uid_text(item)
@@ -425,26 +510,22 @@ def redact_home_observation(observation: Mapping[str, Any], roi: tuple[int, int,
         key=len, reverse=True,
     )
 
-    def mask_token(raw: str) -> str:
-        prefix = _UID_ROI_PREFIX_RE.match(raw.strip())
-        return f'{prefix[0]}****' if prefix else '****'
-
     def safe(line: str) -> str:
         if line.strip() in hidden:
-            return mask_token(line)
+            return _mask_token(line)
         cleaned = line
         for token in substrings:
-            cleaned = cleaned.replace(token, mask_token(token))
+            cleaned = cleaned.replace(token, _mask_token(token))
         return redact_uid_text(cleaned)
 
     if 'words' in result and isinstance(words, Sequence) and not isinstance(words, (str, bytes)):
         redacted_words: list[Any] = []
         for idx, word in enumerate(words):
             if isinstance(word, str):
-                redacted_words.append(mask_token(word) if idx in indices else safe(word))
+                redacted_words.append(_mask_token(word) if idx in indices else safe(word))
             elif isinstance(word, Mapping):
                 raw = str(word.get('text', ''))
-                redacted_words.append({**word, 'text': mask_token(raw) if idx in indices else redact_uid_text(raw)})
+                redacted_words.append({**word, 'text': _mask_token(raw) if idx in indices else redact_uid_text(raw)})
             else:
                 redacted_words.append(word)
         result['words'] = redacted_words

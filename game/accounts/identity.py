@@ -115,11 +115,7 @@ def _check_binding(settings, key, expected_binding, roi):
 
 
 def _contains_uid(value: Any) -> bool:
-    if isinstance(value, Mapping):
-        return any(_contains_uid(key) or _contains_uid(item) for key, item in value.items())
-    if isinstance(value, (list, tuple)):
-        return any(_contains_uid(item) for item in value)
-    return recognition.has_uid_in_text(str(value))
+    return recognition.has_uid_in_value(value)
 
 
 class UidVerificationFailed(InterventionRequired):
