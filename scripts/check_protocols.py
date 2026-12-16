@@ -142,6 +142,18 @@ def check_schemas(root):
         document = cli('schema', name)
         Draft202012Validator.check_schema(document)
         validators[name] = Draft202012Validator(document)
+    write_json(root / 'data/accounts/current/roster.json', {
+        'operators': [{'id': 'char_1', 'name': '甲', 'elite': 2, 'level': 60}], 'scan_complete': True})
+    write_json(root / 'match.json', {'stage_name': 'main_01-07', 'opers': [{'name': '甲', 'requirements': {'elite': 2}}],
+                                     'actions': [{'type': 'SkillDaemon'}]})
+    for mode in ('--full', '--compact'):
+        batch = cli('inspect-missing', '--dry-run', mode)
+        validators['inspect-missing'].validate(batch)
+        assert not validators['inspect-missing'].is_valid({**batch, 'pending': [{'name': '甲'}]})
+        match = cli('copilot', 'match', '1-7', '--file', str(root / 'match.json'), mode)
+        validators['copilot-match'].validate(match)
+        assert len(match['candidates']) == 1 and Path(match['candidates'][0]['file']).is_file()
+        assert not validators['copilot-match'].is_valid({**match, 'practice': {'attempts': [], 'limit': 4}})
     validators['error'].validate(cli('poll', 'invalid', status=2))
     result = cli('poll', 'abc')
     for name in ('result', 'poll'):

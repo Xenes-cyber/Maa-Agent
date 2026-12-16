@@ -11,6 +11,7 @@
 | 养成预算、执行输入 | `training-plan`、`raise-plan`。预算可用顶层 `modules`，执行需要完整步骤 |
 | 连推、导航输入 | `manifest`、`route` |
 | 任务和观察输出 | `result`、`poll`、`daemon-status`、`handoff`、`observe`、`error`。`observe` 包含可选的 [MCP 图片信息](agent-integration.md#只看关心的区域) |
+| 巡检队列、整队匹配与可选演习 | `inspect-missing`、`copilot-match`，兼容完整记录与终端摘要 |
 | 养成预算与默认战斗摘要 | `plan-training`、`intel-stage`、`copilot-search` |
 | 消耗预览 | `spending-preview`。确认必需时返回 `confirmation_token` 和 `expires_in_seconds` |
 
@@ -72,6 +73,9 @@ Draft202012Validator(schema).validate(result)
 | `observe [--full]` | `state`、`screenshot`、`observed_at` | `--full` 取完整识别信息，观察不会移交设备控制权 |
 | `runs --active`、`poll RUN_ID` | `runs[].run_id`、`executor`、`handoff.next` | 活跃列表按已保存的执行状态过滤，历史截图先看 `handoff.last_observation.screenshot_available` |
 | `copilot search CODE`、`intel stage CODE` | `file`、`truncated`、`candidate_count` 或 `wave_count` | 读取摘要后再按需取完整数据，见下方迁移方法 |
+| `inspect-missing --dry-run` | `status`、`pending`、`deferred` | 按字段确认名单。实际执行后用 `run_id` 续跑，`incomplete` 表示仍有缺项 |
+| `copilot match CODE` | `status`、`inspection_needed`、`candidates[].file`、`report_file` | 命令成功可能没有合适队伍。`matched` 只表示已生成独立副本，查看 `replacements` 和 `practice_blockers` |
+| `copilot match CODE --practice` | `executor`、`game_result`、`practice.attempts`、`practice.successful_file` | 只有演习结算确认三星才返回成功文件，不代表实战通关 |
 | `copilot lint FILE --account KEY` | `valid`、`account.band`、`account.inspection_needed` | 缺练度证据时按名单补查 |
 | `copilot adapt FILE --output NEW` | `file`、`changes`、`valid` | 逐项检查换人和调轴结果，先演习 |
 | `advance-chain FILE --check-only` | `valid`、`stages[].status`、`stages[].issues` | `blocked` 先修正，`needs_confirmation` 先消除关卡歧义 |
@@ -105,7 +109,8 @@ Draft202012Validator(schema).validate(result)
 
 - `intel stage CODE --full` 恢复逐格数据、路线、预设和刷怪波次。默认摘要的 `file` 指向完整地图文件。
 - `copilot search CODE --full` 恢复完整备注、候选编队和练度评估。默认摘要的 `file` 会在下次摘要搜索时被替换。若缓存写入失败，`file` 为 `null`，请重试 `--full`。
-- 两个命令都按命令行选项、进程环境、`agent.toml`、`.env` 的顺序读取偏好。环境变量和 `.env` 使用 `MAA_AGENT_FULL_OUTPUT=1`，TOML 使用 `full_output = true`。显式 `--compact` 切回摘要。摘要里的文本可能缩短，`truncated` 主要表示列表省略，完整数据以文件或 `--full` 为准。
+- `copilot match` 和 `inspect-missing` 也支持 `--compact` 与 `--full`。摘要会限制列表，前者的 `report_file` 保留完整记录，后者的 `--dry-run` 不写文件。`copilot match --full` 每套候选的练度结论见 `account.band`，摘要见 `band`。
+- 四个命令都按命令行选项、进程环境、`agent.toml`、`.env` 的顺序读取偏好。环境变量和 `.env` 使用 `MAA_AGENT_FULL_OUTPUT=1`，TOML 使用 `full_output = true`。显式 `--compact` 切回摘要。摘要里的文本可能缩短，`truncated` 主要表示列表省略，完整数据以文件或 `--full` 为准。
 - `copilot adapt --replace "甲=乙"` 默认重置换下干员的技能和练度要求。需要旧行为的脚本加 `--keep-operator-settings`。指定二技能用 `甲=乙:2`，详见[换人和微调动作](./workflows.md#换人和微调动作)。
 
 ## 退出码

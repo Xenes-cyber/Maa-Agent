@@ -13,6 +13,8 @@ license: AGPL-3.0-only
 | 目标 | 命令 | 如何判断 |
 | --- | --- | --- |
 | 同步账号 | `sync-account --account current` | 会翻动设备页面，确认用户要扫描。保留技能、专精和模组的未知值 |
+| 补缺项 | `inspect-missing --plan plan.json --dry-run` | 先看 `pending` 和 `deferred`。确认账号和翻页许可后去掉 `--dry-run`，加 `--limit 5` 分批执行。用 `--resume RUN_ID` 继续 |
+| 增量检查 | `inspect-missing --scope incremental --dry-run` | 检查新干员、未知项和过期记录。只看缺项用 `--scope all`。未看到的徽章和模组仍是未知 |
 | 查练度 | `inspect-operator 巫恋 --account current --full` | 读 `confirmed_facts` 与 `conflicts`。已打开详情时可加 `--from-current`，冲突先人工看图 |
 | 刷材料 | `fight PR-D-1 --times 4` | 看 `progress.completed_times`、`drops` 和 `goal_status`。次数或任一掉落目标达成即停，药与石均为零 |
 | 已录代理的活动关 | `fight DS-8 --times 1 --from-current-stage` | 核实准备页关卡和代理状态，结算复核掉落归属 |

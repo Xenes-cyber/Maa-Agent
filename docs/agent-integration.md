@@ -95,7 +95,7 @@ python -m maa_agent policy export --output .runtime/harness-policy
 
 ## 读取 JSON 与退出码
 
-接入脚本前先看 [CLI JSON 速查](./cli-contract.md)。`intel stage` 和 `copilot search` 的完整结果可用 `--full` 读取。养成计划预估 `plan-training` 仅读本地数据，生成本地 ZIP 的 `support-bundle` 不上传数据，分享前仍需审阅。
+接入脚本前先看 [CLI JSON 速查](./cli-contract.md)。`intel stage`、`copilot search`、`copilot match` 和 `inspect-missing` 的完整结果可用 `--full` 读取。养成计划预估 `plan-training` 仅读本地数据，生成本地 ZIP 的 `support-bundle` 不上传数据，分享前仍需审阅。
 
 | 退出码 | 下一步 |
 | --- | --- |

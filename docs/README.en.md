@@ -14,7 +14,7 @@ Tell your AI assistant what to do in Arknights on your Windows PC.
 
 [简体中文](../README.md) | **English**
 
-[Getting Started](#getting-started) · [Main Features](#main-features) · [Source Map](#source-map) · [Docs](#docs) · [Agent Guide](../AGENTS.md) · [v0.2.0 changes](./CHANGELOG.md)
+[Getting Started](#getting-started) · [Main Features](#main-features) · [Source Map](#source-map) · [Docs](#docs) · [Agent Guide](../AGENTS.md) · [v0.3.0 changes](./CHANGELOG.md)
 
 </div>
 
@@ -77,7 +77,9 @@ Try asking, “What screen is the game on? Just look, don't tap anything.” Whe
 <details>
 <summary>How stages, farming, background runs and training work</summary>
 
-- **Strategies.** Search PRTS by stage, keyword and roster. Check maps and enemy data, then edit a copy to swap operators or change skill timing. By default, practice for a three-star clear before the real run. You can reuse squad 4 and navigate archived events.
+- **Find strategies for your roster.** Run `maa-agent copilot match 4-3 --account current` to search PRTS or add `--file plan.json` to work offline. The matcher keeps the original operators whenever possible. If a slot is missing or undertrained, it compares owned operators in the same branch and saves separate copies. Review the proposed changes and risks in `report_file`.
+- **Fill in missing records.** Preview `maa-agent inspect-missing --plan plan.json --dry-run`. After confirming the account and obtaining permission to navigate, remove `--dry-run` to inspect operators. Only readings confirmed in two frames are saved. Use `--limit 5` to work in batches and `--resume RUN_ID` to continue.
+- **Practice only.** With explicit permission, open the intended stage and add `--practice` to the match command. The default is one attempt. With `--attempts 2` a verified defeat or two-star result permits one different candidate. The hard limit is three practices. This path never starts a real run or deploys reserves.
 - **Stage chains.** [Check the list](./workflows.md#连续推进复用识别实例) for missing maps and strategies before starting. [Inspect mastery and module levels](./farming-and-inspection.md#按作业要求补查干员) as needed. Follow practice and real runs by stage, then resume at the failed stage after fixing the strategy.
 - **Farming and dailies.** On stages with Auto Deploy unlocked, set a run count or drop target for chips and materials. Farming uses no Sanity potions or Originite Prime. Dailies cover recruitment, base management, the credit store and rewards while leaving the Training Room alone.
 - **Background roguelike runs.** Windows Task Scheduler can keep a run going after you close the terminal or switch chats, as long as you stay signed in to Windows. The controller pauses when progress stalls to preserve the exploration. It can try to recover after a daily reset or announcement.
@@ -165,9 +167,10 @@ The [Chinese README](../README.md) is the primary guide. Most detailed guides ar
 | Understand a failure | [Logs and battle frames](./battle-analysis.md) · [Screen recognition](./lessons.md) |
 | Develop or integrate | [CLI results and migration](./cli-contract.md) · [Agent guide](../AGENTS.md) · [Architecture](./architecture.md) · [Python imports](./architecture.md#python-导入迁移) · [Glossary](./GLOSSARY.md) · [Action format](./copilot-actions.md) |
 
-## Planned Features
+## Progress
 
-- [ ] Automatically inspect missing skill, mastery and module records
+- [x] [Inspect missing skills, masteries and modules](./farming-and-inspection.md#批量查缺补漏)
+- [x] [Match and adapt strategies for the current roster](./workflows.md#按账号匹配作业)
 - [ ] Detect account IDs and switch accounts automatically
 - [ ] A lightweight desktop interface
 - [ ] Contingency Contract
