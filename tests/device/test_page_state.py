@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from maa_agent.battle.copilot import copilot_request
+from maa_agent.device.recognition.prompts import modal_target
 from maa_agent.device.recognition.roguelike import possible_formation
 from maa_agent.device.state import interpret, stage_matches, verdict
 from maa_agent.device.vision import Vision, stage_header_evidence
@@ -81,7 +82,7 @@ class StateTests(unittest.TestCase):
                 self.assertNotRegex(json.dumps(observed), '12345678|87654321')
                 self.assertEqual(save.call_args.args[0].masked, expected_masks)
                 self.assertFalse(frame.masked)
-            # Reversed split OCR and boxes extending past the default ROI must also be redacted and masked.
+            # Reversed split OCR, 4-token ROI-straddling splits and extended boxes must all be redacted and masked.
             vision.recognize.return_value.raw_detail['all'] = [
                 word('5678', 122, 620, 50), word('ID:1234', 30, 620, 90),
                 word('ID:98765432', 278, 620, 160),
@@ -91,6 +92,38 @@ class StateTests(unittest.TestCase):
             self.assertNotRegex(json.dumps(observed), '1234|5678|98765432')
             self.assertIn((278, 620, 438, 645, 0), save.call_args.args[0].masked)
             self.assertFalse(frame.masked)
+
+            vision.recognize.return_value.raw_detail['all'] = [
+                word('5678', 301, 620, 50), word('1234', 254, 620, 44),
+            ]
+            observed = vision.observe(True, detail='full', evidence_dir=Path('.'), maintain_cache=False)
+            self.assertEqual(observed['state'], 'unknown')
+            self.assertNotRegex(json.dumps(observed), '1234|5678')
+            self.assertIn((301, 620, 351, 645, 0), save.call_args.args[0].masked)
+
+            vision.recognize.return_value.raw_detail['all'] = [
+                word('ID:', 260, 620, 35), word('12', 305, 620, 24),
+                word('34', 332, 620, 24), word('5678', 360, 620, 48),
+            ]
+            observed = vision.observe(True, detail='full', evidence_dir=Path('.'), maintain_cache=False)
+            self.assertEqual(observed['state'], 'unknown')
+            self.assertEqual(observed['recognized_text'], 'ID:****\n****\n****\n****')
+            self.assertEqual([w['text'] for w in observed['words']], ['ID:****', '****', '****', '****'])
+            for box in ((305, 620, 329, 645, 0), (332, 620, 356, 645, 0), (360, 620, 408, 645, 0)):
+                self.assertIn(box, save.call_args.args[0].masked)
+
+            # Modal prompts and buttons on other lines must stay intact for home recovery.
+            vision.recognize.return_value.raw_detail['all'] = [
+                word('数据已更新，请同步', 420, 300, 260),
+                word('确认', 600, 480, 80),
+                word('ID:12345678', 30, 620, 180),
+            ]
+            observed = vision.observe(True, detail='full', evidence_dir=Path('.'), maintain_cache=False)
+            self.assertEqual(observed['state'], 'data_sync_prompt')
+            self.assertNotIn('12345678', json.dumps(observed))
+            target = modal_target(observed)
+            self.assertIsNotNone(target)
+            self.assertEqual(target['text'], '确认')
 
     def test_home_confirms_only_the_specific_base_exit_prompt(self):
         vision = Vision.__new__(Vision)

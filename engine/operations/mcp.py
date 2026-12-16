@@ -164,7 +164,13 @@ class ReadOnlyTools:
                 self._vision = Vision(settings, readonly=True)
                 self._key = key
             result = self._vision.observe(save=False, maintain_cache=False)
-            result, frame = protect_home(result, self._vision.last_image if args.get('image') else None)
+            raw_masks = getattr(self._vision, 'last_mask_boxes', ())
+            extra_masks = raw_masks if isinstance(raw_masks, (list, tuple)) else ()
+            result, frame = protect_home(
+                result,
+                self._vision.last_image if args.get('image') else None,
+                extra_masks=extra_masks,
+            )
             if name == 'verify':
                 result['outcome'] = verdict(result, args.get('expected_kills', 400))
             image = self._image(frame, args, result) if args.get('image') else None

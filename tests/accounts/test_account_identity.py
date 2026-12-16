@@ -28,8 +28,12 @@ class UidExitTests(unittest.TestCase):
                        dict(match, error='failed'), dict(match, error_code='intervention_required'),
                        dict(match, error_code=None), dict(match, error_code=''),
                        dict(match, account=''), dict(match, account='UID 1234 5678'),
+                       dict(match, account=' 1234-5678 '),
                        dict(match, reason=''), dict(match, reason='seen 123456'),
                        dict(match, roi=[0, 0, 0, 10]), dict(match, roi=[0, 0, 501, 10]),
+                       dict(match, roi=[1279, 719, 2, 1]),
+                       dict(match, next=42), dict(match, next='check 123456'),
+                       dict(match, extra='value'), dict(match, error=''),
                        dict(match, game_input=True), dict(match, binding_source='none'), matched(binding_source='other'),
                        matched(observed_uid_masked=None), matched(expected_uid_masked=None),
                        matched(observed_uid_masked='12345678'), matched(expected_uid_masked='01****78'),
@@ -245,13 +249,14 @@ class AccountIdentityTests(IsolatedTest):
 
     def test_observer_intervention_reason_and_existing_error_code_are_preserved(self):
         self.save(self.roster, {'account': self.metadata})
-        with self.assertRaises(InterventionRequired) as caught:
-            identity.guard_account_write(
-                self.settings, 'alice',
-                observer=Mock(side_effect=InterventionRequired('battle_active: saw 12345678')),
-            )
-        self.assertIn('battle_active:', str(caught.exception))
-        self.assertNotIn('12345678', str(caught.exception))
+        for raw_uid in ('12345678', '1234-5678'):
+            with self.subTest(raw_uid=raw_uid), self.assertRaises(InterventionRequired) as caught:
+                identity.guard_account_write(
+                    self.settings, 'alice',
+                    observer=Mock(side_effect=InterventionRequired(f'battle_active: saw UID {raw_uid}')),
+                )
+            self.assertIn('battle_active:', str(caught.exception))
+            self.assertNotIn(raw_uid, str(caught.exception))
         result = identity.verify_account_uid(
             self.settings, 'alice',
             observer=Mock(return_value=[]),

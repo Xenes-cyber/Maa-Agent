@@ -155,15 +155,17 @@ class UidCliTests(UidFixture):
     def test_account_uid_aliases_stop_before_creating_any_run(self):
         self.replace(account, 'RUNS', self.root / 'runs')
         spaced = f'{DIGITS[:4]} {DIGITS[4:]}'
+        hyphen = f'{DIGITS[:4]}-{DIGITS[4:]}'
         with patch.object(account, 'check_cancel', side_effect=InterruptedError):
-            for name in (DIGITS, spaced, 'uid_' + DIGITS, 'ID_' + DIGITS, 'my_UID-' + DIGITS,
-                         'UID ' + spaced, 'ID: ' + spaced, 'my_UID-' + spaced):
+            for name in (DIGITS, spaced, f' {hyphen} ', 'uid_' + DIGITS, 'ID_' + DIGITS, 'my_UID-' + DIGITS,
+                         'UID ' + spaced, 'UID ' + hyphen, 'ID: ' + spaced, 'my_UID-' + spaced):
                 for command in ('verify-uid', 'sync-account'):
                     with self.subTest(command=command, alias=name[:6]):
                         code, data = self.invoke(command, '--account', name)
                         self.assertIn(code, (2, 3))
                         self.assert_private(json.dumps(data))
                         self.assertNotIn(spaced, json.dumps(data))
+                        self.assertNotIn(hyphen, json.dumps(data))
                         self.assertFalse(account.RUNS.exists())
         self.device.assert_not_called()
 
@@ -332,6 +334,19 @@ class HomePrivacyTests(UidFixture):
         self.assertEqual(saved_raw.masked, {(20, 610, 300, 662, 0), (400, 300, 600, 350, 0)})
         self.assertIs(inspected[0], frame)
         self.assertFalse(frame.masked)
+
+        # Non-copyable capture objects must never be persisted unmasked.
+        class Uncopyable:
+            shape = (720, 1280, 3)
+
+            def __getitem__(self, item):
+                return self
+
+        controller.post_screencap.return_value = Mock(done=True, succeeded=True, get=Uncopyable)
+        target = self.root / 'uncopyable.png'
+        with self.assertRaises(ValueError):
+            reader.capture(target)
+        self.assertFalse(target.exists())
 
 
 class OfflineAccountTests(UidFixture):
@@ -550,8 +565,22 @@ class SyncUidTests(UidFixture):
 
     def test_home_diagnostics_and_executor_errors_keep_uid_private(self):
         self.seed()
-        self.vision.home.side_effect = InterventionRequired('identity_not_verified: home OCR ' + OTHER)
-        self.assertEqual(self.sync(3)['error_code'], 'intervention_required')
+        hyphen = f'{OTHER[:4]}-{OTHER[4:]}'
+        self.vision.home.side_effect = InterventionRequired('identity_not_verified: home OCR ' + hyphen)
+        data = self.sync(3)
+        self.assertEqual(data['error_code'], 'intervention_required')
+        self.assertNotIn(hyphen, json.dumps(data))
+        self.core.assert_not_called()
+
+        # Frame-two InterventionRequired during UID verification keeps its reason while redacting hyphenated UIDs.
+        self.vision.home.side_effect = self.home
+        self.vision.observe.side_effect = InterventionRequired('battle_active: saw UID ' + hyphen)
+        self.vision.read_words.side_effect = lambda roi, image: [word('ID:' + DIGITS, ROI)]
+        data = self.sync(3)
+        self.assertEqual(data['error_code'], 'intervention_required')
+        self.assertIn('battle_active:', data['error'])
+        self.assertNotIn(hyphen, json.dumps(data))
+        self.assertNotIn(hyphen, (account.RUNS / data['run_id'] / 'result.json').read_text(encoding='utf-8'))
         self.core.assert_not_called()
 
         self.vision.home.side_effect = None

@@ -1,5 +1,5 @@
 """Store full observations and prepare their public, compact form."""
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any, cast, overload
 from uuid import uuid4
 
@@ -30,12 +30,17 @@ def compact(value: object) -> object:
     return value
 
 
-def protect_home(result: Observation, image: Any = None) -> tuple[Observation, Any]:
+def protect_home(
+    result: Observation,
+    image: Any = None,
+    *,
+    extra_masks: Sequence[tuple[int, int, int, int]] = (),
+) -> tuple[Observation, Any]:
     """Publish only masked home evidence; keep Vision's OCR and pixels for recognition."""
     rois = uid.protected_uid_rois(result)
-    if not rois:
+    if not rois and not extra_masks:
         return result, image
-    mask_boxes = uid.protected_mask_boxes(result, rois)
+    mask_boxes = tuple(dict.fromkeys((*(uid.protected_mask_boxes(result, rois) if rois else ()), *extra_masks)))
     if image is not None:
         image = image.copy()
         for x, y, width, height in mask_boxes:

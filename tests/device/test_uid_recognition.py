@@ -55,6 +55,8 @@ class UidToolsTests(unittest.TestCase):
         self.assertFalse(any(value in redacted for value in (DIGITS, OTHER, SAME_MASK)))
         self.assertEqual(redacted, 'account uId ：\t12****78, ID:98****32; id 12****78 / ID: 123')
         self.assertEqual(uid.redact_uid_text(redacted), redacted)
+        self.assertEqual(uid.redact_uid_text('saw UID 1234-5678 on 2026-12-16 and 1234-5678'),
+                         'saw UID 12****78 on 2026-12-16 and ****')
 
     def test_nested_diagnostics_hide_bare_and_split_ocr_without_changing_task_facts(self):
         split = DIGITS[:4] + ' ' + DIGITS[4:]

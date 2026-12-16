@@ -135,8 +135,10 @@ class ReadOnlyCapture:
         image = _capture_image(self.controller)
         observed_at = datetime.now(UTC).isoformat()
         path.parent.mkdir(parents=True, exist_ok=True)
-        # Pixel-only captures have no OCR page state; mask UID ROIs on disk while keeping raw pixels for inspect_frame.
-        public_image = _masked_frame(image, _home_uid_rois()) if hasattr(image, 'copy') else image
+        # Pixel-only captures have no OCR page state; never persist an unmasked home UID region.
+        if not hasattr(image, 'copy'):
+            raise ValueError('Capture frame must support copying before masking UID regions')
+        public_image = _masked_frame(image, _home_uid_rois())
         Image.fromarray(public_image[:, :, ::-1]).save(path)
         from ..artifacts.retention import retention_checkpoint
         retention_checkpoint(protected=(path,), maa_debug_dir=self.settings.data / 'debug')
@@ -199,6 +201,7 @@ class Vision(ReadOnlyCapture):
     def pixels(self, save=False, evidence_dir=None):
         image = _capture_image(self.controller)
         self.last_image = image
+        self.last_mask_boxes = _home_uid_rois()
         result = {'state': 'unknown', 'observation_detail': 'pixels', 'words': [], 'matches': {},
                   'observed_at': datetime.now(UTC).isoformat(), 'screenshot': None}
         if save:
@@ -274,6 +277,7 @@ class Vision(ReadOnlyCapture):
             save = False
         uid_rois = protected_uid_rois(observation, mask_uid_roi)
         mask_boxes = protected_mask_boxes(observation, uid_rois) if uid_rois else ()
+        self.last_mask_boxes = mask_boxes
         for roi in uid_rois:
             observation = cast(Observation, redact_home_observation(observation, roi))
         if save and mask_boxes:
