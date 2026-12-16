@@ -57,8 +57,9 @@ class AccountBoundaryTests(unittest.TestCase):
                 account.merge_roster(self.scan([self.operator(key) for key in keys]), self.catalog, previous, 'current')
         self.assertEqual(previous, original)
 
-    def test_retained_identity_preserves_details_and_accepts_new_operators(self):
-        previous = {'account': {'uid': 'fixture'}, 'operators': [self.operator('a', skill_level=7,
+    def test_merge_drops_plaintext_identity_and_preserves_confirmed_details(self):
+        previous = {'account': {'uid': 'fixture', 'raw_uid': 'fixture', 'verified_uid': 'fixture',
+                                'region': 'CN'}, 'operators': [self.operator('a', skill_level=7,
                     masteries=[1, None, 0], modules={'X': 2})]}
         current = account.merge_roster(self.scan([self.operator('a', level=40), self.operator('b')]),
                                        self.catalog, previous, 'selected')
@@ -66,7 +67,8 @@ class AccountBoundaryTests(unittest.TestCase):
         self.assertEqual((operator['level'], operator['skill_level'], operator['masteries'], operator['modules']),
                          (40, 7, [1, None, 0], {'X': 2}))
         self.assertEqual(current['account']['key'], 'selected')
-        self.assertEqual(current['account']['uid'], 'fixture')
+        self.assertEqual(current['account']['region'], 'CN')
+        self.assertFalse({'uid', 'verified_uid', 'raw_uid'}.intersection(current['account']))
 
     def test_owned_unknown_ids_cannot_disappear(self):
         previous = {'operators': [self.operator('a')], 'owned_without_details': [self.operator('b')]}

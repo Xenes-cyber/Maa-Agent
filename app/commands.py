@@ -13,6 +13,7 @@ def add_entry_commands(sub):
     operations.add_job_control(sub)
     battle.add_exit(sub)
     ui.add_verify(sub)
+    account.add_verify_uid(sub)
 
 
 def add_commands(sub):

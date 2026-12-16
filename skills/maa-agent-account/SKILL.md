@@ -12,6 +12,7 @@ license: AGPL-3.0-only
 
 | 目标 | 命令 | 如何判断 |
 | --- | --- | --- |
+| 核对账号 | `verify-uid --account current` | 首页只读核验，只报告脱敏 UID。仅 `matched` 且 `can_write=true` 通过。退出码 `3` 时先核对首页和绑定，`unbound` 需人工核对，勿自动绑定或切号 |
 | 同步账号 | `sync-account --account current` | 会翻动设备页面，确认用户要扫描。保留技能、专精和模组的未知值 |
 | 补缺项 | `inspect-missing --plan plan.json --dry-run` | 先看 `pending` 和 `deferred`。确认账号和翻页许可后去掉 `--dry-run`，加 `--limit 5` 分批执行。用 `--resume RUN_ID` 继续 |
 | 增量检查 | `inspect-missing --scope incremental --dry-run` | 检查新干员、未知项和过期记录。只看缺项用 `--scope all`。未看到的徽章和模组仍是未知 |

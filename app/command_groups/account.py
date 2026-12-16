@@ -38,6 +38,12 @@ def add_guard(sub):
     acknowledgement.add_argument('--account', help='Required for a verified account stop')
 
 
+def add_verify_uid(sub):
+    verify = sub.add_parser('verify-uid', help='Check the home UID against a local binding without sending input')
+    verify.add_argument('--account', metavar='KEY', default='current')
+    verify.add_argument('--uid-roi', metavar='X,Y,W,H', help='Home UID region as X,Y,W,H or [X,Y,W,H]')
+
+
 def add_training(sub):
     sync = sub.add_parser('sync-account', help='Scan owned operators and depot through the installed MaaCore')
     sync.add_argument('--account', default='current')
@@ -109,6 +115,10 @@ def dispatch(args):
         if args.operation == 'check':
             return True, guard.check(args.account, args.from_depot, args.allow_originite, args.allow_orundum, args.home_observation)
         return True, guard.status(args.account) if args.operation == 'status' else guard.acknowledge(args.reason, args.account)
+    if args.command == 'verify-uid':
+        from ..accounts.identity import parse_uid_roi, verify_account_uid
+        roi = parse_uid_roi(args.uid_roi) if args.uid_roi is not None else None
+        return True, verify_account_uid(Settings.load(), args.account, roi=roi)
     if args.command == 'sync-account':
         from ..accounts.account import sync_account
         return True, sync_account(Settings.load(), args.account, args.refresh_catalog, args.timeout)

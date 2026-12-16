@@ -14,6 +14,18 @@ from .recognition.prompts import (
 from .recognition.sanity import read_sanity
 
 STAGE_CODE = r'(?:[A-Z]+\d*|\d+)(?:-[A-Z]+)*-\d+'
+_HEADING = r'(?:OPERATION|PERATION|PRATION|ERATION|ORATION|RATION|ATION|PEFTON|EFTON)'
+_STAGE_IN_TEXT = re.compile(rf'(?<![A-Z0-9-]){_HEADING}?({STAGE_CODE})(?![A-Z0-9-])')
+
+
+def extract_stage_codes(text):
+    """Allow only known cropped OPERATION headings before a complete code."""
+    text = re.sub(r'\s*[-—–]\s*', '-', text)
+    # Keep adjacent codes separate when a single OCR box spans both.
+    text = re.sub(r'(-[\d|Il]+)\s+(?=[A-Za-z0-9]+-)', r'\1/', text)
+    text = re.sub(r'(?<=-)[\d|Il]+(?![A-Za-z0-9-])',
+                  lambda m: re.sub('[|Il]', '1', m[0]), ''.join(text.split()))
+    return _STAGE_IN_TEXT.findall(text.upper())
 
 
 def button_matches(words, label):
@@ -44,9 +56,7 @@ def stage_matches(expected, texts):
     if not expected:
         return False
     if re.fullmatch(STAGE_CODE, expected):
-        # OCR can join the OPERATION heading to the code, reading it as PEFTON on JT8-3.
-        pattern = r'(?<![A-Z0-9-])(?:OPERATION|PEFTON)?' + re.escape(expected) + r'(?![A-Z0-9-])'
-        return any(re.search(pattern, re.sub(r'\s+', '', t).upper()) for t in texts)
+        return {code for text in texts for code in extract_stage_codes(text)} == {expected}
     return any(expected == re.sub(r'\s+', '', t).upper() for t in texts)
 
 
@@ -68,7 +78,6 @@ def _themed_home(words):
 
 
 def _base_page(raw_words, words, compact, flags):
-    themed_home = _themed_home(words)
     if '作战简报' in compact and '已歼灭' in compact:
         return 'battle_report'
     if '行动失败' in compact or '任务失败' in compact or 'MISSIONFAILED' in compact.upper():
@@ -79,8 +88,12 @@ def _base_page(raw_words, words, compact, flags):
         return 'in_battle'
     if flags.get('stars_3') or flags.get('stars_2'):
         return 'settlement'
-    if '收起' in compact and '首页' in compact:
-        return 'quick_menu'
+    home = all(t in compact for t in ('公开招募', '干员寻访', '仓库')) or _themed_home(words)
+    bar = ''.join(''.join(w['text'].split()) for w in words if w['box'][1] < 240)
+    if '首页' in bar and not roguelike.has_formation_controls(flags):
+        entries = ('编队', '干员', '终端', '基建', '采购中心', '任务', '好友')
+        if '收起' in bar or (not home and sum(t in bar for t in entries) >= 2):
+            return 'quick_menu'
     if '快捷编队' in compact and any(t in compact for t in ('开始行动', '助战干员', 'SUPPORTUNIT')):
         return 'formation'
     if '悖论模拟' in compact and '开始模拟' in compact:
@@ -89,8 +102,10 @@ def _base_page(raw_words, words, compact, flags):
         return 'story_ready'
     if button_matches(raw_words, '开始行动') and ('敌方情报' in compact or '地图' in compact):
         return 'stage_ready'
-    if all(t in compact for t in ['公开招募', '干员寻访', '仓库']) or themed_home:
+    if home:
         return 'home'
+    if all(t in bar for t in ('等级', '稀有度', '信赖值')):
+        return 'operator_select'
     if '资源收集' in compact or '剿灭作战' in compact and '开始行动' not in compact:
         return 'terminal'
     return 'navigable_page' if flags.get('menu') else 'unknown'
@@ -167,18 +182,24 @@ def _report_number(words, label):
     return None
 
 
+def formation_counts(words):
+    return {int(n) for w in words if w.get('score', 0) >= .75
+            for n in re.findall(r'(?<!\d)(\d{1,2})\s*/\s*(?:12|13)(?!\d)', w['text'])}
+
+
 def _read_formation(result, words):
     selected = {int(match[1]) for w in words if w['box'][1] < 180
                 for match in [re.search(r'(?:当前编队[:：]?|编队)([1-4])', w['text'].replace(' ', ''))] if match}
     if len(selected) == 1:
         result['formation_index'] = selected.pop()
-    counts = {int(match[1]) for w in words
-              for match in [re.search(r'(\d{1,2})\s*/\s*(?:12|13)', w['text'])] if match}
+    counts = formation_counts(words)
     if len(counts) == 1:
         result['formation_count'] = counts.pop()
+    elif counts:
+        result['formation_count_source'] = 'conflicting_ocr_counts'
 
 
-def _read_stage(result, raw_words, compact):
+def _read_stage(result, raw_words):
     costs = set()
     cost_words = ([w for w in raw_words if w.get('source') == 'stage_ap_zoom_ocr']
                   or [w for w in raw_words if w.get('source') == 'stage_ap_ocr'] or raw_words)
@@ -196,10 +217,15 @@ def _read_stage(result, raw_words, compact):
                 costs.add(int(match[1]))
     if len(costs) == 1:
         result['ap_cost'] = costs.pop()
-    if '标准作战' in compact and '险地作战' not in compact:
+    labels = {''.join(w['text'].split()).upper() for w in raw_words
+              if w.get('score', 0) >= .75 and w['box'][1] < 240}
+    if '标准作战' in labels and '险地作战' not in labels:
         result['difficulty'] = 'adverse'
-    elif '险地作战' in compact and '标准作战' not in compact:
+    elif '险地作战' in labels and '标准作战' not in labels:
         result['difficulty'] = 'standard'
+    elif not any('标准' in t for t in labels) and any(
+            re.fullmatch(rf'磨难(?:险地|环境)?(?:{_HEADING}?{STAGE_CODE})?', t) for t in labels):
+        result['difficulty'] = 'adverse'
 
 
 def interpret(words, flags=None) -> PageFacts:
@@ -231,7 +257,7 @@ def interpret(words, flags=None) -> PageFacts:
     elif state in ('stage_ready', 'home'):
         read_sanity(result, raw_words, flags)
         if state == 'stage_ready':
-            _read_stage(result, raw_words, compact)
+            _read_stage(result, raw_words)
     elif state == 'battle_report':
         result.update(kills=_report_number(words, '已歼灭'), leaks=_report_number(words, '已攻入敌方数'),
                       remaining_life=_report_number(words, '剩余防御点数'))
@@ -247,7 +273,10 @@ def interpret(words, flags=None) -> PageFacts:
 
 
 def verdict(observation, expected_kills=400):
-    if observation['state'] == 'failure':
+    if observation.get('settlement_conflict'):
+        return 'unknown'
+    if observation.get('failure_observed') or observation['state'] == 'failure' or (
+            observation['state'] == 'settlement' and observation.get('outcome') == 'failed'):
         return 'failed'
     if observation['state'] in ('settlement', 'auto_deploy_save_prompt'):
         if observation.get('stars') == 3:

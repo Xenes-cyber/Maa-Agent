@@ -1,4 +1,5 @@
 """Formation evidence for renamed squad tabs and twelve-card layouts."""
+import re
 
 from ..contracts import FormationEvidence
 
@@ -32,6 +33,41 @@ def cells():
             yield row * 6 + column, (left, top + 195, 135, 50), (left, top + 240, 135, 40)
 
 
+def card_name(text):
+    """Keep operator names, including one-character names and alphanumeric callsigns."""
+    name = ''.join(text.split())
+    if not any(c.isalpha() for c in name):
+        return ''
+    if re.fullmatch(r'(?:当前)?编队[:：]?[1-4]?|快捷编队|开始行动|助战(?:干员)?|SUPPORTUNIT|LV\.?\d*', name, re.I):
+        return ''
+    return name
+
+
+def slot_names(words):
+    """Combine repeated full-frame and regional reads within the same card."""
+    cards = {}
+    regional = set()
+    for word in words:
+        if word.get('source') == 'formation_unknown_slot_ocr' and word.get('score', 0) < .8 and word['text'].strip():
+            regional.add(word['text'])
+            continue
+        if word.get('score', 0) < .7 or not (name := card_name(word['text'])):
+            continue
+        number = word.get('formation_slot')
+        if number is None and word.get('box'):
+            x, y, w, h = word['box']
+            number = next((n for n, _, (left, top, width, height) in cells()
+                           if left <= x + w / 2 < left + width and top <= y + h / 2 < top + height), None)
+        if number is not None:
+            cards.setdefault(number, set()).add(name)
+        elif word.get('source') in ('formation_name_region', 'formation_unknown_slot_ocr'):
+            regional.add(name)
+    # A joined line supersedes individual OCR fragments on that same card.
+    for number, names in cards.items():
+        cards[number] = {name for name in names if not any(name != full and name in full for full in names)}
+    return cards, regional
+
+
 def empty_card(image, number):
     """Recognize a white add-cross on a neutral empty-card background."""
     height, width = image.shape[:2]
@@ -40,14 +76,24 @@ def empty_card(image, number):
     def pixel(x, y):
         return tuple(map(int, image[round(y * height / 720), round(x * width / 1280)][:3]))
 
-    for dx in (-10, -5, 0, 5, 10):
-        for dy in (-12, -6, 0, 6, 12):
+    def white(color):
+        return min(color) >= 165 and max(color) - min(color) < 40
+
+    offsets = sorted(range(-20, 21, 2), key=abs)
+    for dx in offsets:
+        for dy in offsets:
             cx, cy = left + 65 + dx, top + 135 + dy
-            axes = [pixel(cx + offset, cy) for offset in (-22, -16, -8, 0, 8, 16, 22)]
-            axes += [pixel(cx, cy + offset) for offset in (-22, -16, -8, 8, 16, 22)]
-            corners = [pixel(cx + x, cy + y) for x in (-16, 16) for y in (-16, 16)]
-            bright_axes = sum(min(color) >= 225 for color in axes)
-            neutral = all(max(color) - min(color) < 45 and sum(color) / 3 < 215 for color in corners)
-            if bright_axes >= 12 and neutral:
+            center = pixel(cx, cy)
+            if not white(center):
+                continue
+            # Dim crosses still need four bright arms and a darker, neutral surround.
+            axes = (pixel(cx + x * radius, cy + y * radius) for radius in (8, 14, 19)
+                    for x, y in ((1, 0), (-1, 0), (0, 1), (0, -1)))
+            if sum(map(white, axes)) < 11:
+                continue
+            corners = (pixel(cx + x, cy + y) for radius in (9, 15, 38)
+                       for x in (-radius, radius) for y in (-radius, radius))
+            contrast = 50 if min(center) < 180 else 30
+            if all(max(c) - min(c) < 45 and max(c) <= min(center) - contrast for c in corners):
                 return True
     return False

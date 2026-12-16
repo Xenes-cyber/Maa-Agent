@@ -11,6 +11,7 @@ from ctypes import wintypes
 from dataclasses import dataclass
 
 from .. import config
+from ..device.recognition.uid import matches_home_uid
 from ..errors import InterventionRequired
 
 _active = ContextVar('verified_controller', default=None)
@@ -93,15 +94,7 @@ def _check_serial(settings, binding):
 
 
 def _matches(words, binding):
-    if not 1 <= len(words) <= 3:
-        return False
-    x, y, w, h = binding.roi
-    for word in words:
-        bx, by, bw, bh = word['box']
-        if not (word['score'] >= .9 and x <= bx < bx + bw <= x + w and y <= by < by + bh <= y + h):
-            return False
-    label = ''.join(word['text'].strip() for word in sorted(words, key=lambda word: word['box'][0]))
-    return bool(re.fullmatch(r'UID\s*[:：]?\s*' + binding.uid, label, re.IGNORECASE | re.ASCII))
+    return matches_home_uid(words, binding.roi, binding.uid)
 
 
 def verify(settings, binding):

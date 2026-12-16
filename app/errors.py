@@ -1,5 +1,18 @@
 """Stable CLI exit meanings while keeping game outcomes separate from queries."""
+import re
 from subprocess import TimeoutExpired
+
+_UID_MASKED = re.compile(r'^[1-9][0-9]\*{4}[0-9]{2}$')
+_UID_ALIAS = re.compile(
+    r'^\s*[0-9](?:[\s-]*[0-9]){5,15}\s*$'
+    r'|(?:^|[\W_])[Uu]?[Ii][Dd][\s_:：-]*[0-9](?:[\s_-]*[0-9]){5,15}(?![0-9])'
+)
+_UID_SIX_DIGITS = re.compile(r'[0-9](?:[\s-]*[0-9]){5}')
+_UID_VERIFIED_KEYS = frozenset({
+    'account', 'status', 'can_write', 'reason', 'page_states',
+    'observed_uid_masked', 'expected_uid_masked', 'frames_checked',
+    'roi', 'game_input', 'binding_source', 'next',
+})
 
 
 class CommandError(ValueError):
@@ -106,7 +119,37 @@ def saved_error_code(result):
     return error_code(RuntimeError(message))[0]
 
 
+def uid_verified(result):
+    if not isinstance(result, dict) or not (set(result) <= _UID_VERIFIED_KEYS):
+        return False
+    frames, states = result.get('frames_checked'), result.get('page_states')
+    observed, expected = result.get('observed_uid_masked'), result.get('expected_uid_masked')
+    account, reason, roi = result.get('account'), result.get('reason'), result.get('roi')
+    valid_roi = (isinstance(roi, (list, tuple)) and len(roi) == 4 and all(type(n) is int for n in roi)
+                 and 0 < roi[2] <= 500 and 0 < roi[3] <= 110
+                 and 0 <= roi[0] <= 1280 - roi[2] and 0 <= roi[1] <= 720 - roi[3])
+    valid_next = ('next' not in result
+                  or (isinstance(result['next'], str) and not _UID_SIX_DIGITS.search(result['next'])))
+    return (isinstance(account, str) and bool(account.strip()) and not _UID_ALIAS.search(account)
+            and isinstance(reason, str) and bool(reason.strip()) and not _UID_SIX_DIGITS.search(reason)
+            and valid_roi and valid_next
+            and result.get('status') == 'matched' and result.get('can_write') is True
+            and result.get('game_input') is False
+            and isinstance(observed, str) and bool(_UID_MASKED.fullmatch(observed))
+            and isinstance(expected, str) and bool(_UID_MASKED.fullmatch(expected))
+            and observed == expected
+            and result.get('binding_source') in ('roster', 'verified_isolation')
+            and type(frames) is int and frames >= 2
+            and isinstance(states, list) and len(states) >= 2 and all(state == 'home' for state in states))
+
+
 def result_exit(result, command, operation=None):
+    if command == 'verify-uid':
+        if uid_verified(result):
+            return 0
+        if not result.get('error_code'):
+            result['error_code'] = 'intervention_required'
+        return 3
     if command in ('poll', 'why', 'review-battle-frames', 'observe', 'verify', 'runs') \
             or command == 'daemon' and operation in ('status', 'list'):
         return 0
@@ -132,6 +175,9 @@ def result_exit(result, command, operation=None):
     if result.get('valid') is False:
         result.setdefault('error_code', 'invalid_copilot')
         return 2
+    if command == 'copilot' and operation == 'match' and saved_error_code(result) == 'intervention_required':
+        result.setdefault('error_code', 'intervention_required')
+        return 3
     if result.get('game_result') in ('failed', 'partial_clear'):
         if command == 'roguelike' and result.get('executor') == 'completed':
             return 0

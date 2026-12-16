@@ -1,6 +1,7 @@
 """Build and query the current-account roster from a completed MAA OperBox scan."""
 import argparse
 import json
+import os
 import re
 from collections import Counter
 from datetime import UTC, datetime
@@ -9,12 +10,24 @@ from pathlib import Path
 from urllib.parse import quote
 from urllib.request import urlopen
 
-from ..config import DATA, file_lock, read_json, write_json
+from ..config import DATA, file_lock, read_json, write_bytes, write_json
 from ..operations.downloads import fetch_bytes, public_url
 
 ACCOUNT = DATA / 'accounts/current'
 CATALOG = DATA / 'catalog/prts-operators.json'
 SOURCE = 'https://prts.wiki/w/' + quote('干员一览')
+PLAINTEXT_UID_KEYS = {'uid', 'verified_uid', 'raw_uid', 'plaintext_uid', 'uid_raw', 'uid_plaintext'}
+
+
+def account_metadata(key, previous=None):
+    metadata = {name: value for name, value in (previous or {}).items() if name.casefold() not in PLAINTEXT_UID_KEYS}
+    metadata['key'] = key
+    if metadata.get('uid_sha256') and metadata.get('uid_masked'):
+        metadata.update(identity_verified=True, description='已绑定 UID；同步时核对首页账号')
+    else:
+        metadata.setdefault('identity_verified', False)
+        metadata.setdefault('description', '当前 MuMu 账号，尚未绑定 UID；切换账号后须另建档案')
+    return metadata
 
 
 class OperatorParser(HTMLParser):
@@ -148,8 +161,7 @@ def build_roster(event, catalog, observed_at):
                             'name': entry['name'], 'basis': 'same_name_and_rarity; distinct upstream IDs retained'})
         else:
             unresolved.append(entry)
-    return {'schema_version': 1, 'account': {'key': 'current', 'identity_verified': False,
-            'description': '当前 MuMu 账号，尚未绑定 UID；切换账号后须另建档案'},
+    return {'schema_version': 1, 'account': account_metadata('current'),
             'observed_at': observed_at, 'scan_complete': True,
             'ownership_source': 'MAA OperBox', 'metadata_source': catalog['source'],
             'metadata_sources': catalog.get('metadata_sources', [catalog['source']]),
@@ -190,7 +202,7 @@ def lookup(roster, all_opers, name):
     return {'status': 'unknown', 'name': name}
 
 
-def write_summary(account, roster, depot=None):
+def summary_text(roster, depot=None):
     elite = [o for o in roster['operators'] if o['elite'] >= 2]
     lines = ['# 当前账号精二干员', '', f'扫描时间：{roster.get("observed_at", "待确认")}。精二 {len(elite)} 名；已拥有 {len(roster["operators"])} 名。',
              '', '等级和精英阶段来自 MAA 识别；技能、专精和模组以 roster.json 中已确认记录为准。']
@@ -203,8 +215,12 @@ def write_summary(account, roster, depot=None):
     lines.extend(['', '完整持有名单见 roster.json，精二子集见 elite2.json，仓库事实见 depot.json。',
                   '战术替换须比较技能、射程、阻挡、费用和时序。',
                   '', f'资料来源：[PRTS 干员一览]({SOURCE})。流程见 docs/onboarding.md。'])
-    Path(account).mkdir(parents=True, exist_ok=True)
-    (Path(account) / 'README.md').write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    return '\n'.join(lines) + '\n'
+
+
+def write_summary(account, roster, depot=None):
+    content = summary_text(roster, depot).replace('\n', os.linesep).encode('utf-8')
+    write_bytes(Path(account) / 'README.md', content)
 
 
 def import_scan(log_path, account_dir=None):
@@ -222,7 +238,8 @@ def _import_scan(log_path, account):
     roster = build_roster(event, catalog, stamp + ' (host local time)')
     if (account / 'roster.json').exists():
         previous = read_json(account / 'roster.json')
-        roster['account'] = previous.get('account', roster['account'])
+        metadata = previous.get('account', {})
+        roster['account'] = account_metadata(metadata.get('key', 'current'), metadata)
         retain_confirmed_details(roster, previous)
     roster['evidence'] = {'cli_log': str(log_path.resolve()),
                           'raw_scan': 'scan.json'}

@@ -49,6 +49,71 @@ class StrategyRequirementsTests(IsolatedTest):
         self.assertEqual(result['missing'], ['empty'])
         self.assertEqual((result['band'], result['unknown_count']), ('borrow_candidate', 1))
 
+    def test_owned_operators_override_same_name_token_and_trap_records(self):
+        characters = {'Mon3tr': {'id': 'token_mon3tr', 'skills': []}, '阿米娅': {'id': 'trap_amiya'}}
+        roster = {'operators': [{'name': 'Mon3tr', 'id': 'char_medic', 'elite': 2},
+                                {'name': '阿米娅', 'id': 'char_amiya', 'level': 30}]}
+        doc = {'opers': [{'name': 'Mon3tr', 'skill': 3, 'requirements': {'elite': 2}},
+                         {'name': '阿米娅', 'requirements': {'level': 40}}]}
+        result = copilot.assess_roster(doc, roster, characters)
+        self.assertEqual(result['system_entities'], [])
+        self.assertEqual(result['operators'][0]['differences'], [])
+        self.assertEqual([d['field'] for d in result['operators'][1]['differences']], ['level'])
+        self.assertEqual(result['band'], 'train')
+        for name in characters:
+            self.assertTrue(requirements.inspect_spec({'name': name}, {name: {'name': name}}, characters)['owned'])
+
+    def test_token_needs_real_training_or_ownership_evidence_to_count_as_missing(self):
+        characters = {'阿米娅': {'id': 'trap_amiya'}, 'Mon3tr': {'profession': 'TOKEN'}}
+        defaults = {'elite': 0, 'level': 1, 'skill_level': 1, 'module': 0, 'module_level': 0,
+                    'potential': 1, 'potentiality': 1}
+        for field, value in defaults.items():
+            with self.subTest(field=field):
+                spec = {'name': '阿米娅', 'requirements': {field: value + 1}}
+                result = requirements.inspect_spec(spec, {}, characters)
+                self.assertIs(result['summon'], False)
+                self.assertIs(result['owned'], False)
+        for skill in (1, 2, 3):
+            doc = {'opers': [{'name': 'Mon3tr', 'skill': skill}, {'name': '阿米娅', 'requirements': defaults}]}
+            self.assertEqual(copilot.assess_roster(doc, self.roster, characters)['missing'], [])
+        real = {'Mon3tr': {'id': 'char_medic', 'profession': 'MEDIC'}}
+        self.assertEqual(copilot.assess_roster(doc, self.roster, real | {'阿米娅': characters['阿米娅']})['missing'], ['Mon3tr'])
+
+    def test_lint_reports_undeclared_actions_and_suggests_the_actual_groups(self):
+        doc = {'stage_name': 'main_01-07', 'opers': [{'name': '芬'}],
+               'groups': [{'name': name, 'opers': [{'name': '克洛丝'}]} for name in ('狙击甲', '狙击乙')],
+               'actions': [{'name': '克洛丝'}, {'type': 'Retreat', 'name': '未声明'},
+                           {'type': 'Skill', 'name': '未声明'}, {'type': 'SkillUsage', 'name': '未声明'},
+                           {'type': 'Deploy', 'name': '芬'}, {'type': 'Skill', 'name': '狙击甲'},
+                           {'type': 'Retreat', 'location': [1, 2]}, {'type': 'Output', 'name': '备注'},
+                           {'type': 'SkillDaemon'}]}
+        result = copilot.lint(doc, game_data=self.root)
+        self.assertTrue(result['valid'])
+        self.assertEqual([w['action'] for w in result['warnings']], [0, 1, 2, 3])
+        mismatch, *unknown = result['warnings']
+        self.assertEqual(mismatch['kind'], 'group_member_reference')
+        self.assertEqual(mismatch['groups'], ['狙击甲', '狙击乙'])
+        self.assertIn('克洛丝', mismatch['message'])
+        self.assertIn('狙击甲', mismatch['message'])
+        self.assertTrue(all(w['kind'] == 'undeclared_operator' and w['name'] == '未声明' for w in unknown))
+
+    def test_lint_uses_local_entities_and_warns_once_about_missing_skill_daemon(self):
+        self.save(self.root / 'character_table.json', {
+            'token_drone': {'name': '医疗无人机'}, 'trap_device': {'name': '装置', 'profession': 'TRAP'}})
+        doc = {'stage_name': 'main_01-07',
+               'actions': [{'type': 'Deploy', 'name': name} for name in ('医疗无人机', '装置', 'trap_device')]}
+        result = copilot.lint(doc, game_data=self.root)
+        self.assertTrue(result['valid'])
+        self.assertEqual([w['kind'] for w in result['warnings']], ['missing_skill_daemon'])
+        self.assertIn('SkillDaemon', result['warnings'][0]['message'])
+
+    def test_lint_group_member_reference_precedes_old_token_table(self):
+        self.save(self.root / 'character_table.json', {'token_mon3tr': {'name': 'Mon3tr', 'profession': 'TOKEN'}})
+        doc = {'stage_name': 'main_01-07', 'groups': [{'name': '医疗', 'opers': [{'name': 'Mon3tr'}]}],
+               'actions': [{'name': 'Mon3tr'}, {'name': '医疗'}, {'type': 'SkillDaemon'}]}
+        warning, = copilot.lint(doc, game_data=self.root)['warnings']
+        self.assertEqual((warning['kind'], warning['groups']), ('group_member_reference', ['医疗']))
+
     def test_adaptation_preserves_original_and_reports_sequential_changes(self):
         source = self.save(self.root / 'original.json', {'stage_name': 'main_01-07', 'difficulty': 2,
                            'opers': [{'name': 'A'}], 'groups': [{'opers': [{'name': 'A', 'requirements': {'elite': 1}}]}],
