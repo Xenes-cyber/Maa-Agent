@@ -115,6 +115,7 @@ def inspection_summary(result):
 def _match_candidate(candidate):
     return {'file': candidate['file'], 'source_index': candidate['source_index'],
             'operators': candidate['operators'], 'band': candidate['account']['band'],
+            'practice_blockers': candidate['practice_blockers'],
             'map_checked': 'map_check' in candidate['checks'], 'replacements': candidate['replacements']}
 
 
@@ -139,6 +140,8 @@ def match_summary(result):
                                                or len(candidates) < len(result['candidates'])))
     if result.get('error'):
         out['error'] = _text(result['error'], 300)
+    if 'practice' in result:
+        out['practice'] = result['practice']
     if 'inspection' in result:
         brief = inspection_summary(result['inspection'])
         out['inspection'] = _fields(brief, ('run_id', 'status', 'executor', 'inspected_count', 'pending_count', 'deferred_count'))

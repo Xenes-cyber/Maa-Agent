@@ -7,6 +7,7 @@ from .. import config
 from ..accounts.account import checked_roster
 from . import copilot, intel, match_sources, requirements, substitution
 from .assignment import alternatives
+from .practice import blockers, practice_only
 
 
 def _slots(document, report):
@@ -101,7 +102,11 @@ def _distinct(candidates):
 
 def match(stage, account='current', *, files=None, directory=None, output=None, map_file=None,
           top=3, page=1, limit=20, keyword=None, activity=None, stage_id=None, difficulty='standard',
-          inspect=False, inspect_limit=5):
+          inspect=False, inspect_limit=5, practice=False, attempts=None, timeout=2400):
+    if attempts is not None and (not practice or not 1 <= attempts <= 3):
+        raise ValueError('Use --practice --attempts 1..3')
+    if timeout <= 0 or inspect and practice:
+        raise ValueError('Use a positive timeout and choose inspection or practice separately')
     if not 1 <= top <= 5:
         raise ValueError('Choose --top from 1 to 5')
     if inspect_limit < 1:
@@ -122,13 +127,14 @@ def match(stage, account='current', *, files=None, directory=None, output=None, 
         sources, candidates, missing = _evaluate(inputs, roster, data, map_data, top)
     folder = (output or config.DATA / 'copilot' / 'matches').resolve() / uuid4().hex
     folder.mkdir(parents=True, exist_ok=False)
-    saved = []
+    saved, documents = [], []
     for number, (candidate, document) in enumerate(_distinct(candidates), 1):
         if number > top:
             break
         file = folder / f'candidate-{number}.json'
         config.write_json(file, document)
-        saved.append({**candidate, 'file': str(file)})
+        documents.append(document)
+        saved.append({**candidate, 'file': str(file), 'practice_blockers': blockers(document, roster)})
     report = {'stage': stage, 'account': account, 'difficulty': difficulty, 'sources': sources, 'rejected': rejected,
               'inspection_needed': [{'name': name, 'fields': sorted(fields)} for name, fields in missing.items()],
               'candidates': saved, 'report_file': str(folder / 'match.json'),
@@ -138,4 +144,7 @@ def match(stage, account='current', *, files=None, directory=None, output=None, 
         if inspection.get('executor') in ('error', 'cancelled'):
             report.update({key: inspection[key] for key in ('run_id', 'executor', 'error', 'error_code') if key in inspection})
     config.write_json(folder / 'match.json', report)
+    if practice:
+        report.update(practice_only(report, documents, roster, attempts or 1, timeout))
+        config.write_json(folder / 'match.json', report)
     return report
