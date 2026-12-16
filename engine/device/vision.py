@@ -23,6 +23,7 @@ from .recognition.sanity import home_sanity_extended_roi, home_sanity_roi
 from .recognition.uid import (
     DEFAULT_HOME_UID_ROI,
     parse_uid_roi,
+    protected_uid_rois,
     redact_home_observation,
     validate_uid_roi,
 )
@@ -256,15 +257,15 @@ class Vision(ReadOnlyCapture):
             extra = self.recognize('OCR',JOCR(roi=(0,100,1280,450),threshold=.85),filtered)
             words.extend(w for w in extra.raw_detail.get('all',[]) if w.get('score',0) >= .85 and re.fullmatch(r'H\d+-\d+',w.get('text','')))
             result = interpret(words, match_flags)
-        uid_rois = _home_uid_rois(mask_uid_roi) if result['state'] == 'home' else ()
-        if detail == 'full' and uid_rois:
-            result = self._home_details(image, words, match_flags, result, observed_at, uid_rois)
+        if detail == 'full' and result['state'] == 'home':
+            result = self._home_details(image, words, match_flags, result, observed_at, _home_uid_rois(mask_uid_roi))
         observation: Observation = {
             **result, 'matches': matches, 'words': words,
             'observed_at': observed_at, 'observation_detail': detail, 'screenshot': None,
         }
         if save and evidence_dir is None and str(option('MAA_AGENT_MAX_OBSERVATIONS', '')) == '0':
             save = False
+        uid_rois = protected_uid_rois(observation, mask_uid_roi)
         for roi in uid_rois:
             observation = cast(Observation, redact_home_observation(observation, roi))
         if save and uid_rois:

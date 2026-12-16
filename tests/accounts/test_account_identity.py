@@ -14,6 +14,7 @@ from tests.regression_helpers import IsolatedTest
 
 def matched(**fields):
     return {'status': 'matched', 'can_write': True, 'game_input': False, 'binding_source': 'roster',
+            'observed_uid_masked': '12****78', 'expected_uid_masked': '12****78',
             'page_states': ['home', 'home'], 'frames_checked': 2, **fields}
 
 
@@ -24,11 +25,16 @@ class UidExitTests(unittest.TestCase):
         self.assertNotIn('error_code', match)
         for result in ({}, {'status': 'matched'}, dict(match, can_write=1), dict(match, can_write=False),
                        dict(match, error='failed'), dict(match, error_code='intervention_required'),
+                       dict(match, error_code=None), dict(match, error_code=''),
                        dict(match, game_input=True), dict(match, binding_source='none'), matched(binding_source='other'),
+                       matched(observed_uid_masked=None), matched(expected_uid_masked=None),
+                       matched(observed_uid_masked='12345678'), matched(expected_uid_masked='01****78'),
+                       matched(observed_uid_masked='12****78', expected_uid_masked='98****76'),
                        matched(frames_checked=1), matched(frames_checked=True), matched(page_states=['home']),
                        matched(page_states=['home', 'battle']), matched(page_states=None),
                        *({k: v for k, v in match.items() if k != field}
-                         for field in ('frames_checked', 'page_states', 'binding_source')),
+                         for field in ('game_input', 'observed_uid_masked', 'expected_uid_masked',
+                                       'frames_checked', 'page_states', 'binding_source')),
                        dict(match, status='mismatch'), {'status': 'unbound'}):
             with self.subTest(result=result):
                 self.assertEqual(result_exit(result, 'verify-uid'), 3)

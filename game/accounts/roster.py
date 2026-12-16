@@ -1,6 +1,7 @@
 """Build and query the current-account roster from a completed MAA OperBox scan."""
 import argparse
 import json
+import os
 import re
 from collections import Counter
 from datetime import UTC, datetime
@@ -9,7 +10,7 @@ from pathlib import Path
 from urllib.parse import quote
 from urllib.request import urlopen
 
-from ..config import DATA, file_lock, read_json, write_json
+from ..config import DATA, file_lock, read_json, write_bytes, write_json
 from ..operations.downloads import fetch_bytes, public_url
 
 ACCOUNT = DATA / 'accounts/current'
@@ -201,7 +202,7 @@ def lookup(roster, all_opers, name):
     return {'status': 'unknown', 'name': name}
 
 
-def write_summary(account, roster, depot=None):
+def summary_text(roster, depot=None):
     elite = [o for o in roster['operators'] if o['elite'] >= 2]
     lines = ['# 当前账号精二干员', '', f'扫描时间：{roster.get("observed_at", "待确认")}。精二 {len(elite)} 名；已拥有 {len(roster["operators"])} 名。',
              '', '等级和精英阶段来自 MAA 识别；技能、专精和模组以 roster.json 中已确认记录为准。']
@@ -214,8 +215,12 @@ def write_summary(account, roster, depot=None):
     lines.extend(['', '完整持有名单见 roster.json，精二子集见 elite2.json，仓库事实见 depot.json。',
                   '战术替换须比较技能、射程、阻挡、费用和时序。',
                   '', f'资料来源：[PRTS 干员一览]({SOURCE})。流程见 docs/onboarding.md。'])
-    Path(account).mkdir(parents=True, exist_ok=True)
-    (Path(account) / 'README.md').write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    return '\n'.join(lines) + '\n'
+
+
+def write_summary(account, roster, depot=None):
+    content = summary_text(roster, depot).replace('\n', os.linesep).encode('utf-8')
+    write_bytes(Path(account) / 'README.md', content)
 
 
 def import_scan(log_path, account_dir=None):

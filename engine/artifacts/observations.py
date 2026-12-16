@@ -32,14 +32,17 @@ def compact(value: object) -> object:
 
 def protect_home(result: Observation, image: Any = None) -> tuple[Observation, Any]:
     """Publish only masked home evidence; keep Vision's OCR and pixels for recognition."""
-    if result.get('state') != 'home':
+    rois = uid.protected_uid_rois(result)
+    if not rois:
         return result, image
-    roi = uid.configured_uid_roi() or uid.DEFAULT_HOME_UID_ROI
     if image is not None:
         image = image.copy()
-        for x, y, width, height in {uid.DEFAULT_HOME_UID_ROI, roi}:
+        for x, y, width, height in {uid.DEFAULT_HOME_UID_ROI, *rois}:
             image[y:y + height, x:x + width] = 0
-    return cast(Observation, uid.redact_home_observation(result, roi)), image
+    protected: Any = result
+    for roi in rois:
+        protected = uid.redact_home_observation(protected, roi)
+    return cast(Observation, protected), image
 
 
 def save_observation(image, result, folder, debug_dir, *, name=None):

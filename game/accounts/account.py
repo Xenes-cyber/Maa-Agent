@@ -98,6 +98,11 @@ def _write_rosters(target, current):
 
 def _publish_scan(target, operators, current, inventory):
     """Keep the five account files together under the caller's account lock."""
+    elite = {**current, 'operators': [operator for operator in current['operators'] if operator['elite'] == 2]}
+    # Pre-validate serialization and UTF-8 encoding before writing any file.
+    for payload in (operators, current, elite, inventory):
+        (json.dumps(payload, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+    roster.summary_text(current, inventory).encode('utf-8')
     paths = [target / name for name in ('scan.json', 'roster.json', 'elite2.json', 'depot.json', 'README.md')]
     previous = {path: path.read_bytes() if path.exists() else None for path in paths}
     try:
@@ -105,7 +110,7 @@ def _publish_scan(target, operators, current, inventory):
         _write_rosters(target, current)
         write_json(target / 'depot.json', inventory)
         roster.write_summary(target, current, inventory)
-    except OSError as error:
+    except BaseException as error:
         for path, content in previous.items():
             try:
                 if content is None:
@@ -230,7 +235,14 @@ def sync_account(settings, key='current', refresh=False, timeout=1800):
                         vision = Vision(settings)
                     observation = vision.home(evidence_dir=folder, name=phase, cancel_paths=cancellations,
                                               mask_uid_roi=uid_roi)
-                except RuntimeError:
+                except InterruptedError:
+                    raise
+                except InterventionRequired:
+                    if binding is not None:
+                        result.setdefault('uid_verification', {})[phase] = {
+                            'status': 'error', 'reason': 'identity_not_verified', 'can_write': False}
+                    raise
+                except Exception:
                     if binding is None:
                         raise
                     failure = identity.UidVerificationFailed()

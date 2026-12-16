@@ -326,6 +326,56 @@ class FieldFlowTests(unittest.TestCase):
         self.assertTrue(result['preflight_passed'])
         self.assertTrue(callable(execute.call_args.kwargs['on_tick']))
 
+    def test_runner_skip_story_preserves_failure_across_unknown_and_proxy_prompt(self):
+        self.index({'map': {'code': 'DS-1'}})
+        cases = (
+            ('unknown_then_3star', {'state': 'unknown', 'failure_observed': True,
+                                    'failure_evidence': {'state': 'failure'}, 'settlement_conflict': False},
+             {'state': 'settlement', 'stars': 3}, False, 'failed'),
+            ('unknown_then_2star', {'state': 'unknown', 'failure_observed': True,
+                                    'failure_evidence': {'state': 'failure'}, 'settlement_conflict': False},
+             {'state': 'settlement', 'stars': 2}, False, 'failed'),
+            ('proxy_prompt_conflict_save_on', {'state': 'auto_deploy_save_prompt', 'stars': 3,
+                                               'failure_observed': True, 'failure_evidence': {'state': 'failure'},
+                                               'settlement_conflict': True},
+             None, True, 'unknown'),
+            ('proxy_prompt_failed_save_off', {'state': 'auto_deploy_save_prompt', 'stars': None,
+                                              'failure_observed': True, 'failure_evidence': {'state': 'failure'},
+                                              'settlement_conflict': False},
+             None, False, 'failed'),
+        )
+        for name, settled, later, save_proxy, expected in cases:
+            with self.subTest(case=name):
+                folder = self.root / f'job-{name}'
+                folder.mkdir()
+                source = self.write(folder / 'copilot.json',
+                                    {'stage_name': 'map', 'actions': [{'type': 'SkillDaemon'}]})
+                request = {'context': {'kind': 'copilot', 'stage_id': 'map', 'expected_stage': 'DS-1',
+                                       'from_formation': True, 'skip_story': True, 'save_auto_deploy': save_proxy},
+                           'task': copilot.copilot_request(source)[0], 'timeout': 30}
+                self.write(folder / 'request.json', request)
+                with patch.object(runner, 'run_folder', return_value=folder), \
+                        patch.object(runner.Settings, 'load', return_value=self.settings), \
+                        patch.object(runner, 'device_lock', return_value=nullcontext()), \
+                        patch('maa_agent.device.vision.Vision') as vision, \
+                        patch.object(runner, 'execute', return_value={'executor': 'completed'}), \
+                        patch.object(runner.time, 'sleep'), \
+                        patch.object(workflow, 'settle', return_value=settled), \
+                        patch.object(workflow, 'confirm_proxy_save') as confirm, \
+                        patch.object(workflow, 'dismiss_settlement') as dismiss:
+                    observations = [{'state': 'formation', 'stage_text': []}]
+                    if later is not None:
+                        observations.append(later)
+                    vision.return_value.observe.side_effect = observations
+                    runner.worker('abc')
+                    confirm.assert_not_called()
+                    dismiss.assert_not_called()
+                    self.assertEqual(vision.return_value.observe.call_count, 1)
+                result = json.loads((folder / 'result.json').read_text(encoding='utf-8'))
+                self.assertEqual(result['executor'], 'completed')
+                self.assertEqual(result['game_result'], expected)
+                self.assertTrue(result['after']['failure_observed'])
+
     def test_default_copilot_entry_still_requires_stage_ready(self):
         folder = self.root / 'job'
         self.write(folder / 'request.json', {'context': {'kind': 'copilot', 'expected_stage': 'DS-1'}, 'task': {}, 'timeout': 10})

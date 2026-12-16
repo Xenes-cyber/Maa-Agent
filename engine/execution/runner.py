@@ -255,7 +255,8 @@ def _observe_after_execution(vision, folder, result, context):
             after = _retain_frame(vision.observe(evidence_dir=folder, name='after'), folder, 'after')
         result['after'] = after
         _write_result(folder, {**result, 'executor': 'running'})
-        if result['executor'] != 'completed' or after['state'] not in waiting:
+        if (result['executor'] != 'completed' or after.get('failure_observed')
+                or after.get('settlement_conflict') or after['state'] not in waiting):
             break
     return after
 
@@ -263,7 +264,8 @@ def _observe_after_execution(vision, folder, result, context):
 def _finish_battle(vision, folder, result, context):
     from ..battle.workflow import confirm_proxy_save, dismiss_settlement
     after = _observe_after_execution(vision, folder, result, context)
-    if after['state'] == 'auto_deploy_save_prompt':
+    if after['state'] == 'auto_deploy_save_prompt' and not (
+            after.get('failure_observed') or after.get('settlement_conflict')):
         after = confirm_proxy_save(vision, after, context.get('save_auto_deploy') is True, (folder / 'cancel',))
         result['after'] = _retain_frame(after, folder, 'after')
     result['game_result'] = verdict(after, context.get('expected_kills', 400))

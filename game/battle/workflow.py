@@ -33,6 +33,8 @@ class ProxySaveWaiting(InterventionRequired):
 
 def confirm_proxy_save(vision, observation, approved, cancel_paths=()):
     from ..device.recognition.prompts import auto_deploy_save_prompt
+    if observation.get('failure_observed') or observation.get('settlement_conflict'):
+        raise InterventionRequired('auto_deploy_save_not_verified: failure was observed before proxy save prompt')
     if not auto_deploy_save_prompt(observation.get('words', [])):
         raise InterventionRequired('auto_deploy_save_not_verified: inspect the current save confirmation')
     if approved is not True:

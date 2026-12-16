@@ -12,9 +12,20 @@ UID_DIGITS_RE = re.compile(r'^[1-9][0-9]{5,15}$')
 UID_MASKED_RE = re.compile(r'^[1-9][0-9]\*{4}[0-9]{2}$')
 UID_ALIAS_RE = re.compile(r'^[0-9]{6,16}$|(?:^|[\W_])[Uu]?[Ii][Dd][\s_:：-]*[0-9]{6,16}(?![0-9])')
 _UID_LABEL = re.compile(r'((?ai:U?ID)\s*[:：]?\s*)([1-9][0-9]{5,15})')
+_UID_SPACED_LABEL = re.compile(r'(?ai:U?ID)[\s_:：-]*[0-9](?:\s*[0-9]){5,}')
+_UID_MASKED_LABEL = re.compile(r'(?ai:U?ID)\s*[:：]?\s*(?:[1-9][0-9]\*{4}[0-9]{2}|\*{4})')
+_UID_PREFIX_RE = re.compile(r'^(?ai:U?ID)\s*[:：]?$')
 UID_IN_TEXT_RE = re.compile(r'((?ai:U?ID)[\s_:：-]*)?([0-9](?:\s*[0-9]){5,})')
 _DIAGNOSTIC_FIELDS = {'error', 'errors', 'detail', 'message', 'reason', 'warnings', 'diagnostics'}
 _HOME_OCR_FIELDS = {'recognized_text', 'words', 'stage_text', 'matches'}
+_HOME_PROTECTED_STATES = frozenset({
+    'home', 'quick_menu', 'announcement', 'daily_supplies', 'monthly_sign_in', 'data_sync_prompt',
+})
+_HOME_POSSIBLE_STATES = frozenset({
+    'unknown', 'navigable_page', 'reward', 'video_resource_prompt', 'sanity_prompt', 'base_exit_confirm',
+})
+_HOME_STRONG_CUES = ('公开招募', '干员寻访', '角色管理')
+_HOME_TEXT_CUES = (*_HOME_STRONG_CUES, '采购中心', '基建', '仓库')
 
 
 def validate_uid_roi(roi: object) -> tuple[int, int, int, int]:
@@ -71,11 +82,106 @@ def redact_uid_text(text: str) -> str:
     return UID_IN_TEXT_RE.sub(replace, text)
 
 
+def _box_overlaps(box: object, regions: Sequence[tuple[int, int, int, int]]) -> bool:
+    if (not isinstance(box, (list, tuple)) or len(box) != 4
+            or not all(isinstance(n, (int, float)) and not isinstance(n, bool) for n in box)):
+        return False
+    x, y, w, h = box
+    return w > 0 and h > 0 and any(
+        x < left + width and x + w > left and y < top + height and y + h > top
+        for left, top, width, height in regions
+    )
+
+
+def _observation_texts(observation: Mapping[str, Any]) -> list[str]:
+    texts: list[str] = []
+    recognized = observation.get('recognized_text')
+    if isinstance(recognized, str) and recognized:
+        texts.append(recognized)
+    stage_text = observation.get('stage_text')
+    if isinstance(stage_text, Sequence) and not isinstance(stage_text, (str, bytes)):
+        texts.extend(line for line in stage_text if isinstance(line, str) and line)
+    words = observation.get('words')
+    if isinstance(words, Sequence) and not isinstance(words, (str, bytes)):
+        word_lines: list[str] = []
+        for word in words:
+            if isinstance(word, str) and word:
+                word_lines.append(word)
+            elif isinstance(word, Mapping) and isinstance(word.get('text'), str) and word['text']:
+                word_lines.append(word['text'])
+        if word_lines:
+            texts.append('\n'.join(word_lines))
+    return texts
+
+
+def _observation_has_uid_label(observation: Mapping[str, Any]) -> bool:
+    return any(_UID_LABEL.search(text) or _UID_SPACED_LABEL.search(text) or _UID_MASKED_LABEL.search(text)
+               for text in _observation_texts(observation))
+
+
+def _observation_has_home_uid_evidence(
+    observation: Mapping[str, Any],
+    regions: Sequence[tuple[int, int, int, int]],
+) -> bool:
+    words = observation.get('words')
+    if isinstance(words, Sequence) and not isinstance(words, (str, bytes)):
+        roi_texts: list[str] = []
+        for word in words:
+            if not isinstance(word, Mapping) or not _box_overlaps(word.get('box'), regions):
+                continue
+            text = word.get('text')
+            if not isinstance(text, str):
+                continue
+            stripped = text.strip()
+            if (stripped == '****' or UID_IN_TEXT_RE.search(text)
+                    or _UID_PREFIX_RE.fullmatch(stripped) or UID_MASKED_RE.fullmatch(stripped)):
+                return True
+            if stripped:
+                roi_texts.append(stripped)
+        if roi_texts and UID_IN_TEXT_RE.search(' '.join(roi_texts)):
+            return True
+    combined = '\n'.join(_observation_texts(observation))
+    if not combined:
+        return False
+    state = observation.get('state')
+    if state in ('unknown', None) and any(cue in combined for cue in _HOME_STRONG_CUES):
+        return True
+    return sum(cue in combined for cue in _HOME_TEXT_CUES) >= 2
+
+
+def protected_uid_rois(
+    observation: Mapping[str, Any],
+    explicit_roi: tuple[int, int, int, int] | None = None,
+    *,
+    allow_invalid_config: bool = False,
+) -> tuple[tuple[int, int, int, int], ...]:
+    """Return UID ROIs to protect whenever home UID text or pixels may be visible."""
+    state = observation.get('state')
+    possible = state in _HOME_PROTECTED_STATES or state in _HOME_POSSIBLE_STATES or state is None
+    has_label = _observation_has_uid_label(observation)
+    if not possible and not has_label:
+        return ()
+    try:
+        configured = configured_uid_roi()
+    except ValueError:
+        if not allow_invalid_config:
+            raise
+        configured = None
+    effective = configured or DEFAULT_HOME_UID_ROI
+    rois = (effective,) if explicit_roi is None else (effective, validate_uid_roi(explicit_roi))
+    if state in _HOME_PROTECTED_STATES or has_label:
+        return rois
+    regions = (DEFAULT_HOME_UID_ROI, *rois)
+    if _observation_has_home_uid_evidence(observation, regions):
+        return rois
+    return ()
+
+
 def redact_diagnostics(value: Any) -> Any:
     """Redact error payloads at any depth while preserving task IDs, times and quantities."""
     def clean(item, diagnostic):
         if isinstance(item, Mapping):
-            home = item.get('state') == 'home'
+            home = bool('state' in item and protected_uid_rois(item, allow_invalid_config=True))
             result = {}
             for key, field in item.items():
                 sensitive = (key in _DIAGNOSTIC_FIELDS or home and key in _HOME_OCR_FIELDS
@@ -97,13 +203,14 @@ def redact_home_observation(observation: Mapping[str, Any], roi: tuple[int, int,
     words = observation.get('words', [])
     text = observation.get('recognized_text', '')
     hidden = {match[2] for match in _UID_LABEL.finditer(text)}
+    regions = (DEFAULT_HOME_UID_ROI, roi)
     for word in words:
-        if isinstance(word, str):
+        if isinstance(word, str) or not isinstance(word, Mapping):
             continue
-        x, y, w, h = word.get('box', (0, 0, 0, 0))
-        if any(x < left + width and x + w > left and y < top + height and y + h > top
-               for left, top, width, height in (DEFAULT_HOME_UID_ROI, roi)):
-            hidden.add(word['text'].strip())
+        if _box_overlaps(word.get('box'), regions):
+            stripped = str(word.get('text', '')).strip()
+            if stripped:
+                hidden.add(stripped)
 
     def safe(text):
         return '****' if text.strip() in hidden else redact_uid_text(text)

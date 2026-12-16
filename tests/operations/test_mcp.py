@@ -98,6 +98,31 @@ class McpTests(CliTest):
         image.copy.return_value.__setitem__.assert_any_call((slice(300, 350), slice(400, 600)), 0)
         self.assertEqual(source['words'][0]['text'], digits)
 
+    def test_mcp_masks_home_overlay_and_degraded_unknown_frames_even_after_ocr_redaction(self):
+        digits = '1' * 10
+        cases = (
+            ('quick_menu', {'state': 'quick_menu', 'recognized_text': '首页\n收起\nID:' + digits,
+                            'words': [word('首页', (30, 120, 60, 25)), word('ID:' + digits, (30, 615, 180, 24))]}),
+            ('unknown_raw', {'state': 'unknown', 'recognized_text': digits,
+                             'words': [word(digits, (430, 315, 130, 20))]}),
+            ('unknown_preredacted', {'state': 'unknown', 'recognized_text': '****',
+                                     'words': [word('****', (30, 615, 180, 24))]}),
+        )
+        with patch.dict(os.environ, MAA_AGENT_VERIFIED_UID_ROI='400,300,200,50'), \
+                patch.object(mcp, 'png_bytes', return_value=b'png') as encode:
+            for label, source in cases:
+                with self.subTest(case=label):
+                    self.current.observe.return_value = source
+                    image = self.current.last_image = MagicMock()
+                    for name in ('observe', 'verify'):
+                        result, actual = self.tools.call(name, {'image': True, 'full': True})
+                        self.assertEqual(actual, b'png')
+                        self.assertNotIn(digits, json.dumps(result))
+                        encode.assert_called_with(image.copy.return_value)
+                    image.__setitem__.assert_not_called()
+                    image.copy.return_value.__setitem__.assert_any_call((slice(610, 662), slice(20, 300)), 0)
+                    image.copy.return_value.__setitem__.assert_any_call((slice(300, 350), slice(400, 600)), 0)
+
     def test_settlement_pixels_and_ocr_come_from_the_original_frame(self):
         source = {'state': 'settlement', 'screenshot': 'ignore.png', 'words': [word('1' * 8)]}
         self.current.observe.return_value = source

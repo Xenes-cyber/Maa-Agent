@@ -68,6 +68,18 @@ class StateTests(unittest.TestCase):
             vision.recognize.return_value.raw_detail['all'] = [word('行动结束'), *digits]
             self.assertEqual(vision.observe(evidence_dir=Path('.'))['words'][1:], digits)
             self.assertIs(save.call_args.args[0], frame)
+            # Home overlays and degraded home OCR must still mask UID regions and redact OCR.
+            for degraded in (
+                [word('首页', 30, 120), word('编队', 180, 120), word('干员', 330, 120), word('收起', 450, 120), *digits],
+                [word('公开招募', 952, 479), *digits],
+                [*digits],
+            ):
+                vision.recognize.return_value.raw_detail['all'] = degraded
+                observed = vision.observe(True, detail='full', evidence_dir=Path('.'), maintain_cache=False)
+                self.assertIn(observed['state'], ('quick_menu', 'unknown'))
+                self.assertNotRegex(json.dumps(observed), '12345678|87654321')
+                self.assertEqual(save.call_args.args[0].masked, {(20, 610, 300, 662, 0), (930, 38, 978, 88, 0)})
+                self.assertFalse(frame.masked)
 
     def test_home_confirms_only_the_specific_base_exit_prompt(self):
         vision = Vision.__new__(Vision)

@@ -225,6 +225,47 @@ class HomePrivacyTests(UidFixture):
         self.assert_private(json.dumps(result))
         self.assert_private((self.root / 'failure-evidence.json').read_text(encoding='utf-8'))
 
+    def test_home_overlay_and_degraded_unknown_frames_remain_private_across_cli_disk_and_copilot(self):
+        variants = (
+            ('quick_menu_over_home', {'state': 'quick_menu', 'recognized_text': '首页\n收起\nID:' + DIGITS,
+                                      'words': [word('首页', (30, 120, 60, 25)), word('收起', (200, 120, 60, 25)),
+                                                word('ID:' + DIGITS, (25, 620, 180, 22))]}),
+            ('quick_menu_without_uid_ocr', {'state': 'quick_menu', 'recognized_text': '首页\n收起',
+                                            'words': [word('首页', (30, 120, 60, 25)), word('收起', (200, 120, 60, 25))]}),
+            ('unknown_with_uid_label', {'state': 'unknown', 'recognized_text': 'UID: ' + DIGITS[:5] + ' ' + DIGITS[5:],
+                                        'words': [word('UID:' + DIGITS, (25, 620, 180, 22))]}),
+            ('unknown_with_split_roi_digits', {'state': 'unknown', 'recognized_text': DIGITS[:5] + '\n' + DIGITS[5:],
+                                               'words': [word(DIGITS[:5], (25, 620, 80, 22)),
+                                                         word(DIGITS[5:], (110, 620, 80, 22))]}),
+            ('unknown_with_bare_roi_digits', {'state': 'unknown', 'recognized_text': DIGITS + '\n' + OTHER,
+                                              'words': [word(DIGITS, (25, 620, 160, 22)), word(OTHER, (420, 312, 160, 22))]}),
+            ('unknown_with_partial_home_labels', {'state': 'unknown', 'recognized_text': '公开招募\n干员',
+                                                  'words': [word('公开招募', (952, 479, 100, 25))]}),
+        )
+        for label, frame in variants:
+            with self.subTest(variant=label):
+                self.vision.observe.return_value = frame
+                for args in (('observe', '--no-save', '--full'), ('verify', '--no-save', '--full')):
+                    code, data = self.invoke(*args)
+                    self.assertEqual(code, 0)
+                    self.assert_private(json.dumps(data))
+                image, pil = MagicMock(), Mock()
+                with patch.dict('sys.modules', {'PIL': pil}):
+                    observations.save_observation(image, frame, self.root, self.root, name=label)
+                self.assert_private((self.root / f'{label}.json').read_text(encoding='utf-8'))
+                masked = image.copy.return_value
+                masked.__setitem__.assert_any_call((slice(610, 662), slice(20, 300)), 0)
+                masked.__setitem__.assert_any_call((slice(300, 350), slice(400, 600)), 0)
+                run_dir = self.root / f'copilot-{label}'
+                self.save(run_dir / 'request.json', {'context': {'kind': 'copilot', 'expected_stage': '1-7'}})
+                with patch.object(runner, 'run_folder', return_value=run_dir), \
+                        patch.object(runner, 'device_lock', return_value=nullcontext()), \
+                        patch.object(runner, 'execute') as run:
+                    runner.worker('abc')
+                    run.assert_not_called()
+                for name in ('before.json', 'result.json'):
+                    self.assert_private((run_dir / name).read_text(encoding='utf-8'))
+
 
 class OfflineAccountTests(UidFixture):
 
@@ -549,6 +590,49 @@ class SyncUidTests(UidFixture):
                 self.show('matched', 'matched')
                 self.assertEqual(self.sync(5)['executor'], 'error')
                 self.assertEqual(contents(), original)
+
+        # Non-OSError serialization failures (e.g. unencodable surrogate or ValueError mid-publish) must keep all files intact.
+        self.core.return_value['completion_events'][1]['body']['details']['data'] = {'4001\ud800': 42}
+        self.show('matched', 'matched')
+        self.assertEqual(self.sync(2)['executor'], 'error')
+        self.assertEqual(contents(), original)
+
+        self.core.return_value['completion_events'][1]['body']['details']['data'] = {'4001': 42}
+
+        def bad_depot(path, data):
+            if path.name == 'depot.json':
+                raise UnicodeEncodeError('utf-8', '\ud800', 0, 1, 'surrogates not allowed')
+            config.write_json(path, data)
+
+        with patch.object(account, 'write_json', side_effect=bad_depot):
+            self.show('matched', 'matched')
+            self.assertEqual(self.sync(2)['executor'], 'error')
+            self.assertEqual(contents(), original)
+
+    def test_empty_capture_value_error_on_bound_account_is_safe_intervention_with_verdict(self):
+        for phase in ('before', 'after'):
+            with self.subTest(phase=phase):
+                self.seed()
+                self.core.reset_mock()
+                original = {p: p.read_bytes() for p in self.folder.glob('*.json')}
+                self.show('matched')
+
+                def home(*, target=phase, **kwargs):
+                    if kwargs['name'] == target:
+                        raise ValueError('Expected normalized 1280x720 capture, received no image')
+                    return self.home(**kwargs)
+
+                self.vision.home.side_effect = home
+                result = self.sync(3)
+                self.assertEqual(result['error_code'], 'intervention_required')
+                self.assertEqual(result['error'], 'identity_not_verified: uid recognition failed')
+                self.assertEqual(result['uid_verification'][phase],
+                                 {'status': 'error', 'reason': 'uid_recognition_failed', 'can_write': False})
+                if phase == 'before':
+                    self.core.assert_not_called()
+                else:
+                    self.core.assert_called_once()
+                self.assertEqual({p: p.read_bytes() for p in self.folder.glob('*.json')}, original)
 
     def test_legacy_closing_write_stops_on_new_binding_or_replaced_inventory(self):
         path = self.folder / 'depot.json'

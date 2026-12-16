@@ -1,5 +1,8 @@
 """Stable CLI exit meanings while keeping game outcomes separate from queries."""
+import re
 from subprocess import TimeoutExpired
+
+_UID_MASKED = re.compile(r'^[1-9][0-9]\*{4}[0-9]{2}$')
 
 
 class CommandError(ValueError):
@@ -108,19 +111,24 @@ def saved_error_code(result):
 
 def uid_verified(result):
     frames, states = result.get('frames_checked'), result.get('page_states')
+    observed, expected = result.get('observed_uid_masked'), result.get('expected_uid_masked')
     return (result.get('status') == 'matched' and result.get('can_write') is True
-            and result.get('game_input', False) is False
+            and result.get('game_input') is False
+            and isinstance(observed, str) and bool(_UID_MASKED.fullmatch(observed))
+            and isinstance(expected, str) and bool(_UID_MASKED.fullmatch(expected))
+            and observed == expected
             and result.get('binding_source') in ('roster', 'verified_isolation')
             and type(frames) is int and frames >= 2
             and isinstance(states, list) and len(states) >= 2 and all(state == 'home' for state in states)
-            and not result.get('error') and not result.get('error_code'))
+            and 'error_code' not in result and not result.get('error'))
 
 
 def result_exit(result, command, operation=None):
     if command == 'verify-uid':
         if uid_verified(result):
             return 0
-        result.setdefault('error_code', 'intervention_required')
+        if not result.get('error_code'):
+            result['error_code'] = 'intervention_required'
         return 3
     if command in ('poll', 'why', 'review-battle-frames', 'observe', 'verify', 'runs') \
             or command == 'daemon' and operation in ('status', 'list'):

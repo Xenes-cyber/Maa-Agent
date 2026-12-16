@@ -168,6 +168,8 @@ def _verify(settings, key, expected_binding, roi, vision, observer, evaluator, *
         result = dict(evaluate(frames, account=key, expected_uid_sha256=binding.uid_sha256 if binding else None,
                                expected_uid_masked=binding.uid_masked if binding else None, roi=target_roi,
                                binding_source=binding.source if binding else 'none'))
+    except InterruptedError:
+        raise
     except Exception:
         raise UidVerificationFailed() from None
     if expected_binding is not None:
