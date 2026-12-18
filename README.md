@@ -20,7 +20,7 @@
 
 ## 这是什么
 
-> 帮我通过最新活动。
+> 帮我通关最新活动。
 
 装好 Maa-Agent 后，你就可以把这句话发给包括但不限于 Codex 、 Claude Code或者DeepSeek Harness。AI 负责理解你的要求、选择打法、查看进度。Maa-Agent 在后台操作模拟器，鼠标和键盘仍然归你用。
 
