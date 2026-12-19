@@ -281,6 +281,48 @@ class LevelWheelTests(IsolatedTest):
         with self.assertRaises(ValueError):
             leveling.read_selection(current, observation)
 
+    def test_both_confirmations_require_two_sided_evidence_after_conflict(self):
+        for gate, expected in (('selected', []), ('before-spend', ['确定'])):
+            for visible in (None, leveling.TARGET_ROI, leveling.WHEEL_ROI):
+                with self.subTest(gate=gate, visible=visible):
+                    current = WheelVision(60)
+                    current.stage = 'select'
+
+                    def observe(*, stage=gate, vision=current, **options):
+                        page = vision.selection()
+                        if options.get('name') == stage:
+                            page['words'][1]['text'] = 'LV 61'
+                        return page
+
+                    def regional(roi, *, region=visible, vision=current, **options):
+                        if roi != region:
+                            return []
+                        return [vision.selection()['words'][1 if roi == leveling.TARGET_ROI else 2]]
+
+                    current.observe, current.read_words = observe, regional
+                    with self.assertRaisesRegex(errors.InterventionRequired, 'level_selection_not_verified'):
+                        leveling._confirm_selection(current, self.root, 60, ())
+                    self.assertEqual(current.clicked, expected)
+                    self.assertEqual(current.actual, 1)
+
+    def test_two_agreeing_regional_readings_resolve_a_conflict_on_the_same_image(self):
+        current = WheelVision(60)
+        current.stage = 'select'
+        page = current.selection()
+        page['words'][1]['text'] = 'LV 61'
+        current.last_image = object()
+        current.read_words = Mock(side_effect=[[current.selection()['words'][i]] for i in (1, 2)])
+        self.assertEqual(leveling.read_selection(current, page), 60)
+        self.assertEqual([call.args[0] for call in current.read_words.call_args_list],
+                         [leveling.TARGET_ROI, leveling.WHEEL_ROI])
+        self.assertTrue(all(call.kwargs['image'] is current.last_image for call in current.read_words.call_args_list))
+
+    def test_a_missing_reading_can_still_be_filled_by_the_regional_target_alone(self):
+        current = WheelVision(60)
+        current.read_words = Mock(return_value=[current.selection()['words'][1]])
+        self.assertEqual(leveling.read_selection(current, {'words': []}), 60)
+        current.read_words.assert_called_once_with(leveling.TARGET_ROI, contrast=False)
+
     def test_transient_sixty_does_not_end_settling_at_fifty_six(self):
         current = WheelVision(60)
         current.stage = 'select'

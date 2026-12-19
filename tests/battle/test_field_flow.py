@@ -11,8 +11,10 @@ from maa_agent.accounts import account
 from maa_agent.artifacts import retention
 from maa_agent.battle import copilot, workflow
 from maa_agent.config import Settings
+from maa_agent.device.actions import tap_text
 from maa_agent.device.state import interpret, verdict
 from maa_agent.device.vision import Vision
+from maa_agent.errors import InterventionRequired
 from maa_agent.execution import ownership, runner
 from maa_agent.operations import doctor, resources
 
@@ -67,6 +69,68 @@ class FieldFlowTests(unittest.TestCase):
         self.assertEqual(copilot.stage_ids(self.settings, 'DS-1', activity='act56side'), {'act56side_01'})
         self.assertEqual(copilot.stage_ids(self.settings, 'DS-1', stage_id='act1dp_s01'), {'act1dp_s01'})
         self.assertEqual(copilot.stage_ids(self.settings, 'DS-1', observation={'stage_text': ['DS-1', '小仙女']}), {'act56side_01'})
+        for selection in ({'activity': 'act56side'}, {'stage_id': 'act56side_01'}):
+            for title in ([], ['小仙女']):
+                page = {'stage_text': ['DS-1', *title]}
+                verified = copilot.verify_stage_id(self.settings, 'DS-1', 'act56side_01', page, **selection)
+                self.assertEqual(verified['stage_id'], 'act56side_01')
+            with self.subTest(selection=selection), self.assertRaisesRegex(InterventionRequired, 'visible title'):
+                copilot.verify_stage_id(self.settings, 'DS-1', 'act56side_01',
+                                        {'stage_text': ['DS-1', '午间休息！']}, **selection)
+
+    def stage_page(self, *buttons, title='小仙女'):
+        return {'state': 'stage_ready', 'stage_text': ['DS-1', title], 'ap_cost': 21, 'sanity': 100,
+                'words': list(buttons) or [word('演习', 940, 630, 80), word('开始行动', 1090, 630, 150)]}
+
+    def test_advance_checks_separation_and_position_on_both_frames_before_either_input(self):
+        self.index({'map': {'code': 'DS-1', 'name': '小仙女'}})
+        file = self.write(self.root / 'plan.json', {'stage_name': 'map', 'actions': [{'type': 'SkillDaemon'}]})
+        ready = self.stage_page()
+        merged = self.stage_page(word('演习 开始行动 -6', 954, 621, 300))
+        overlap = self.stage_page(word('演习', 960, 630, 150), word('开始行动', 1090, 630, 150))
+        duplicate = self.stage_page(*ready['words'], word('演习 开始行动 -6', 970, 630, 300, .61))
+        moved = self.stage_page(word('演习', 955, 630, 80), word('开始行动', 1105, 630, 150))
+        for practice, label in ((True, '演习'), (False, '开始行动')):
+            for unsafe in (merged, overlap, duplicate):
+                direct = Mock()
+                with self.assertRaisesRegex(InterventionRequired, 'button_not_verified'):
+                    tap_text(direct, unsafe, label)
+                direct.click_match.assert_not_called()
+            for first, second in ((merged, ready), (ready, merged), (overlap, ready), (ready, moved)):
+                with self.subTest(label=label, first=first, second=second), \
+                        patch.object(workflow, 'run_phase') as run, \
+                        patch('maa_agent.artifacts.diagnostics.failure_evidence', return_value={}):
+                    vision = Mock()
+                    vision.open_stage.return_value = first
+                    vision.observe.return_value = second
+                    result = workflow.advance_stage(self.settings, 'DS-1', file, practice_first=practice,
+                                                    skip_story=False, vision=vision, owns_lock=True)
+                    self.assertIn('button_not_verified', result['error'])
+                    vision.click_match.assert_not_called()
+                    run.assert_not_called()
+
+    def test_reopening_after_practice_rechecks_the_internal_stage_before_spending(self):
+        self.index({'act56side_01': {'code': 'DS-1', 'name': '小仙女'},
+                    'act1dp_s01': {'code': 'DS-1', 'name': '午间休息！'}})
+        file = self.write(self.root / 'plan.json', {'stage_name': 'act56side_01', 'actions': [{'type': 'SkillDaemon'}]})
+        cleared = {'executor': 'completed', 'game_result': 'full_clear', 'after': {'state': 'settlement', 'stars': 3}}
+        ready = self.stage_page()
+        wrong = self.stage_page(title='午间休息！')
+        merged = self.stage_page(word('演习 开始行动 -6', 954, 621, 300))
+        for reopened, confirmation, reason in ((wrong, ready, 'stage_id_not_verified'),
+                                                (ready, wrong, 'stage_id_not_verified'),
+                                                (ready, merged, 'start_button_not_verified')):
+            with self.subTest(reason=reason, reopened=reopened), patch.object(workflow, 'dismiss_settlement'), \
+                    patch.object(workflow, 'run_phase', return_value=cleared) as run, patch('time.sleep'), \
+                    patch('maa_agent.artifacts.diagnostics.failure_evidence', return_value={}):
+                vision = Mock()
+                vision.open_stage.side_effect = [ready, reopened]
+                vision.observe.side_effect = [ready, {'state': 'formation'}, confirmation]
+                result = workflow.advance_stage(self.settings, 'DS-1', file, activity='act56side', skip_story=False,
+                                                vision=vision, owns_lock=True)
+                self.assertIn(reason, result['error'])
+                self.assertEqual([c.args[0]['text'] for c in vision.click_match.call_args_list], ['演习'])
+                run.assert_called_once()
 
     def test_wrong_activity_script_is_rejected_before_execution(self):
         self.index({'act56side_01': {'code': 'DS-1', 'name': '小仙女'},
@@ -93,6 +157,30 @@ class FieldFlowTests(unittest.TestCase):
                 self.assertEqual(after['failure_evidence']['recognized_text'], '行动失败')
                 self.assertEqual(after.get('settlement_conflict', False), bool(stars))
                 vision.click_match.assert_not_called()
+
+    def test_changed_stars_require_two_consecutive_matching_settlement_frames(self):
+        for sequence, expected in (((2, 3, 3), 'full_clear'), ((3, 2, 2), 'partial_clear'),
+                                   ((2, 3, 2, 3, 3), 'full_clear')):
+            with self.subTest(sequence=sequence), patch.object(workflow.time, 'sleep'):
+                vision = Mock()
+                vision.observe.side_effect = [interpret([], {f'stars_{stars}': True}) for stars in sequence]
+                final = workflow.settle(vision, self.root, False)
+                self.assertEqual(verdict(final), expected)
+                self.assertEqual(vision.observe.call_count, len(sequence))
+                vision.click_match.assert_not_called()
+
+    def test_flickering_stars_escalate_and_a_late_failure_stays_visible(self):
+        vision = Mock()
+        two, three = ({'state': 'settlement', 'stars': n} for n in (2, 3))
+        with patch.object(workflow.time, 'sleep'):
+            vision.observe.side_effect = [two, three, two, three, two]
+            with self.assertRaisesRegex(InterventionRequired, 'settlement_stars_not_verified'):
+                workflow.settle(vision, self.root, False)
+            vision.observe.side_effect = [two, three, {'state': 'failure'}]
+            final = workflow.settle(vision, self.root, False)
+        self.assertTrue(final['failure_observed'])
+        self.assertEqual(verdict(final), 'unknown')
+        vision.click_match.assert_not_called()
 
     def test_loading_story_and_reward_are_waited_out_after_settlement(self):
         vision = Mock()
@@ -122,8 +210,8 @@ class FieldFlowTests(unittest.TestCase):
         file = self.write(self.root / 'tutorial.json', {'stage_name': 'tutorial', 'actions': [{'type': 'SkillDaemon'}]})
         vision = Mock()
         vision.open_stage.return_value = {'state': 'stage_ready', 'stage_text': ['DS-TR-1'],
-                                           'ap_cost': None, 'sanity': None, 'words': []}
-        vision.observe.return_value = {'state': 'in_battle'}
+                                           'ap_cost': None, 'sanity': None, 'words': [word('开始行动', 1090, 630, 150)]}
+        vision.observe.side_effect = [vision.open_stage.return_value, {'state': 'in_battle'}]
         phase = {'executor': 'completed', 'game_result': 'full_clear', 'after': {'state': 'settlement'}}
         with patch.object(workflow, 'tap_text'), patch.object(workflow, 'run_phase', return_value=phase) as run:
             result = workflow.advance_stage(self.settings, 'DS-TR-1', file, zero_ap=True, formation=False,
@@ -270,10 +358,10 @@ class FieldFlowTests(unittest.TestCase):
         file = self.write(self.root / 'copilot.json', {'stage_name': 'map', 'opers': [{'name': '芬'}],
                                                       'actions': [{'type': 'SkillDaemon'}]})
         vision = Mock()
-        vision.open_stage.return_value = {'state': 'stage_ready', 'stage_text': ['DS-1'],
-                                           'ap_cost': 21, 'sanity': 100, 'words': [word('演习', 1000, 640)]}
-        vision.observe.return_value = {'state': 'formation', 'formation_index': 4, 'formation_count': 1,
-                                       'formation_occupied_slots': [0], 'words': [word('芬', 120, 320, 35)]}
+        ready = vision.open_stage.return_value = self.stage_page()
+        formation = {'state': 'formation', 'formation_index': 4, 'formation_count': 1,
+                     'formation_occupied_slots': [0], 'words': [word('芬', 120, 320, 35)]}
+        vision.observe.side_effect = [ready, formation] * 2
         phase = {'executor': 'completed', 'game_result': 'full_clear', 'after': {'state': 'settlement', 'stars': 3}}
         with patch.object(workflow, 'tap_text'), patch.object(workflow, 'dismiss_settlement'), \
              patch.object(workflow, 'run_phase', return_value=phase) as run:
@@ -284,6 +372,7 @@ class FieldFlowTests(unittest.TestCase):
         self.assertEqual([call.args[5] for call in run.call_args_list], [True, False])
 
         phase['after']['settlement_conflict'] = True
+        vision.observe.side_effect = [ready, formation]
         with patch.object(workflow, 'tap_text') as tap, patch.object(workflow, 'dismiss_settlement') as leave, \
              patch.object(workflow, 'run_phase', return_value=phase) as run, \
              patch('maa_agent.artifacts.diagnostics.failure_evidence', return_value={}):

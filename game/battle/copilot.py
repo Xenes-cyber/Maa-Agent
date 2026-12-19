@@ -122,6 +122,12 @@ def stage_ids(settings, code, activity=None, stage_id=None, observation=None, di
     expected = ''.join(code.split()).upper()
     rows = [m for m in (metadata(settings) if maps is None else maps) if m.get('stageId') and expected in
             (''.join((m.get('code') or '').split()).upper(), ''.join((m.get('name') or '').split()).upper())]
+    if observation and observation.get('difficulty') == 'conflict':
+        raise InterventionRequired('difficulty_not_verified: the stage header readings disagree')
+    # Resolve screen evidence independently of the requested activity and internal ID.
+    title = ''.join(''.join((observation or {}).get('stage_text', [])).split())
+    named = {m['stageId'] for m in rows if len(name := ''.join((m.get('name') or '').split())) > 1
+             and name in title}
     if activity:
         rows = [m for m in rows if m['stageId'] == activity or m['stageId'].startswith(activity + '_')]
     if stage_id:
@@ -136,12 +142,11 @@ def stage_ids(settings, code, activity=None, stage_id=None, observation=None, di
     ids = {m['stageId'] for m in rows}
     if not ids:
         raise NotFound(f'Stage {code} is absent from installed MAA map metadata')
-    if len(ids) > 1 and observation:
-        title = ''.join(observation.get('stage_text', [])).replace(' ', '')
-        named = {m['stageId'] for m in rows if len(m.get('name', '')) > 1
-                 and m['name'].replace(' ', '') in title}
-        if len(named) == 1:
-            ids = named
+    if len(named) == 1:
+        if not named <= ids:
+            raise InterventionRequired(f'stage_id_not_verified: visible title for {code} identifies {next(iter(named))}, '
+                                       'which differs from the selected stage')
+        ids = named
     families = {(m['stageId'].split('#', 1)[0], m.get('levelId')) for m in rows if m['stageId'] in ids}
     if len(families) > 1:
         choices = [{'id': m['stageId'], 'name': m.get('name')} for m in rows]

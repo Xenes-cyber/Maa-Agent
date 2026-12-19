@@ -4,6 +4,7 @@ import json
 import math
 import re
 from collections.abc import Mapping, Sequence
+from functools import cached_property
 from itertools import combinations
 from typing import Any, Literal
 
@@ -31,13 +32,22 @@ _DATE_OR_UID_RE = re.compile(
     r'(?!\d)(?!\s*-\s*\d))'
     r'|(?P<bare_digits>[0-9](?:[\s-]*[0-9]){5,})'
 )
-_DIAGNOSTIC_FIELDS = {'error', 'errors', 'detail', 'message', 'reason', 'warnings', 'diagnostics'}
+_DIAGNOSTIC_FIELDS = {
+    'error', 'errors', 'detail', 'message', 'reason', 'warnings', 'diagnostics', 'recent_events',
+    'events', 'completion_events', 'facts', 'evidence', 'diagnostic_evidence', 'logs',
+    'ocr', 'steps', 'tried', 'taskchains', 'last_match', 'waits', 'screencap_failures', 'uid', 'UID',
+}
+_LOG_METADATA = re.compile(
+    r'''(?ix)\b(?:(?:parent_)?run_id["']?(?:\s*[:=]\s*["']?|\s+)[a-f0-9]{1,64}'''
+    r'''|(?:\w+_)?counts?["']?(?:\s*[:=]\s*["']?|\s+)[0-9]+)\b'''
+    r'|(?<=[\\/])(?P<run_path>[a-f0-9]{1,64})(?=[\\/])'
+)
 _HOME_OCR_FIELDS = {'recognized_text', 'words', 'stage_text', 'matches'}
 _HOME_PROTECTED_STATES = frozenset({
-    'home', 'quick_menu', 'announcement', 'daily_supplies', 'monthly_sign_in', 'data_sync_prompt',
+    'home', 'unknown', 'quick_menu', 'announcement', 'daily_supplies', 'monthly_sign_in', 'data_sync_prompt',
 })
 _HOME_POSSIBLE_STATES = frozenset({
-    'unknown', 'navigable_page', 'reward', 'video_resource_prompt', 'sanity_prompt', 'base_exit_confirm',
+    'navigable_page', 'reward', 'video_resource_prompt', 'sanity_prompt', 'base_exit_confirm',
 })
 _HOME_STRONG_CUES = ('公开招募', '干员寻访', '角色管理')
 _HOME_TEXT_CUES = (*_HOME_STRONG_CUES, '采购中心', '基建', '仓库')
@@ -65,6 +75,22 @@ def configured_uid_roi() -> tuple[int, int, int, int] | None:
     from ...config import option
     text = option('MAA_AGENT_VERIFIED_UID_ROI', '').strip()
     return parse_uid_roi(text) if text else None
+
+
+def home_uid_rois(explicit_roi=None, *, allow_invalid_config=False) -> tuple[tuple[int, int, int, int], ...]:
+    """Pixel-only captures and uncertain pages always cover both home locations."""
+    try:
+        configured = configured_uid_roi()
+    except ValueError:
+        if not allow_invalid_config:
+            raise
+        configured = None
+    regions = [DEFAULT_HOME_UID_ROI]
+    if configured:
+        regions.append(configured)
+    if explicit_roi is not None:
+        regions.append(validate_uid_roi(explicit_roi))
+    return tuple(dict.fromkeys(regions))
 
 
 def normalize_uid(raw: str) -> str | None:
@@ -264,7 +290,37 @@ def _segment_matches(
     return groups
 
 
-def _observation_texts(observation: Mapping[str, Any]) -> list[str]:
+class _WordLayout:
+    """One OCR pass. Its line grouping lives only while preparing this observation."""
+
+    def __init__(self, words):
+        self.entries = (_spatial_word_entries(words)
+                        if isinstance(words, Sequence) and not isinstance(words, (str, bytes)) else [])
+
+    @cached_property
+    def segments(self):
+        return _horizontal_segments(self.entries) if self.entries else []
+
+    def uid_indices(self, regions: Sequence[tuple[int, int, int, int]] = ()) -> set[int]:
+        matched = set()
+        for index, box, text in self.entries:
+            if has_uid_in_text(text) or (regions and (
+                    _box_overlaps(box, regions) or text.strip() == '****' or UID_MASKED_RE.fullmatch(text.strip())
+                    or _UID_MASKED_LABEL.search(text))):
+                matched.add(index)
+        patterns = [_UID_SPACED_LABEL, _UID_LABEL, None]
+        if regions:
+            patterns.append(_UID_MASKED_LABEL)
+        unboxed = [entry for entry in self.entries if entry[1] is None]
+        segments = self.segments + ([unboxed] if len(unboxed) > 1 else [])
+        for segment in segments:
+            for pattern in patterns:
+                for group in _segment_matches(segment, pattern):
+                    matched.update(group)
+        return matched
+
+
+def _observation_texts(observation: Mapping[str, Any], layout: _WordLayout) -> list[str]:
     texts: list[str] = []
     recognized = observation.get('recognized_text')
     if isinstance(recognized, str) and recognized:
@@ -272,58 +328,25 @@ def _observation_texts(observation: Mapping[str, Any]) -> list[str]:
     stage_text = observation.get('stage_text')
     if isinstance(stage_text, Sequence) and not isinstance(stage_text, (str, bytes)):
         texts.extend(line for line in stage_text if isinstance(line, str) and line)
-    words = observation.get('words')
-    if isinstance(words, Sequence) and not isinstance(words, (str, bytes)):
-        entries = _spatial_word_entries(words)
-        if entries:
-            texts.append('\n'.join(text for _, _, text in entries))
-            segments = _horizontal_segments(entries)
-            texts.append('\n'.join(' '.join(text for _, _, text in segment) for segment in segments))
+    if layout.entries:
+        texts.append('\n'.join(text for _, _, text in layout.entries))
+        texts.append('\n'.join(' '.join(text for _, _, text in segment) for segment in layout.segments))
     return texts
 
 
-def _observation_has_uid_label(observation: Mapping[str, Any]) -> bool:
+def _observation_has_uid_label(observation: Mapping[str, Any], layout: _WordLayout) -> bool:
     return any(_UID_LABEL.search(text) or _UID_SPACED_LABEL.search(text) or _UID_MASKED_LABEL.search(text)
-               for text in _observation_texts(observation))
-
-
-def _uid_word_indices(
-    words: Sequence[Any],
-    regions: Sequence[tuple[int, int, int, int]],
-) -> set[int]:
-    """Identify only words overlapping UID regions or participating in a UID match span."""
-    matched: set[int] = set()
-    entries = _spatial_word_entries(words)
-    in_roi: set[int] = set()
-    for index, box, text in entries:
-        stripped = text.strip()
-        if box is not None and _box_overlaps(box, regions):
-            in_roi.add(index)
-            matched.add(index)
-        elif (stripped == '****' or _UID_LABEL.search(text) or _UID_SPACED_LABEL.search(text)
-              or _UID_MASKED_LABEL.search(text) or has_uid_in_text(text)
-              or UID_MASKED_RE.fullmatch(stripped)):
-            matched.add(index)
-    for segment in _horizontal_segments(entries):
-        for pattern in (_UID_SPACED_LABEL, _UID_LABEL, _UID_MASKED_LABEL):
-            for group in _segment_matches(segment, pattern):
-                matched.update(group)
-        if any(index in in_roi for index, _, _ in segment):
-            for group in _segment_matches(segment, None):
-                if group & in_roi:
-                    matched.update(group)
-    return matched
+               for text in _observation_texts(observation, layout))
 
 
 def _observation_has_home_uid_evidence(
     observation: Mapping[str, Any],
     regions: Sequence[tuple[int, int, int, int]],
+    layout: _WordLayout,
 ) -> bool:
-    words = observation.get('words')
-    if isinstance(words, Sequence) and not isinstance(words, (str, bytes)):
-        entries = _spatial_word_entries(words)
+    if layout.entries:
         in_roi: set[int] = set()
-        for index, box, text in entries:
+        for index, box, text in layout.entries:
             stripped = text.strip()
             if stripped == '****' or UID_MASKED_RE.fullmatch(stripped):
                 return True
@@ -334,17 +357,17 @@ def _observation_has_home_uid_evidence(
                     or _UID_PREFIX_RE.fullmatch(stripped) or _UID_ROI_PREFIX_RE.search(stripped)):
                 return True
         if in_roi:
-            for segment in _horizontal_segments(entries):
+            for segment in layout.segments:
                 if any(index in in_roi for index, _, _ in segment):
                     for pattern in (_UID_SPACED_LABEL, _UID_LABEL, None):
                         if any(group & in_roi for group in _segment_matches(segment, pattern)):
                             return True
-    combined = '\n'.join(_observation_texts(observation))
+    combined = '\n'.join(_observation_texts(observation, layout))
     if not combined:
         return False
     compact = re.sub(r'\s+', '', combined)
     state = observation.get('state')
-    if state in ('unknown', None) and any(cue in compact for cue in _HOME_STRONG_CUES):
+    if state is None and any(cue in compact for cue in _HOME_STRONG_CUES):
         return True
     return sum(cue in compact for cue in _HOME_TEXT_CUES) >= 2
 
@@ -354,25 +377,18 @@ def protected_uid_rois(
     explicit_roi: tuple[int, int, int, int] | None = None,
     *,
     allow_invalid_config: bool = False,
+    layout: _WordLayout | None = None,
 ) -> tuple[tuple[int, int, int, int], ...]:
     """Return UID ROIs to protect whenever home UID text or pixels may be visible."""
     state = observation.get('state')
-    possible = state in _HOME_PROTECTED_STATES or state in _HOME_POSSIBLE_STATES or state is None
-    has_label = _observation_has_uid_label(observation)
-    if not possible and not has_label:
+    if state in _HOME_PROTECTED_STATES or explicit_roi is not None:
+        return home_uid_rois(explicit_roi, allow_invalid_config=allow_invalid_config)
+    layout = layout or _WordLayout(observation.get('words'))
+    has_label = _observation_has_uid_label(observation, layout)
+    if state is not None and state not in _HOME_POSSIBLE_STATES and not has_label:
         return ()
-    try:
-        configured = configured_uid_roi()
-    except ValueError:
-        if not allow_invalid_config:
-            raise
-        configured = None
-    effective = configured or DEFAULT_HOME_UID_ROI
-    rois = (effective,) if explicit_roi is None else (effective, validate_uid_roi(explicit_roi))
-    if state in _HOME_PROTECTED_STATES or has_label:
-        return rois
-    regions = (DEFAULT_HOME_UID_ROI, *rois)
-    if _observation_has_home_uid_evidence(observation, regions):
+    rois = home_uid_rois(allow_invalid_config=allow_invalid_config)
+    if has_label or _observation_has_home_uid_evidence(observation, rois, layout):
         return rois
     return ()
 
@@ -380,42 +396,29 @@ def protected_uid_rois(
 def protected_mask_boxes(
     observation: Mapping[str, Any],
     rois: Sequence[tuple[int, int, int, int]],
+    *,
+    indices: set[int] | None = None,
 ) -> tuple[tuple[int, int, int, int], ...]:
     """Expand fixed UID ROIs with any UID word boxes that extend past ROI bounds."""
-    base = list(dict.fromkeys((DEFAULT_HOME_UID_ROI, *rois)))
+    rois = tuple(dict.fromkeys((DEFAULT_HOME_UID_ROI, *rois)))
     extra: list[tuple[int, int, int, int]] = []
     words = observation.get('words')
     if isinstance(words, Sequence) and not isinstance(words, (str, bytes)):
-        indices = _uid_word_indices(words, base)
+        if indices is None:
+            indices = _WordLayout(words).uid_indices(rois)
         for index in indices:
             word = words[index]
             if not isinstance(word, Mapping):
                 continue
             clamped = _clamp_box(word.get('box'))
-            if clamped is not None and not _box_contained(clamped, base):
+            if clamped is not None and not _box_contained(clamped, rois):
                 extra.append(clamped)
-    return tuple(dict.fromkeys((*base, *extra)))
+    return tuple(dict.fromkeys((*rois, *extra)))
 
 
 def _diagnostic_word_indices(words: Sequence[Any]) -> set[int]:
     """Find split OCR words that combine into a UID inside structured diagnostic payloads."""
-    entries = _spatial_word_entries(words)
-    if not entries:
-        return set()
-    matched: set[int] = set()
-    for index, _, text in entries:
-        if has_uid_in_text(text):
-            matched.add(index)
-    for segment in _horizontal_segments(entries):
-        for pattern in (_UID_SPACED_LABEL, _UID_LABEL, None):
-            for group in _segment_matches(segment, pattern):
-                matched.update(group)
-    unboxed = [entry for entry in entries if entry[1] is None]
-    if len(unboxed) > 1:
-        for pattern in (_UID_SPACED_LABEL, _UID_LABEL, None):
-            for group in _segment_matches(unboxed, pattern):
-                matched.update(group)
-    return matched
+    return _WordLayout(words).uid_indices()
 
 
 def _has_ocr_words(value: Any) -> bool:
@@ -450,8 +453,23 @@ def _mask_token(raw: str) -> str:
     return f'{prefix[0]}****' if prefix else '****'
 
 
-def redact_diagnostics(value: Any) -> Any:
+def _diagnostic_text(text: str, run_id: str | None) -> str:
+    """Keep explicit run IDs and counters even when their digits resemble an OCR UID."""
+    parts = []
+    start = 0
+    for marker in _LOG_METADATA.finditer(text):
+        if marker['run_path'] and marker['run_path'] != run_id:
+            continue
+        parts.extend((redact_uid_text(text[start:marker.start()]), marker[0]))
+        start = marker.end()
+    parts.append(redact_uid_text(text[start:]))
+    return ''.join(parts)
+
+
+def redact_diagnostics(value: Any, *, home_indices: set[int] | None = None) -> Any:
     """Redact error payloads at any depth while preserving task IDs, times and quantities."""
+    run_id = value.get('run_id') if isinstance(value, Mapping) else None
+
     def clean_sequence(items: list[Any] | tuple[Any, ...], flagged: set[int]) -> Any:
         cleaned_items = []
         for idx, entry in enumerate(items):
@@ -469,14 +487,21 @@ def redact_diagnostics(value: Any) -> Any:
 
     def clean(item: Any, diagnostic: bool) -> Any:
         if isinstance(item, Mapping):
-            home = bool('state' in item and protected_uid_rois(item, allow_invalid_config=True))
+            prepared = item is value and home_indices is not None
+            home = prepared or bool('state' in item and protected_uid_rois(item, allow_invalid_config=True))
             result = {}
             for key, field in item.items():
                 sensitive = (key in _DIAGNOSTIC_FIELDS or home and key in _HOME_OCR_FIELDS
                              or isinstance(key, str) and key.endswith(('_error', '_errors')))
                 is_sensitive = diagnostic or sensitive
-                if is_sensitive and key == 'words' and isinstance(field, (list, tuple)) and _has_word_items(field):
-                    result[key] = clean_sequence(field, _diagnostic_word_indices(field))
+                if (key in ('run_id', 'parent_run_id') and isinstance(field, str)
+                        and re.fullmatch('[0-9a-f]{1,64}', field)):
+                    result[key] = field
+                elif is_sensitive and key == 'words' and isinstance(field, (list, tuple)) and _has_word_items(field):
+                    flagged = home_indices if prepared and home_indices is not None else _diagnostic_word_indices(field)
+                    result[key] = clean_sequence(field, flagged)
+                elif is_sensitive and key in ('uid', 'UID') and type(field) is int:
+                    result[key] = '****'
                 else:
                     result[key] = clean(field, is_sensitive)
             return result
@@ -486,20 +511,18 @@ def redact_diagnostics(value: Any) -> Any:
             cleaned = [clean(field, diagnostic) for field in item]
             return tuple(cleaned) if isinstance(item, tuple) else cleaned
         if diagnostic and isinstance(item, str):
-            return redact_uid_text(item)
+            return _diagnostic_text(item, run_id)
         return item
 
     return clean(value, isinstance(value, str))
 
 
-def redact_home_observation(observation: Mapping[str, Any], roi: tuple[int, int, int, int]) -> dict[str, Any]:
+def _redact_home_observation(observation: Mapping[str, Any], indices: set[int]) -> dict[str, Any]:
     """Protect split OCR labels as well as complete ID lines in account evidence."""
     result = dict(observation)
     words = observation.get('words', [])
     text = observation.get('recognized_text', '')
     hidden = {match[2] for match in _UID_LABEL.finditer(text)}
-    regions = (DEFAULT_HOME_UID_ROI, roi)
-    indices = _uid_word_indices(words, regions) if isinstance(words, Sequence) and not isinstance(words, (str, bytes)) else set()
     for index in indices:
         word = words[index]
         raw = word if isinstance(word, str) else word.get('text', '') if isinstance(word, Mapping) else ''
@@ -519,22 +542,30 @@ def redact_home_observation(observation: Mapping[str, Any], roi: tuple[int, int,
             cleaned = cleaned.replace(token, _mask_token(token))
         return redact_uid_text(cleaned)
 
-    if 'words' in result and isinstance(words, Sequence) and not isinstance(words, (str, bytes)):
-        redacted_words: list[Any] = []
-        for idx, word in enumerate(words):
-            if isinstance(word, str):
-                redacted_words.append(_mask_token(word) if idx in indices else safe(word))
-            elif isinstance(word, Mapping):
-                raw = str(word.get('text', ''))
-                redacted_words.append({**word, 'text': _mask_token(raw) if idx in indices else redact_uid_text(raw)})
-            else:
-                redacted_words.append(word)
-        result['words'] = redacted_words
+    if isinstance(words, (list, tuple)) and any(isinstance(word, str) for word in words):
+        result['words'] = [safe(word) if isinstance(word, str) else word for word in words]
     if 'recognized_text' in result:
         result['recognized_text'] = '\n'.join(safe(line) for line in text.split('\n'))
     if 'stage_text' in result:
         result['stage_text'] = [safe(line) for line in result['stage_text']]
-    return redact_diagnostics(result)
+    return redact_diagnostics(result, home_indices=indices)
+
+
+def prepare_observation(
+    observation: Mapping[str, Any], explicit_roi: tuple[int, int, int, int] | None = None,
+) -> tuple[Mapping[str, Any], tuple[tuple[int, int, int, int], ...]]:
+    """Derive public OCR and pixel masks from the same unmodified word positions."""
+    layout = _WordLayout(observation.get('words'))
+    rois = protected_uid_rois(observation, explicit_roi, layout=layout)
+    if not rois:
+        return observation, ()
+    indices = layout.uid_indices(rois)
+    return _redact_home_observation(observation, indices), protected_mask_boxes(observation, rois, indices=indices)
+
+
+def redact_home_observation(observation: Mapping[str, Any], roi: tuple[int, int, int, int]) -> dict[str, Any]:
+    public, _ = prepare_observation(observation, roi)
+    return dict(public)
 
 
 def _home_label(

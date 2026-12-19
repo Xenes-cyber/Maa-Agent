@@ -55,7 +55,8 @@ rather than reuse coordinates from a previous list layout.
 
 ## Existing scan/import commands
 
-The original source entry point remains usable:
+Use the legacy log importer for an unbound roster. For a UID-bound roster,
+run `sync-account` so the home screen can confirm the account before writing.
 
 ```powershell
 maa run "$((Get-Location).Path)/tasks/scan-operators.json" --batch -vv --log-file=./debug/operators-new.log

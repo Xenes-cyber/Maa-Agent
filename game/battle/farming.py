@@ -23,12 +23,20 @@ def drop_targets(values):
     return targets
 
 
-def fight_summary(events, stage, times, targets):
+def fight_summary(events, stage, times, targets, *, from_current_stage=False):
     bodies = [e.get('body', {}) for e in events]
     counters = [b.get('details', {}).get('times_finished') for b in bodies if b.get('what') == 'FightTimes']
     counters = [n for n in counters if type(n) is int and n >= 0]
-    settlements = [b.get('details', {}) for b in bodies if b.get('what') == 'StageDrops'
-                   and b.get('details', {}).get('stage', {}).get('stageCode', '').upper() == stage]
+    settlements, mismatches = [], set()
+    for body in bodies:
+        if body.get('what') != 'StageDrops':
+            continue
+        details = body.get('details', {})
+        code = ((details.get('stage') or {}).get('stageCode') or '').strip().upper()
+        if code == stage:
+            settlements.append(details)
+        elif code:
+            mismatches.add(code)
     quantities = {str(item['itemId']): item['quantity'] for item in settlements[-1].get('stats', [])} if settlements else {}
     series_counts = [s.get('cur_times', 1) for s in settlements]
     settlement_count = sum(series_counts) if settlements and all(type(n) is int and n > 0 for n in series_counts) else None
@@ -36,12 +44,20 @@ def fight_summary(events, stage, times, targets):
     reached = [item for item, target in targets.items() if quantities.get(item, 0) >= target]
     # Core stops when any one configured drop target is reached.
     goal = 'reached' if reached or (count is not None and count >= times) else 'partial' if settlements else 'unknown'
-    return {'goal_status': goal, 'completed_times': count, 'drops': quantities,
-            'drop_targets_reached': reached, 'settlements_observed': len(settlements),
-            'settlement_stars': [s.get('stars') for s in settlements]}
+    summary = {'goal_status': goal, 'completed_times': count, 'drops': quantities,
+               'drop_targets_reached': reached, 'settlements_observed': len(settlements),
+               'settlement_stars': [s.get('stars') for s in settlements]}
+    if mismatches:
+        summary.update(goal_status='unknown', reason=f'stage_result_not_verified: expected {stage}, '
+                       f'received StageDrops for {", ".join(sorted(mismatches))}')
+    elif from_current_stage and not settlements:
+        summary.update(goal_status='unknown', reason=f'stage_result_not_verified: expected a StageDrops receipt for {stage}')
+    return summary
 
 
-def fight_parameters(stage, times, series, drops, from_current_stage):
+def fight_parameters(stage, times, series, drops, from_current_stage, timeout=7200):
+    if type(timeout) is not int or timeout <= 0:
+        raise ValueError('timeout must be a positive integer')
     if type(from_current_stage) is not bool:
         raise ValueError('from_current_stage requires an explicit boolean')
     stage = stage.upper().strip()
@@ -58,7 +74,7 @@ def fight_parameters(stage, times, series, drops, from_current_stage):
 
 def fight(settings, stage, times, series=0, drops=None, timeout=7200, *, from_current_stage=False, folder=None):
     from ..device.vision import Vision
-    stage, targets, params = fight_parameters(stage, times, series, drops, from_current_stage)
+    stage, targets, params = fight_parameters(stage, times, series, drops, from_current_stage, timeout)
     folder = folder or RUNS / uuid4().hex
     run_id = folder.name
     context = {'kind': 'fight', 'expected_stage': stage, 'requested_max_times': times,
@@ -88,14 +104,9 @@ def fight(settings, stage, times, series=0, drops=None, timeout=7200, *, from_cu
             result['executor'] = native['executor']
             copy_evidence(result, native)
             events = completion_events(native)
-            result['progress'] = fight_summary(events, stage, times, targets)
-            if from_current_stage and native['executor'] == 'completed':
-                codes = {e.get('body', {}).get('details', {}).get('stage', {}).get('stageCode', '').upper()
-                         for e in events if e.get('body', {}).get('what') == 'StageDrops'}
-                if codes - {'', stage} or result['progress']['settlements_observed'] == 0:
-                    result.update(error='stage_result_not_verified: inspect the actual stage drop receipts',
-                                  executor='error')
-                    result['progress']['goal_status'] = 'unknown'
+            result['progress'] = fight_summary(events, stage, times, targets, from_current_stage=from_current_stage)
+            if native['executor'] == 'completed' and result['progress'].get('reason'):
+                result.update(error=result['progress']['reason'], executor='error', native_executor=native['executor'])
             result['core_version'] = native.get('core_version')
             if failure := native.get('error'):
                 result['error'] = failure

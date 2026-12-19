@@ -16,11 +16,13 @@ from maa_agent.artifacts import retention
 from maa_agent.battle import copilot, workflow
 from maa_agent.config import Settings, write_json
 from maa_agent.device import ui
+from maa_agent.device.recognition import uid
 from maa_agent.device.vision import Vision
 from maa_agent.execution import core, runner
 from maa_agent.execution import native as native_core
 
-from maa_agent import config
+from maa_agent import cli, config
+from tests.regression_helpers import word
 
 
 class RuntimeOptimizationTests(unittest.TestCase):
@@ -189,6 +191,32 @@ class RuntimeOptimizationTests(unittest.TestCase):
         joined = joined_words(words, [0, 0, 1280, 720])[len(words):]
         self.assertEqual([(w['text'], w['box'], w['score']) for w in joined], [
             ('AB', [10, 8, 29, 20], .91), ('ABC', [10, 8, 41, 22], .91), ('BC', [24, 8, 27, 22], .91)])
+
+    def test_cli_groups_one_hundred_ocr_words_once_per_frame_and_replaces_pixel_masks(self):
+        vision, _, modules = self.observer()
+        vision.read_words = Mock(return_value=[])
+        labels = [word(text, (900, 450, 130, 30)) for text in ('公开招募', '干员寻访', '仓库')]
+        labels.append(word('理智 87/135', (770, 150, 150, 30)))
+        labels.extend(word('物品', (10 + i % 12 * 100, 100 + i // 12 * 35, 75, 22)) for i in range(95))
+        args = cli._parser().parse_args(['observe', '--no-save'])
+        with patch.dict('sys.modules', modules), patch.dict(os.environ, MAA_AGENT_VERIFIED_UID_ROI=''), \
+                patch.object(retention, 'retention_checkpoint'), patch.object(Settings, 'load', return_value=self.settings), \
+                patch('maa_agent.device.vision.Vision', return_value=vision), \
+                patch.object(uid, '_horizontal_segments', wraps=uid._horizontal_segments) as group:
+            previous = None
+            for box in ((278, 620, 160, 22), (520, 510, 160, 22)):
+                words = [*labels, word('UID: 87654321', box)]
+                vision.recognize.return_value = SimpleNamespace(raw_detail={'all': words})
+                observed = cli._device_command(args)
+                self.assertEqual(observed['state'], 'home')
+                self.assertEqual(len(observed['words']), 100)
+                self.assertNotIn('87654321', json.dumps(observed))
+                self.assertEqual(words[-1]['text'], 'UID: 87654321')
+                self.assertIn(box, vision.last_mask_boxes)
+                self.assertNotIn(previous, vision.last_mask_boxes)
+                self.assertEqual(group.call_count, 1)
+                group.reset_mock()
+                previous = box
 
     def test_home_retry_reuses_the_initial_frame(self):
         vision, frame, modules = self.observer()

@@ -627,7 +627,7 @@ class SyncUidTests(UidFixture):
         self.vision.read_words.side_effect = lambda roi, image: [word('ID:' + DIGITS, ROI)]
         image.copy.return_value = Mock()
         image.copy.return_value.__setitem__ = Mock()
-        with patch('maa_agent.device.vision.save_observation') as save:
+        with patch('maa_agent.device.vision.save_public_observation') as save:
             self.sync(0)
             self.assertEqual(save.call_count, 2)
             for saved in save.call_args_list:

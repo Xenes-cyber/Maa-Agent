@@ -125,6 +125,13 @@ def _background_option(parser):
                         help='Run under Windows Task Scheduler and return a run ID to poll or cancel')
 
 
+def _fight_timeout(value):
+    seconds = int(value)
+    if seconds <= 0:
+        raise argparse.ArgumentTypeError('timeout must be a positive integer')
+    return seconds
+
+
 def add_fight(sub):
     farm = sub.add_parser('fight', aliases=['farm'], help='Native auto-deploy farming with zero medicine and stones')
     _background_option(farm)
@@ -132,7 +139,7 @@ def add_fight(sub):
     farm.add_argument('--times', type=int, required=True)
     farm.add_argument('--series', type=int, default=0)
     farm.add_argument('--drops', action='append', default=[], metavar='ITEM_ID=COUNT')
-    farm.add_argument('--timeout', type=int, default=7200)
+    farm.add_argument('--timeout', type=_fight_timeout, default=7200)
     farm.add_argument('--from-current-stage', action='store_true', help='Verify this stage-ready page and skip native stage navigation')
 
 

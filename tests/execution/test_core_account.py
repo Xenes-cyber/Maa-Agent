@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 from maa_agent.accounts import account, roster
 from maa_agent.artifacts import retention
 from maa_agent.config import Settings
-from maa_agent.execution import core, runner
+from maa_agent.execution import core, logio, runner
 from maa_agent.execution import native as native_core
 
 
@@ -235,3 +235,39 @@ class CoreAccountTests(unittest.TestCase):
         with patch.object(runner, 'run_folder', return_value=folder):
             result = runner.poll('abc')
         self.assertEqual(result['recent_events'], [str(i) for i in range(12)])
+
+    def test_recent_logs_handle_rotation_bom_crlf_and_split_utf8_without_a_final_newline(self):
+        (self.root / 'cli.9.log').write_bytes('早期\r\n'.encode('utf-8-sig'))
+        (self.root / 'cli.10.log').write_bytes('第一行\r\n\r\n第二行'.encode('utf-8-sig'))
+        with patch.object(logio, '_TAIL_CHUNK', 4):
+            self.assertEqual(logio.recent_log_lines(self.root), ['早期', '第一行', '', '第二行'])
+            (self.root / 'cli.log').write_bytes('\n'.join(f'行动 {n}' for n in range(14)).encode())
+            self.assertEqual(logio.recent_log_lines(self.root), [f'行动 {n}' for n in range(2, 14)])
+
+    def test_recent_logs_only_read_the_final_chunk_when_it_contains_twelve_lines(self):
+        log = io.BytesIO(b'old\n' * 100000 + b'last\n' * 12)
+        with patch.object(Path, 'open', return_value=log), patch.object(log, 'read', wraps=log.read) as read:
+            self.assertEqual(logio.recent_log_lines(self.root), ['last'] * 12)
+        read.assert_called_once_with(logio._TAIL_CHUNK)
+
+    def test_log_tail_limits_each_record_and_the_combined_read_across_segments(self):
+        sizes = []
+
+        class MeasuredLog(io.BytesIO):
+            def read(self, size=-1):
+                sizes.append(size)
+                return super().read(size)
+
+        (self.root / 'cli.10.log').touch()
+        active = MeasuredLog(b'x' * (logio._TAIL_LINE + 1) + b'\nlatest')
+        rotated = MeasuredLog(b'y' * (2 * logio._TAIL_BUDGET) + b'\nprior\n')
+        with patch.object(Path, 'open', side_effect=[active, rotated]):
+            lines = logio.recent_log_lines(self.root)
+        self.assertEqual(lines, [logio._OMITTED, 'prior', logio._OMITTED, 'latest'])
+        self.assertEqual(sum(sizes), logio._TAIL_BUDGET)
+        self.assertTrue(all(0 < n <= logio._TAIL_CHUNK for n in sizes))
+
+    def test_missing_or_empty_log_has_no_recent_events(self):
+        self.assertEqual(logio.recent_log_lines(self.root), [])
+        (self.root / 'cli.log').touch()
+        self.assertEqual(logio.recent_log_lines(self.root), [])

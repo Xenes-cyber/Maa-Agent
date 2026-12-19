@@ -9,14 +9,40 @@ FIELDS = {'lmd': {'item': '4001', 'roi': [672, 44, 158, 68], 'threshold': .97},
           'originite': {'item': '4002', 'roi': [1070, 8, 140, 72], 'threshold': .8}}
 
 
-def inventory_reading(name, count, observations):
-    exact = [row[name] for row in observations.values() if isinstance(row, dict) and
-             isinstance(row.get(name), dict) and row[name].get('precision') == 'exact_home_ocr'
-             and type(row[name].get('value')) is int and row[name].get('observed_at')]
-    if exact:
-        selected = max(exact, key=lambda row: required_timestamp(row['observed_at']))
-        return selected['value'], 'exact_home_ocr', selected
+def inventory_reading(name, count, observations, *, depot_at=None, checked_at=None, home=None):
+    """Choose a reading for this currency, keeping an external frame separate from the scan."""
     rounded = type(count) is int and count >= 10000 and count % 1000 == 0
+    sources = dict(observations)
+    if home:
+        sources['external_home'] = home.get('currency_observations', {})
+    exact = []
+    for source, fields in sources.items():
+        row = fields.get(name) if isinstance(fields, dict) else None
+        if not (isinstance(row, dict) and row.get('precision') == 'exact_home_ocr'
+                and type(row.get('value')) is int and row.get('observed_at')):
+            continue
+        stamp = required_timestamp(row['observed_at'])
+        if source == 'external_home':
+            # Use the earlier time if the frame and currency timestamps disagree.
+            if home and home.get('observed_at'):
+                frame_at = required_timestamp(home['observed_at'])
+                if frame_at < stamp:
+                    stamp = frame_at
+                    row = {**row, 'observed_at': home['observed_at']}
+            if depot_at and stamp < depot_at:
+                continue
+            scan = observations.get('after')
+            after = scan.get(name) if isinstance(scan, dict) else None
+            if isinstance(after, dict) and after.get('observed_at') and stamp < required_timestamp(after['observed_at']):
+                continue
+        elif source == 'before' and depot_at and stamp < depot_at and type(count) is int and not rounded:
+            continue
+        if checked_at and stamp <= checked_at:
+            continue
+        exact.append((stamp, source, row))
+    if exact:
+        _, source, selected = max(exact, key=lambda entry: (entry[0], entry[1] == 'after'))
+        return selected['value'], 'exact_home_ocr', {**selected, 'observation_source': source}
     return count, 'depot_rounded' if rounded else 'depot_integer', None
 
 

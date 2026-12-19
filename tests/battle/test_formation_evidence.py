@@ -123,6 +123,27 @@ class FormationEvidenceTests(unittest.TestCase):
                 else:
                     self.assertIn('conflict', page['formation_count_source'])
 
+    @patch.dict('sys.modules', {'maa.pipeline': SimpleNamespace(JTemplateMatch=dict, JOCR=dict)})
+    def test_level_marker_confirms_occupancy_but_a_weak_prefix_blocks_reuse(self):
+        vision = Vision.__new__(Vision)
+        vision.templates = {'formation_card': 'lv'}
+        vision.controller = Mock()
+        vision.controller.post_screencap.return_value = Mock(done=True, succeeded=True, get=Pixels)
+        bar = [word(t, 900, 50) for t in ('快捷编队', '助战干员', '1/12')]
+        for prefix, base in (('耀骑士', '临光'), ('麒麟R', '夜刀')):
+            for score in (.69, .99):
+                with self.subTest(prefix=prefix, score=score), patch('maa_agent.device.vision.empty_card', return_value=True):
+                    vision.recognize = Mock(side_effect=[SimpleNamespace(raw_detail={'all': bar})] +
+                                            [SimpleNamespace(hit=n == 0) for n in range(12)])
+                    vision.read_words = Mock(return_value=[{**word(prefix, 111, 319, 69), 'score': score},
+                                                          word(base, 182, 319, 52)])
+                    page = vision.observe(save=False, maintain_cache=False)
+                    self.assertEqual((page['formation_index'], page['formation_count']), (4, 1))
+                    self.assertEqual(page['formation_occupied_slots'], [0])
+                    self.assertFalse(workflow.formation_reusable({'opers': [{'name': base}]}, page)['verified'])
+                    complete = workflow.formation_reusable({'opers': [{'name': prefix + base}]}, page)
+                    self.assertEqual(complete['verified'], score == .99)
+
     def test_clear_names_and_empty_slots_can_resolve_a_missing_lv_template(self):
         vision = Vision.__new__(Vision)
         vision.templates = {}

@@ -21,6 +21,8 @@ python -m maa_agent fight 1-7 --times 12 --drops 30012=6
 理智耗尽或代理条件欠缺也可能提前结束。`progress.goal_status` 区分 `reached`、`partial` 和 `unknown`；`completed_times` 来自明确回调，证据欠缺时为 `null`。
 `settlement_stars` 保存已观察结算的星级；`executor=completed` 表示执行器结束，目标完成情况单独阅读 `progress`。
 
+`--timeout` 使用正整数秒。普通模式和当前关卡模式都会核对每条 `StageDrops` 回执：出现其他关卡编号时，`progress.goal_status` 为 `unknown`，在 `progress.reason` 中查看冲突的关卡号。普通模式缺少回执时可依据 `FightTimes` 计数判断次数目标，当前关卡模式还须取得对应关卡的回执。
+
 命令持有共享设备锁，固定 `medicine=0`、`medicine_expire_days=0`、旧字段 `expiring_medicine=0`、`stone=0`；掉落上报保持关闭。
 普通模式进入原生任务前复用 `home`：处理已确认的基建退出弹窗，并等待加载页；游戏正在战斗时保留当前战斗。
 结果、请求和原生完成回调写入 `data/runs/<run_id>/`。可用 `poll <run_id>` 查看记录，`cancel <run_id>` 请求结束原生任务。

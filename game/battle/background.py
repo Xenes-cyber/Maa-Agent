@@ -11,9 +11,7 @@ from .preflight import prepare_chain
 
 
 def schedule_fight(settings, stage, times, series, drops, timeout, from_current_stage):
-    if timeout <= 0:
-        raise ValueError('timeout must be a positive integer')
-    stage, _, _ = fight_parameters(stage, times, series, drops, from_current_stage)
+    stage, _, _ = fight_parameters(stage, times, series, drops, from_current_stage, timeout)
     plan = {'kind': 'fight', 'stage': stage, 'times': times, 'series': series, 'drops': drops,
             'from_current_stage': from_current_stage}
     return daemon.start(settings, plan, timeout=timeout)

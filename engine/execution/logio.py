@@ -7,6 +7,49 @@ from pathlib import Path
 
 from ..artifacts.retention import limits, protect_log
 
+_TAIL_CHUNK = 8192
+_TAIL_BUDGET = 64 * 1024
+_TAIL_LINE = 4096
+_OMITTED = '[oversized log line omitted]'
+
+
+def recent_log_lines(folder: Path, limit: int = 12) -> list[str]:
+    """Read only the newest complete records, sharing a byte budget across rotated logs."""
+    segments = sorted((p for p in folder.glob('cli.[0-9]*.log') if p.stem[4:].isdigit()),
+                      key=lambda p: int(p.stem[4:]), reverse=True)
+    recent: list[str] = []
+    budget = _TAIL_BUDGET
+    for path in (folder / 'cli.log', *segments):
+        needed = limit - len(recent)
+        if not needed or not budget:
+            break
+        chunks = []
+        newlines = 0
+        try:
+            with path.open('rb') as log:
+                offset = log.seek(0, 2)
+                # One extra delimiter distinguishes a whole record from a partial first line.
+                while offset and budget and newlines <= needed:
+                    size = min(offset, budget, _TAIL_CHUNK)
+                    offset -= size
+                    log.seek(offset)
+                    chunk = log.read(size)
+                    budget -= size
+                    chunks.append(chunk)
+                    newlines += chunk.count(b'\n')
+        except FileNotFoundError:
+            continue
+        data = b''.join(reversed(chunks))
+        if not offset:
+            data = data.removeprefix(b'\xef\xbb\xbf')
+        lines = data.splitlines()
+        if offset and lines:
+            # Never publish a partial UID from the leading edge of a capped read.
+            lines[0] = _OMITTED.encode()
+        recent = [line.decode('utf-8', errors='replace') if len(line) <= _TAIL_LINE else _OMITTED
+                  for line in lines[-needed:]] + recent
+    return recent
+
 
 class BinaryLog:
     def __init__(self, path, max_bytes=None):
