@@ -388,6 +388,35 @@ class StateTests(unittest.TestCase):
         self.assertEqual(observation['state'],'in_battle')
         self.assertEqual(verdict(observation),'unknown')
 
+    def test_first_clear_medal_and_module_overlays_take_priority_over_results(self):
+        for label in ('获得蚀刻章', '蚀刻章', '模组任务完成', '模组 解锁'):
+            title = word(label, 500, 185, 280)
+            with self.subTest(label=label):
+                self.assertEqual(interpret([title])['state'], 'reward')
+                self.assertEqual(interpret([title], {'menu': True})['state'], 'reward')
+                result = interpret([word('行动结束'), title], {'stars_3': True})
+                self.assertEqual((result['state'], result['stars']), ('reward', 3))
+                self.assertEqual(verdict(result), 'unknown')
+                self.assertEqual(interpret([title], {'battle': True})['state'], 'in_battle')
+
+    def test_medal_and_module_labels_keep_normal_pages_and_prompt_priority(self):
+        pages = {
+            'home': [word(t) for t in ('公开招募', '干员寻访', '仓库')],
+            'stage_ready': [word('敌方情报'), word('开始行动', 1050, 650)],
+            'operator_select': [word(t) for t in ('等级', '稀有度', '信赖值')],
+            'formation': [word('快捷编队'), word('助战干员')],
+            'failure': [word('行动失败')],
+            'auto_deploy_save_prompt': [word('是否将此阵容保存为代理指挥阵容？', 904, 190, 345)],
+        }
+        for state, words in pages.items():
+            for label in ('蚀刻章', '模组任务', '模组解锁'):
+                with self.subTest(state=state, label=label):
+                    self.assertEqual(interpret([*words, word(label, 520, 200)])['state'], state)
+        for label in (word('获得蚀刻章', 30, 220), word('模组任务', 1080, 200),
+                      word('模组解锁', 540, 580), word('蚀刻章', 540, 200, score=.7)):
+            with self.subTest(label=label):
+                self.assertEqual(interpret([word('行动结束'), label])['state'], 'settlement')
+
     def test_normal_stage_requires_unambiguous_settlement_stars(self):
         self.assertEqual(verdict(interpret([],{'stars_3':True}),44),'full_clear')
         self.assertEqual(verdict(interpret([],{'stars_2':True}),44),'partial_clear')

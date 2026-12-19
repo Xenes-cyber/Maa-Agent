@@ -95,6 +95,11 @@ def lint(content, intel=None, game_data=None, *, tables=None):
                 if not is_summon(action, tables.characters.get(name)):
                     warnings.append({'kind': 'undeclared_operator', 'action': index, 'name': name,
                                      'message': f'Declare {name} in opers or groups, or correct the action target'})
+        if (action.get('type') in ('Skill', 'Retreat') and 'location' not in action
+                and isinstance(name, str) and name.strip()):
+            warnings.append({'kind': 'unlocated_action', 'action': index, 'name': name, 'type': action['type'],
+                             'message': f'Add explicit location coordinates to {action["type"]} for {name} '
+                                        'to reduce targeting delay and timing jitter'})
         if action.get('type') == 'Skill' and 'location' in action and not any(k in action for k in ('costs', 'pre_delay')):
             warnings.append({'action': index, 'message': 'Review device charge and skill timing for this location-based Skill'})
         if action.get('cost_changes', 0) >= 90:

@@ -23,6 +23,8 @@ from .execution.runner import (
 class JSONParser(argparse.ArgumentParser):
     def error(self, message):
         if sys.stdout is not None:
+            if self.epilog:
+                message = f'{message}. {self.epilog}'
             print(json.dumps({'error': redact_uid_text(message), 'error_code': 'bad_arguments',
                               'next': 'check_command_help'}, ensure_ascii=False))
         self.exit(2)

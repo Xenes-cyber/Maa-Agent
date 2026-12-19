@@ -4,6 +4,7 @@ from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock, patch
 
+from maa_agent.artifacts import timeline
 from maa_agent.execution import runner
 
 from tests.regression_helpers import CliTest
@@ -40,6 +41,139 @@ class TimelineTests(CliTest):
 
     def review(self, *options):
         return self.invoke('review-battle-frames', self.run_id, *options)
+
+    def test_failure_summary_prioritizes_leak_edges_and_last_frame_of_one_phase(self):
+        folder = self.capture('practice', [None, 3, 3, 3, 2, 2, 2, 2, 2],
+                              actions=[(3, 'Deploy', '甲'), (7.5, 'Skill', '乙'), (15, 'Retreat', '甲')])
+        self.capture('real', [3, 3], start=20, actions=[(1, 'Skill', '丙')])
+        (folder / '4.png').touch()
+        original = (folder / 'frames.json').read_bytes()
+        summary = timeline.failure_frame_summary(folder, max_actions=1)
+        self.assertEqual((summary['battle_start'], summary['leak_time'], summary['leak_window']), (2, 8, [6, 8]))
+        self.assertEqual((summary['frames_total'], summary['actions_total']), (9, 3))
+        self.assertEqual([f['elapsed_seconds'] for f in summary['frames']], [6, 8, 10, 16])
+        self.assertEqual([f['screenshot_available'] for f in summary['frames']], [False, True, False, False])
+        frame = summary['frames'][1]
+        self.assertEqual(set(frame), {'path', 'screenshot_available', 'elapsed_seconds', 'battle_hud', 'nearest_action'})
+        self.assertEqual(frame['battle_hud'], {'life_points': 2})
+        self.assertEqual(frame['nearest_action'], {'elapsed_seconds': 7.5, 'action': 'Skill', 'target': '乙',
+                                                   'delta_seconds': -.5})
+        self.assertEqual(summary['recent_actions'], [{'elapsed_seconds': 15, 'action': 'Retreat', 'target': '甲'}])
+        self.assertTrue(summary['actions_truncated'])
+        self.assertEqual(timeline.failure_frame_summary(folder, limit=1)['frames'], summary['frames'][-1:])
+        self.assertIsNone(timeline.failure_frame_summary(self.folder))
+        self.assertEqual((folder / 'frames.json').read_bytes(), original)
+
+    def test_failure_summary_keeps_tail_without_a_reliable_leak_and_redacts_cached_evidence(self):
+        self.capture('', [3, 3, 3, 1, 3, 3])
+        snapshot = self.folder / 'frames.json'
+        doc = json.loads(snapshot.read_bytes())
+        doc['frames'][-1].update(path='UID_123456789.png', battle_hud={'source': 'ID: 123456789'}, comments='private')
+        doc['action_evidence'] = {'actions_truncated': True, 'actions': [
+            {'elapsed_seconds': 9, 'action': 'Skill', 'target': 'UID: 123456789', 'doc': 'private'}]}
+        self.save(snapshot, doc)
+        summary = timeline.failure_frame_summary(self.folder)
+        self.assertIsNone(summary['leak_time'])
+        self.assertIsNone(summary['leak_window'])
+        self.assertEqual([f['elapsed_seconds'] for f in summary['frames']], [4, 6, 8, 10])
+        self.assertEqual(summary['recent_actions'][0]['target'], 'UID: 12****89')
+        self.assertTrue(summary['actions_truncated'])
+        self.assertNotIn('123456789', json.dumps(summary))
+        self.assertNotIn('private', json.dumps(summary))
+
+    def test_action_only_summary_uses_latest_callbacks_even_beyond_the_cache_limit(self):
+        self.capture('', [], actions=[(i, 'Skill', str(i)) for i in range(1, 9)] + [(19, 'Deploy', 'late')])
+        (self.folder / 'frames.json').unlink()
+        summary = timeline.failure_frame_summary(self.folder)
+        self.assertEqual((summary['frames'], summary['frames_total'], summary['battle_start']), ([], 0, None))
+        self.assertEqual([a['elapsed_seconds'] for a in summary['recent_actions']], [3, 4, 5, 6, 7, 8])
+        self.assertTrue(summary['actions_truncated'])
+        with patch.object(timeline, '_MAX_ACTIONS', 2):
+            summary = timeline.failure_frame_summary(self.folder)
+        self.assertEqual(summary['actions_total'], 8)
+        self.assertTrue(summary['actions_truncated'])
+        self.assertEqual([a['target'] for a in summary['recent_actions']], ['7', '8'])
+        self.assertEqual(timeline.failure_frame_summary(self.folder, max_actions=0)['recent_actions'], [])
+
+    def test_corrupt_or_absent_recordings_do_not_mask_failure_or_discard_other_sources(self):
+        self.assertIsNone(timeline.failure_frame_summary(self.folder))
+        self.capture('', [], actions=[(1, 'Deploy', '甲')])
+        (self.folder / 'frames.json').write_bytes(b'{')
+        self.assertEqual(timeline.failure_frame_summary(self.folder)['actions_total'], 1)
+        (self.folder / 'execution-window.json').write_bytes(b'\xff')
+        self.assertIsNone(timeline.failure_frame_summary(self.folder))
+        index = self.folder / 'battle-frames' / 'index.jsonl'
+        index.parent.mkdir()
+        index.write_bytes(b'null\n{"elapsed_seconds":false}\n{"elapsed_seconds":2,"path":""}\n{"elapsed_')
+        summary = timeline.failure_frame_summary(self.folder)
+        self.assertEqual((summary['frames_total'], summary['actions_total']), (1, 0))
+        self.assertIsNone(summary['frames'][0]['nearest_action'])
+        self.assertFalse(summary['frames'][0]['screenshot_available'])
+        self.assertEqual(self.review('--phase', 'root')[1]['frames_total'], 1)
+
+    def test_invalid_index_row_breaks_consecutive_life_readings(self):
+        index = self.folder / 'battle-frames' / 'index.jsonl'
+        index.parent.mkdir(parents=True)
+        lines = [json.dumps({'elapsed_seconds': i, 'battle_hud': {'life_points': life}}) if life else '{'
+                 for i, life in enumerate([3, 3, 2, None, 2])]
+        index.write_text('\n'.join(lines), encoding='utf8')
+        summary = timeline.failure_frame_summary(self.folder)
+        self.assertEqual(summary['frames_total'], 4)
+        self.assertIsNone(summary['leak_time'])
+
+    def run_worker(self, execution, after, *, preflight_error=None):
+        self.save(self.folder / 'request.json', {'context': {'kind': 'copilot'}, 'task': {}, 'timeout': 10})
+        vision = Mock()
+        vision.observe.side_effect = [{'state': 'stage_ready'}, after]
+        with patch.object(runner.Settings, 'load', return_value=self.settings), \
+                patch.object(runner.isolation, 'check_pin'), patch.object(runner, 'device_lock', return_value=nullcontext()), \
+                patch.object(runner, 'retention_scope', return_value=nullcontext()), \
+                patch('maa_agent.artifacts.retention.retention_checkpoint'), \
+                patch('maa_agent.device.vision.Vision', return_value=vision), \
+                patch.object(runner, '_preflight', side_effect=preflight_error), \
+                patch.object(runner, 'execute', side_effect=[execution]):
+            runner.worker(self.run_id)
+        return json.loads((self.folder / 'result.json').read_bytes())
+
+    def test_worker_summary_survives_poll_without_changing_outcomes(self):
+        self.capture('', [3, 3], actions=[(1, 'Skill', 'UID: 123456789')])
+        for execution, after, executor, outcome in (
+                ({'executor': 'completed'}, {'state': 'failure'}, 'completed', 'failed'),
+                ({'executor': 'completed'}, {'state': 'settlement', 'stars': 2}, 'completed', 'partial_clear'),
+                ({'executor': 'timed_out'}, {'state': 'settlement', 'stars': 3}, 'timed_out', 'full_clear'),
+                (InterruptedError(), None, 'cancelled', 'unknown'),
+                (TimeoutError('expired'), None, 'error', 'unknown'),
+                ({'executor': 'completed'}, RuntimeError('capture failed'), 'error', 'unknown')):
+            with self.subTest(execution=execution, after=after):
+                saved = self.run_worker(execution, after)
+                self.assertEqual((saved['executor'], saved['game_result']), (executor, outcome))
+                self.assertNotIn('123456789', json.dumps(saved))
+                status, result = self.invoke('poll', self.run_id)
+                self.assertEqual(status, 0, result)
+                self.assertEqual(result['failure_frame_summary'], saved['failure_frame_summary'])
+                self.assertEqual(result['failure_frame_summary']['actions_total'], 1)
+                self.assertFalse(result['failure_frame_summary']['actions_truncated'])
+
+    def test_worker_omits_summary_on_clear_preflight_error_or_missing_evidence(self):
+        completed = {'executor': 'completed'}
+        self.assertNotIn('failure_frame_summary', self.run_worker(completed, {'state': 'failure'}))
+        self.capture('', [3, 3])
+        with patch.object(timeline, 'failure_frame_summary') as summarize:
+            self.assertNotIn('failure_frame_summary', self.run_worker(completed, {'state': 'settlement', 'stars': 3}))
+            self.assertNotIn('failure_frame_summary', self.run_worker(None, None, preflight_error=ValueError('wrong stage')))
+        summarize.assert_not_called()
+
+    def test_poll_redacts_saved_phase_summaries_and_preserves_run_paths(self):
+        run_id = '123456789' + 'a' * 23
+        path = f'runs/{run_id}/real/2.png'
+        summary = {'frames': [{'path': path, 'screenshot_available': True, 'nearest_action': {'target': 'UID: 987654321'}}]}
+        self.save(runner.RUNS / run_id / 'result.json', {'executor': 'failed', 'real': {'failure_frame_summary': summary}})
+        status, result = self.invoke('poll', run_id)
+        self.assertEqual(status, 0)
+        self.assertNotIn('987654321', json.dumps(result))
+        frame = result['real']['failure_frame_summary']['frames'][0]
+        self.assertEqual(frame['path'], path)
+        self.assertFalse(frame['screenshot_available'])
 
     def test_root_and_nested_frames_share_portable_timeline_keys(self):
         self.capture('', [3])
@@ -83,6 +217,8 @@ class TimelineTests(CliTest):
             result = runner.execute(self.settings, {'tasks': []}, self.folder, capture=screenshot, frame_interval=2)
         self.assertEqual(result['executor'], 'completed')
         events.unlink()
+        self.assertEqual(timeline.failure_frame_summary(self.folder)['recent_actions'],
+                         [{'elapsed_seconds': 0, 'action': 'Deploy', 'target': '测试'}])
         status, review = self.review('--phase', 'root')
         self.assertEqual(status, 0, review)
         self.assertEqual(review['frames'][0]['nearest_action']['target'], '测试')
@@ -175,3 +311,22 @@ class TimelineTests(CliTest):
         self.assertEqual(status, 0, result)
         self.assertEqual([r['battle_seconds'] for r in result['frames']], [0, 2, 4])
         self.assertIsNone(result['timelines']['root']['leak_time'])
+
+    def test_workflow_run_phase_attaches_failure_frame_summary_on_non_clear(self):
+        from unittest.mock import patch
+
+        from maa_agent.battle import workflow
+
+        phase_dir = self.folder / 'practice'
+        self.capture('practice', [3, 3, 2, 2], actions=[(2, 'Deploy', '银灰'), (5, 'Skill', '银灰')])
+        doc = {'stage_name': 'main_01-07', 'opers': [{'name': '银灰'}], 'actions': [{'type': 'SkillDaemon'}]}
+        with patch.object(workflow, 'execute', return_value={'executor': 'completed'}), \
+                patch.object(workflow, 'settle', return_value={'state': 'failure'}):
+            outcome = workflow.run_phase(self.settings, Mock(), doc, phase_dir, 60, True, False)
+        summary = outcome.get('failure_frame_summary')
+        self.assertIsNotNone(summary)
+        self.assertEqual(summary['leak_window'], [2, 4])
+        self.assertEqual([a['target'] for a in summary['recent_actions']], ['银灰', '银灰'])
+        top = {'context': {}, 'executor': 'running'}
+        workflow._record_battle_result(top, outcome)
+        self.assertEqual(top['failure_frame_summary'], summary)

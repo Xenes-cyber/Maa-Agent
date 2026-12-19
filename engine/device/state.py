@@ -164,11 +164,16 @@ def _overlay_page(state, raw_words, words, compact, flags):
         return page
     if base_exit_prompt(raw_words):
         return 'base_exit_confirm'
-    if any(
-            any(t in w['text'] for t in ('获得物资', '首次通关奖励', '获得奖励'))
-            and 350 <= w['box'][0] + w['box'][2] / 2 <= 930 and w['box'][1] <= 450
-            for w in words) and not flags.get('battle'):
-        return 'reward'
+    if not flags.get('battle'):
+        titles = ('获得物资', '首次通关奖励', '获得奖励')
+        if state in ('unknown', 'settlement', 'battle_report', 'navigable_page'):
+            titles += ('蚀刻章', '模组任务', '模组解锁')
+        for word in words:
+            x, y, width, _ = word['box']
+            if 350 <= x + width / 2 <= 930 and y <= 450:
+                label = ''.join(word['text'].split())
+                if any(title in label for title in titles):
+                    return 'reward'
     return state
 
 

@@ -9,6 +9,28 @@ from tests.regression_helpers import CliTest
 
 
 class ErrorContractTests(CliTest):
+    def test_invalid_ui_action_lists_valid_actions_and_read_only_alternatives(self):
+        with patch('maa_agent.config.Settings.load') as load:
+            for action in ('status', 'observe', 'tap'):
+                with self.subTest(action=action):
+                    status, result = self.invoke('ui', action)
+                    self.assertEqual((status, result['error_code'], result['next']), (2, 'bad_arguments', 'check_command_help'))
+                    for hint in ('maa-agent observe --no-save', 'maa-agent ui shot', 'shot', 'clickword', 'click',
+                                 'swipe', 'batch', 'session'):
+                        self.assertIn(hint, result['error'])
+            load.assert_not_called()
+
+    def test_ui_guidance_stays_local_and_valid_actions_keep_their_arguments(self):
+        from maa_agent.cli import _parser
+        parser = _parser()
+        for action in ('shot', 'clickword', 'click', 'swipe', 'batch', 'session'):
+            with self.subTest(action=action):
+                args = parser.parse_args(['ui', action, '--timeout', '12'])
+                self.assertEqual((args.command, args.action, args.timeout), ('ui', action, 12))
+        status, result = self.invoke('copilot', 'status')
+        self.assertEqual((status, result['error_code']), (2, 'bad_arguments'))
+        self.assertNotIn('maa-agent ui shot', result['error'])
+
     def test_missing_input_name_cannot_change_the_failure_category(self):
         for name in ('missing.json', 'device_busy.json', 'configuration.json'):
             status, output = self.invoke('copilot', 'lint', self.root / name)

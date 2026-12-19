@@ -4,20 +4,22 @@ import tempfile
 import unittest
 from contextlib import ExitStack, nullcontext
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from maa_agent.accounts import account, training
 from maa_agent.artifacts import retention
-from maa_agent.battle import copilot, farming
-from maa_agent.config import Settings, write_json
+from maa_agent.battle import copilot, farming, workflow
+from maa_agent.config import Settings, read_json, write_json
 from maa_agent.device import ui
 from maa_agent.device.state import interpret
 from maa_agent.device.vision import Vision
+from maa_agent.errors import InterventionRequired
 from maa_agent.execution import core, ownership
 from maa_agent.execution import native as native_core
 from maa_agent.operations import resources
 
 from maa_agent import commands
+from tests.regression_helpers import CliTest, word
 
 
 class FieldOperationTests(unittest.TestCase):
@@ -225,3 +227,115 @@ class FieldOperationTests(unittest.TestCase):
         self.assertEqual((args.times, args.series, args.drops), (4, 0, ['chip=5']))
         self.assertEqual(parser.parse_args(['farm', 'PR-D-1', '--times', '2']).command, 'farm')
         self.assertTrue(parser.parse_args(['ui', 'batch', 'steps.json', '--full']).full)
+
+
+class SettlementTests(CliTest):
+    def setUp(self):
+        super().setUp()
+        self.replace(workflow, 'RUNS', self.root / 'runs')
+        self.stack.enter_context(patch.object(Settings, 'load', return_value=self.settings))
+        self.stack.enter_context(patch.object(workflow, 'device_lock', return_value=nullcontext()))
+        self.stack.enter_context(patch.object(workflow, 'retention_scope', return_value=nullcontext()))
+        self.stack.enter_context(patch.object(retention, 'retention_checkpoint'))
+        self.stack.enter_context(patch('maa_agent.accounts.guard.assert_clear'))
+        self.stack.enter_context(patch('maa_agent.device.vision.wait'))
+        self.vision = self.stack.enter_context(patch('maa_agent.device.vision.Vision')).return_value
+        self.clock = 0
+        self.replace(workflow.time, 'monotonic', lambda: self.clock)
+        self.replace(workflow.time, 'sleep', self.advance_clock)
+        words = [word('行动结束', (48, 168, 312, 94)),
+                 word('是否将此阵容保存为代理指挥阵容？', (904, 190, 345, 27))]
+        self.prompt = {**interpret(words, {'stars_3': True}), 'words': words}
+
+    def advance_clock(self, seconds):
+        self.clock += seconds
+
+    def test_cancel_uses_only_the_left_x_and_waits_for_verified_disappearance(self):
+        after = {'state': 'stage_ready', 'words': []}
+        self.vision.observe.side_effect = [self.prompt, {'state': 'unknown'}, {'state': 'auto_deploy_save_prompt'},
+                                           {'state': 'settlement', 'words': self.prompt['words']}, after, after]
+        with patch.object(workflow, 'confirm_proxy_save') as confirm:
+            status, result = self.invoke('save-auto-deploy', '--cancel')
+        self.assertEqual(status, 0, result)
+        self.assertEqual((result['executor'], result['auto_deploy_save'], result['game_result']),
+                         ('completed', 'cancelled', 'full_clear'))
+        self.assertEqual(result['after']['state'], 'stage_ready')
+        folder = Path(result['evidence_dir'])
+        self.assertTrue(read_json(folder / 'request.json')['context']['cancel'])
+        self.assertEqual(read_json(folder / 'result.json')['auto_deploy_save'], 'cancelled')
+        self.assertEqual(self.vision.observe.call_args_list, [
+            call(evidence_dir=folder, name='before'), *[call(save=False, detail='state')] * 4,
+            call(evidence_dir=folder, name='after')])
+        self.vision.click_match.assert_called_once()
+        self.assertEqual(self.vision.click_match.call_args.args[0]['box'], [966, 250, 25, 24])
+        self.vision.controller.post_click.assert_not_called()
+        confirm.assert_not_called()
+
+    def test_default_save_still_uses_the_approved_right_hand_control(self):
+        after = {'state': 'settlement', 'stars': 3}
+        self.vision.observe.side_effect = [self.prompt, after, after]
+        status, result = self.invoke('save-auto-deploy')
+        self.assertEqual(status, 0, result)
+        self.assertEqual(result['auto_deploy_save'], 'confirmed')
+        self.assertEqual(result['context'], {'kind': 'save-auto-deploy'})
+        self.vision.click_match.assert_called_once()
+        self.assertEqual(self.vision.click_match.call_args.args[0]['box'], [1167, 250, 25, 24])
+
+    def test_cancel_requires_current_prompt_words_in_the_right_region(self):
+        for observation in ({'state': 'stage_ready'}, {'state': 'auto_deploy_save_prompt', 'words': []},
+                            {**self.prompt, 'words': [word('是否将此阵容保存为代理指挥阵容？', (50, 195, 350, 30))]},
+                            {**self.prompt, 'state': 'sanity_prompt'}):
+            with self.subTest(observation=observation), self.assertRaises(InterventionRequired):
+                workflow.dismiss_proxy_save(self.vision, observation)
+        marker = self.root / 'cancel'
+        marker.touch()
+        with self.assertRaises(InterruptedError):
+            workflow.dismiss_proxy_save(self.vision, self.prompt, (marker,))
+        self.vision.click_match.assert_not_called()
+        self.vision.observe.assert_not_called()
+
+    def test_persistent_prompt_stops_after_one_cancel_and_bounded_read_only_checks(self):
+        self.vision.observe.return_value = self.prompt
+        status, result = self.invoke('save-auto-deploy', '--cancel')
+        self.assertEqual((status, result['error_code']), (3, 'intervention_required'))
+        self.assertNotIn('auto_deploy_save', result)
+        self.vision.click_match.assert_called_once()
+        self.assertEqual(self.vision.observe.call_count, 9)
+
+    def test_cancel_rechecks_the_retained_screen_before_reporting_success(self):
+        self.vision.observe.side_effect = [self.prompt, {'state': 'settlement'}, self.prompt]
+        status, result = self.invoke('save-auto-deploy', '--cancel')
+        self.assertEqual((status, result['error_code']), (3, 'intervention_required'))
+        self.assertEqual(result['after']['state'], 'auto_deploy_save_prompt')
+        self.assertNotIn('auto_deploy_save', result)
+        self.vision.click_match.assert_called_once()
+
+    def test_stacked_first_clear_rewards_are_dismissed_until_the_observed_return_page(self):
+        for destination in ('stage_ready', 'navigable_page'):
+            with self.subTest(destination=destination):
+                self.vision.reset_mock()
+                frames = [interpret([word('行动结束')], {'stars_3': True})]
+                frames.extend(interpret([word(title, (520, 190, 240, 36))])
+                              for title in ('首次通关奖励', '获得蚀刻章', '模组任务完成', '模组解锁'))
+                frames.append({'state': destination})
+                self.vision.observe.side_effect = lambda frames=frames, **kwargs: frames[0]
+                self.vision.controller.post_click.side_effect = lambda *args, frames=frames: frames.pop(0)
+                folder = self.root / destination
+                after = workflow.dismiss_settlement(self.vision, folder, False, timeout=20)
+                self.assertEqual(after['state'], destination)
+                self.assertEqual(read_json(folder / 'return.json')['after'], after)
+                self.assertEqual(self.vision.controller.post_click.call_args_list, [call(1200, 620)] + [call(640, 650)] * 4)
+
+    def test_stuck_reward_stops_at_click_limit_and_never_claims_a_map_return(self):
+        self.vision.observe.return_value = {'state': 'reward'}
+        with self.assertRaisesRegex(TimeoutError, 'return_timeout'):
+            workflow.dismiss_settlement(self.vision, self.root, False, timeout=24)
+        self.assertEqual(self.vision.controller.post_click.call_count, 5)
+        self.assertNotIn('after', read_json(self.root / 'return.json'))
+
+    def test_reward_revealing_a_save_prompt_waits_for_the_users_choice(self):
+        self.vision.observe.side_effect = [{'state': 'reward'}, self.prompt]
+        with self.assertRaises(workflow.ProxySaveWaiting):
+            workflow.dismiss_settlement(self.vision, self.root, True)
+        self.vision.controller.post_click.assert_called_once_with(640, 650)
+        self.vision.click_match.assert_not_called()

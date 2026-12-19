@@ -13,7 +13,10 @@ def _output_mode(parser):
 
 
 def add_save_auto_deploy(sub):
-    sub.add_parser('save-auto-deploy', help='Explicitly confirm the currently visible proxy-save prompt')
+    save = sub.add_parser('save-auto-deploy', allow_abbrev=False,
+                          help='Confirm the visible proxy-save prompt or explicitly cancel it')
+    save.add_argument('--cancel', action='store_true',
+                      help='Dismiss the visible proxy-save prompt and keep the existing Auto Deploy team')
 
 
 def add_strategies(sub):
@@ -125,11 +128,14 @@ def _background_option(parser):
                         help='Run under Windows Task Scheduler and return a run ID to poll or cancel')
 
 
-def _fight_timeout(value):
-    seconds = int(value)
-    if seconds <= 0:
-        raise argparse.ArgumentTypeError('timeout must be a positive integer')
-    return seconds
+def _positive_int(value):
+    try:
+        number = int(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError('expected a positive integer') from error
+    if number <= 0:
+        raise argparse.ArgumentTypeError('expected a positive integer')
+    return number
 
 
 def add_fight(sub):
@@ -139,8 +145,13 @@ def add_fight(sub):
     farm.add_argument('--times', type=int, required=True)
     farm.add_argument('--series', type=int, default=0)
     farm.add_argument('--drops', action='append', default=[], metavar='ITEM_ID=COUNT')
-    farm.add_argument('--timeout', type=_fight_timeout, default=7200)
+    farm.add_argument('--timeout', type=_positive_int, default=7200)
     farm.add_argument('--from-current-stage', action='store_true', help='Verify this stage-ready page and skip native stage navigation')
+    sss = sub.add_parser('sss', help='Run a local Stationary Security Service strategy with MaaCore')
+    sss.add_argument('file', type=Path, metavar='FILE')
+    sss.add_argument('--loop-times', type=_positive_int, default=1, metavar='N', help='Number of runs (default: 1)')
+    sss.add_argument('--timeout', type=_positive_int, default=3600, metavar='SECONDS',
+                     help='Total MaaCore execution budget (default: 3600 seconds)')
 
 
 def add_jobs(sub):
@@ -178,7 +189,10 @@ def add_exit(sub):
 def dispatch(args):
     if args.command == 'save-auto-deploy':
         from ..battle.workflow import save_auto_deploy
-        return True, save_auto_deploy(Settings.load())
+        return True, save_auto_deploy(Settings.load(), cancel=getattr(args, 'cancel', False))
+    if args.command == 'sss':
+        from ..battle.sss import run_sss
+        return True, run_sss(Settings.load(), args.file, args.loop_times, args.timeout)
     if args.command == 'copilot':
         from ..battle import copilot
         if args.operation == 'search':
