@@ -5,8 +5,10 @@ from typing import TypedDict
 from uuid import uuid4
 
 from ..artifacts.retention import retain_observation, retention_scope
+from ..artifacts.timeline import failure_frame_summary
 from ..config import RUNS, write_json
 from ..device.actions import stage_button, tap_text
+from ..device.recognition.prompts import auto_deploy_save_prompt
 from ..device.state import button_matches, formation_counts, stage_matches, verdict
 from ..errors import InterventionRequired, task_error
 from ..execution.cancellation import check_cancel
@@ -27,12 +29,12 @@ class PhaseOptions(TypedDict, total=False):
 
 class ProxySaveWaiting(InterventionRequired):
     def __init__(self, observation):
-        super().__init__('auto_deploy_save_waiting_for_user: explicitly confirm the proxy overwrite')
+        super().__init__('auto_deploy_save_waiting_for_user: use save-auto-deploy --cancel to keep the existing team, '
+                         'or save-auto-deploy with approval to overwrite it')
         self.observation = observation
 
 
 def confirm_proxy_save(vision, observation, approved, cancel_paths=()):
-    from ..device.recognition.prompts import auto_deploy_save_prompt
     if observation.get('failure_observed') or observation.get('settlement_conflict'):
         raise InterventionRequired('auto_deploy_save_not_verified: failure was observed before proxy save prompt')
     if not auto_deploy_save_prompt(observation.get('words', [])):
@@ -41,21 +43,41 @@ def confirm_proxy_save(vision, observation, approved, cancel_paths=()):
         raise ProxySaveWaiting(observation)
     check_cancel(cancel_paths)
     vision.click_match({'box': [1167, 250, 25, 24], 'source': 'verified_proxy_save_layout'})
+    return _wait_proxy_save(vision, 'confirmed', cancel_paths)
+
+
+def dismiss_proxy_save(vision, observation, cancel_paths=()):
+    if observation.get('state') != 'auto_deploy_save_prompt' or not auto_deploy_save_prompt(observation.get('words', [])):
+        raise InterventionRequired('auto_deploy_save_not_verified: inspect the current save confirmation')
+    check_cancel(cancel_paths)
+    # The left X and right check mark share the same row in the 1280x720 results panel.
+    vision.click_match({'box': [966, 250, 25, 24], 'source': 'verified_proxy_cancel_layout'})
+    return _wait_proxy_save(vision, 'cancelled', cancel_paths)
+
+
+def _proxy_prompt_closed(observation):
+    return (observation['state'] not in ('unknown', 'auto_deploy_save_prompt')
+            and not auto_deploy_save_prompt(observation.get('words', [])))
+
+
+def _wait_proxy_save(vision, choice, cancel_paths):
     for _ in range(8):
         time.sleep(.5)
         check_cancel(cancel_paths)
         current = vision.observe(save=False, detail='state')
         check_cancel(cancel_paths)
-        if not auto_deploy_save_prompt(current.get('words', [])) and current['state'] != 'unknown':
-            return {**current, 'auto_deploy_save': 'confirmed'}
+        if _proxy_prompt_closed(current):
+            return {**current, 'auto_deploy_save': choice}
     raise InterventionRequired('auto_deploy_save_not_verified: confirmation remains pending; inspect before another input')
 
 
-def save_auto_deploy(settings):
+def save_auto_deploy(settings, *, cancel=False):
     from ..device.vision import Vision
     folder = RUNS / uuid4().hex
     result = {'run_id': folder.name, 'executor': 'running', 'evidence_dir': str(folder),
               'context': {'kind': 'save-auto-deploy'}}
+    if cancel:
+        result['context']['cancel'] = True
     with device_lock(settings), retention_scope(settings.data / 'debug'):
         write_json(folder / 'request.json', {'context': result['context']})
         write_json(folder / 'result.json', result)
@@ -64,9 +86,14 @@ def save_auto_deploy(settings):
             vision = Vision(settings)
             before = vision.observe(evidence_dir=folder, name='before')
             result['before'] = before
-            confirm_proxy_save(vision, before, True, (folder / 'cancel',))
+            if cancel:
+                choice = dismiss_proxy_save(vision, before, (folder / 'cancel',))
+            else:
+                choice = confirm_proxy_save(vision, before, True, (folder / 'cancel',))
             result['after'] = retain_observation(vision.observe(evidence_dir=folder, name='after'), folder, 'after')
-            result.update(executor='completed', auto_deploy_save='confirmed', game_result=verdict(before))
+            if cancel and not _proxy_prompt_closed(result['after']):
+                raise InterventionRequired('auto_deploy_save_not_verified: inspect the final screen before another input')
+            result.update(executor='completed', auto_deploy_save=choice['auto_deploy_save'], game_result=verdict(before))
         except InterruptedError:
             result.update(executor='cancelled', game_stopped=False)
         except Exception as error:
@@ -124,9 +151,12 @@ def dismiss_settlement(vision, folder, skip_story, timeout=60, require_transitio
                 raise InterventionRequired('story_waiting_for_user: finish the story before continuing the chain')
             vision.story_step(cancel_paths=cancellations)
         elif state in ('settlement', 'battle_report', 'reward'):
-            if clicks.get(state, 0) < 3 and time.monotonic() - last_click >= 3:
+            # First-clear rewards, medals and module unlocks can arrive in succession.
+            limit = 5 if state == 'reward' else 3
+            if clicks.get(state, 0) < limit and time.monotonic() - last_click >= 3:
                 check_cancel(cancellations)
-                wait(vision.controller.post_click(*( (640, 650) if state == 'reward' else (1200, 620))))
+                target = (640, 650) if state == 'reward' else (1200, 620)
+                wait(vision.controller.post_click(*target))
                 clicks[state] = clicks.get(state, 0) + 1
                 last_click = time.monotonic()
         elif state in ('in_battle', 'formation', 'sanity_prompt', 'failure'):
@@ -209,6 +239,14 @@ def settle(vision, folder, skip_story, seconds=90, *, save_auto_deploy=False, ca
     return retain_observation(final, folder, 'after')
 
 
+def _with_failure_summary(folder, outcome):
+    if outcome.get('executor') != 'completed' or outcome.get('game_result') not in ('full_clear', 'cleared'):
+        summary = failure_frame_summary(folder)
+        if summary is not None:
+            return {**outcome, 'failure_frame_summary': summary}
+    return outcome
+
+
 def run_phase(settings, vision, document, folder, timeout, formation, skip_story, frame_interval: float = 0, *,
               borrow_missing=False, save_auto_deploy=False, progress=None):
     if borrow_missing and save_auto_deploy:
@@ -226,7 +264,7 @@ def run_phase(settings, vision, document, folder, timeout, formation, skip_story
     result = execute(settings, task, folder, timeout, on_tick=tick, capture=capture, frame_interval=frame_interval,
                      cancel_paths=parents)
     if result['executor'] != 'completed':
-        return {**result, 'error': f'Copilot executor {result["executor"]}; inspect {folder / "cli.log"}'}
+        return _with_failure_summary(folder, {**result, 'error': f'Copilot executor {result["executor"]}; inspect {folder / "cli.log"}'})
     try:
         options = {'save_auto_deploy': True} if save_auto_deploy else {}
         if progress:
@@ -234,9 +272,9 @@ def run_phase(settings, vision, document, folder, timeout, formation, skip_story
             options['cancel_paths'] = progress.cancel_paths
         after = settle(vision, folder, skip_story, **options)
     except ProxySaveWaiting as pending:
-        return {**result, 'executor': 'error', 'native_executor': result['executor'], 'after': pending.observation,
-                'game_result': verdict(pending.observation), 'error': str(pending), 'next': 'save-auto-deploy'}
-    return {**result, 'after': after, 'game_result': verdict(after)}
+        return _with_failure_summary(folder, {**result, 'executor': 'error', 'native_executor': result['executor'], 'after': pending.observation,
+                'game_result': verdict(pending.observation), 'error': str(pending), 'next': 'save-auto-deploy'})
+    return _with_failure_summary(folder, {**result, 'after': after, 'game_result': verdict(after)})
 
 
 def verify_stage(observation, code, difficulty):
@@ -319,6 +357,8 @@ def _reopen_after_practice(settings, vision, folder, context, skip_story, practi
 
 def _record_battle_result(result, real):
     result.update(real=real, executor=real['executor'], game_result=real.get('game_result', 'unknown'), after=real.get('after'))
+    if real.get('failure_frame_summary') is not None:
+        result['failure_frame_summary'] = real['failure_frame_summary']
     if real.get('error'):
         result['error'] = real['error']
         result['next'] = real.get('next', 'inspect_real_result')
@@ -411,6 +451,8 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
                 result.update(executor=practice['executor'], error=practice['error'],
                               after=practice.get('after'), game_result=practice.get('game_result', 'unknown'),
                               next=practice.get('next', 'inspect_practice'))
+                if practice.get('failure_frame_summary') is not None:
+                    result['failure_frame_summary'] = practice['failure_frame_summary']
                 return result
             before = _reopen_after_practice(settings, vision, folder, context, skip_story, practice, cancel_paths=parent_paths)
         if progress:
@@ -438,6 +480,9 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
     except Exception as error:
         result.update(executor='timed_out' if isinstance(error, TimeoutError) else 'error',
                       **task_error(error), next='inspect_or_adapt')
+        if ('failure_frame_summary' not in result and isinstance(result.get('practice'), dict)
+                and result['practice'].get('failure_frame_summary') is not None):
+            result['failure_frame_summary'] = result['practice']['failure_frame_summary']
         if isinstance(error, ProxySaveWaiting):
             result.update(after=error.observation, game_result=verdict(error.observation), next='save-auto-deploy')
         from ..artifacts.diagnostics import failure_evidence, now

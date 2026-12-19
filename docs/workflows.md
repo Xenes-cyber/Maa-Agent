@@ -120,6 +120,24 @@ python -m maa_agent advance-stage 17-3 data/copilots/17-3-adapted.json
 
 关卡导航限当前章节。返回 `game_result: full_clear` 表示结算证据确认通关；执行器结束和战斗通关分别报告。
 
+### 保留原有代理阵容
+
+结算时看到 `auto_deploy_save_prompt`，想保留原阵容就运行 `maa-agent save-auto-deploy --cancel`。命令只点一次左侧 ×，确认弹窗消失后返回 `auto_deploy_save: cancelled`。只有明确同意覆盖时才用 `maa-agent save-auto-deploy`。
+
+核对 `after.state` 和截图：`settlement` 表示仍在结算页，`reward` 可能是首通奖励、蚀刻章或模组解锁提示。连推会逐层处理，看到关卡准备页或地图才继续。
+
+## 运行保全派驻作业
+
+按作业要求准备编队，停在对应保全派驻的开始界面。确认作业和次数后，用本地 [SSS 作业 JSON](https://docs.maa.plus/zh-cn/protocol/sss-schema.html) 启动：
+
+```powershell
+maa-agent sss data/copilots/sss.json --loop-times 2 --timeout 3600
+```
+
+默认运行 1 轮，整次执行限时 3600 秒，两个参数均为正整数。命令在前台运行，复用设备锁并保存开始和结束画面。另开终端用 `maa-agent runs --kind sss --active` 查任务号，再用 `poll RUN_ID` 查看结果、`why RUN_ID` 查看日志，或用 `cancel RUN_ID` 请求停止。
+
+`executor: completed` 表示执行器结束。核对 `progress.cleared_runs` 和 `progress.requested_runs`，全部轮次都有通关回调时才会得到 `game_result: full_clear`。
+
 ## 连续推进，复用识别实例
 
 先把要推的关卡写进本地文件 `data/plans/main.json`。

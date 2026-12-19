@@ -8,6 +8,15 @@ license: AGPL-3.0-only
 
 安装后读同目录的 `project.json`。切到 `project_root`，用 `python_executable` 指向的解释器加 `-m maa_agent` 替代下文的 `maa-agent`。直接读源码时用仓库的虚拟环境。每次只运行当前分支需要的命令。
 
+每次新开或重置 PowerShell 后，重新定位项目并启用 UTF-8，避免中文 OCR 和 JSON 输出乱码。下例使用 Codex 默认安装路径，其他客户端改用对应技能目录。
+
+```powershell
+$p = Get-Content -Raw -Encoding UTF8 "$HOME/.agents/skills/maa-agent/project.json" | ConvertFrom-Json
+Set-Location -LiteralPath $p.project_root
+$env:PYTHONUTF8 = "1"
+& $p.python_executable -m maa_agent runs --active
+```
+
 ## 第一次连接
 
 ```powershell
@@ -36,6 +45,8 @@ maa-agent cancel RUN_ID
 ```
 
 从 `runs[].run_id` 选目标，替换 `RUN_ID`。普通任务要停时立即取消，托管任务用 `daemon stop RUN_ID`。等执行器退出，再观察、交还控制权。停止自动操作后游戏可能仍在战斗，放弃战斗需要单独授权。
+
+只查当前页面和状态用 `observe --no-save`，需要截图用 `ui shot`。没有 `ui status` 子命令。用户手动操作或中途接管后，恢复自动操作前重新观察，核对当前页面、账号和剩余理智。
 
 ## 选择下一步
 

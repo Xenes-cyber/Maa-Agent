@@ -3,7 +3,8 @@ from ..config import Settings
 
 
 def add_commands(sub):
-    ui = sub.add_parser('ui', help='Shared-lock interaction in normalized game coordinates')
+    ui = sub.add_parser('ui', help='Shared-lock interaction in normalized game coordinates',
+                        epilog='Check the current state with maa-agent observe --no-save or view the screen with maa-agent ui shot.')
     ui.add_argument('action', choices=['shot', 'clickword', 'click', 'swipe', 'batch', 'session'])
     ui.add_argument('values', nargs='*')
     ui.add_argument('--timeout', type=int, default=60, help='Single-shot SDK worker budget in seconds; batch/session keep their own lifecycle')

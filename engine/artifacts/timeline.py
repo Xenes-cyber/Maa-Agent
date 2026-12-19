@@ -1,11 +1,16 @@
 """Offline review of independent battle phases. All clocks use real seconds."""
+import json
 import math
 import re
 from bisect import bisect_left
+from collections import deque
+from contextlib import suppress
+from heapq import nsmallest
 from pathlib import Path
 from typing import Literal, NotRequired, TypedDict
 
 from ..config import read_json
+from ..device.recognition.uid import redact_diagnostics, redact_uid_text
 from .log_reader import decode_callback, read_records, required_timestamp, timestamp
 
 _TIME_BASES = {'executor': 'executor_wall_seconds', 'battle': 'battle_seconds', 'leak': 'leak_seconds'}
@@ -28,15 +33,18 @@ def _action(at, start, parsed):
     body = parsed.get('body', parsed) if isinstance(parsed, dict) else None
     if not isinstance(body, dict) or body.get('what') != 'CopilotAction':
         return None
-    details = body.get('details')
+    # The optional native stopwatch can be disabled or reset by the strategy.
+    return _action_fields(round((at - start).total_seconds(), 3), body.get('details'))
+
+
+def _action_fields(elapsed, details):
     if not isinstance(details, dict):
         return None
     label, target = details.get('action'), details.get('target')
     if not isinstance(label, str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{0,63}', label):
         return None
-    # The optional native stopwatch can be disabled or reset by the strategy.
-    return {'elapsed_seconds': round((at - start).total_seconds(), 3), 'action': label,
-            'target': target[:128] if isinstance(target, str) else None}
+    return {'elapsed_seconds': elapsed, 'action': label,
+            'target': redact_uid_text(target)[:128] if isinstance(target, str) else None}
 
 
 def action_evidence(folder):
@@ -53,19 +61,20 @@ def action_evidence(folder):
         if window.get('debug_dir'):
             roots.append(Path(window['debug_dir']))
         records, _, _, cut = read_records(roots, start, end)
-        result['actions_truncated'] = cut
+        # Keep the end of long battles available even after log rotation.
+        actions = deque(maxlen=_MAX_ACTIONS)
+        total = 0
         for at, line, parsed, _ in records:
             if at is None or not start <= at <= end:
                 continue
             action = _action(at, start, decode_callback(line, parsed))
             if action is not None:
-                if len(result['actions']) >= _MAX_ACTIONS:
-                    result['actions_truncated'] = True
-                    break
-                result['actions'].append(action)
+                total += 1
+                actions.append(action)
+        result.update(actions=list(actions), actions_total=total, actions_truncated=cut or total > len(actions))
     except FileNotFoundError:
         pass  # Legacy run, or logs already removed by retention.
-    except (ValueError, OSError, TypeError, OverflowError):
+    except (ValueError, OSError, TypeError, OverflowError, RecursionError):
         result['actions_truncated'] = True
     return result
 
@@ -80,13 +89,18 @@ class _Anchors(TypedDict):
     actions_truncated: NotRequired[bool]
 
 
+def _timed(row):
+    elapsed = row.get('elapsed_seconds') if isinstance(row, dict) else None
+    return isinstance(elapsed, (int, float)) and not isinstance(elapsed, bool) and 0 <= elapsed < math.inf
+
+
 def _observations(rows) -> _Anchors:
     """Require two consecutive HUD frames and two matching readings per life value."""
     anchors: _Anchors = {'battle_start': None, 'battle_source': None, 'leak_time': None,
                          'leak_source': None, 'leak_window': None}
     previous_time = previous_life = stable_life = last_good = None
     for row in rows:
-        hud = row.get('battle_hud')
+        hud = row.get('battle_hud') if _timed(row) else None
         if not isinstance(hud, dict) or not hud or row.get('capture_error'):
             previous_time = previous_life = None
             continue
@@ -122,10 +136,29 @@ def _relative(elapsed, origin):
     return None if origin is None else round(elapsed - origin, 3)
 
 
-def _phase_data(path, battle_start, leak_at):
-    document = read_json(path)
-    rows = document.get('frames', [])
-    anchors = _observations(rows)
+def _recording(folder):
+    """Prefer the recorder's snapshot, including its copy of the callbacks."""
+    document = {}
+    with suppress(OSError, ValueError, RecursionError):
+        saved = read_json(folder / 'frames.json')
+        if isinstance(saved, dict):
+            document = saved
+    if isinstance(document.get('frames'), list) and document['frames']:
+        return document
+    rows = []
+    with suppress(OSError), (folder / 'battle-frames' / 'index.jsonl').open('rb') as stream:
+        for line in stream:
+            try:
+                rows.append(json.loads(line))
+            except (ValueError, RecursionError):
+                rows.append(None)  # A gap breaks consecutive HUD readings.
+    return {**document, 'frames': rows}
+
+
+def _phase_data(folder, battle_start=None, leak_at=None):
+    document = _recording(folder)
+    anchors = _observations(document['frames'])
+    rows = [row for row in document['frames'] if _timed(row)]
     if battle_start is not None:
         anchors.update(battle_start=battle_start, battle_source='manual')
     if leak_at is not None:
@@ -134,11 +167,74 @@ def _phase_data(path, battle_start, leak_at):
     if leak is not None and start is not None and leak < start:
         raise ValueError('Leak cannot precede battle start. Check --battle-start and --leak-at')
     evidence = document.get('action_evidence')
-    if evidence is None:
-        evidence = action_evidence(path.parent)
-    actions = evidence['actions']
-    anchors.update(actions_total=len(actions), actions_truncated=evidence['actions_truncated'])
+    if not isinstance(evidence, dict) or not isinstance(evidence.get('actions'), list):
+        evidence = action_evidence(folder)
+        actions = evidence['actions']
+    else:
+        actions = [item for row in evidence['actions'] if _timed(row) and (item := _action_fields(row['elapsed_seconds'], row))]
+        actions.sort(key=lambda item: item['elapsed_seconds'])
+    total = evidence.get('actions_total')
+    if type(total) is not int or total < len(actions):
+        total = len(actions)
+    anchors.update(actions_total=total, actions_truncated=bool(evidence.get('actions_truncated'))
+                   or len(actions) < len(evidence['actions']) or total > len(actions))
     return rows, anchors, actions
+
+
+def _key_frames(rows, window, limit):
+    if limit <= 0:
+        return []
+    if not window or len(rows) <= limit:
+        return rows[-limit:]
+
+    def proximity(index):
+        elapsed = rows[index]['elapsed_seconds']
+        # Prefer the first low reading over the previous high one on a tie.
+        return min(abs(elapsed - edge) for edge in window), -elapsed
+
+    nearest = nsmallest(limit - 1, range(len(rows) - 1), key=proximity)
+    return [rows[i] for i in sorted(nearest)] + [rows[-1]]
+
+
+def _available(path):
+    try:
+        return bool(path) and Path(path).is_file()
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def public_frame_summary(summary, run_id):
+    """Redact diagnostic text and recheck screenshots that may have aged out."""
+    public = redact_diagnostics({'run_id': run_id, 'diagnostics': summary})['diagnostics']
+    if isinstance(public, dict) and isinstance(public.get('frames'), list):
+        for frame in public['frames']:
+            if isinstance(frame, dict):
+                frame['screenshot_available'] = _available(frame.get('path'))
+    return public
+
+
+def failure_frame_summary(folder, *, limit=4, max_actions=6) -> dict | None:
+    """Read one run or phase only. Missing evidence must never replace its failure."""
+    try:
+        folder = Path(folder)
+        rows, anchors, actions = _phase_data(folder)
+        if not rows and not actions:
+            return None
+        frames = []
+        for row in _key_frames(rows, anchors['leak_window'], limit):
+            elapsed = row['elapsed_seconds']
+            frames.append({'path': row.get('path', ''), 'elapsed_seconds': elapsed, 'battle_hud': row.get('battle_hud'),
+                           'nearest_action': _nearest(actions, elapsed)})
+        recent = actions[-max_actions:] if max_actions > 0 else []
+        summary = {'frames': frames, 'frames_total': len(rows), 'battle_start': anchors['battle_start'],
+                   'leak_time': anchors['leak_time'], 'leak_window': anchors['leak_window'],
+                   'recent_actions': recent, 'actions_total': anchors.get('actions_total', len(actions)),
+                   'actions_truncated': anchors.get('actions_truncated', False) or len(recent) < len(actions)}
+        run_id = folder.parent.name if folder.name in ('practice', 'real') else folder.name
+        return public_frame_summary(summary, run_id)
+    except Exception:
+        # This also runs during exception handling, with potentially damaged files.
+        return None
 
 
 def _validate(time_base, since, until, limit, battle_start, leak_at):
@@ -156,8 +252,9 @@ def _validate(time_base, since, until, limit, battle_start, leak_at):
 
 def select_frames(root, phase, time_base, since, until, limit, battle_start, leak_at):
     _validate(time_base, since, until, limit, battle_start, leak_at)
-    paths = {('root' if p.parent == root else p.parent.relative_to(root).as_posix()): p
-             for p in root.rglob('frames.json')}
+    folders = dict.fromkeys(p.parent for p in root.rglob('frames.json'))
+    folders.update(dict.fromkeys(p.parent.parent for p in root.rglob('battle-frames/index.jsonl')))
+    paths = {('root' if folder == root else folder.relative_to(root).as_posix()): folder for folder in folders}
     if phase is not None:
         if phase not in paths:
             raise ValueError(f'No frame recording for phase {phase}')
@@ -188,7 +285,7 @@ def select_frames(root, phase, time_base, since, until, limit, battle_start, lea
         indices = [round(i * (total - 1) / (limit - 1)) for i in range(limit)] if limit > 1 else [total - 1]
         selected = [selected[index] for index in indices]
     for row in selected:
-        row['screenshot_available'] = Path(row['path']).is_file()
+        row['screenshot_available'] = _available(row.get('path'))
     return {'frames': selected, 'frames_total': total, 'time_base': _TIME_BASES[time_base],
             'timelines': timelines, 'phases_without_anchor': missing,
             'interpretation': 'Captured observations; compare with action/log facts to assess battle timing'}

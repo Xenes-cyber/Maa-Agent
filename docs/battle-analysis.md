@@ -35,6 +35,16 @@ CLI 检测到错误日志时先留图，再进行后续识别。原生 Core 在�
 
 子任务错误可能由 Core 自行重试，错误图表示当时发生的事件，最终结果仍看 `executor` 与结算。成功退出后出现的战斗失败也结合结算图判断。图片继续使用独立 1 GiB 限额，旧图可能已经清理。
 
+## 失败时自动汇总战斗帧和动作
+
+执行器未正常完成，或结算结果未确认为 `full_clear` 或 `cleared` 时，先查 `poll RUN_ID`。`run-copilot` 的摘要在 `failure_frame_summary`，`advance-stage` 按阶段查看 `practice.failure_frame_summary` 或 `real.failure_frame_summary`。没有录制帧也没有动作回调时，结果省略该字段。
+
+- `frames_total` 是本阶段的帧数。`frames` 默认取最后 4 帧。检测到防御点下降时，优先取 `leak_window` 两端附近的画面并保留末帧。用 `screenshot_available` 核对图片是否还在。
+- `battle_start`、`leak_time` 和各条记录的 `elapsed_seconds` 都从本阶段执行器启动算起，单位为秒。没有可靠的开战或掉点依据时，对应时间为 `null`。
+- `recent_actions` 最多列出最近 6 条 `CopilotAction` 回调的时间、动作和目标。即使未录帧，也可能只看到动作。`actions_total` 是读到的动作总数，摘要省略较早动作或原始记录截断时 `actions_truncated` 为真。帧上的 `nearest_action` 只表示时间最接近的回调，技能是否生效仍需对照画面。
+
+例如 UR-EX-8 突袭中，弹药消耗和随机效果会让演习与实战的残局出现差异。用 `--record-frames 5` 录制，按掉点时间展开复盘。核实部署格后，给 `Skill` 和 `Retreat` 指定 `location`，减少按名字定位带来的 1–2 秒偏差，并为下一波敌人留出时间余量。
+
 ## `why` 只读日志事实
 
 CLI 与 MCP 的 `poll` 和 `why` 会对诊断文字中的 UID 脱敏，保留任务号、时间和计数。`poll` 的 `recent_events` 从当前和轮转日志末尾读取最近 12 行，共读取至多 64 KiB。超过 4 KiB 的单行使用省略提示。

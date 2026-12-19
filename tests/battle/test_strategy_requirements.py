@@ -89,13 +89,30 @@ class StrategyRequirementsTests(IsolatedTest):
                            {'type': 'SkillDaemon'}]}
         result = copilot.lint(doc, game_data=self.root)
         self.assertTrue(result['valid'])
-        self.assertEqual([w['action'] for w in result['warnings']], [0, 1, 2, 3])
-        mismatch, *unknown = result['warnings']
+        references = [w for w in result['warnings'] if w['kind'] != 'unlocated_action']
+        self.assertEqual([w['action'] for w in references], [0, 1, 2, 3])
+        self.assertEqual([w['action'] for w in result['warnings'] if w['kind'] == 'unlocated_action'], [1, 2, 5])
+        mismatch, *unknown = references
         self.assertEqual(mismatch['kind'], 'group_member_reference')
         self.assertEqual(mismatch['groups'], ['狙击甲', '狙击乙'])
         self.assertIn('克洛丝', mismatch['message'])
         self.assertIn('狙击甲', mismatch['message'])
         self.assertTrue(all(w['kind'] == 'undeclared_operator' and w['name'] == '未声明' for w in unknown))
+
+    def test_unlocated_skill_and_retreat_are_advisory_for_named_targets_only(self):
+        doc = {'stage_name': 'main_01-07', 'opers': [{'name': '芬'}],
+               'groups': [{'name': '狙击', 'opers': [{'name': '克洛丝'}]}],
+               'actions': [{'name': '芬'}, {'type': 'Skill', 'name': '芬', 'pre_delay': 250},
+                           {'type': 'Retreat', 'name': '狙击'}, {'type': 'SkillUsage', 'name': '芬'},
+                           {'type': 'Skill', 'name': '芬', 'location': [1, 2], 'costs': 10},
+                           {'type': 'Retreat', 'name': '芬', 'location': [1, 2]},
+                           {'type': 'Skill', 'name': ''}, {'type': 'Retreat'}, {'type': 'SkillDaemon'}]}
+        result = copilot.lint(doc, game_data=self.root)
+        self.assertTrue(result['valid'])
+        self.assertEqual(result['warnings'], [
+            {'kind': 'unlocated_action', 'action': index, 'name': name, 'type': kind,
+             'message': f'Add explicit location coordinates to {kind} for {name} to reduce targeting delay and timing jitter'}
+            for index, kind, name in ((1, 'Skill', '芬'), (2, 'Retreat', '狙击'))])
 
     def test_lint_uses_local_entities_and_warns_once_about_missing_skill_daemon(self):
         self.save(self.root / 'character_table.json', {

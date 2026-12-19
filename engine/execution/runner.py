@@ -9,6 +9,7 @@ from contextlib import ExitStack, suppress
 from pathlib import Path
 from uuid import uuid4
 
+from ..artifacts import timeline
 from ..artifacts.evidence import attach_evidence, restore_evidence
 from ..artifacts.observations import protect_home
 from ..artifacts.retention import retain_observation, retention_scope
@@ -121,10 +122,10 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
                         evidence = record_failure(capture)
                     break
                 if frame_interval and capture is not None and time.monotonic() >= next_frame:
-                    from ..artifacts.timeline import timed_frame
                     try:
                         frame = capture(folder / 'frames' / f'{len(frames):05d}.png')
-                        frames.append(redact_diagnostics(timed_frame(frame, window['started_at'], time.monotonic() - started)))
+                        timed = timeline.timed_frame(frame, window['started_at'], time.monotonic() - started)
+                        frames.append(redact_diagnostics(timed))
                     except Exception as error:
                         frames.append({'path': '', 'elapsed_seconds': round(time.monotonic() - started, 3),
                                        'capture_error': redact_uid_text(str(error))})
@@ -147,11 +148,10 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
             write_json(folder / 'execution-window.json', window)
     if frames:
         # Rotation may remove the original callbacks before the next review.
-        from ..artifacts.timeline import action_evidence
         # Keep the incrementally saved frames and the actual executor status if this write fails.
         with suppress(OSError):
             write_json(folder / 'frames.json', {'time_base': 'executor_wall_seconds', 'frames': frames,
-                                                'action_evidence': action_evidence(folder)})
+                                                'action_evidence': timeline.action_evidence(folder)})
     if asynchronous:
         evidence = asynchronous[0]
     elif log.failure_seen.is_set():
@@ -284,6 +284,7 @@ def worker(run_id):
     request = read_json(folder / 'request.json')
     result = {'run_id': run_id, 'executor': 'starting', 'game_result': 'unknown',
               'context': request.get('context', {})}
+    execution_started = False
     try:
         isolation.check_pin(request.get('_binding'))
         settings = Settings.load()
@@ -306,6 +307,7 @@ def worker(run_id):
             if context.get('skip_story'):
                 options['on_tick'] = lambda: vision.story_step(cancel_paths=(folder / 'cancel',))
             interval = context.get('frame_interval', 0)
+            execution_started = True
             result.update(execute(settings, request['task'], folder, request['timeout'], **options,
                                   capture=vision.capture_battle if interval else vision.capture, frame_interval=interval))
             _finish_battle(vision, folder, result, context)
@@ -317,6 +319,10 @@ def worker(run_id):
         if isinstance(error, ProxySaveWaiting):
             result.update(after=error.observation, game_result=verdict(error.observation), next='save-auto-deploy')
     finally:
+        if execution_started and (result['executor'] != 'completed' or result['game_result'] not in ('full_clear', 'cleared')):
+            summary = timeline.failure_frame_summary(folder)
+            if summary is not None:
+                result['failure_frame_summary'] = summary
         _write_result(folder, result)
 
 
@@ -352,6 +358,9 @@ def poll(run_id: str, *, wait: float = 0) -> Poll:
     if code := saved_error_code(result):
         result['error_code'] = code
     restore_evidence(result, folder)
+    for phase in (result, result.get('practice'), result.get('real')):
+        if isinstance(phase, dict) and 'failure_frame_summary' in phase:
+            phase['failure_frame_summary'] = timeline.public_frame_summary(phase['failure_frame_summary'], run_id)
     recent = recent_log_lines(folder)
     if recent:
         result['recent_events'] = recent

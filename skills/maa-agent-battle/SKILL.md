@@ -47,6 +47,12 @@ maa-agent copilot adapt plan.json --output revised.json --replace "甲=乙:2" --
 
 终端有时间限制时给 `advance-stage` 或 `advance-chain` 加 `--background`。保留 `run_id`，用 `poll RUN_ID --wait 30` 查询，`cancel RUN_ID` 停止。`queued` 只代表提交成功。
 
+## 高难关调轴（UR-EX-8 突袭）
+
+- 对照部署格，给 `Skill` 和 `Retreat` 显式填写 `location`，避免按名字找人造成演习与实战相差 1–2 秒。`copilot lint` 的 `unlocated_action` 仅作提醒，`action` 从 0 计数，转成 `--patch-action` 时加 1。
+- 弹药类技能的耗弹时机和随机效果可能改变残局。加 `--record-frames 5`，失败后看 `failure_frame_summary`，需要更多画面时用 `review-battle-frames`。对照掉点前后的弹药、技能和敌人位置，给关键动作留出时间余量，再演习验证。
+- 人工中断或手动打过后，先用 `observe --no-save` 或 `ui shot` 重新核对页面、关卡和理智，再继续。
+
 ## 连推
 
 清单 `chain.json` 的相对路径以清单所在目录为准。纯剧情项可用 `"type":"story"` 并省略作业。仅现场核实的零理智教学关才设置 `zero_ap`。
