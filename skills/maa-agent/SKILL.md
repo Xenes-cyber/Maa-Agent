@@ -67,7 +67,7 @@ maa-agent cancel RUN_ID
 maa-agent ui batch FILE.json --fast-clicks
 ```
 
-**逐步观察并自动保存最后一张截图**用下面的命令。`--compact` 只保留末帧的完整 OCR，`--save-last` 将截图路径写入 `last_observation.screenshot`。末步的 `when` 不满足时，保留判定跳过的那一帧。按需反复观察可用 `ui session`。像素采样不能确认页面、角色或消耗。
+**逐步观察并自动保存最后一张截图**用下面的命令。`--compact` 只保留末帧的完整 OCR，`--save-last` 将截图路径写入 `last_observation.screenshot`。末步的 `when` 不满足时，保留判定跳过的那一帧。批量坐标项使用 `values` 数组，如 `[{"action": "click", "values": [640, 360]}]` 或 `[{"action": "swipe", "values": [1000, 360, 400, 360, 500]}]`。按需反复观察可用 `ui session`。像素采样不能确认页面、角色或消耗。
 
 ```powershell
 maa-agent ui batch FILE.json --compact --save-last

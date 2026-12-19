@@ -9,8 +9,8 @@ from ..execution.core import execute_core
 from .overlays import entry_overlay
 from .recovery import recover
 
-FINAL_PAGES = {'roguelike_settlement', 'roguelike_settlement_overview', 'roguelike_archive_settlement',
-               'roguelike_special_exp'}
+FINAL_PAGES = {'roguelike_ending_credits', 'roguelike_ending_confirm', 'roguelike_settlement',
+               'roguelike_settlement_overview', 'roguelike_archive_settlement', 'roguelike_special_exp'}
 RESUME_BOUNDARY_ERROR = 'resume_boundary_unverified: inspect the preserved exploration before continuing'
 
 

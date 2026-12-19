@@ -8,7 +8,11 @@ from ..artifacts.retention import retention_scope
 from ..config import RUNS, read_json, write_json
 from ..device.labels import matching
 from ..device.recognition.prompts import modal_target, waiting_for_dismissal
-from ..device.recognition.roguelike import formation_return_target, possible_formation
+from ..device.recognition.roguelike import (
+    ending_skip_target,
+    formation_return_target,
+    possible_formation,
+)
 from ..errors import InterventionRequired, task_error
 from ..execution.cancellation import check_cancel
 from ..execution.ownership import device_lock
@@ -138,7 +142,8 @@ class _Recovery:
         if self.goal == 'settlement' and state in ('in_battle', 'roguelike_map', 'roguelike_rewards'):
             raise InterventionRequired('settlement_context_required: the current page is an ongoing exploration; inspect before final recovery')
 
-        if self.final_confirmed and state in ('roguelike_hall_fresh', 'home'):
+        if (self.final_confirmed and state in ('roguelike_hall_fresh', 'home')
+                or 'confirm_ending_banner' in self.actions and state == 'roguelike_hall_fresh'):
             self.result['settlement_committed'] = True
             if self.goal in ('resume', 'settlement'):
                 return self.complete()
@@ -149,6 +154,12 @@ class _Recovery:
             raise InterventionRequired('settlement_context_required: open the final page or supply --from-run with its terminal context')
         if state == 'roguelike_hall_active' and self.goal == 'settlement':
             self.open_completed_exploration(frame)
+            return False
+        if state == 'roguelike_ending_credits':
+            self.advance_ending_credits(frame)
+            return False
+        if state == 'roguelike_ending_confirm':
+            self.advance_ending_confirm(frame)
             return False
         if state in _SETTLEMENT_PAGES:
             self.advance_settlement(frame)
@@ -235,8 +246,34 @@ class _Recovery:
         self.click_match(target)
         self.actions.append('open_completed_exploration')
 
+    def advance_ending_credits(self, frame):
+        self.finished_exploration = self.settlement_seen = True
+        self.unclassified_frames = 0
+        if 'skip_ending_credits' in self.actions:
+            return
+        target = ending_skip_target(frame.get('words', []))
+        if target is not None:
+            self.click_match(target)
+            self.actions.append('skip_ending_credits')
+        elif 'wake_ending_skip' not in self.actions:
+            self.click(640, 360)
+            self.actions.append('wake_ending_skip')
+
+    def advance_ending_confirm(self, frame):
+        self.finished_exploration = self.settlement_seen = True
+        self.unclassified_frames = 0
+        if 'confirm_ending_banner' in self.actions:
+            return
+        score = frame.get('matches', {}).get('roguelike_score')
+        if score:
+            self.click_match(score)
+        else:
+            self.click(640, 650)
+        self.actions.append('confirm_ending_banner')
+
     def advance_settlement(self, frame):
         self.finished_exploration = self.settlement_seen = True
+        self.unclassified_frames = 0
         score = frame.get('matches', {}).get('roguelike_score')
         if self.final_confirmed:
             return

@@ -51,15 +51,66 @@ def hall(words, flags):
     return None
 
 
+_ENDING_TITLES = (
+    '风雪蔽目', '浪离灯熄', '短暂光芒', '园丁', '无终奇语', '时光之沙',
+    '沙洲遗闻', '无垠赠礼', '冰原尽头', '静谧时代', '大群意志', '失控',
+    '命运的宠儿', '思绪的尽头', '往昔的回响',
+)
+_OVERVIEW_ANCHORS = ('本次探索', '已探索', '招募干员', '收藏品', '密文板', '总分', '得分', '抵达', '结局')
+
+
+def ending_skip_target(words):
+    """Match the top-right English SKIP >> control on roguelike ending credits."""
+    matches = []
+    for word in words:
+        text = re.sub(r'[\s>»›]+', '', word.get('text', '')).upper()
+        x, y, width, _ = word['box']
+        if word.get('score', 0) >= .7 and text == 'SKIP' and x + width / 2 >= 1000 and y < 120:
+            matches.append(word)
+    return matches[0] if len(matches) == 1 else None
+
+
+def ending_credits_roll(words, compact):
+    """Identify faded-out roguelike ending credits without confusing startup or lobby screens."""
+    if any(label in compact for label in ('开始唤醒', '清除缓存', '账号管理', '公开招募', '干员寻访', '仓库')):
+        return False
+    upper = compact.upper()
+    return any(token in upper for token in ('HYPERGRYPH', 'STUDIOMONTAGNE', '鹰角网络'))
+
+
+def _overview_right_arrow(words):
+    return any(
+        word.get('score', 0) >= .65
+        and re.fullmatch(r'[>»›]{1,3}', re.sub(r'\s+', '', word.get('text', '')))
+        and 1150 <= word['box'][0] + word['box'][2] / 2 <= 1280
+        and 260 <= word['box'][1] + word['box'][3] / 2 <= 460
+        for word in words
+    )
+
+
+def ending_confirm_page(words, flags):
+    """Identify the centered 探索结束 confirmation page shown after ending credits."""
+    observation = {'words': words}
+    if not matching(observation, ['探索结束'], [250, 120, 780, 360], .8):
+        return False
+    if matching(observation, ['查看数据回溯'], [20, 0, 300, 90], .8, 'contains'):
+        return False
+    return not hall(words, flags)
+
+
 def archive_page(words, flags):
     observation = {'words': words}
     header = matching(observation, ['查看数据回溯'], [20, 0, 300, 90], .8, 'contains')
-    if not header:
-        return None
-    if matching(observation, ['通讯记录已收录'], [750, 160, 450, 150], .8, 'contains'):
+    if header and matching(observation, ['通讯记录已收录'], [750, 160, 450, 150], .8, 'contains'):
         return 'roguelike_archive_settlement'
-    title = matching(observation, ['风雪蔽目', '浪离灯熄'], [400, 30, 450, 150], .8)
-    if title or flags.get('roguelike_pass') or flags.get('roguelike_failed'):
+    title = matching(observation, list(_ENDING_TITLES), [360, 20, 560, 180], .8)
+    compact = ''.join(normalized(word['text']) for word in words if word.get('score', 0) >= .75)
+    has_overview_cue = _overview_right_arrow(words) or any(anchor in compact for anchor in _OVERVIEW_ANCHORS)
+    if header:
+        if title or flags.get('roguelike_pass') or flags.get('roguelike_failed') or has_overview_cue:
+            return 'roguelike_settlement_overview'
+        return None
+    if title and has_overview_cue and not hall(words, flags) and '通讯记录已收录' not in compact:
         return 'roguelike_settlement_overview'
     return None
 
@@ -139,6 +190,8 @@ def classify(state, raw_words, compact, flags):
             return 'roguelike_theme_blocked'
         if (archive := archive_page(raw_words, flags)):
             return archive
+        if ending_confirm_page(raw_words, flags):
+            return 'roguelike_ending_confirm'
     if state in ('unknown', 'navigable_page', 'operator_select', 'formation') and _formation_hint(compact, flags):
         # A partial list can contain both 干员 and 编队. Never infer the map from it.
         return _formation_page(compact, flags)
@@ -148,8 +201,10 @@ def classify(state, raw_words, compact, flags):
         return 'roguelike_settlement'
     if (page := hall(raw_words, flags)):
         return page
-    if state in ('unknown', 'navigable_page') and not flags.get('battle') and \
-            sum(label in compact for label in ('收藏品', '编队', '干员', '密文板', '思绪')) >= 2 and \
-            (flags.get('roguelike_back') or flags.get('menu')):
-        return 'roguelike_rewards' if any(label in compact for label in ('收下', '直接离开', '不要了')) else 'roguelike_map'
+    if state in ('unknown', 'navigable_page') and not flags.get('battle'):
+        if sum(label in compact for label in ('收藏品', '编队', '干员', '密文板', '思绪')) >= 2 and \
+                (flags.get('roguelike_back') or flags.get('menu')):
+            return 'roguelike_rewards' if any(label in compact for label in ('收下', '直接离开', '不要了')) else 'roguelike_map'
+        if ending_skip_target(raw_words) or ending_credits_roll(raw_words, compact):
+            return 'roguelike_ending_credits'
     return None

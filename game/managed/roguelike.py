@@ -302,6 +302,21 @@ class _Explorations:
                                        next='resume_or_finish_existing_theme')
                     return
                 if recovery.get('recovered') and recovery['executor'] == 'completed':
+                    if recovery.get('settlement_committed'):
+                        if not settled:
+                            self.result.setdefault('settlements', []).append({
+                                'source': 'recovered_settlement',
+                                'observation': recovery.get('after'),
+                                'actions': list(recovery.get('actions', [])),
+                            })
+                            remaining = max(0, remaining - 1)
+                        at_boundary = True
+                        if remaining <= 0:
+                            self.result.update(executor='completed')
+                            return
+                        if self.marker.is_file():
+                            self.result.update(executor='completed', stopped_after_current=True)
+                            return
                     attempts, phase_index, preserving = attempts + 1, phase_index + 1, not at_boundary
                     continue
             self.report_incomplete(execution, preserving, recovery)
