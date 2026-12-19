@@ -434,6 +434,22 @@ class FastClickTests(CliTest):
         self.assertEqual(json.loads((folder / 'result.json').read_text('utf8')), result)
         self.vision.click_match.assert_not_called()
 
+    def test_batch_coordinate_errors_show_values_json_example(self):
+        bad_steps = [
+            {'action': 'click', 'x': 640, 'y': 360},
+            {'action': 'click', 'point': [640, 360]},
+            {'action': 'swipe', 'values': [100, 200]},
+            {'action': 'click 640 360'},
+        ]
+        for step in bad_steps:
+            with self.subTest(step=step):
+                source = self.save(self.root / 'bad-batch.json', [step])
+                with self.assertRaises(ValueError) as caught:
+                    ui.batch(self.settings, source)
+                self.assertIn('"values"', str(caught.exception))
+                self.assertIn('{"action": "click", "values": [640, 360]}', str(caught.exception))
+        self.vision.observe.assert_not_called()
+
 
 class ProxySaveTests(IsolatedTest):
     def setUp(self):

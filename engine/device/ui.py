@@ -48,6 +48,19 @@ def fast_click_group(vision, steps, folder, result):
     result['executor'] = 'completed'
 
 
+def _validate_batch_coordinates(step):
+    action = step['action']
+    values = step.get('values')
+    expected = (2,) if action == 'click' else (4, 5)
+    if not isinstance(values, list) or len(values) not in expected:
+        raise ValueError(
+            'Batch click/swipe requires a "values" integer list, e.g. '
+            '{"action": "click", "values": [640, 360]} or '
+            '{"action": "swipe", "values": [1000, 360, 400, 360, 500]}'
+        )
+    coordinate_action(action, values)
+
+
 def batch(settings, source, *, fast_clicks=False, save_last=False):
     from .vision import Vision
     if type(fast_clicks) is not bool:
@@ -59,9 +72,12 @@ def batch(settings, source, *, fast_clicks=False, save_last=False):
         raise ValueError('ui batch requires a JSON array of screen operations')
     for step in steps:
         if not isinstance(step, dict) or step.get('action') not in ('shot', 'click', 'swipe', 'clickword'):
-            raise ValueError('Batch actions support shot, click, swipe and clickword')
+            raise ValueError(
+                'Batch actions support shot, click, swipe and clickword; '
+                'for coordinates use {"action": "click", "values": [640, 360]}'
+            )
         if step['action'] in ('click', 'swipe'):
-            coordinate_action(step['action'], step.get('values', []))
+            _validate_batch_coordinates(step)
         elif step['action'] == 'clickword' and (not isinstance(step.get('text'), str) or not step['text'].strip()):
             raise ValueError('clickword requires one exact text label')
         for label in step.get('before', []) + step.get('after', []):

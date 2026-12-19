@@ -302,6 +302,56 @@ class SettlementRecoveryTests(IsolatedTest):
         self.assertEqual(result['collection_record']['collected'], 3)
         self.assertEqual(result['collection_record']['total'], 3)
 
+    def test_sami_clear_ending_credits_confirm_and_overview_recognition(self):
+        skip = word('SKIP >>', (1135, 34, 96, 34))
+        self.assertEqual(interpret([skip])['state'], 'roguelike_ending_credits')
+        self.assertEqual(interpret([skip], {'battle': True})['state'], 'in_battle')
+        self.assertEqual(interpret([word('LOG', (40, 30, 60, 28)), skip])['state'], 'story_dialogue')
+        self.assertEqual(interpret([word('HYPERGRYPH', (520, 340, 240, 40))])['state'], 'roguelike_ending_credits')
+        self.assertNotEqual(interpret([word('HYPERGRYPH', (520, 340, 240, 40)), word('开始唤醒', (580, 520, 120, 40))])['state'],
+                            'roguelike_ending_credits')
+        self.assertEqual(interpret([word('探索结束', (540, 290, 200, 56))])['state'], 'roguelike_ending_confirm')
+        self.assertEqual(interpret([word('查看数据回溯', (62, 27, 159, 27)), word('短暂光芒', (525, 64, 220, 71))])['state'],
+                         'roguelike_settlement_overview')
+        self.assertEqual(interpret([word('短暂光芒', (525, 64, 220, 71)), word('>>', (1210, 340, 45, 40))])['state'],
+                         'roguelike_settlement_overview')
+        self.assertEqual(interpret([word('查看数据回溯', (62, 27, 159, 27)), word('未知新结局', (525, 64, 220, 71)),
+                                    word('>>', (1210, 340, 45, 40))])['state'],
+                         'roguelike_settlement_overview')
+
+    def test_sami_clear_ending_chain_recovers_credits_confirm_overview_and_archive(self):
+        skip = word('SKIP >>', (1135, 34, 96, 34))
+        credits = frame('roguelike_ending_credits', [skip])
+        confirm = frame('roguelike_ending_confirm', [word('探索结束', (540, 290, 200, 56))])
+        overview = frame('roguelike_settlement_overview',
+                         [word('查看数据回溯', (62, 27, 159, 27)), word('短暂光芒', (525, 64, 220, 71))])
+        archive = frame('roguelike_archive_settlement', final_words(True))
+        for goal in ('settlement', 'resume'):
+            self.current.reset_mock()
+            with self.subTest(goal=goal):
+                result = self.recover(credits, credits, confirm, overview, archive, frame('roguelike_hall_fresh'), goal=goal)
+                self.assertEqual(result['executor'], 'completed')
+                self.assertTrue(result['recovered'])
+                self.assertTrue(result['settlement_committed'])
+                self.assertEqual(result['actions'], [
+                    'skip_ending_credits', 'confirm_ending_banner', 'advance_settlement_summary', 'confirm_final_settlement',
+                ])
+                self.current.click_match.assert_called_once_with(skip)
+                self.assertEqual([call.args for call in self.current.controller.post_click.call_args_list],
+                                 [(640, 650), (1225, 360), (640, 650)])
+
+    def test_faded_ending_credits_wakes_skip_once_then_commits_to_hall(self):
+        faded = frame('roguelike_ending_credits', [word('HYPERGRYPH', (520, 340, 240, 40))])
+        skip = word('SKIP >>', (1135, 34, 96, 34))
+        visible = frame('roguelike_ending_credits', [skip])
+        confirm = frame('roguelike_ending_confirm', [word('探索结束', (540, 290, 200, 56))])
+        result = self.recover(faded, visible, confirm, frame('roguelike_hall_fresh'), goal='resume')
+        self.assertEqual(result['executor'], 'completed')
+        self.assertTrue(result['settlement_committed'])
+        self.assertEqual(result['actions'], ['wake_ending_skip', 'skip_ending_credits', 'confirm_ending_banner'])
+        self.assertEqual([call.args for call in self.current.controller.post_click.call_args_list], [(640, 360), (640, 650)])
+        self.current.click_match.assert_called_once_with(skip)
+
     def test_normal_score_page_uses_its_native_confirm_template(self):
         target = {'box': [620, 620, 40, 40], 'score': .99}
         result = self.recover(frame('roguelike_settlement', matches={'roguelike_score': target}), frame('roguelike_hall_fresh'))
@@ -566,3 +616,27 @@ class BattleBoundaryTests(IsolatedTest):
         self.assertEqual(result['state'], 'home')
         self.assertEqual(current.click_match.call_count, 2)
         self.assertTrue(all(call.args[0] == back for call in current.click_match.call_args_list))
+
+    def test_recovered_ending_settlement_counts_completed_run_and_continues_unattended(self):
+        plan = {'params': {'theme': 'Sami', 'mode': 0}, 'resume': False, 'requested_runs': 2, 'startup': []}
+        entries = []
+        def fake_entry(settings, step_plan, folder, **kwargs):
+            entries.append((step_plan['resume'], kwargs.get('finished_exploration')))
+            return {'verified': True, 'after': frame('roguelike_hall_fresh')}
+        executions = [
+            {'executor': 'completed', 'roguelike_settlements': [], 'at_exploration_boundary': False},
+            {'executor': 'completed', 'roguelike_settlements': [settlement()], 'at_exploration_boundary': True},
+        ]
+        recovered = {'executor': 'completed', 'recovered': True, 'settlement_committed': True,
+                     'actions': ['skip_ending_credits', 'confirm_ending_banner', 'advance_settlement_summary',
+                                 'confirm_final_settlement'],
+                     'after': frame('roguelike_hall_fresh')}
+        with patch.object(roguelike, 'prepare_entry', side_effect=fake_entry), \
+                patch.object(roguelike, 'execute_core', side_effect=executions), \
+                patch.object(recovery, 'recover', return_value=recovered) as recover:
+            result = roguelike.run(self.settings, plan, folder=self.root / 'run', owns_lock=True)
+        self.assertEqual(result['executor'], 'completed')
+        self.assertEqual(len(result['settlements']), 2)
+        self.assertEqual(result['settlements'][0]['source'], 'recovered_settlement')
+        self.assertEqual(entries, [(False, False), (False, True)])
+        recover.assert_called_once()
