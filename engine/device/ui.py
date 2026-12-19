@@ -1,13 +1,20 @@
 """Batch screen operations reuse one controller, OCR resource and device lock."""
 from uuid import uuid4
 
-from ..artifacts.observations import compact
+from ..artifacts.observations import compact, public_frame, save_public_observation
 from ..artifacts.retention import retention_scope
 from ..config import RUNS, read_json, write_json
 from ..errors import InterventionRequired, task_error
 from ..execution.cancellation import check_cancel
 from ..execution.ownership import device_lock
-from .actions import coordinate_action, screen_action, tap_text, validate_screen_action
+from ..execution.runner import process_owner
+from .actions import (
+    attach_label_evidence,
+    coordinate_action,
+    screen_action,
+    tap_text,
+    validate_screen_action,
+)
 from .labels import assertions
 
 
@@ -41,10 +48,12 @@ def fast_click_group(vision, steps, folder, result):
     result['executor'] = 'completed'
 
 
-def batch(settings, source, *, fast_clicks=False):
+def batch(settings, source, *, fast_clicks=False, save_last=False):
     from .vision import Vision
     if type(fast_clicks) is not bool:
         raise ValueError('fast_clicks requires an explicit boolean')
+    if type(save_last) is not bool:
+        raise ValueError('save_last requires an explicit boolean')
     steps = read_json(source)
     if not isinstance(steps, list) or not steps:
         raise ValueError('ui batch requires a JSON array of screen operations')
@@ -70,7 +79,10 @@ def batch(settings, source, *, fast_clicks=False):
     folder = RUNS / uuid4().hex
     result = {'run_id': folder.name, 'executor': 'running', 'steps': [], 'evidence_dir': str(folder)}
     with device_lock(settings), retention_scope(settings.data / 'debug'):
-        write_json(folder / 'request.json', {'context': {'kind': 'ui-batch'}, 'steps': steps, 'fast_clicks': fast_clicks})
+        request = {'context': {'kind': 'ui-batch'}, 'steps': steps, 'fast_clicks': fast_clicks, 'owner': process_owner()}
+        if save_last:
+            request['save_last'] = True
+        write_json(folder / 'request.json', request)
         write_json(folder / 'result.json', result)
         latest = None
         try:
@@ -81,12 +93,18 @@ def batch(settings, source, *, fast_clicks=False):
             for index, step in enumerate(steps):
                 check_cancel((folder / 'cancel',))
                 action = step['action']
+                save_after = save_last and index == len(steps) - 1 and action != 'shot'
                 before = vision.observe(save=action == 'shot', evidence_dir=folder, name=f'step-{index}')
                 latest = before
                 check_cancel((folder / 'cancel',))
                 if step.get('when') is not None:
                     from .ui_session import condition_met
                     if not condition_met(vision, before, step['when']):
+                        if save_after:
+                            # Keep the exact frame that failed the condition, including its UID masks.
+                            before, image = public_frame(vision, before, include_image=True)
+                            save_public_observation(image, before, folder, settings.data / 'debug', name=f'step-{index}-after')
+                            latest = before
                         result['steps'].append({'index': index, 'action': action, 'skipped': True, 'observation': before})
                         continue
                 if step.get('expect_state') and before['state'] != step['expect_state']:
@@ -100,19 +118,27 @@ def batch(settings, source, *, fast_clicks=False):
                 if step.get('wait'):
                     import time
                     time.sleep(step['wait'])
-                after = before if action == 'shot' else vision.observe(save=False)
+                if action == 'shot':
+                    after = before
+                elif save_after:
+                    after = vision.observe(save=True, evidence_dir=folder, name=f'step-{index}-after')
+                else:
+                    after = vision.observe(save=False)
                 latest = after
                 check_cancel((folder / 'cancel',))
                 after_assertions = assertions(after, step.get('after', []))
                 result['steps'].append({'index': index, 'action': action, 'observation': after,
                                         'assertions': {'before': before_assertions, 'after': after_assertions}})
                 write_json(folder / 'result.json', result)
+            if save_last:
+                result['last_observation'] = latest
             result['executor'] = 'completed'
         except InterruptedError:
             result.update(executor='cancelled', last_observation=latest or result.get('last_observation'))
         except Exception as error:
             result.update(executor='error', **task_error(error), failed_step=len(result['steps']),
                           last_observation=latest or result.get('last_observation'))
+            attach_label_evidence(result, error)
         finally:
             write_json(folder / 'result.json', result)
     return result

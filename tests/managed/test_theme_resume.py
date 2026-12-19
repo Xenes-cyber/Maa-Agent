@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 from maa_agent.device import ui_session
 from maa_agent.device.recognition.prompts import modal_target
 from maa_agent.device.state import interpret
-from maa_agent.managed import overlays, recovery, roguelike
+from maa_agent.managed import overlays, recovery, roguelike, roguelike_safety
 from maa_agent.managed.progress import Progress
 
 from tests.regression_helpers import IsolatedTest, settlement, word
@@ -87,6 +87,99 @@ class ThemeResumeTests(IsolatedTest):
         before = {p: p.read_bytes() for p in self.resource.rglob('*.json')}
         self.overlay()
         self.assertEqual(before, {p: p.read_bytes() for p in before})
+
+
+class ResumeBoundaryTests(IsolatedTest):
+    def setUp(self):
+        super().setUp()
+        self.plan = roguelike.task_plan(theme='Sami', resume=True)
+        self.plan['recovery_attempts'] = 0
+        self.stack.enter_context(patch('maa_agent.accounts.guard.assert_clear'))
+        self.capture = self.stack.enter_context(patch.object(roguelike_safety, 'capture'))
+        self.entry_recovery = self.stack.enter_context(patch.object(roguelike_safety, 'recover'))
+        self.recover = self.stack.enter_context(patch.object(recovery, 'recover'))
+        self.overlay = self.stack.enter_context(patch.object(roguelike, 'resume_overlay', return_value=self.root / 'overlay'))
+        self.native = self.stack.enter_context(patch.object(roguelike, 'execute_core', return_value={'executor': 'completed'}))
+
+    def resume(self):
+        result = roguelike.run(self.settings, self.plan, folder=self.root / 'run', owns_lock=True)
+        self.assertEqual(json.loads((self.root / 'run/result.json').read_text('utf8')), result)
+        return result
+
+    def assert_boundary(self, result, state):
+        self.assertTrue(result['error'].startswith('resume_boundary_unverified:'), result)
+        self.assertEqual(result['next'], 'inspect_then_resume')
+        self.assertEqual(result['observed_state'], state)
+        self.assertEqual(result['game_result'], 'unknown')
+        for phrase in ('--resume', 'roguelike map', 'theme lobby', 'loot', 'relics', 'recruit tickets',
+                       'maa-agent recover --goal resume --theme Sami'):
+            self.assertIn(phrase, result['actionable_hint'])
+
+    def test_postbattle_and_unclassified_choices_stop_at_readonly_entry(self):
+        self.plan['recovery_attempts'] = 2
+        for state in ('settlement', 'reward', 'roguelike_rewards', 'roguelike_battle_report', 'unknown'):
+            with self.subTest(state=state):
+                self.capture.return_value = {'state': state, 'words': [word('收藏品'), word('招募券')]}
+                result = self.resume()
+                self.assert_boundary(result, state)
+                self.assertEqual(result['executor'], 'error')
+                self.assertEqual(result['error_code'], 'intervention_required')
+                self.assertFalse(result['entry_checks'][-1]['verified'])
+                self.assertEqual(result['entry_checks'][-1]['after'], self.capture.return_value)
+                self.assertEqual(result['phases'], [])
+        self.native.assert_not_called()
+        self.overlay.assert_not_called()
+        self.entry_recovery.assert_not_called()
+        self.recover.assert_not_called()
+
+    def test_verified_map_and_active_lobby_still_resume_without_starting_a_new_run(self):
+        self.native.return_value = {'executor': 'completed', 'roguelike_settlements': [settlement()]}
+        for state in ('roguelike_map', 'roguelike_hall_active'):
+            with self.subTest(state=state):
+                self.capture.return_value = {'state': state}
+                result = self.resume()
+                self.assertEqual(result['game_result'], 'full_clear')
+                self.assertEqual(self.native.call_args.args[1][0]['params']['starts_count'], 0)
+                self.assertNotIn('actionable_hint', result)
+        self.entry_recovery.assert_not_called()
+
+    def test_verified_exploration_settlement_keeps_the_existing_finalization_path(self):
+        self.capture.return_value = {'state': 'roguelike_settlement_overview'}
+        self.entry_recovery.return_value = {'executor': 'completed', 'settlement_committed': True,
+                                            'after': {'state': 'roguelike_hall_fresh'}}
+        result = self.resume()
+        self.assertEqual(result['goal_status'], 'existing_exploration_settled')
+        self.assertEqual(self.entry_recovery.call_args.args[1], 'settlement')
+        self.assertNotIn('actionable_hint', result)
+        self.native.assert_not_called()
+
+    def test_incomplete_phase_uses_latest_available_state_without_guessing(self):
+        for entry, expected in (({'before': {'state': 'reward'}, 'after': {'state': 'settlement'}}, 'settlement'),
+                                ({'before': {'state': 'reward'}, 'after': {}}, 'reward'), ({}, 'unknown')):
+            with self.subTest(entry=entry), patch.object(roguelike, 'prepare_entry', return_value={'verified': True, **entry}):
+                self.assert_boundary(self.resume(), expected)
+
+    def test_newer_recovery_observation_takes_precedence_over_entry(self):
+        self.plan['recovery_attempts'] = 1
+        self.capture.return_value = {'state': 'roguelike_map'}
+        self.recover.return_value = {'executor': 'completed', 'recovered': False, 'after': {'state': 'reward'}}
+        self.assert_boundary(self.resume(), 'reward')
+        self.native.assert_called_once()
+
+    def test_explicit_native_boundary_error_keeps_its_detail_and_other_errors_stay_distinct(self):
+        self.plan['recovery_attempts'] = 1
+        self.capture.return_value = {'state': 'roguelike_map'}
+        error = 'resume_boundary_unverified: native handoff incomplete'
+        self.native.return_value = {'executor': 'error', 'error': error, 'after': {'state': 'settlement'}}
+        result = self.resume()
+        self.assert_boundary(result, 'settlement')
+        self.assertEqual(result['error'], error)
+        self.recover.assert_not_called()
+        self.plan['recovery_attempts'] = 0
+        self.native.return_value = {'executor': 'error', 'error': 'no_progress'}
+        result = self.resume()
+        self.assertEqual(result['error'], 'no_progress')
+        self.assertNotIn('actionable_hint', result)
 
 
 def notes_words():

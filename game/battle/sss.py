@@ -10,6 +10,7 @@ from ..execution.cancellation import check_cancel
 from ..execution.core import execute_core
 from ..execution.events import completion_events
 from ..execution.ownership import device_lock
+from ..execution.runner import process_owner
 
 _STRATEGY_FIELDS = {'stage_name', 'opers', 'equipment', 'actions', 'type', 'stages'}
 
@@ -76,7 +77,7 @@ def run_sss(settings, file_path, loop_times=1, timeout=3600, *, folder=None):
               'context': context, 'evidence_dir': str(folder)}
     cancellations = (folder / 'cancel',)
     with device_lock(settings), retention_scope(settings.data / 'debug'):
-        write_json(folder / 'request.json', {'context': context, 'tasks': tasks, 'timeout': timeout})
+        write_json(folder / 'request.json', {'context': context, 'tasks': tasks, 'timeout': timeout, 'owner': process_owner()})
         write_json(folder / 'result.json', result)
         try:
             check_cancel(cancellations)

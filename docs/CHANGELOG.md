@@ -1,5 +1,23 @@
 # 变更记录
 
+## v0.4.2
+
+### 任务查询与排障
+
+- `runs` 为后台与前台任务记录所属进程 PID 与创建时间，返回 `process_alive` 与 `stale` 状态；新增 `runs --active --alive-only` 过滤已退出进程的僵尸记录（保留原始执行状态与缺少进程身份的旧记录）。
+- 只读查询命令 `poll`、`why`、`review-battle-frames` 和 `support-bundle` 支持至少 6 位十六进制唯一短前缀 `run_id`，跨新旧目录去重并在歧义时明确报错；修改类命令（`cancel`、`runs archive`、`daemon stop`、`resume`）继续要求完整 `run_id`。
+
+### 界面批量操作与提示
+
+- 新增 `ui batch FILE.json --save-last`，与 `--compact` 组合时自动保存最后一帧脱敏截图并写入 `last_observation.screenshot`（末步 `when` 未命中时保留判定跳过的那一帧）。
+- `ui clickword` 及批量文本点击未命中或匹配多处时返回脱敏后的附近 OCR 候选词（`label_evidence.candidates`），并提示改用 `ui click` 坐标。
+- 在通用 Skill 中补充 `--fast-clicks` 同页连点（如 20 人编队分组）、`--save-last` 留图及 PowerShell 5.1 中文参数避坑说明。
+
+### 集成战略残局续跑
+
+- `roguelike --resume` 在战后结算、战利品或收藏品选择页等非边界画面中止时，在结果中附带 `observed_state` 与 `actionable_hint`，引导手动领完战利品回地图后再续跑，不自动点击奖励。
+- 在肉鸽 Skill 中补充不使用 Windows 计划任务时的前台 `maa-agent roguelike` 运行说明与战后残局恢复步骤。
+
 ## v0.4.1
 
 ### 账号与养成

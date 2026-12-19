@@ -1,6 +1,7 @@
 """Persistent jobs. Process completion and game completion are distinct."""
 import math
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -30,15 +31,38 @@ from . import TERMINAL_EXECUTORS, isolation, leases
 from .cancellation import check_cancel
 from .logio import ProcessLog, recent_log_lines, worker_log
 from .ownership import device_lock
+from .runs import run_directories
 from .waiting import wait_for_change
 
 
-def run_folder(run_id):
-    if not run_id or any(c not in '0123456789abcdef' for c in run_id):
+def run_folder(run_id, *, allow_prefix=False):
+    if not isinstance(run_id, str) or not re.fullmatch('[0-9a-f]{1,64}', run_id):
         raise ValueError('Invalid run id')
     current = RUNS / run_id
     legacy = RUNTIME / 'runs' / run_id
-    return legacy if legacy.is_dir() and not current.exists() else current
+    if current.is_dir():
+        return current
+    if legacy.is_dir():
+        return legacy
+    if allow_prefix and 6 <= len(run_id) < 32:
+        matches = run_directories(RUNS, RUNTIME / 'runs', prefix=run_id)
+        if len(matches) == 1:
+            return next(iter(matches.values()))
+        if len(matches) > 1:
+            raise ValueError(f'Ambiguous run_id prefix {run_id}: matches {len(matches)} runs; '
+                             'supply a longer prefix or full run_id')
+    return current
+
+
+def process_owner(pid=None):
+    """Identify the worker by both PID and creation time, including detached jobs."""
+    if pid is None:
+        pid = os.getpid()
+    try:
+        created = leases.creation_time(pid)
+    except (AttributeError, OSError):
+        created = None
+    return {'pid': pid, 'process_creation_time': created}
 
 
 def validate_frame_interval(interval: float, message='record-frames uses zero (disabled) or an interval of at least two seconds'):
@@ -183,6 +207,8 @@ def start_job(task, context, timeout, sync=False):
         write_json(folder / 'copilot.json', document)
         task['tasks'][0]['params']['filename'] = str(folder / 'copilot.json')
     request = {'task': task, 'context': context, 'timeout': timeout}
+    if sync:
+        request['owner'] = process_owner()
     if binding := isolation.configured():
         request['_binding'] = binding.fingerprint
     write_json(folder / 'request.json', request)
@@ -205,6 +231,9 @@ def start_job(task, context, timeout, sync=False):
         raise
     if sync:
         return poll(run_id)
+    # The worker may already be publishing results. Record the queued PID only in the request.
+    with suppress(OSError):
+        write_json(folder / 'request.json', {**request, 'owner': process_owner(process.pid)})
     return {'run_id':run_id, 'executor':'queued', 'worker_pid':process.pid, 'next':'poll'}
 
 
@@ -283,9 +312,10 @@ def worker(run_id):
     folder = run_folder(run_id)
     request = read_json(folder / 'request.json')
     result = {'run_id': run_id, 'executor': 'starting', 'game_result': 'unknown',
-              'context': request.get('context', {})}
+              'context': request.get('context', {}), 'owner': process_owner()}
     execution_started = False
     try:
+        _write_result(folder, result)
         isolation.check_pin(request.get('_binding'))
         settings = Settings.load()
         with device_lock(settings), retention_scope(settings.data / 'debug'):
@@ -353,14 +383,16 @@ def _poll_snapshot(folder):
 
 
 def poll(run_id: str, *, wait: float = 0) -> Poll:
-    folder = run_folder(run_id)
+    folder = run_folder(run_id, allow_prefix=True)
     result = wait_for_change(lambda: _poll_snapshot(folder), wait)
+    if folder.name != run_id:
+        result['run_id'] = folder.name
     if code := saved_error_code(result):
         result['error_code'] = code
     restore_evidence(result, folder)
     for phase in (result, result.get('practice'), result.get('real')):
         if isinstance(phase, dict) and 'failure_frame_summary' in phase:
-            phase['failure_frame_summary'] = timeline.public_frame_summary(phase['failure_frame_summary'], run_id)
+            phase['failure_frame_summary'] = timeline.public_frame_summary(phase['failure_frame_summary'], folder.name)
     recent = recent_log_lines(folder)
     if recent:
         result['recent_events'] = recent

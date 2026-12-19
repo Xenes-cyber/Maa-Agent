@@ -2,17 +2,17 @@ import io
 import json
 import sys
 from contextlib import nullcontext
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, call, patch
 
 from maa_agent.accounts import account
 from maa_agent.artifacts import retention
 from maa_agent.battle import copilot, farming, workflow
-from maa_agent.device import ui
+from maa_agent.device import ui, ui_worker
 from maa_agent.device.state import interpret, verdict
 from maa_agent.execution import runner
 
 from maa_agent import cli, errors
-from tests.regression_helpers import IsolatedTest, chain_settings, word
+from tests.regression_helpers import CliTest, IsolatedTest, chain_settings, word
 
 
 def proxy_prompt():
@@ -251,7 +251,7 @@ class SupportAndFactsTests(IsolatedTest):
         self.assertEqual(raised.exception.code, 2)
 
 
-class FastClickTests(IsolatedTest):
+class FastClickTests(CliTest):
     def setUp(self):
         super().setUp()
         self.replace(ui, 'RUNS', self.root / 'runs')
@@ -328,6 +328,111 @@ class FastClickTests(IsolatedTest):
         result = ui.batch(self.settings, source)
         self.assertEqual(result['executor'], 'completed')
         self.assertEqual(self.vision.observe.call_count, 2)
+        self.vision.observe.assert_called_with(save=False)
+        self.assertNotIn('last_observation', result)
+
+    def test_compact_save_last_saves_only_the_final_post_input_observation(self):
+        def observe(*, save, evidence_dir=None, name=None):
+            return {**self.after, 'screenshot': str(evidence_dir / f'{name}.png') if save else None}
+        self.vision.observe.side_effect = observe
+        source = self.save(self.root / 'batch.json', [
+            {'action': 'click', 'values': [10, 20]},
+            {'action': 'clickword', 'text': 'Start', 'when': {'state': 'formation'}}])
+        with patch.object(cli.Settings, 'load', return_value=self.settings):
+            status, result = self.invoke('ui', 'batch', source, '--compact', '--save-last')
+        self.assertEqual(status, 0, result)
+        folder = ui.RUNS / result['run_id']
+        self.assertEqual(self.vision.observe.call_args_list, [
+            call(save=False, evidence_dir=folder, name='step-0'), call(save=False),
+            call(save=False, evidence_dir=folder, name='step-1'), call(save=True, evidence_dir=folder, name='step-1-after')])
+        self.vision.click_match.assert_called_once_with(self.after['words'][0])
+        self.assertEqual(result['last_observation']['screenshot'], str(folder / 'step-1-after.png'))
+        self.assertEqual(result['last_observation']['words'], self.after['words'])
+        self.assertNotIn('words', result['steps'][-1]['observation'])
+        self.assertTrue(json.loads((folder / 'request.json').read_text('utf8'))['save_last'])
+
+    def test_skipped_final_click_saves_the_same_masked_frame_without_an_input_or_recapture(self):
+        frame = {'state': 'home', 'words': [word('UID:12345678', (32, 617, 160, 30))]}
+        self.vision.observe.side_effect = [frame]
+        self.vision.last_image = MagicMock()
+        source = self.save(self.root / 'batch.json', [
+            {'action': 'click', 'values': [10, 20], 'when': {'state': 'formation'}}])
+        with patch.dict(sys.modules, {'PIL': Mock()}), patch.object(retention, 'retention_checkpoint'):
+            result = ui.batch(self.settings, source, save_last=True)
+        self.assertEqual(result['executor'], 'completed', result)
+        self.assertTrue(result['steps'][0]['skipped'])
+        self.assertEqual(self.vision.observe.call_count, 1)
+        self.vision.controller.post_click.assert_not_called()
+        self.vision.last_image.copy.return_value.__setitem__.assert_any_call((slice(610, 662), slice(20, 300)), 0)
+        folder = ui.RUNS / result['run_id']
+        last = ui.compact_batch(result)['last_observation']
+        self.assertEqual(last['screenshot'], str(folder / 'step-0-after.png'))
+        self.assertEqual(json.loads((folder / 'step-0-after.json').read_text('utf8')), last)
+        self.assertNotIn('12345678', json.dumps(result))
+
+    def test_save_last_reuses_existing_shot_and_fast_group_captures(self):
+        source = self.save(self.root / 'batch.json', [{'action': 'shot'}])
+        result = ui.batch(self.settings, source, save_last=True)
+        self.assertEqual(result['executor'], 'completed', result)
+        self.vision.observe.assert_called_once_with(save=True, evidence_dir=ui.RUNS / result['run_id'], name='step-0')
+        self.vision.observe.reset_mock()
+        self.vision.observe.side_effect = [self.before, self.after]
+        source = self.save(self.root / 'group.json', self.plan())
+        result = ui.batch(self.settings, source, fast_clicks=True, save_last=True)
+        self.assertEqual(result['executor'], 'completed', result)
+        folder = ui.RUNS / result['run_id']
+        self.assertEqual(self.vision.observe.call_args_list, [
+            call(evidence_dir=folder, name='before'), call(evidence_dir=folder, name='after')])
+
+    def test_save_last_requires_explicit_boolean_and_batch_action(self):
+        for value in (1, 'false', None):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'save_last'):
+                ui.batch(self.settings, self.root / 'absent.json', save_last=value)
+        with patch.object(cli.Settings, 'load') as load:
+            for action in ('shot', 'clickword', 'click', 'swipe', 'session'):
+                with self.subTest(action=action):
+                    status, result = self.invoke('ui', action, '--save-last')
+                    self.assertEqual(status, 2)
+                    self.assertEqual(result['error'], '--save-last is an explicit ui batch mode')
+            load.assert_not_called()
+
+    def test_batch_clickword_and_fast_assertion_misses_publish_redacted_candidates(self):
+        for fast in (False, True):
+            self.vision.observe.side_effect = [{'state': 'home', 'words': [word('UID:12345678')]}]
+            step = ({'action': 'click', 'values': [10, 20], 'before': [{'text': 'UID'}]} if fast
+                    else {'action': 'clickword', 'text': 'UID'})
+            with self.subTest(fast=fast):
+                result = ui.batch(self.settings, self.save(self.root / 'batch.json', [step]), fast_clicks=fast)
+                self.assertEqual(result['executor'], 'error')
+                self.assertEqual(result['failed_step'], 0)
+                self.assertEqual(result['label_evidence']['expected'], ['UID'])
+                self.assertEqual(result['candidates'], result['label_evidence']['candidates'])
+                self.assertIn('****', result['candidates'][0]['text'])
+                self.assertNotIn('12345678', json.dumps(result))
+                saved = json.loads((ui.RUNS / result['run_id'] / 'result.json').read_text('utf8'))
+                self.assertEqual(saved, result)
+        self.vision.click_match.assert_not_called()
+        self.vision.controller.post_click.assert_not_called()
+
+    def test_single_clickword_returns_worker_evidence_without_sending_input(self):
+        folder = self.root / 'single'
+        self.vision.observe.side_effect = [{'state': 'home', 'words': [word('领取全部'), word('领取 UID:12345678')]}]
+        def run_inline(*args, **kwargs):
+            ui_worker.worker(folder)
+            return Mock(poll=Mock(return_value=0))
+        with patch.object(ui_worker.Settings, 'resource_root', return_value=self.root / 'resource'), \
+                patch.object(ui_worker, 'device_lock', return_value=nullcontext()), \
+                patch.object(ui_worker, 'retention_scope', return_value=nullcontext()), \
+                patch.object(ui_worker.leases, 'inherit', return_value=nullcontext()), \
+                patch.object(ui_worker, 'ProcessLog'), patch.object(ui_worker.subprocess, 'Popen', side_effect=run_inline):
+            result = ui_worker.single(self.settings, 'clickword', ['领取'], folder=folder)
+        self.assertEqual(result['executor'], 'error', result)
+        self.assertEqual(result['label_evidence']['observed_count'], 0)
+        self.assertEqual(result['candidates'], result['label_evidence']['candidates'])
+        self.assertIn('领取全部', [item['text'] for item in result['candidates']])
+        self.assertNotIn('12345678', json.dumps(result))
+        self.assertEqual(json.loads((folder / 'result.json').read_text('utf8')), result)
+        self.vision.click_match.assert_not_called()
 
 
 class ProxySaveTests(IsolatedTest):

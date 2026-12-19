@@ -20,7 +20,8 @@ from ..contracts import Object
 from ..execution import leases
 from ..execution.logio import ProcessLog
 from ..execution.ownership import device_lock
-from .actions import coordinate_action, screen_action, tap_text
+from ..execution.runner import process_owner
+from .actions import attach_label_evidence, coordinate_action, screen_action, tap_text
 
 
 def _clear_result(path):
@@ -69,7 +70,8 @@ def single(settings, action, values, delay=0, timeout=60, *, recovery=False, the
     fields = worker_fields(settings)
     with device_lock(settings) if action != 'shot' else nullcontext(), retention_scope(settings.data / 'debug'):
         write_json(folder / 'request.json', {'context': {'kind': 'ui', 'action': action, 'recovery': recovery, 'theme': theme},
-                                            'settings': fields, 'values': values, 'delay': delay, 'detail': detail})
+                                            'settings': fields, 'values': values, 'delay': delay, 'detail': detail,
+                                            'owner': process_owner()})
         path = folder / 'result.json'
         _clear_result(path)
         with ProcessLog(folder / 'worker.log') as log:
@@ -153,6 +155,7 @@ def worker(folder):
     except Exception as error:
         message = f'ui_operation_not_verified: {error}' if result['input_status'] == 'uncertain' else str(error)
         result.update(executor='error', error=message)
+        attach_label_evidence(result, error)
     finally:
         lease.close()
         publish()

@@ -10,13 +10,27 @@ from ..errors import task_error
 from ..execution.cancellation import check_cancel
 from ..execution.core import execute_core
 from ..execution.ownership import device_lock
-from ..execution.runner import run_folder
+from ..execution.runner import process_owner, run_folder
 from .overlays import resume_overlay
 from .progress import phase_files
-from .roguelike_safety import prepare_entry, verify_battle_pause
+from .roguelike_safety import (
+    RESUME_BOUNDARY_ERROR,
+    ResumeBoundaryUnverified,
+    prepare_entry,
+    verify_battle_pause,
+)
 
 _RECOVERY_CAP_SECONDS = 90
 THEMES = {'Phantom', 'Mizuki', 'Sami', 'Sarkaz', 'JieGarden', 'BlackFlow'}
+
+
+def _observed_state(*checks):
+    for check in checks:
+        for key in ('after', 'before'):
+            frame = check.get(key)
+            if isinstance(frame, dict) and frame.get('state'):
+                return frame['state']
+    return 'unknown'
 
 
 def theme_entry_limit(execution):
@@ -207,7 +221,15 @@ class _Explorations:
             raise InterruptedError('cancelled')
         return recovery
 
-    def report_incomplete(self, execution, preserving):
+    def report_resume_boundary(self, *checks, error=RESUME_BOUNDARY_ERROR):
+        state = _observed_state(*checks, *reversed(self.result.get('entry_checks', [])), self.result)
+        hint = ('--resume requires the roguelike map or the theme lobby with an active exploration. '
+                'After the controller stops, manually collect battle loot and relics and resolve recruit tickets '
+                f'to return to the map, or run maa-agent recover --goal resume --theme {self.theme} for a verified prompt. '
+                'Check the page before retrying --resume with the same task and mode.')
+        self.result.update(error=error, next='inspect_then_resume', observed_state=state, actionable_hint=hint)
+
+    def report_incomplete(self, execution, preserving, recovery=None):
         limit = theme_entry_limit(execution)
         if limit:
             self.result.update(executor='error', goal_status='theme_entry_blocked', theme_entry=limit,
@@ -216,9 +238,10 @@ class _Explorations:
                                error_code='intervention_required', next='inspect_current_theme')
         elif not preserving and execution['executor'] == 'completed' and not execution.get('error'):
             self.result.update(goal_status='native_stopped_before_requested_count', next='inspect_native_stop')
+        elif execution.get('error'):
+            self.result.update(error=execution['error'], next='inspect_then_resume')
         else:
-            self.result['error'] = execution.get('error') or 'resume_boundary_unverified: inspect the preserved exploration before continuing'
-            self.result['next'] = 'inspect_then_resume'
+            self.report_resume_boundary(recovery or {}, execution)
 
     def run(self):
         check_cancel(self.cancellations)
@@ -263,9 +286,14 @@ class _Explorations:
             remaining = max(0, remaining - settled)
             if self.should_stop(execution, directory, remaining):
                 return
+            execution_error = execution.get('error')
+            if isinstance(execution_error, str) and execution_error.startswith('resume_boundary_unverified:'):
+                self.report_resume_boundary(execution, error=execution_error)
+                return
             if preserving and settled and execution['executor'] == 'completed':
                 preserving, phase_index = False, phase_index + 1
                 continue
+            recovery = None
             if attempts < self.plan.get('recovery_attempts', 8):
                 recovery = self.try_recovery(attempts + 1, at_boundary)
                 if recovery.get('goal_status') == 'theme_entry_blocked':
@@ -276,7 +304,7 @@ class _Explorations:
                 if recovery.get('recovered') and recovery['executor'] == 'completed':
                     attempts, phase_index, preserving = attempts + 1, phase_index + 1, not at_boundary
                     continue
-            self.report_incomplete(execution, preserving)
+            self.report_incomplete(execution, preserving, recovery)
             return
 
 
@@ -291,7 +319,7 @@ def run(settings, plan, stop_current=False, timeout=86400, *, folder=None, owns_
               'context': {'kind': 'roguelike', 'theme': plan['params']['theme'],
                           'mode': plan['params'].get('mode', 0), 'resume': plan['resume']},
               'requested_runs': plan['requested_runs'], 'phases': [], 'evidence_dir': str(folder)}
-    write_json(folder / 'request.json', {'context': result['context'], 'plan': plan, 'timeout': timeout})
+    write_json(folder / 'request.json', {'context': result['context'], 'plan': plan, 'timeout': timeout, 'owner': process_owner()})
     write_json(folder / 'result.json', result)
     task = _Explorations(settings, plan, folder, result, time.monotonic() + timeout)
     if stop_current:
@@ -304,6 +332,10 @@ def run(settings, plan, stop_current=False, timeout=86400, *, folder=None, owns_
         result.update(executor='cancelled', game_stopped=False)
     except TimeoutError as error:
         result.update(executor='timed_out', **task_error(error))
+    except ResumeBoundaryUnverified as error:
+        result.setdefault('entry_checks', []).append(error.entry)
+        result.update(executor='error', error_code=error.code)
+        task.report_resume_boundary()
     except Exception as error:
         result.update(executor='error', **task_error(error))
     finally:

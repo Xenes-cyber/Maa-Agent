@@ -12,6 +12,7 @@ from ..errors import InterventionRequired, task_error
 from ..execution.cancellation import check_cancel
 from ..execution.core import execute_core
 from ..execution.ownership import device_lock
+from ..execution.runner import process_owner
 from .progress import phase_files
 from .recovery import recover
 
@@ -206,7 +207,7 @@ def run(settings, plan, timeout=86400, *, folder=None):
     result = {'run_id': folder.name, 'context': context, 'executor': 'running', 'requested_runs': goal,
               'completed_runs': 0, 'phases': [], 'entries': [], 'evidence_dir': str(folder)}
     with device_lock(settings), retention_scope(settings.data / 'debug'):
-        write_json(folder / 'request.json', {'context': context, 'plan': plan, 'timeout': timeout})
+        write_json(folder / 'request.json', {'context': context, 'plan': plan, 'timeout': timeout, 'owner': process_owner()})
         deadline = time.monotonic() + timeout
         settling = False
         try:

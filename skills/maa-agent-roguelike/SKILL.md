@@ -9,6 +9,7 @@ license: AGPL-3.0-only
 按同目录 `project.json` 的 `project_root` 和 `python_executable` 定位环境。下文 `maa-agent` 可替换为该解释器加 `-m maa_agent`。先查是否已有任务，避免重复启动。
 
 ```powershell
+maa-agent runs --active
 maa-agent daemon list --active
 maa-agent daemon status RUN_ID --wait 30
 ```
@@ -34,6 +35,28 @@ maa-agent daemon status RUN_ID --wait 30
 | 用户要生息演算 RA-1 | 用 `project.json` 的 `tasks_root` 定位 `reclamation-ra1.json`，执行 `daemon start FILE --times 1` |
 
 托管使用 Windows 计划任务，保持登录。记录 `run_id`。已有对局禁止重新开局、放弃或加 `--startup`。理智药、临期药和源石均为零。特殊模式先确认所需技能、希望和奖励目标。Boss 覆盖默认关闭。
+
+## 前台运行
+
+不希望或无权使用 Windows 计划任务（`daemon start`）时，直接用受支持的前台命令 `maa-agent roguelike`，保持终端开启。已核实是新开局大厅且用户要新开时，用 `maa-agent roguelike rogue.json`。已有探索只用原任务文件、原主题和原模式续跑，沿用用户指定的停止条件。
+
+```powershell
+maa-agent roguelike rogue.json --resume
+```
+
+前台运行期间可在另一个终端用 `runs --active` 找到任务号，再用 `poll RUN_ID` 查进度。不要同时启动托管任务。
+
+## 战后停在结算或战利品页
+
+若 `roguelike --resume` 返回 `resume_boundary_unverified` 和 `next=inspect_then_resume`，按以下顺序交接。
+
+1. 记录 `run_id`，查看 `observed_state`、`actionable_hint` 和 `entry_checks`。确认原控制器已退出，用 `observe --full` 核对最新画面。单场战斗结算不代表整局探索已结束。
+2. 若是战利品、收藏品或招募券选择页（如 `settlement`、`reward`、`roguelike_rewards`），交给玩家手动领取和选择，直到返回探索地图。禁止自动点选、放弃或反复重试。若只需处理已核实的战报或弹窗，可用下方恢复命令，将 `JieGarden` 换成原主题。遇到奖励选择仍交给玩家。
+3. 再次观察，确认回到探索地图（`roguelike_map`）或显示“继续探索”的原主题大厅（`roguelike_hall_active`），再按原任务和模式加 `--resume` 续跑。只看到“开始探索”或页面不明时停下核实。
+
+```powershell
+maa-agent recover --goal resume --theme JieGarden
+```
 
 ## 按用户要求停止
 

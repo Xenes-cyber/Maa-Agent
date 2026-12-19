@@ -5,7 +5,9 @@ from pathlib import Path
 from unittest.mock import Mock, call, patch
 
 from maa_agent.battle.copilot import copilot_request, validate
-from maa_agent.device import actions
+from maa_agent.device import actions, labels
+
+from tests.regression_helpers import word
 
 
 class DeviceActionTests(unittest.TestCase):
@@ -29,9 +31,47 @@ class DeviceActionTests(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, 'blocked'):
             actions.screen_action(vision, actions.coordinate_action('click', [1, 2]))
         words = [{'text': '确定', 'score': 1, 'box': [x, 500, 100, 40]} for x in (100, 900)]
-        with self.assertRaisesRegex(ValueError, 'Expected one visible'):
+        with self.assertRaisesRegex(ValueError, 'Expected one visible') as raised:
             actions.tap_text(vision, {'words': words}, '确定')
+        self.assertIsInstance(raised.exception, labels.LabelMismatch)
+        self.assertEqual(raised.exception.evidence, {'expected': ['确定'], 'observed_count': 2, 'candidates': words})
         self.assertEqual(vision.mock_calls, [])
+
+    def test_clickword_miss_ranks_nearby_reads_without_relaxing_the_click_threshold(self):
+        vision = Mock()
+        left = word('领取', (90, 100, 70, 32))
+        weak = word('领取', (900, 200, 70, 32), .78)
+        partial = word('全部领取', (910, 500, 120, 36))
+        observation = {'words': [partial, left, weak, word('返回')]}
+        with self.assertRaisesRegex(labels.LabelMismatch, 'or use ui click coordinates') as raised:
+            actions.tap_text(vision, observation, '领取', min_x=700)
+        self.assertEqual(raised.exception.evidence, {
+            'expected': ['领取'], 'observed_count': 0, 'candidates': [weak, left, partial]})
+        vision.click_match.assert_not_called()
+        with patch.object(actions.time, 'sleep'):
+            actions.tap_text(vision, observation, '领取')
+        vision.click_match.assert_called_once_with(left)
+
+    def test_clickword_miss_redacts_uid_in_expected_label_message_and_candidates(self):
+        vision = Mock()
+        label = 'UID:12345678'
+        source = word(label, score=.72)
+        for target in ('UID', label):
+            with self.subTest(target=target), self.assertRaises(labels.LabelMismatch) as raised:
+                actions.tap_text(vision, {'words': [source]}, target)
+            self.assertNotIn('12345678', str(raised.exception))
+            self.assertNotIn('12345678', json.dumps(raised.exception.evidence))
+            self.assertIn('****', raised.exception.evidence['candidates'][0]['text'])
+        self.assertEqual(source['text'], label)
+        vision.click_match.assert_not_called()
+
+    def test_guarded_stage_and_story_labels_keep_their_own_failures(self):
+        vision = Mock()
+        for label in ('开始行动', '演习', '开始剧情'):
+            with self.subTest(label=label), self.assertRaises(ValueError) as raised:
+                actions.tap_text(vision, {'words': []}, label)
+            self.assertNotIsInstance(raised.exception, labels.LabelMismatch)
+        vision.click_match.assert_not_called()
 
 
 class ScreenActionTests(unittest.TestCase):

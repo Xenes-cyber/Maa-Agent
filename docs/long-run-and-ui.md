@@ -4,11 +4,16 @@
 
 ```powershell
 python -m maa_agent runs --active
+python -m maa_agent runs --active --alive-only
 python -m maa_agent runs --kind fight --limit 10
 python -m maa_agent daemon list --active
 ```
 
-这些查询只读取本地任务记录，同时支持当前 `data/runs/` 与旧运行目录。`--active` 按保存的执行状态筛选，和托管任务的 `process_alive` 分别解读；尚在同步执行中的刷本、扫号和养成任务也能从这里取得 ID，再进行 `poll` 或取消。
+`runs --active` 按保存的执行状态和归档标记筛选，覆盖 `data/runs/` 和旧目录 `.runtime/runs/`。同步执行中的刷本、扫号和养成任务也能从这里取得 ID。
+
+若任务仍显示 `running`，可查看 `process_alive`。工具用 PID 和进程创建时间核对执行者。进程已退出或 PID 已被复用时，活动记录显示 `process_alive: false` 和 `stale: true`。加 `--alive-only` 只隐藏 `process_alive: false` 的记录，缺少进程信息的旧记录仍会列出。查询保留原始执行状态。
+
+`poll`、`why`、`review-battle-frames` 和 `support-bundle` 支持 32 位任务号的唯一前缀，例如 `python -m maa_agent why a1b2c3`。前缀至少为 6 位小写十六进制字符。精确目录名优先；若前缀命中多个任务，请加长前缀或使用完整 ID。`cancel`、`runs archive`、`daemon stop` 和 `resume --parent` 请使用完整 ID。
 
 确认属于历史遗留后，可显式归档：
 

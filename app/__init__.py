@@ -1,3 +1,3 @@
 """Small, evidence-based tools for operating MAA without desktop computer use."""
 
-__version__ = '0.4.1'
+__version__ = '0.4.2'

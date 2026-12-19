@@ -11,6 +11,7 @@ from ..config import RUNS, write_json
 from ..errors import InterventionRequired
 from ..execution.cancellation import check_cancel
 from ..execution.ownership import device_lock
+from ..execution.runner import process_owner
 from .actions import coordinate_action, screen_action, tap_text, validate_screen_action
 from .labels import LabelMismatch, assertions, matching
 from .regions import connected_regions
@@ -228,7 +229,8 @@ def session(settings, *, vision=None, input_stream=None, output_stream=None, sto
 
     with device_lock(settings), retention_scope(settings.data / 'debug'):
         vision = vision or Vision(settings)
-        write_json(folder / 'request.json', {'context': {'kind': 'ui-session'}, 'stop_on_error': stop_on_error})
+        write_json(folder / 'request.json', {'context': {'kind': 'ui-session'}, 'stop_on_error': stop_on_error,
+                                             'owner': process_owner()})
         write_json(folder / 'result.json', result)
         emit({'protocol': 'maa-agent-ui/1', 'stop_on_error': stop_on_error, **result})
         try:
