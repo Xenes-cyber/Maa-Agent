@@ -87,6 +87,7 @@
 
 - [契约类型](../app/contracts.py) 与 [Schema 导出](../app/schema.py) 共享字段定义。运行时校验仍由各业务模块负责。[完整类型检查](../scripts/check_types.py)按打包配置将 Python 文件投影到临时目录，覆盖启动入口、`app/`、`game/`、`engine/` 及其余打包的 Python 模块。诊断会指回仓库里的源码。直接运行 `python -m pyright` 只检查配置中列出的六个入口文件。
 - [只读 MCP](../engine/operations/mcp.py) 用同一条工作线程顺序取帧，查询历史记录走独立线程。MCP 入口专用 stdio，不经过普通 CLI 的 JSON 输出。截图来自识别时的像素缓冲区。
+- [轻量本地控制台](../engine/operations/gui.py)（与离线页面 [gui_page.py](../engine/operations/gui_page.py)）仅绑定本机回环地址并校验随机令牌、Host 与 Origin；只读取帧复用 `ReadOnlyTools` 单线程与首页 UID 遮罩，所有设备写操作通过白名单子进程与人工确认边界执行。
 - [控制权](../engine/execution/ownership.py) 默认跨副本独占。明确配置[并行模式](./configuration.md#verified-parallel-control)时，[身份核验](../engine/execution/isolation.py) 使用 [Windows 共享字节锁](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-lockfileex) 与旧版独占设备锁互斥，再独占地址、序列号、账号名和 UID。未核实的本机进程仍然阻止控制。后台运行前重新核对绑定，[原生子进程](../engine/execution/leases.py) 只继承存活的已验证控制器。
 - 重配和同步资源仍要求取得全局独占锁。配置、数据目录和运行记录都只留在本机，不能把账号明文或本机路径写入仓库。
 

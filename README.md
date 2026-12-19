@@ -157,6 +157,7 @@ python -m venv .venv
 | 挂肉鸽或接手任务 | [托管和结算后停止](./docs/field-workflows.md) · [查找任务和跨日恢复](./docs/long-run-and-ui.md) · [退出战斗](./docs/battle-exit.md) |
 | 排查模拟器连接或黑屏 | [兼容性与画面排查](./docs/compatibility.md) |
 | 排查失败原因 | [看日志和战斗截图](./docs/battle-analysis.md) · [画面识别经验](./docs/lessons.md) |
+| 不依赖指定 Agent 用图形界面 | [轻量本地控制台](./docs/gui.md)（`maa-agent gui`）支持只读画面、任务监控与急停、快捷操作及可选的通用 OpenAI 兼容对话。 |
 | 让 AI 连续查看画面 | [可选的只读 MCP](./docs/agent-integration.md#可选的只读-mcp) 支持[局部截图、缩放和去重](./docs/agent-integration.md#只看关心的区域)，也能查看任务状态。 |
 | 参与开发或反馈问题 | [贡献指南](./.github/CONTRIBUTING.md) · [安全说明](./.github/SECURITY.md) · [PR 模板](./.github/pull_request_template.md) |
 | 修改代码或接入 AI | [CLI 返回值和旧脚本迁移](./docs/cli-contract.md) · [`maa-agent schema`](./docs/cli-contract.md#机器可读契约) · [操作规范](./AGENTS.md) · [维护指南](./docs/architecture.md) · [导入路径变更](./docs/architecture.md#python-导入迁移) · [术语表](./docs/GLOSSARY.md) · [作业动作格式](./docs/copilot-actions.md) |
@@ -167,7 +168,7 @@ python -m venv .venv
 - [x] [按账号匹配作业、评估干员替换和生成演习副本](./docs/workflows.md#按账号匹配作业)
 - [x] [第一阶段：只读识别首页 UID，核对已绑定的账号档案](./docs/farming-and-inspection.md#核对首页账号)
 - [ ] 多账号自动切换
-- [ ] 轻量本地图形界面
+- [x] [轻量本地图形界面](./docs/gui.md)（`maa-agent gui`，纯标准库本地控制台 + 可选 `pywebview` 独立窗口）
 - [ ] 危机合约
 
 ## 致谢与许可

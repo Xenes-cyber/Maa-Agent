@@ -13,6 +13,7 @@ requires-python = ">=3.11"
 dependencies = ["maafw==5.14.3", "Pillow>=11,<14", "numpy>=1.26,<3"]
 
 [project.optional-dependencies]
+gui = ["pywebview>=5,<7"]
 mcp = ["mcp>=1.28,<2"]
 
 [project.scripts]

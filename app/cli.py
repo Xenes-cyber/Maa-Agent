@@ -246,6 +246,10 @@ def main():
         from .operations.mcp import serve
         return serve()
     try:
+        if args.command == 'gui':
+            from .operations.gui import serve
+            return serve(host=args.host, port=args.port, no_open=args.no_open,
+                         window=args.window, account=args.account)
         from .commands import dispatch
         handled, result = dispatch(args)
         if not handled:

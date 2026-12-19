@@ -4,6 +4,15 @@ from pathlib import Path
 from ..config import CLIENT_TYPES, Settings
 
 
+def add_gui(sub):
+    gui = sub.add_parser('gui', help='Open the local Maa-Agent dashboard on a loopback address')
+    gui.add_argument('--host', default='127.0.0.1', help='127.0.0.1, localhost or ::1')
+    gui.add_argument('--port', type=int, default=0, help='TCP port; 0 chooses a free port')
+    gui.add_argument('--no-open', action='store_true', help='Print the private URL and serve headlessly')
+    gui.add_argument('--window', action='store_true', help='Open a native window (requires the gui extra)')
+    gui.add_argument('--account', default='current', help='Local account to select on startup')
+
+
 def add_runs(sub):
     runs = sub.add_parser('runs', help='Discover current and recent task IDs from local records')
     runs.add_argument('operation', nargs='?', choices=['list', 'archive'], default='list')
