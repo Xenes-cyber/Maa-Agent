@@ -13,7 +13,7 @@ from ..device.state import button_matches, formation_counts, stage_matches, verd
 from ..errors import InterventionRequired, task_error
 from ..execution.cancellation import check_cancel
 from ..execution.ownership import device_lock
-from ..execution.runner import execute, validate_frame_interval
+from ..execution.runner import execute, process_owner, validate_frame_interval
 from .copilot import copilot_request, metadata, stage_ids
 from .formation import slot_names
 from .preflight import prepare_chain
@@ -79,7 +79,7 @@ def save_auto_deploy(settings, *, cancel=False):
     if cancel:
         result['context']['cancel'] = True
     with device_lock(settings), retention_scope(settings.data / 'debug'):
-        write_json(folder / 'request.json', {'context': result['context']})
+        write_json(folder / 'request.json', {'context': result['context'], 'owner': process_owner()})
         write_json(folder / 'result.json', result)
         try:
             check_cancel((folder / 'cancel',))
@@ -397,7 +397,7 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
     parent_paths = progress.cancel_paths if progress else ()
     if progress:
         context['parent'] = progress.run_id
-    write_json(folder / 'request.json', {'context': context, 'timeout': timeout, 'task': task})
+    write_json(folder / 'request.json', {'context': context, 'timeout': timeout, 'task': task, 'owner': process_owner()})
     result = {'run_id': run_id, 'context': context, 'executor': 'running', 'game_result': 'unknown',
               'evidence_dir': str(folder), 'resource_limits': {'medicine': 0, 'stone': 0}}
     write_json(folder / 'result.json', result)
@@ -500,7 +500,7 @@ def advance_story(settings, code, vision, skip_story=True, timeout=120, *, progr
     if progress:
         result['context']['parent'] = progress.run_id
     cancellations = (folder / 'cancel', *parent_paths)
-    write_json(folder / 'request.json', {'context': result['context']})
+    write_json(folder / 'request.json', {'context': result['context'], 'owner': process_owner()})
     write_json(folder / 'result.json', result)
     from ..artifacts.diagnostics import failure_evidence, now
     started = now()

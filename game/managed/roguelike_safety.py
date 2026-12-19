@@ -11,6 +11,15 @@ from .recovery import recover
 
 FINAL_PAGES = {'roguelike_settlement', 'roguelike_settlement_overview', 'roguelike_archive_settlement',
                'roguelike_special_exp'}
+RESUME_BOUNDARY_ERROR = 'resume_boundary_unverified: inspect the preserved exploration before continuing'
+
+
+class ResumeBoundaryUnverified(InterventionRequired):
+    """Keep the failed entry check without handing an unverified screen to Core."""
+
+    def __init__(self, entry):
+        super().__init__(RESUME_BOUNDARY_ERROR)
+        self.entry = {**entry, 'verified': False}
 
 
 def capture(settings, folder, theme, timeout):
@@ -102,6 +111,8 @@ def prepare_entry(settings, plan, folder, *, finished_exploration=False, automat
     if plan['resume'] and 'previous_completion' not in result:
         if frame['state'] == 'roguelike_hall_fresh' and not finished_exploration:
             raise InterventionRequired('resume_not_verified: the theme hall has no current exploration')
+        if frame['state'] not in ('roguelike_map', 'roguelike_hall_active'):
+            raise ResumeBoundaryUnverified({**result, 'after': frame})
         result.update(verified=True, route='preserved_exploration', after=frame)
         return result
     if frame['state'] == 'roguelike_hall_active':

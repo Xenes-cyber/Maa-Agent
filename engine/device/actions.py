@@ -2,7 +2,8 @@
 import time
 
 from ..errors import InterventionRequired
-from .labels import matching
+from . import labels
+from .recognition.uid import redact_diagnostics
 from .state import button_candidates, button_matches
 
 
@@ -73,14 +74,31 @@ def stage_button(observation, text):
 
 
 def tap_text(vision, observation, text, min_x=0):
+    roi = None
     if text in ('开始行动', '演习'):
         words = [stage_button(observation, text)]
     elif text == '开始剧情':
         words = button_matches(observation.get('words', []), text)
     else:
-        words = matching(observation, [text], [min_x, 0, 1280 - min_x, 720], .85)
+        roi = [min_x, 0, 1280 - min_x, 720]
+        words = labels.matching(observation, [text], roi, .85)
     words = [w for w in words if w['box'][0] + w['box'][2] / 2 >= min_x]
     if len(words) != 1:
-        raise ValueError(f'Expected one visible {text} button; inspect the current game capture')
+        message = f'Expected one visible {text} button; inspect the current game capture'
+        if roi is None:
+            raise ValueError(message)
+        evidence = {'expected': [text], 'observed_count': len(words),
+                    'candidates': labels._nearby_candidates(observation, [text], roi)}
+        public = redact_diagnostics({'error': message, 'evidence': evidence})
+        raise labels.LabelMismatch(public['error'] + ' or use ui click coordinates', evidence=public['evidence'])
     vision.click_match(words[0])
     time.sleep(1)
+
+
+def attach_label_evidence(result, error):
+    """Expose clickword and assertion misses without publishing raw diagnostic OCR."""
+    if isinstance(error, labels.LabelMismatch):
+        details = {key: result[key] for key in ('error', 'before', 'last_observation') if key in result}
+        details['label_evidence'] = error.evidence or {}
+        public = redact_diagnostics({'run_id': result.get('run_id'), 'diagnostics': details})['diagnostics']
+        result.update(public, candidates=public['label_evidence'].get('candidates', []))

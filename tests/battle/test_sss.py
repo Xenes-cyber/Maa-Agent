@@ -97,7 +97,10 @@ class SssTests(CliTest):
         self.assertEqual(self.observe.call_args_list, [call(evidence_dir=folder, name=key) for key in ('before', 'after')])
         for key in ('before', 'after'):
             self.assertEqual(read_json(folder / f'{key}.json'), result[key])
-        self.assertEqual(read_json(folder / 'request.json'), {'context': result['context'], 'tasks': tasks, 'timeout': 600})
+        saved_request = read_json(folder / 'request.json')
+        self.assertEqual({k: v for k, v in saved_request.items() if k != 'owner'},
+                         {'context': result['context'], 'tasks': tasks, 'timeout': 600})
+        self.assertIsInstance(saved_request['owner']['pid'], int)
         self.assertEqual(read_json(folder / 'result.json'), result)
         self.assertEqual((result['executor'], result['game_result'], result['core_version']), ('completed', 'full_clear', 'fixture'))
         self.assertEqual(result['progress'], {'requested_runs': 2, 'completed_runs': 2, 'cleared_runs': 2,

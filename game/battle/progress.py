@@ -4,6 +4,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from ..config import write_json
+from ..execution.runner import process_owner
 
 
 def _now():
@@ -23,7 +24,7 @@ class ChainProgress:
         context = {'kind': 'advance-chain', 'manifest': str(Path(manifest).resolve())}
         self.result = {'run_id': self.folder.name, 'context': context, 'executor': 'running',
                        'progress': self.progress, 'completed': False, 'evidence_dir': str(self.folder), **plan.scope}
-        write_json(self.folder / 'request.json', {'context': context, 'preflight': plan.report()})
+        write_json(self.folder / 'request.json', {'context': context, 'preflight': plan.report(), 'owner': process_owner()})
         self.save()
 
     def save(self):

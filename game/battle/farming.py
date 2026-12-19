@@ -11,6 +11,7 @@ from ..execution import record_task_exception
 from ..execution.core import execute_core
 from ..execution.events import completion_events
 from ..execution.ownership import device_lock
+from ..execution.runner import process_owner
 
 
 def drop_targets(values):
@@ -82,7 +83,7 @@ def fight(settings, stage, times, series=0, drops=None, timeout=7200, *, from_cu
     result = {'run_id': run_id, 'executor': 'running', 'game_result': 'unknown',
               'context': context, 'evidence_dir': str(folder)}
     with device_lock(settings), retention_scope(settings.data / 'debug'):
-        write_json(folder / 'request.json', {'context': context, 'tasks': [{'type': 'Fight', 'params': params}]})
+        write_json(folder / 'request.json', {'context': context, 'tasks': [{'type': 'Fight', 'params': params}], 'owner': process_owner()})
         write_json(folder / 'result.json', result)
         try:
             from ..execution.cancellation import check_cancel

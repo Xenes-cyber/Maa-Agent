@@ -77,12 +77,12 @@ def _kind(result, folder):
 
 
 def _task(run_id):
-    folder = run_folder(run_id)
+    folder = run_folder(run_id, allow_prefix=True)
     if not folder.is_dir():
         raise NotFound('Unknown run')
     path = folder / 'result.json'
     result = config.read_json(path) if path.is_file() else {}
-    facts = explain(run_id)
+    facts = explain(folder.name)
     native = result.get('native')
     native = native if isinstance(native, dict) else {}
     version = result.get('core_version') or native.get('core_version')

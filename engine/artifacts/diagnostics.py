@@ -67,9 +67,9 @@ def _event(message, body, at, source):
 
 
 def _diagnostic_sources(run_id, log_dir, since, until):
-    if run_id:
+    if run_id is not None:
         from ..execution.runner import run_folder
-        folder = run_folder(run_id)
+        folder = run_folder(run_id, allow_prefix=True)
     elif log_dir is None:
         choices = sorted(RUNS.glob('*/result.json'), key=lambda p: p.stat().st_mtime, reverse=True)
         folder = None
@@ -201,8 +201,8 @@ def review_frames(run_id, since=0, until=None, limit=12, *, phase=None, time_bas
                   battle_start=None, leak_at=None):
     from ..execution.runner import run_folder
     from .timeline import select_frames
-    root = run_folder(run_id)
+    root = run_folder(run_id, allow_prefix=True)
     if not root.is_dir():
         raise ValueError('Unknown run')
-    return {'run_id': run_id, 'device_access': False,
+    return {'run_id': root.name, 'device_access': False,
             **select_frames(root, phase, time_base, since, until, limit, battle_start, leak_at)}

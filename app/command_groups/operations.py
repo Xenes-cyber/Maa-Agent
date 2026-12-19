@@ -11,6 +11,8 @@ def add_runs(sub):
     runs.add_argument('--reason')
     runs.add_argument('--kind')
     runs.add_argument('--active', action='store_true')
+    runs.add_argument('--alive-only', action='store_true',
+                      help='Exclude saved runs whose recorded owner process is no longer alive')
     runs.add_argument('--limit', type=int, default=20)
 
 
@@ -106,7 +108,7 @@ def dispatch(args):
             return True, archive_run(args.run_id, args.reason)
         if args.run_id:
             raise ValueError('runs list uses filters; use runs archive RUN_ID for a record change')
-        return True, list_runs(args.kind, args.active, args.limit)
+        return True, list_runs(args.kind, args.active, args.limit, alive_only=args.alive_only)
     if args.command == 'why':
         from ..artifacts.diagnostics import explain
         return True, explain(args.run_id, args.log_dir, args.since, args.until, args.limit)
