@@ -5,7 +5,6 @@ import subprocess
 import sys
 import threading
 import time
-from collections import deque
 from contextlib import ExitStack, suppress
 from pathlib import Path
 from uuid import uuid4
@@ -28,7 +27,7 @@ from ..device.state import stage_matches, verdict
 from ..errors import InterventionRequired, saved_error_code, task_error
 from . import TERMINAL_EXECUTORS, isolation, leases
 from .cancellation import check_cancel
-from .logio import ProcessLog, worker_log
+from .logio import ProcessLog, recent_log_lines, worker_log
 from .ownership import device_lock
 from .waiting import wait_for_change
 
@@ -353,16 +352,7 @@ def poll(run_id: str, *, wait: float = 0) -> Poll:
     if code := saved_error_code(result):
         result['error_code'] = code
     restore_evidence(result, folder)
-    candidates = [folder / 'cli.log'] + sorted(folder.glob('cli.[0-9]*.log'), reverse=True)
-    recent = []
-    for path in candidates:
-        try:
-            with path.open(encoding='utf-8-sig', errors='replace') as log:
-                recent = [line.rstrip('\r\n') for line in deque(log, maxlen=12 - len(recent))] + recent
-        except FileNotFoundError:
-            continue
-        if len(recent) == 12:
-            break
+    recent = recent_log_lines(folder)
     if recent:
         result['recent_events'] = recent
     result['evidence_dir'] = str(folder)

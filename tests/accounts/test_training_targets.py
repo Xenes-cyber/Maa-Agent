@@ -4,11 +4,14 @@ import tempfile
 import unittest
 from contextlib import nullcontext
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from maa_agent.accounts import account, roster, training
+from maa_agent.accounts import account, leveling, roster, training
 from maa_agent.config import Settings
-from maa_agent.device.labels import assertions
+from maa_agent.device.labels import assertions, matching
+from maa_agent.errors import InterventionRequired
+
+from tests.regression_helpers import word
 
 
 class AccountBoundaryTests(unittest.TestCase):
@@ -102,6 +105,27 @@ class AccountBoundaryTests(unittest.TestCase):
             self.assertEqual((archive / 'roster.json').read_text(encoding='utf-8'), old)
             self.assertEqual((archive / 'scan.json').read_text(encoding='utf-8'), 'previous scan')
 
+    def test_legacy_scan_with_equal_coverage_preserves_each_kind_of_binding(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(roster, 'file_lock', return_value=nullcontext()):
+            root = Path(directory)
+            log = root / 'scan.log'
+            log.write_text('OperBox: ' + json.dumps(self.scan([self.operator('a', level=1)])), encoding='utf-8')
+            path = root / 'roster.json'
+            for key in ('uid_masked', 'uid_sha256', 'verified_binding'):
+                with self.subTest(binding=key):
+                    old = {'account': {'key': 'current', key: 'bound', 'identity_verified': False},
+                           'operators': [self.operator('a', skill_level=7)]}
+                    path.write_text(json.dumps(old), encoding='utf-8')
+                    with self.assertRaisesRegex(InterventionRequired, 'sync-account'):
+                        roster.import_scan(log, root)
+                    self.assertEqual(json.loads(path.read_text(encoding='utf-8')), old)
+                    self.assertFalse((root / 'scan.json').exists())
+
+    def test_carried_binding_metadata_is_not_a_live_identity_check(self):
+        binding = {'uid_masked': '12****78', 'uid_sha256': 'bound'}
+        for previous in (binding, {**binding, 'identity_verified': False}):
+            self.assertIs(roster.account_metadata('current', previous)['identity_verified'], False)
+
     def test_sync_rejects_identity_loss_before_overwriting_account_files(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -131,6 +155,28 @@ class AccountBoundaryTests(unittest.TestCase):
 
 
 class TrainingTargetTests(unittest.TestCase):
+    def test_operator_identity_uses_the_whole_name_while_generic_labels_still_match(self):
+        for prefix, base in (('耀骑士', '临光'), ('麒麟R', '夜刀')):
+            with self.subTest(base=base):
+                parts = [word(prefix, (40, 450, 100, 35)), word(base, (142, 450, 70, 35))]
+                page = {'words': parts}
+                vision = Mock()
+                self.assertTrue(matching(page, [base], leveling.NAME_ROI))
+                with self.assertRaisesRegex(InterventionRequired, 'identity_not_verified'):
+                    training.confirm_identity(vision, page, base, leveling.NAME_ROI)
+                self.assertEqual(training.confirm_identity(vision, page, prefix + base, leveling.NAME_ROI),
+                                 {'method': 'complete_name', 'name': prefix + base})
+                vision.read_words.assert_not_called()
+                vision.read_words.return_value = parts
+                with self.assertRaisesRegex(InterventionRequired, 'identity_not_verified'):
+                    training.confirm_identity(vision, {'words': []}, base, leveling.NAME_ROI)
+                result = training.confirm_identity(vision, {'words': []}, prefix + base, leveling.NAME_ROI)
+                self.assertEqual(result['method'], 'regional_name')
+
+    def test_operator_name_with_a_separate_row_remains_readable(self):
+        page = {'words': [word('耀骑士', (40, 405, 100, 35)), word('临光', (142, 450, 70, 35))]}
+        self.assertEqual(training.confirm_identity(Mock(), page, '临光', leveling.NAME_ROI)['name'], '临光')
+
     def plan(self, kind='level', target=60):
         label = {'text': str(target), 'roi': [0, 0, 100, 100]}
         step = {'kind': kind, 'target': target, 'before': [{'text': 'page', 'roi': [0, 0, 100, 100]}],

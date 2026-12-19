@@ -73,7 +73,8 @@ class ChainProgressTests(CliTest):
             return {'executor': 'completed'}
 
         cleared = {'state': 'settlement', 'stars': 3}
-        self.vision.observe.side_effect = [{'state': 'formation'}, cleared, cleared, {'state': 'navigable_page'}] * 2
+        ready = self.vision.open_stage.return_value
+        self.vision.observe.side_effect = [ready, {'state': 'formation'}, cleared, cleared, {'state': 'navigable_page'}] * 2
         with patch.object(workflow, 'execute', side_effect=native):
             result = workflow.advance_chain(self.settings, manifest, skip_story=False)
         self.assertTrue(result['completed'], result)
@@ -89,7 +90,7 @@ class ChainProgressTests(CliTest):
 
     def test_cancelling_running_practice_never_starts_real_battle(self):
         manifest = self.battle()
-        self.vision.observe.return_value = {'state': 'formation'}
+        self.vision.observe.side_effect = [self.vision.open_stage.return_value, {'state': 'formation'}]
 
         def native(*args, **kwargs):
             parent = runs.list_runs(kind='advance-chain', active=True)['runs'][0]
@@ -108,7 +109,7 @@ class ChainProgressTests(CliTest):
         manifest = self.battle()
         self.save(manifest, [{'stage': '1-1', 'file': 'one.json'}, {'stage': '1-2', 'type': 'story'}])
         partial = {'state': 'settlement', 'stars': 2}
-        self.vision.observe.side_effect = [{'state': 'formation'}, partial, partial]
+        self.vision.observe.side_effect = [self.vision.open_stage.return_value, {'state': 'formation'}, partial, partial]
         with patch.object(workflow, 'execute', return_value={'executor': 'completed'}):
             result = workflow.advance_chain(self.settings, manifest, skip_story=False, practice_first=False)
         status, parent = self.invoke('poll', result['run_id'])
@@ -123,7 +124,7 @@ class ChainProgressTests(CliTest):
 
     def test_native_timeout_is_visible_after_the_chain_returns(self):
         manifest = self.battle()
-        self.vision.observe.return_value = {'state': 'formation'}
+        self.vision.observe.side_effect = [self.vision.open_stage.return_value, {'state': 'formation'}]
         with patch.object(workflow, 'execute', return_value={'executor': 'timed_out'}):
             result = workflow.advance_chain(self.settings, manifest, skip_story=False)
         status, parent = self.invoke('poll', result['run_id'])

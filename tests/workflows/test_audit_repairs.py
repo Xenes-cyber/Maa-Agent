@@ -17,6 +17,7 @@ from maa_agent.execution import core, ownership, runner
 from maa_agent.execution import native as native_core
 
 from maa_agent import cli
+from tests.regression_helpers import word
 
 
 class AuditRepairTests(unittest.TestCase):
@@ -266,7 +267,9 @@ class AuditRepairTests(unittest.TestCase):
         source = self.root / 'copilot.json'
         write_json(source, {'stage_name': 'map', 'actions': [{'type': 'SkillDaemon'}]})
         vision = Mock()
-        vision.open_stage.return_value = {'state': 'stage_ready', 'stage_text': ['1-7'], 'ap_cost': 6, 'sanity': 60}
+        vision.open_stage.return_value = {'state': 'stage_ready', 'stage_text': ['1-7'], 'ap_cost': 6, 'sanity': 60,
+                                          'words': [word('开始行动', (1090, 630, 150, 44))]}
+        vision.observe.return_value = vision.open_stage.return_value
         with patch.object(workflow, 'stage_ids', return_value={'map'}), patch.object(workflow, 'tap_text'), \
              patch.object(workflow, 'prepared_page', return_value={'state': 'formation'}), \
              patch.object(workflow, 'run_phase', return_value={'executor': 'completed', 'game_result': 'failed', 'after': {'state': 'failure'}}):

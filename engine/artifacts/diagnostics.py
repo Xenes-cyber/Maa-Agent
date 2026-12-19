@@ -6,6 +6,7 @@ from pathlib import Path
 
 from ..config import RUNS, read_json, write_json
 from ..contracts import Object
+from ..device.recognition.uid import redact_diagnostics
 from ..errors import NotFound
 from .log_reader import decode_callback, read_records, required_timestamp
 
@@ -187,13 +188,13 @@ def explain(run_id=None, log_dir=None, since=None, until=None, limit=100):
     if folder:
         for path in folder.rglob('failure-evidence.json'):
             evidence.append(read_json(path))
-    return {
+    return redact_diagnostics({
         'run_id': folder.name if folder else None,
         'window': {'since': start.isoformat() if start else None, 'until': end.isoformat() if end else None},
         'facts': facts, 'totals': totals, 'logs': files, 'bytes_read': total_bytes,
         'truncated': cut or malformed or any(n > limit for n in totals.values()),
         'evidence': evidence, 'device_access': False,
-    }
+    })
 
 
 def review_frames(run_id, since=0, until=None, limit=12, *, phase=None, time_base='executor',

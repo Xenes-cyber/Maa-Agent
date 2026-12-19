@@ -91,6 +91,36 @@ class CurrentStageFarmTests(IsolatedTest):
         self.assertEqual(result['progress']['goal_status'], 'unknown')
         self.assertEqual(result['executor'], 'error')
 
+    def test_a_wrong_receipt_overrides_counters_and_matching_drops_in_both_modes(self):
+        self.vision.observe.side_effect = None
+        self.vision.observe.return_value = {'state': 'stage_ready', 'stage_text': ['DS-8']}
+        for current in (False, True):
+            for mixed in (False, True):
+                native = self.native('DS-7')
+                if mixed:
+                    native['completion_events'].append(self.native()['completion_events'][-1])
+                with self.subTest(current=current, mixed=mixed), patch.object(farming, 'execute_core', return_value=native):
+                    result = farming.fight(self.settings, 'DS-8', 3, drops=['3001=3'], from_current_stage=current)
+                    progress = result['progress']
+                    self.assertEqual((result['executor'], result['native_executor']), ('error', 'completed'))
+                    self.assertEqual((progress['goal_status'], progress['completed_times']), ('unknown', 3))
+                    self.assertEqual(progress['settlements_observed'], int(mixed))
+                    self.assertIn('DS-7', progress['reason'])
+                    self.assertIn('stage_result_not_verified', result['error'])
+
+    def test_ordinary_fight_retains_the_counter_fallback_and_matching_receipts(self):
+        for receipt in (None, '', 'ds-8'):
+            native = self.native(receipt)
+            if receipt is None:
+                native['completion_events'].pop()
+            with self.subTest(receipt=receipt), patch.object(farming, 'execute_core', return_value=native):
+                self.vision.observe.side_effect = None
+                self.vision.observe.return_value = {'state': 'stage_ready'}
+                result = farming.fight(self.settings, 'DS-8', 3)
+                self.assertEqual(result['executor'], 'completed')
+                self.assertEqual(result['progress']['goal_status'], 'reached')
+                self.assertEqual(result['progress']['settlements_observed'], int(bool(receipt)))
+
     def test_current_stage_permission_is_an_explicit_boolean(self):
         with self.assertRaises(ValueError):
             farming.fight(self.settings, 'DS-8', 3, from_current_stage='false')

@@ -59,7 +59,7 @@ def _selection(account):
     return binding
 
 
-def inventory(key, source=None, home=None):
+def inventory(key, source=None, home=None, *, checked_at=None):
     from .account import account_folder
     path = Path(source) if source else account_folder(key) / 'depot.json'
     value = read_json(path)
@@ -67,22 +67,28 @@ def inventory(key, source=None, home=None):
         raise InterventionRequired('currency_evidence_required: use a complete depot observation for this account')
     items = value.get('items', {})
     observations = value.get('currency_observations', {})
+    depot_at = required_timestamp(value['observed_at'])
+    frame = None
     if home:
         frame = read_json(home)
         if frame.get('state') != 'home':
             raise InterventionRequired('currency_evidence_required: select a saved home observation')
-        observations = {**observations, 'after': frame.get('currency_observations', {})}
     counts, precision, details = {}, {}, {}
     for name, item in ITEMS.items():
-        count, precision[name], selected = inventory_reading(name, items.get(item), observations)
+        count, precision[name], selected = inventory_reading(
+            name, items.get(item), observations, depot_at=depot_at, checked_at=checked_at, home=frame)
         if selected:
             details[name] = selected
+        elif checked_at and depot_at <= checked_at:
+            raise InterventionRequired(f'currency_evidence_required: obtain a newer observation for {name}')
         if type(count) is not int or count < 0:
             raise InterventionRequired(f'currency_evidence_required: exact integer quantity for {name} ({item})')
         counts[name] = count
     stamp = max([value['observed_at'], *(row['observed_at'] for row in details.values() if row.get('observed_at'))], key=required_timestamp)
+    external = home is not None and any(row['observation_source'] == 'external_home' for row in details.values())
     result = {'account': key, 'observed_at': stamp, 'counts': counts, 'precision': precision, 'currency_details': details,
-              'source': str(path.resolve()), 'evidence': str(Path(home).resolve()) if home else value.get('evidence')}
+              'source': str(path.resolve()),
+              'evidence': str(Path(home).resolve()) if external and home is not None else value.get('evidence')}
     binding = isolation.active() or isolation.configured()
     if (not source and not home and binding and binding.account == key
             and value.get('verified_binding') == binding.fingerprint):
@@ -108,9 +114,8 @@ def check(key='current', source=None, originite=0, orundum=0, home=None):
         raise ValueError('Currency allowances require nonnegative integers')
     path = account_folder(key) / 'currency-record.json'
     previous = read_json(path)
-    current = inventory(key, source, home)
-    if required_timestamp(current['observed_at']) <= required_timestamp(previous.get('last_checked_at', previous['observed_at'])):
-        raise InterventionRequired('currency_evidence_required: obtain a newer depot observation before checking')
+    checked_at = required_timestamp(previous.get('last_checked_at', previous['observed_at']))
+    current = inventory(key, source, home, checked_at=checked_at)
     allowances = {'originite': originite, 'orundum': orundum}
     def bounds(row, name):
         count = row['counts'][name]

@@ -147,7 +147,8 @@ class PracticeTests(StrategyFixture):
     def test_no_input_on_missing_merged_unstable_or_wrong_stage_button(self):
         shifted = stage()
         shifted['words'][0]['box'][0] += 14
-        for pages in [[stage(practice='演习券')], [stage(practice='演习 开始行动')],
+        merged = stage(words=[word('演习 开始行动 -6', (954, 621, 300, 55))])
+        for pages in [[stage(practice='演习券')], [stage(practice='演习 开始行动')], [merged], [stage(), merged],
                       [stage(), stage(code='1-8')], [stage(), shifted],
                       [stage(difficulty='adverse')], [BATTLE], [FORM]]:
             with self.subTest(pages=pages):

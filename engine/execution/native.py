@@ -9,10 +9,13 @@ import os
 import threading
 import time
 from contextlib import ExitStack
+from io import BytesIO
 from pathlib import Path
 
 from ..artifacts.evidence import attach_evidence
+from ..artifacts.observations import masked_frame
 from ..config import option, project_path, write_json
+from ..device.recognition.uid import home_uid_rois
 from ..errors import ConfigurationError, EnvironmentFailure
 from .events import append_diagnostic, completion_event
 from .logio import text_log
@@ -378,7 +381,15 @@ class NativeSession:
         data = buffer.raw[:size]
         if not data.startswith(b'\x89PNG\r\n\x1a\n'):
             raise ValueError('MaaCore cached screenshot format requires inspection')
-        path.write_bytes(data)
+        import numpy as np
+        from PIL import Image
+
+        with Image.open(BytesIO(data), formats=('PNG',)) as cached:
+            if cached.size != (1280, 720):
+                raise ValueError('MaaCore cached screenshot requires a normalized 1280x720 frame for UID masking')
+            pixels = np.asarray(cached.convert('RGB'))
+        public = masked_frame(pixels, home_uid_rois())
+        Image.fromarray(public).save(path, format='PNG')
         return {'path': str(path.resolve()), 'observed_at': now(), 'source': 'maacore_cached_frame'}
 
     def _capture_failure(self, folder, since):

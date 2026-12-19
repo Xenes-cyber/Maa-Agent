@@ -6,7 +6,7 @@ from .. import config
 from ..accounts.account import checked_roster
 from ..artifacts import retention
 from ..device.actions import tap_text
-from ..device.state import button_matches, verdict
+from ..device.state import verdict
 from ..errors import InterventionRequired, task_error
 from ..execution import ownership
 from ..execution.cancellation import check_cancel
@@ -44,19 +44,7 @@ def _ready(vision, folder, retry, cancel):
     raise InterventionRequired('stage_not_verified: open the requested stage before practice')
 
 
-def _verify_button(page, code, difficulty):
-    workflow.verify_stage(page, code, difficulty)
-    if page.get('difficulty') is None and difficulty != 'standard':
-        raise InterventionRequired('difficulty_not_verified')
-    words = button_matches(page.get('words', []), '演习')
-    if len(words) != 1 or ''.join(words[0]['text'].split()) != '演习' or words[0].get('score', 0) < .85:
-        raise InterventionRequired('practice_button_not_verified')
-    # Reject a merged OCR box or an ambiguous target over the real Start action.
-    start = button_matches(page['words'], '开始行动')
-    x, _, width, _ = words[0]['box']
-    if len(start) != 1 or x + width >= start[0]['box'][0] or x + width / 2 > 1080:
-        raise InterventionRequired('practice_button_not_verified: no separate Start button')
-    return words[0]['box']
+_verify_button = workflow.verify_stage_button
 
 
 def _verify_account(context, roster):
@@ -67,14 +55,10 @@ def _verify_account(context, roster):
 def _enter(settings, vision, folder, context, roster, internal, retry, cancel):
     code, difficulty = context['expected_stage'], context['difficulty']
     page = _ready(vision, folder, retry, cancel)
-    first = _verify_button(page, code, difficulty)
     if internal not in copilot.stage_ids(settings, code, observation=page, difficulty=difficulty):
         raise InterventionRequired('stage_id_not_verified')
-    check_cancel(cancel)
-    confirm = vision.observe(evidence_dir=folder, name='confirm')
-    second = _verify_button(confirm, code, difficulty)
-    if any(abs(a - b) > 6 for a, b in zip(first, second, strict=True)):
-        raise InterventionRequired('practice_button_not_verified: position changed')
+    confirm = workflow.confirm_stage_button(settings, vision, folder, page, {**context, 'stage_id': internal},
+                                            '演习', cancel)
     _verify_account(context, roster)
     check_cancel(cancel)
     tap_text(vision, confirm, '演习')

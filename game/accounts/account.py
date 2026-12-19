@@ -298,6 +298,8 @@ def sync_account(settings, key='current', refresh=False, timeout=1800):
                 if latest_binding != binding or (binding and identity.resolve_uid_roi(binding=binding) != uid_roi):
                     raise InterventionRequired('identity_not_verified: account binding changed during sync')
                 current = merge_roster(operators, catalog, previous, key)
+                if binding is not None and 'uid_masked' in current['account']:
+                    current['account']['identity_verified'] = True
                 current['evidence'] = {'events': str(folder / 'events.jsonl'),
                                        'completion_events': str(folder / 'native-result.json')}
                 inventory = {'schema_version': 1, 'account': key, 'observed_at': current['observed_at'],

@@ -80,6 +80,58 @@ class McpTests(CliTest):
         self.assertIsNone(image)
         self.load.assert_not_called()
 
+    def test_cli_and_mcp_hide_uids_in_log_lines_callbacks_and_failure_evidence(self):
+        from maa_agent.execution import runner
+
+        self.replace(runner, 'RUNS', self.root)
+        run_id, digits, stamp = 'abc123456def', '87654321', '2026-12-17T08:00:00.123456+00:00'
+        folder = self.root / run_id
+        self.save(folder / 'result.json', {
+            'run_id': run_id, 'context': {}, 'executor': 'failed', 'event_count': 654321,
+            'error': 'OCR ' + digits, 'events': [{'body': {'text': digits}}], 'observed_at': stamp})
+        self.save(folder / 'failure-evidence.json', {
+            'capture_error': 'UID: ' + digits, 'shot_now': {'note': 'OCR ' + digits, 'observed_at': stamp},
+            'diagnostics': {'words': [word('ID:8765', (50, 610, 80, 30)), word('4321', (132, 610, 80, 30))]}})
+        lines = [f'[{stamp}] [ERR] text: UID: {digits}, rect: [20,610,100,24]',
+                 f'[ERR] screencap failed UID: {digits}', f'[ERROR] OCR 8765-4321 run_id={run_id} count=654321']
+        (folder / 'cli.log').write_text('\n'.join(lines), encoding='utf-8')
+        callbacks = [
+            {'message': 20001, 'body': {'subtask': 'ProcessTask', 'cur_task': 'OCR ' + digits,
+                'details': {'task': 'Loading ' + digits, 'action': 'ID: ' + digits, 'result': {'text': digits}}}},
+            {'message': 10001, 'body': {'taskchain': 'chain ' + digits, 'run_id': run_id, 'count': 654321}},
+            {'message': 20000, 'body': {'what': digits, 'uid': int(digits)}}]
+        (folder / 'events.jsonl').write_text('\n'.join(json.dumps({**row, 'observed_at': stamp}) for row in callbacks),
+                                             encoding='utf-8')
+        for name in ('poll', 'why'):
+            with self.subTest(tool=name):
+                status, cli_result = self.invoke(name, run_id)
+                self.assertEqual(status, 0, cli_result)
+                mcp_result, image = self.tools.call(name, {'run_id': run_id})
+                self.assertIsNone(image)
+                self.assertEqual(cli_result, mcp_result)
+                encoded = json.dumps(cli_result)
+                self.assertNotIn(digits, encoded)
+                self.assertNotIn('8765-4321', encoded)
+                self.assertIn('****', encoded)
+                self.assertEqual(cli_result['run_id'], run_id)
+                if name == 'poll':
+                    self.assertEqual(cli_result['observed_at'], stamp)
+                    self.assertEqual(cli_result['event_count'], 654321)
+                    self.assertIn(stamp, cli_result['recent_events'][0])
+                    self.assertIn(f'run_id={run_id} count=654321', cli_result['recent_events'][-1])
+                    self.assertEqual(cli_result['handoff']['evidence']['cli.log'], str(folder / 'cli.log'))
+                else:
+                    facts = cli_result['facts']
+                    for key in ('ocr', 'screencap_failures', 'errors', 'tried', 'steps', 'last_match', 'taskchains', 'waits'):
+                        self.assertIn('****', json.dumps(facts[key]), key)
+                    self.assertEqual(facts['steps'][0]['at'], stamp)
+                    self.assertEqual(facts['taskchains'][0]['body']['count'], 654321)
+                    self.assertEqual(facts['taskchains'][0]['body']['run_id'], run_id)
+                    self.assertIn(run_id, facts['steps'][0]['source']['path'])
+                    self.assertIn('****', cli_result['evidence'][0]['shot_now']['note'])
+        self.load.assert_not_called()
+        self.vision.assert_not_called()
+
     def test_home_uses_a_masked_copy_of_the_recognized_frame_even_with_full_ocr(self):
         digits = '1' * 10
         source = {'state': 'home', 'screenshot': 'ignore.png', 'recognized_text': 'ID:\n' + digits,
@@ -103,6 +155,7 @@ class McpTests(CliTest):
     def test_mcp_masks_home_overlay_and_degraded_unknown_frames_even_after_ocr_redaction(self):
         digits = '1' * 10
         cases = (
+            ('unknown_empty', {'state': 'unknown', 'words': []}),
             ('quick_menu', {'state': 'quick_menu', 'recognized_text': '首页\n收起\nID:' + digits,
                             'words': [word('首页', (30, 120, 60, 25)), word('ID:' + digits, (30, 615, 180, 24))]}),
             ('unknown_raw', {'state': 'unknown', 'recognized_text': digits,
@@ -133,6 +186,20 @@ class McpTests(CliTest):
                     image.copy.return_value.__setitem__.assert_any_call((slice(300, 350), slice(400, 600)), 0)
                     if label == 'unknown_extending_box_preredacted':
                         image.copy.return_value.__setitem__.assert_any_call((slice(620, 642), slice(278, 438)), 0)
+
+    def test_empty_ocr_is_masked_before_the_image_pipeline_receives_crop_and_deduplication_options(self):
+        self.current.observe.return_value = {'state': 'unknown', 'words': []}
+        source = self.current.last_image = MagicMock()
+        options = {'image': True, 'roi': [400, 300, 200, 50], 'max_width': 100, 'deduplicate': True}
+        with patch.dict(os.environ, MAA_AGENT_VERIFIED_UID_ROI='400,300,200,50'), \
+                patch.object(self.tools, '_image', return_value=b'png') as output:
+            self.tools.call('verify', options)
+        masked, request, _ = output.call_args.args
+        self.assertEqual(request, options)
+        self.assertIs(masked, source.copy.return_value)
+        masked.__setitem__.assert_any_call((slice(610, 662), slice(20, 300)), 0)
+        masked.__setitem__.assert_any_call((slice(300, 350), slice(400, 600)), 0)
+        source.__setitem__.assert_not_called()
 
     def test_mcp_real_vision_observe_masks_two_pass_settlement_uid_and_4token_split_png(self):
         class Frame:

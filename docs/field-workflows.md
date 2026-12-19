@@ -96,6 +96,8 @@ python -m maa_agent ui batch data/plans/inspect.json --compact
 
 对账优先选择精确主页读数。例如 Depot 为 94000、主页为 94208 时，以 94208 作为高精度记录。取整读数通过区间表达；精度较低的后续扫描保留较早的精确值，并报告 `precision_limited`，后续取得精确读数再核对几十或几百玉的变化。
 
+`--home-observation` 按源石和合成玉分别核对时间。外部画面与币种读数都要晚于上次对账，并且至少与本次仓库及对应的扫描后读数一样新。比如仓库扫描后已读到 8 颗源石，旧截图里的 10 颗会被忽略。
+
 ```powershell
 python -m maa_agent guard record --account current
 python -m maa_agent guard check --account current --home-observation .runtime/observations/HOME.json

@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from maa_agent.battle import copilot, workflow
 from maa_agent.battle.copilot import copilot_request
 from maa_agent.device.recognition.prompts import modal_target
 from maa_agent.device.recognition.roguelike import possible_formation
@@ -48,7 +49,7 @@ class StateTests(unittest.TestCase):
         vision.recognize = Mock(return_value=SimpleNamespace(raw_detail={'all': home + digits + [word('42', 1100, 30)]}))
         vision.currency_retry_missing = True
         vision.read_words = Mock(side_effect=lambda roi, **kw: digits[1:] if roi[0] == 876 else [])
-        with patch('maa_agent.device.vision.save_observation') as save:
+        with patch('maa_agent.device.vision.save_public_observation') as save:
             for persist, detail in ((False, 'state'), (False, 'full'), (True, 'full')):
                 with self.subTest(persist=persist, detail=detail):
                     page = vision.observe(persist, detail=detail, evidence_dir=Path('.'), maintain_cache=False)
@@ -268,6 +269,45 @@ class StateTests(unittest.TestCase):
         self.assertEqual(evidence[0]['text'], 'ZX-1')
         self.assertEqual(evidence[0]['source_text'], 'ZX—|')
         self.assertEqual(words[0]['text'], 'ZX—|')
+
+    @patch.dict('sys.modules', {'maa.pipeline': SimpleNamespace(JOCR=dict)})
+    def header_page(self, full, regional, maps):
+        vision = Vision.__new__(Vision)
+        vision.templates, vision._stage_metadata = {}, maps
+        vision.controller = Mock()
+        vision.controller.post_screencap.return_value = Mock(done=True, succeeded=True,
+                                                          get=lambda: SimpleNamespace(shape=(720, 1280, 3)))
+        ready = [word('地图', 1000, 300), word('开始行动 -6', 1090, 630, 170), word('87/135', 1000, 20, 160)]
+        vision.recognize = Mock(side_effect=[SimpleNamespace(raw_detail={'all': words})
+                                             for words in (ready + full, regional)])
+        return vision.observe(save=False, maintain_cache=False)
+
+    def test_regional_difficulty_precedes_header_normalization_and_conflicts_stop_both_modes(self):
+        maps = [{'code': '10-1', 'stageId': key} for key in ('main_10-01', 'tough_10-01')]
+        adverse = [word('磨难OPERATION10-1', 800, 75, 235)]
+        page = self.header_page([], adverse, maps)
+        self.assertEqual(page['difficulty'], 'adverse')
+        self.assertTrue(stage_matches('10-1', page['stage_text']))
+        self.assertEqual(copilot.stage_ids(None, '10-1', observation=page, maps=maps), {'tough_10-01'})
+        workflow.verify_stage(page, '10-1', 'adverse')
+        with self.assertRaisesRegex(ValueError, 'difficulty_mismatch'):
+            workflow.verify_stage(page, '10-1', 'standard')
+        for full, regional in (([word('险地作战')], adverse), (adverse, [word('标准环境')])):
+            conflict = self.header_page(full, regional, maps)
+            self.assertEqual(conflict['difficulty'], 'conflict')
+            for mode in ('standard', 'adverse'):
+                with self.assertRaisesRegex(ValueError, 'difficulty_not_verified'):
+                    workflow.verify_stage(conflict, '10-1', mode)
+                with self.assertRaisesRegex(ValueError, 'difficulty_not_verified'):
+                    copilot.stage_ids(None, '10-1', observation=conflict, difficulty=mode, maps=maps)
+
+    def test_regional_event_title_remains_available_for_same_code_disambiguation(self):
+        maps = [{'code': 'DS-1', 'name': '小仙女', 'stageId': 'act56side_01'},
+                {'code': 'DS-1', 'name': '午间休息！', 'stageId': 'act1dp_s01'}]
+        page = self.header_page([word('DS-1')], [word('午间休息！', y=120)], maps)
+        self.assertEqual(copilot.stage_ids(None, 'DS-1', observation=page, maps=maps), {'act1dp_s01'})
+        with self.assertRaisesRegex(ValueError, 'visible title'):
+            copilot.stage_ids(None, 'DS-1', activity='act56side', observation=page, maps=maps)
 
     def test_metadata_resolves_stylized_code_without_activity_constants(self):
         metadata = [{'code':'AB-10','name':'Example title'}]

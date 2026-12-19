@@ -47,21 +47,28 @@ def slot_names(words):
     """Combine repeated full-frame and regional reads within the same card."""
     cards = {}
     regional = set()
+    uncertain = set()
     for word in words:
         if word.get('source') == 'formation_unknown_slot_ocr' and word.get('score', 0) < .8 and word['text'].strip():
             regional.add(word['text'])
             continue
-        if word.get('score', 0) < .7 or not (name := card_name(word['text'])):
+        if not (name := card_name(word['text'])):
             continue
         number = word.get('formation_slot')
         if number is None and word.get('box'):
             x, y, w, h = word['box']
             number = next((n for n, _, (left, top, width, height) in cells()
                            if left <= x + w / 2 < left + width and top <= y + h / 2 < top + height), None)
-        if number is not None:
+        if number is not None and word.get('score', 0) < .7:
+            # An LV marker confirms occupancy, not the identity of a partially read name.
+            uncertain.add(number)
+            regional.add(name)
+        elif number is not None:
             cards.setdefault(number, set()).add(name)
         elif word.get('source') in ('formation_name_region', 'formation_unknown_slot_ocr'):
             regional.add(name)
+    for number in uncertain:
+        cards.pop(number, None)
     # A joined line supersedes individual OCR fragments on that same card.
     for number, names in cards.items():
         cards[number] = {name for name in names if not any(name != full and name in full for full in names)}

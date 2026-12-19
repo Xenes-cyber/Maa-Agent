@@ -159,12 +159,16 @@ class WorkflowTests(unittest.TestCase):
         source.write_text(json.dumps([{'stage': stage, 'file': f'{name}.json'}
                                       for name, stage in zip('abc', ('17-13', '17-14', '17-15'), strict=True)]))
         vision = Mock()
-        vision.observe.return_value = {'state': 'formation'}
         def opened(stage, *, cancel_paths):
             self.assertEqual(cancel_paths[0].name, 'cancel')
             cost = {'17-13': 21, '17-14': 0, '17-15': 24}[stage]
-            return {'state': 'stage_ready', 'stage_text': [stage], 'ap_cost': cost, 'sanity': 100,
-                    'difficulty': 'standard', 'words': [] if cost == 0 else [word('演习')], 'screenshot': None}
+            buttons = [word('开始行动', 1090, 630, 150, .95)]
+            if cost:
+                buttons.append(word('演习', 940, 630, 80, .95))
+            page = {'state': 'stage_ready', 'stage_text': [stage], 'ap_cost': cost, 'sanity': 100,
+                    'difficulty': 'standard', 'words': buttons, 'screenshot': None}
+            vision.observe.side_effect = [page, {'state': 'formation'}]
+            return page
         vision.open_stage.side_effect = opened
         phase = {'executor': 'completed', 'game_result': 'full_clear', 'after': {'state': 'settlement', 'stars': 3}}
         with patch.object(workflow, 'device_lock', return_value=nullcontext()), \

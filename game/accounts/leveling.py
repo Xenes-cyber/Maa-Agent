@@ -34,12 +34,13 @@ def selection_values(observation, roi):
               for match in [re.fullmatch(r'(?:LV[.\s]*)?(\d{1,2})', word['text'].replace(' ', ''), re.I)] if match}
 
 
+def _selection_readings(observation):
+    return selection_values(observation, TARGET_ROI) | selection_values(observation, WHEEL_ROI)
+
+
 def selected_level(observation):
-    left, wheel = selection_values(observation, TARGET_ROI), selection_values(observation, WHEEL_ROI)
-    if left and wheel and left != wheel:
-        return None
-    values = left or wheel
-    return values.pop() if len(values) == 1 else None
+    values = _selection_readings(observation)
+    return next(iter(values)) if len(values) == 1 else None
 
 
 def maximum_level(observation):
@@ -63,18 +64,21 @@ def text_target(observation, text, roi):
 
 
 def read_selection(vision, observation):
-    value = selected_level(observation)
-    if value is not None:
-        return value
+    readings = _selection_readings(observation)
+    if len(readings) == 1:
+        return next(iter(readings))
+    # Missing text can be filled in. Contradictory text needs two agreeing regional reads.
+    options = {'image': vision.last_image} if getattr(vision, 'last_image', None) is not None else {}
     for contrast in (False, True):
-        options = {'image': vision.last_image} if getattr(vision, 'last_image', None) is not None else {}
         words = vision.read_words(TARGET_ROI, contrast=contrast, **options)
-        x, y, width, height = TARGET_ROI
-        outside = [w for w in observation.get('words', [])
-                   if not (x <= w['box'][0] < x + width and y <= w['box'][1] < y + height)]
-        value = selected_level({'words': outside + words})
-        if value is not None:
-            return value
+        target = selection_values({'words': words}, TARGET_ROI)
+        if len(target) != 1:
+            continue
+        if len(readings) > 1:
+            center = vision.read_words(WHEEL_ROI, contrast=contrast, **options)
+            if selection_values({'words': center}, WHEEL_ROI) != target:
+                continue
+        return next(iter(target))
     raise InterventionRequired('level_selection_not_verified: inspect the target-level field before confirming')
 
 

@@ -3,7 +3,7 @@ import json
 import sys
 from uuid import uuid4
 
-from .artifacts.observations import compact, protect_home
+from .artifacts.observations import compact, public_frame
 from .battle.copilot import copilot_request
 from .config import RUNS, Settings, option, read_json
 from .contracts import Failure
@@ -132,7 +132,7 @@ def _device_command(args):
         # Read-only capture can run while our CLI worker is active.
         vision = Vision(settings, readonly=True)
         result = vision.observe(save=False) if getattr(args, 'no_save', False) else vision.observe()
-        result, _ = protect_home(result)
+        result, _ = public_frame(vision, result)
         if args.command == 'verify':
             result['outcome'] = verdict(result, args.expected_kills)
         return result
@@ -143,7 +143,7 @@ def _device_command(args):
             return vision.open_stage(args.code)
         home = vision.home()
         if args.command != 'annihilation':
-            return protect_home(home)[0]
+            return public_frame(vision, home)[0]
         folder = RUNS / 'navigation' / uuid4().hex
         task = {'tasks': [{'type': 'Custom', 'params': {'task_names': [name]}}
                           for name in ('Terminal-Entry', 'Annihilation')]}
@@ -165,9 +165,10 @@ def _entry_command(args):
         result = poll(args.run_id, wait=args.wait)
         if args.observe:
             from .device.vision import Vision
-            current = Vision(Settings.load(), readonly=True).observe()
+            vision = Vision(Settings.load(), readonly=True)
+            current = vision.observe()
             current['outcome'] = verdict(current, result['handoff']['context'].get('expected_kills', 400))
-            result['current_observation'] = protect_home(current)[0]
+            result['current_observation'] = public_frame(vision, current)[0]
         return result
     if args.command == 'cancel':
         request_cancel(run_folder(args.run_id))

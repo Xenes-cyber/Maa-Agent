@@ -21,6 +21,18 @@ class NativePublicationTests(IsolatedTest):
     def receive_settlement(self, index=1):
         self.session._receive(20003, json.dumps(settlement(index)['body']).encode(), None)
 
+    def test_missing_or_invalid_native_image_retains_the_reason_without_writing_raw_bytes(self):
+        self.session.lib = Mock()
+        for size, reason in ((0, 'unavailable'), (5, 'format')):
+            with self.subTest(size=size):
+                self.session.lib.AsstGetImage.return_value = size
+                result = self.session._capture_failure(self.root, '2026-12-17T08:00:00Z')
+                self.assertIsNone(result['shot_now'])
+                self.assertIn(reason, result['capture_error'])
+                saved = json.loads((self.root / 'failure-evidence.json').read_text(encoding='utf-8'))
+                self.assertEqual(saved['capture_error'], result['capture_error'])
+                self.assertFalse((self.root / 'failure.png').exists())
+
     def test_callback_updates_facts_and_dirty_flag(self):
         with patch.object(native_core, 'write_json', side_effect=OSError('publication fixture error')) as publish:
             self.receive_settlement()

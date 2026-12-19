@@ -94,7 +94,8 @@ python -m maa_agent copilot adapt data/copilots/17-3-adapted.json --output data/
 python -m maa_agent advance-stage 17-3 data/copilots/17-3-adapted.json
 ```
 
-流程会核对地图内部 ID、完整关卡编号、可识别的难度、当前理智与消耗；进入演习、核验结算三星，再重新检查关卡与理智并进入实战。
+流程会核对地图内部 ID、完整关卡编号、可识别的难度、当前理智与消耗。演习和实战各自用两帧确认目标按钮位置稳定，遇到按钮合并、重叠或难度读数冲突时停止。
+结算星级变化时，须连续两帧一致才采信。演习三星后，重新核对地图内部 ID、关卡与理智再进入实战。
 执行参数固定关闭理智药。剧情确认结合明确弹窗与官方勾选图标模板识别；战中 LOG 对话页按已识别的剧情控件或正文推进。
 未知状态、执行失败或演习结果待确认时，流程停止并返回具体证据路径。
 
@@ -106,7 +107,7 @@ python -m maa_agent advance-stage 17-3 data/copilots/17-3-adapted.json
 - `--difficulty adverse`：明确选择险地；作业难度字段由 Agent 另行核对和调整。
 - `--no-formation`：沿用当前编队；默认自动编队使用第 4 编队。
 - `--no-skip-story`：由你处理剧情。
-- `--activity act56side` / `--stage-id act56side_01`：绑定本次活动或精确内部 ID。多义代号也可结合画面上的中文标题唯一定位。
+- `--activity act56side` / `--stage-id act56side_01`：绑定本次活动或精确内部 ID。画面标题能唯一定位到另一关时停止；标题缺失时沿用指定的选择。
 - `--reuse-practice-formation`：同一关演习三星后，核对第 4 编队、人数与完整干员名单，再省去实战重复编队；证据待确认时重新编队，并在结果中说明原因。
 
 演习结算与关间衔接使用公共返回流程：等待加载结束，处理剧情和已识别的奖励弹窗，再进入已确认的地图或关卡页。

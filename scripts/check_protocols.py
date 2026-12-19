@@ -39,6 +39,9 @@ def synthetic_server():
                 digits = '1' * 10
                 self.last_image[610:662, 20:300] = 123
                 self.last_image[300:350, 400:600] = 200
+                if self.count >= 17:
+                    return {'state': 'unknown', 'observed_at': '2026-12-13T00:00:00Z',
+                            'screenshot': None, 'words': [], 'recognized_text': ''}
                 return {'state': 'home', 'observed_at': '2026-12-13T00:00:00Z', 'screenshot': None,
                         'recognized_text': 'ID:\n' + digits, 'words': [{'text': digits, 'box': [410, 310, 150, 25]}]}
             return {'observed_at': '2026-12-13T00:00:00Z', 'screenshot': None,
@@ -125,6 +128,12 @@ async def check_server(root, *, synthetic):
                 with Image.open(io.BytesIO(base64.b64decode(response.content[1].data))) as decoded:
                     assert decoded.getpixel((20, 610)) == decoded.getpixel((599, 349)) == (0, 0, 0)
                     assert decoded.getpixel((399, 300)) == (92, 52, 12)
+            for name, roi in (('observe', [20, 610, 280, 52]), ('verify', [400, 300, 200, 50])):
+                response = await client.call_tool(name, {'image': True, 'full': True, 'roi': roi, 'max_width': roi[2] // 2})
+                assert not response.isError and response.structuredContent['state'] == 'unknown'
+                assert response.structuredContent['words'] == []
+                with Image.open(io.BytesIO(base64.b64decode(response.content[1].data))) as decoded:
+                    assert decoded.size == (roi[2] // 2, roi[3] // 2) and decoded.getbbox() is None
         else:
             result = await client.call_tool('poll', {'run_id': 'abc', 'wait': 1})
             assert not result.isError and result.structuredContent['game_result'] == 'failed', result.content
@@ -153,11 +162,11 @@ def check_home_evidence(root):
             with Image.open(root / f'{state}.png') as decoded:
                 assert np.array_equal(decoded, expected)
 
-    # Real numpy/PIL two-pass check: Vision.observe(save=False) -> protect_home(..., last_image) -> decoded PNG.
+    # Real numpy/PIL check: one frame supplies both OCR and the outgoing PNG.
     from types import SimpleNamespace
     from unittest.mock import Mock
 
-    from maa_agent.artifacts.observations import protect_home
+    from maa_agent.artifacts.observations import public_frame
     from maa_agent.device.vision import Vision
     from maa_agent.operations.mcp import png_bytes
 
@@ -191,10 +200,63 @@ def check_home_evidence(root):
         ):
             vision.recognize = Mock(return_value=SimpleNamespace(raw_detail={'all': ocr_words}))
             observed = vision.observe(save=False, maintain_cache=False)
-            _, frame = protect_home(observed, vision.last_image, extra_masks=vision.last_mask_boxes)
+            _, frame = public_frame(vision, observed, include_image=True)
             with Image.open(io.BytesIO(png_bytes(frame))) as decoded:
                 assert decoded.getpixel(probe) == expected_rgb
             assert np.all(pixels == (10, 50, 90))
+
+    with patch.dict('sys.modules', {'maa.pipeline': SimpleNamespace(JOCR=dict)}), \
+            patch.dict(os.environ, MAA_AGENT_VERIFIED_UID_ROI='400,300,200,50'), \
+            patch('maa_agent.artifacts.retention.retention_checkpoint'):
+        vision.recognize = Mock(return_value=SimpleNamespace(raw_detail={'all': []}))
+        observed = vision.observe(evidence_dir=root, name='empty-ocr', maintain_cache=False)
+        assert observed['state'] == 'unknown' and observed['words'] == []
+        expected = pixels[:, :, ::-1].copy()
+        expected[610:662, 20:300] = expected[300:350, 400:600] = 0
+        with Image.open(observed['screenshot']) as decoded:
+            assert np.array_equal(decoded, expected)
+        _, frame = public_frame(vision, observed, include_image=True)
+        with Image.open(io.BytesIO(png_bytes(frame))) as decoded:
+            assert np.array_equal(decoded, expected)
+        assert vision.last_image is pixels and np.all(pixels == (10, 50, 90))
+
+
+def check_native_capture(root):
+    import ctypes
+    from types import SimpleNamespace
+
+    import numpy as np
+    from maa_agent.execution.native import NativeSession
+
+    def capture(name, data):
+        folder = root / name
+        folder.mkdir()
+        session = NativeSession(SimpleNamespace(data=root), folder)
+
+        def get_image(handle, buffer, size):
+            assert len(data) <= size
+            ctypes.memmove(buffer, data, len(data))
+            return len(data)
+
+        session.lib = SimpleNamespace(AsstGetImage=get_image)
+        result = session._capture_failure(folder, '2026-12-17T00:00:00Z')
+        return result, folder / 'failure.png'
+
+    rgb = np.full((720, 1280, 3), (41, 83, 127), dtype=np.uint8)
+    encoded = io.BytesIO()
+    Image.fromarray(rgb).save(encoded, format='PNG')
+    with patch.dict(os.environ, MAA_AGENT_VERIFIED_UID_ROI='400,300,200,50'):
+        result, path = capture('native', encoded.getvalue())
+    assert result['shot_now']['path'] == str(path.resolve()) and 'capture_error' not in result
+    expected = rgb.copy()
+    expected[610:662, 20:300] = expected[300:350, 400:600] = 0
+    with Image.open(path) as decoded:
+        assert np.array_equal(decoded, expected)
+    small = io.BytesIO()
+    Image.new('RGB', (640, 360), 'white').save(small, format='PNG')
+    for name, data in (('truncated', encoded.getvalue()[:24]), ('unnormalized', small.getvalue())):
+        result, path = capture(name, data)
+        assert result['shot_now'] is None and result['capture_error'] and not path.exists()
 
 
 def check_schemas(root):
@@ -334,6 +396,7 @@ async def check():
                                                      'run_id': 'abc', 'settlements': [{'body': {}}]}), encoding='utf-8')
         check_schemas(root)
         check_home_evidence(root)
+        check_native_capture(root)
         async with asyncio.timeout(60):
             await check_server(root, synthetic=False)
             await check_server(root, synthetic=True)

@@ -12,7 +12,7 @@ from contextlib import redirect_stdout, suppress
 from dataclasses import dataclass
 from functools import partial
 
-from ..artifacts.observations import compact, protect_home
+from ..artifacts.observations import compact, public_frame
 from ..config import Settings
 from ..contracts import ImageInfo
 from ..device.recognition.uid import redact_uid_text
@@ -164,13 +164,7 @@ class ReadOnlyTools:
                 self._vision = Vision(settings, readonly=True)
                 self._key = key
             result = self._vision.observe(save=False, maintain_cache=False)
-            raw_masks = getattr(self._vision, 'last_mask_boxes', ())
-            extra_masks = raw_masks if isinstance(raw_masks, (list, tuple)) else ()
-            result, frame = protect_home(
-                result,
-                self._vision.last_image if args.get('image') else None,
-                extra_masks=extra_masks,
-            )
+            result, frame = public_frame(self._vision, result, include_image=args.get('image', False))
             if name == 'verify':
                 result['outcome'] = verdict(result, args.get('expected_kills', 400))
             image = self._image(frame, args, result) if args.get('image') else None

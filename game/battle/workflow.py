@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from ..artifacts.retention import retain_observation, retention_scope
 from ..config import RUNS, write_json
-from ..device.actions import tap_text
+from ..device.actions import stage_button, tap_text
 from ..device.state import button_matches, formation_counts, stage_matches, verdict
 from ..errors import InterventionRequired, task_error
 from ..execution.cancellation import check_cancel
@@ -180,10 +180,28 @@ def settle(vision, folder, skip_story, seconds=90, *, save_auto_deploy=False, ca
     check_cancel(cancellations)
     final = vision.observe(evidence_dir=folder, name='after')
     check_cancel(cancellations)
+    frames = [after, final]
+    settlement = ('settlement', 'auto_deploy_save_prompt')
+    if (after['state'] in settlement and final['state'] in settlement
+            and after.get('stars') != final.get('stars')):
+        # Let an animation finish, but never promote a single flickering frame to a clear.
+        for _ in range(3):
+            time.sleep(.3)
+            check_cancel(cancellations)
+            final = vision.observe(evidence_dir=folder, name='after')
+            check_cancel(cancellations)
+            frames.append(final)
+            if final['state'] == 'failure':
+                break
+            if (final['state'] in settlement and final.get('stars') in (2, 3)
+                    and frames[-2]['state'] in settlement and final['stars'] == frames[-2].get('stars')):
+                break
+        else:
+            raise InterventionRequired('settlement_stars_not_verified: inspect the changing star readings')
     # Failure ends the wait, but the banner can fade before the retained frame.
-    failure = next((frame for frame in (after, final) if frame['state'] == 'failure'), None)
+    failure = next((frame for frame in frames if frame['state'] == 'failure'), None)
     if failure:
-        conflict = any(frame.get('stars') in (2, 3) for frame in (after, final))
+        conflict = any(frame.get('stars') in (2, 3) for frame in frames)
         final = {**final, 'failure_observed': True, 'failure_evidence': failure,
                  'settlement_conflict': conflict, 'outcome': 'unknown' if conflict else 'failed'}
     elif final['state'] == 'auto_deploy_save_prompt':
@@ -225,8 +243,38 @@ def verify_stage(observation, code, difficulty):
     if observation['state'] != 'stage_ready' or not stage_matches(code, observation.get('stage_text', [])):
         raise InterventionRequired(f'stage_not_verified: expected {code}')
     actual = observation.get('difficulty')
+    if actual == 'conflict':
+        raise InterventionRequired('difficulty_not_verified: the stage header readings disagree')
     if actual is not None and actual != difficulty:
         raise ValueError(f'difficulty_mismatch: expected {difficulty}, observed {actual}')
+
+
+def verify_stage_button(page, code, difficulty, text='演习'):
+    verify_stage(page, code, difficulty)
+    if text == '演习' and page.get('difficulty') is None and difficulty != 'standard':
+        raise InterventionRequired('difficulty_not_verified')
+    return stage_button(page, text)['box']
+
+
+def _verify_bound_stage(settings, page, context):
+    code, internal = context['expected_stage'], context['stage_id']
+    if internal not in stage_ids(settings, code, observation=page, stage_id=internal, difficulty=context['difficulty']):
+        raise InterventionRequired(f'stage_id_not_verified: expected {internal} for {code}')
+
+
+def confirm_stage_button(settings, vision, folder, page, context, text, cancel_paths):
+    """Require a fresh, stable target on the same map before either kind of stage input."""
+    code, difficulty = context['expected_stage'], context['difficulty']
+    first = verify_stage_button(page, code, difficulty, text)
+    check_cancel(cancel_paths)
+    confirm = vision.observe(evidence_dir=folder, name='confirm' if text == '演习' else 'confirm-real')
+    check_cancel(cancel_paths)
+    second = verify_stage_button(confirm, code, difficulty, text)
+    if any(abs(a - b) > 6 for a, b in zip(first, second, strict=True)):
+        error = 'practice_button_not_verified' if text == '演习' else 'start_button_not_verified'
+        raise InterventionRequired(f'{error}: position changed')
+    _verify_bound_stage(settings, confirm, context)
+    return confirm
 
 
 def _check_stage_cost(settings, before, result):
@@ -253,15 +301,17 @@ def _check_stage_cost(settings, before, result):
     return before, zero_ap
 
 
-def _reopen_after_practice(vision, folder, code, difficulty, skip_story, practice, *, cancel_paths=()):
+def _reopen_after_practice(settings, vision, folder, context, skip_story, practice, *, cancel_paths=()):
     if practice.get('game_result') != 'full_clear':
         raise ValueError('practice_not_three_stars: inspect or adapt the strategy before spending sanity')
     after = practice['after']
     if after['state'] != 'settlement' or verdict(after) != 'full_clear':
         raise InterventionRequired('practice_settlement_not_verified')
     dismiss_settlement(vision, folder / 'practice', skip_story, cancel_paths=cancel_paths)
+    code, difficulty = context['expected_stage'], context['difficulty']
     before = vision.open_stage(code, cancel_paths=(folder / 'cancel', *cancel_paths))
     verify_stage(before, code, difficulty)
+    _verify_bound_stage(settings, before, context)
     if before.get('sanity') is None or before.get('ap_cost') is None or before['sanity'] < before['ap_cost']:
         raise ValueError('low_or_unknown_sanity_before_real: inspect the current stage')
     return before
@@ -348,6 +398,8 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
             if progress:
                 progress.phase('practice')
             check_cancel(cancellations)
+            before = confirm_stage_button(settings, vision, folder, before, context, '演习', cancellations)
+            check_cancel(cancellations)
             tap_text(vision, before, '演习')
             prepared_page(vision, folder, skip_story, detail='state', cancel_paths=parent_paths)
             practice = run_phase(settings, vision, task.document, folder / 'practice', timeout, formation, skip_story, **phase_options)
@@ -360,9 +412,12 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
                               after=practice.get('after'), game_result=practice.get('game_result', 'unknown'),
                               next=practice.get('next', 'inspect_practice'))
                 return result
-            before = _reopen_after_practice(vision, folder, code, difficulty, skip_story, practice, cancel_paths=parent_paths)
+            before = _reopen_after_practice(settings, vision, folder, context, skip_story, practice, cancel_paths=parent_paths)
         if progress:
             progress.phase('real')
+        check_cancel(cancellations)
+        before = confirm_stage_button(settings, vision, folder, before, context, '开始行动', cancellations)
+        _check_stage_cost(settings, before, result)
         check_cancel(cancellations)
         tap_text(vision, before, '开始行动', min_x=900)
         prepared = prepared_page(vision, folder, skip_story, allow_battle=bool(zero_ap and not formation),

@@ -28,26 +28,33 @@ def extract_stage_codes(text):
     return _STAGE_IN_TEXT.findall(text.upper())
 
 
-def button_matches(words, label):
-    """Recognize merged or cropped labels only inside their game controls."""
+def button_candidates(words, label, *, threshold=.65):
+    """Keep every box inside the game control so callers can check for overlap."""
     aliases = {'开始行动': ('开始行动', '开始行', '行动开始'), '演习': ('演习',),
                '开始剧情': ('开始剧情', '开始剧')}
-    matches = []
     for word in words:
         text = re.sub(r'\s+', '', word.get('text', ''))
         x, y, width, height = word['box']
-        if word.get('score', 0) < .65 or x + width / 2 < 900 or y + height / 2 < 500:
+        if word.get('score', 0) < threshold or x + width / 2 < 900 or y + height / 2 < 500:
             continue
         if label == '演习' and '券' in text:
             continue
         if any(alias in text for alias in aliases.get(label, (label,))):
-            duplicate = next((i for i, old in enumerate(matches)
-                              if abs(x + width / 2 - old['box'][0] - old['box'][2] / 2) < 80
-                              and abs(y + height / 2 - old['box'][1] - old['box'][3] / 2) < 50), None)
-            if duplicate is None:
-                matches.append(word)
-            elif word.get('score', 0) > matches[duplicate].get('score', 0):
-                matches[duplicate] = word
+            yield word
+
+
+def button_matches(words, label):
+    """Recognize merged or cropped labels only inside their game controls."""
+    matches = []
+    for word in button_candidates(words, label):
+        x, y, width, height = word['box']
+        duplicate = next((i for i, old in enumerate(matches)
+                          if abs(x + width / 2 - old['box'][0] - old['box'][2] / 2) < 80
+                          and abs(y + height / 2 - old['box'][1] - old['box'][3] / 2) < 50), None)
+        if duplicate is None:
+            matches.append(word)
+        elif word.get('score', 0) > matches[duplicate].get('score', 0):
+            matches[duplicate] = word
     return matches
 
 
@@ -217,15 +224,24 @@ def _read_stage(result, raw_words):
                 costs.add(int(match[1]))
     if len(costs) == 1:
         result['ap_cost'] = costs.pop()
+    result['difficulty'] = stage_difficulty(raw_words)
+
+
+def stage_difficulty(raw_words):
+    """Read one OCR pass before normalizing the stage header. Switch labels name the target mode."""
     labels = {''.join(w['text'].split()).upper() for w in raw_words
               if w.get('score', 0) >= .75 and w['box'][1] < 240}
     if '标准作战' in labels and '险地作战' not in labels:
-        result['difficulty'] = 'adverse'
-    elif '险地作战' in labels and '标准作战' not in labels:
-        result['difficulty'] = 'standard'
-    elif not any('标准' in t for t in labels) and any(
+        return 'adverse'
+    if '险地作战' in labels and '标准作战' not in labels:
+        return 'standard'
+    if not any('标准' in t for t in labels) and any(
             re.fullmatch(rf'磨难(?:险地|环境)?(?:{_HEADING}?{STAGE_CODE})?', t) for t in labels):
-        result['difficulty'] = 'adverse'
+        return 'adverse'
+    if not any('磨难' in t for t in labels) and any(
+            re.fullmatch(rf'标准(?:环境)?(?:{_HEADING}?{STAGE_CODE})?', t) for t in labels):
+        return 'standard'
+    return None
 
 
 def interpret(words, flags=None) -> PageFacts:

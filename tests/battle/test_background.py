@@ -3,7 +3,7 @@ from unittest.mock import Mock, patch
 
 from maa_agent.accounts import guard
 from maa_agent.artifacts import retention
-from maa_agent.battle import farming, workflow
+from maa_agent.battle import background, farming, workflow
 from maa_agent.config import Settings, read_json
 from maa_agent.execution import ownership, runner, runs
 from maa_agent.managed import daemon
@@ -75,6 +75,27 @@ class BackgroundTests(CliTest):
                 self.assertEqual(status, 2, result)
         self.scheduled.assert_not_called()
         self.vision_type.assert_not_called()
+
+    def test_timeout_is_a_positive_integer_before_foreground_or_background_device_access(self):
+        with patch.object(farming, 'device_lock') as lock, patch.object(farming, 'execute_core') as core, \
+                patch.object(daemon, 'start') as start:
+            for value in (0, -1, False, True, 1.5, '10'):
+                with self.subTest(timeout=value):
+                    with self.assertRaisesRegex(ValueError, 'timeout'):
+                        farming.fight(self.settings, '1-7', 1, timeout=value)
+                    with self.assertRaisesRegex(ValueError, 'timeout'):
+                        background.schedule_fight(self.settings, '1-7', 1, 0, [], value, False)
+            for command in ('fight', 'farm'):
+                for options in ((), ('--background',)):
+                    for value in ('0', '-1', '1.5'):
+                        with self.subTest(command=command, options=options, timeout=value):
+                            status, result = self.invoke(command, '1-7', '--times', 1, '--timeout', value, *options)
+                            self.assertEqual((status, result['error_code']), (2, 'bad_arguments'))
+        lock.assert_not_called()
+        core.assert_not_called()
+        start.assert_not_called()
+        self.vision_type.assert_not_called()
+        self.vision.home.assert_not_called()
 
     def test_delayed_start_preserves_the_currency_interlock(self):
         folder = self.queue('fight', '1-7', '--times', 1)

@@ -11,21 +11,23 @@ from urllib.parse import quote
 from urllib.request import urlopen
 
 from ..config import DATA, file_lock, read_json, write_bytes, write_json
+from ..errors import InterventionRequired
 from ..operations.downloads import fetch_bytes, public_url
 
 ACCOUNT = DATA / 'accounts/current'
 CATALOG = DATA / 'catalog/prts-operators.json'
 SOURCE = 'https://prts.wiki/w/' + quote('干员一览')
 PLAINTEXT_UID_KEYS = {'uid', 'verified_uid', 'raw_uid', 'plaintext_uid', 'uid_raw', 'uid_plaintext'}
+BINDING_FIELDS = {'uid_sha256', 'uid_masked', 'verified_binding'}
 
 
 def account_metadata(key, previous=None):
     metadata = {name: value for name, value in (previous or {}).items() if name.casefold() not in PLAINTEXT_UID_KEYS}
     metadata['key'] = key
-    if metadata.get('uid_sha256') and metadata.get('uid_masked'):
-        metadata.update(identity_verified=True, description='已绑定 UID；同步时核对首页账号')
+    metadata.setdefault('identity_verified', False)
+    if BINDING_FIELDS.intersection(metadata):
+        metadata['description'] = '已绑定 UID；同步时核对首页账号'
     else:
-        metadata.setdefault('identity_verified', False)
         metadata.setdefault('description', '当前 MuMu 账号，尚未绑定 UID；切换账号后须另建档案')
     return metadata
 
@@ -230,15 +232,18 @@ def import_scan(log_path, account_dir=None):
 
 
 def _import_scan(log_path, account):
+    path = account / 'roster.json'
+    previous = read_json(path) if path.exists() else None
+    metadata = (previous or {}).get('account', {})
+    if BINDING_FIELDS.intersection(metadata) or BINDING_FIELDS.intersection(previous or {}):
+        raise InterventionRequired('identity_not_verified: use sync-account to update a UID-bound roster')
     text = log_path.read_text(encoding='utf-8-sig')
     event = completed_scan(text)
     stamps = re.findall(r'\[([^\]]+) INFO \] OperBox:', text)
     stamp = stamps[-1] if stamps else datetime.now(UTC).isoformat()
     catalog = read_json(CATALOG)
     roster = build_roster(event, catalog, stamp + ' (host local time)')
-    if (account / 'roster.json').exists():
-        previous = read_json(account / 'roster.json')
-        metadata = previous.get('account', {})
+    if previous is not None:
         roster['account'] = account_metadata(metadata.get('key', 'current'), metadata)
         retain_confirmed_details(roster, previous)
     roster['evidence'] = {'cli_log': str(log_path.resolve()),

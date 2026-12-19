@@ -8,7 +8,7 @@ from ..artifacts.retention import retain_observation, retention_scope
 from ..config import RUNS, Settings, read_json, write_json
 from ..contracts import BudgetPlan, TrainingPlan
 from ..device.actions import screen_action, validate_screen_action
-from ..device.labels import assertions, matching
+from ..device.labels import assertions, joined_words, matching, normalized
 from ..errors import InterventionRequired
 from ..execution import record_task_exception
 from ..execution.cancellation import check_cancel as ensure_active
@@ -18,21 +18,40 @@ from ..execution.ownership import device_lock
 from .account import account_folder, update_operator_facts
 
 
+def _operator_name(words, alternatives, roi, threshold):
+    """A fragment covered by a longer name on this row cannot establish identity."""
+    labels = joined_words(words, roi, threshold)
+    targets = {normalized(name) for name in alternatives}
+    hits = [word for word in labels if normalized(word['text']) in targets]
+    for hit in hits:
+        text = normalized(hit['text'])
+        x, y, w, h = hit['box']
+        for line in labels:
+            if line.get('source') != 'joined_same_row':
+                continue
+            left, top, width, height = line['box']
+            full = normalized(line['text'])
+            if (left <= x and top <= y and x + w <= left + width and y + h <= top + height
+                    and text in full and any(c.isalpha() for c in full.replace(text, '', 1))):
+                raise InterventionRequired('identity_not_verified: inspect the complete name on the operator page')
+    return bool(hits)
+
+
 def confirm_identity(vision, observation, name, roi, *, native_selected=None, metadata=None, image=None):
-    if matching(observation, [name], roi, threshold=.75):
+    if _operator_name(observation.get('words', []), [name], roi, .75):
         return {'method': 'complete_name', 'name': name}
     regional = []
     source = {'image': image} if image is not None else {}
     for contrast in (False, True):
         words = vision.read_words(roi, contrast=contrast, **source)
         regional.extend(words)
-        if matching({'words': words}, [name], roi, threshold=.6):
+        if _operator_name(words, [name], roi, .6):
             return {'method': 'regional_name', 'name': name}
     preprocess = getattr(type(vision), 'identity_words', None)
     if callable(preprocess):
         words = vision.identity_words(roi, **source)
         regional.extend(words)
-        if matching({'words': words}, [name], roi, threshold=.6):
+        if _operator_name(words, [name], roi, .6):
             return {'method': 'preprocessed_name', 'name': name}
     from ..battle.intel import table
     from .roster import CATALOG
@@ -52,7 +71,7 @@ def confirm_identity(vision, observation, name, roi, *, native_selected=None, me
                       if entry.get('english_name') == alias)
         return owners == {name}
     aliases = [alias for alias in aliases if alias == name or unique_alias(alias)]
-    if matching({'words': list(observation.get('words', [])) + regional}, aliases, roi, .6):
+    if _operator_name(list(observation.get('words', [])) + regional, aliases, roi, .6):
         return {'method': 'complete_name', 'name': name}
     # A native-selected detail page can also bind its branch and unique talent.
     if native_selected == name and len(candidates) == 1:

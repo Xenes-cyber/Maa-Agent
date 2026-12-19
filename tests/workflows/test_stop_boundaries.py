@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 from maa_agent.battle import workflow
 from maa_agent.managed import recovery, roguelike, roguelike_safety
 
-from tests.regression_helpers import IsolatedTest, chain_settings
+from tests.regression_helpers import IsolatedTest, chain_settings, word
 
 
 class BattleCancellationTests(IsolatedTest):
@@ -19,7 +19,8 @@ class BattleCancellationTests(IsolatedTest):
     def test_real_executor_failure_keeps_native_status_and_evidence(self):
         vision = Mock()
         vision.open_stage.return_value = {'state': 'stage_ready', 'stage_text': ['1-1'],
-                                         'sanity': 10, 'ap_cost': 1, 'words': []}
+                                         'sanity': 10, 'ap_cost': 1, 'words': [word('开始行动', (1090, 630, 150, 44))]}
+        vision.observe.return_value = vision.open_stage.return_value
         for executor in ('failed', 'timed_out', 'cancelled'):
             native = {'executor': executor, 'error': 'native stopped', 'evidence': {'screenshot': 'native.png'}}
             with self.subTest(executor=executor), \

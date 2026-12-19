@@ -5,7 +5,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
 
-from ..artifacts.observations import save_observation
+from ..artifacts.observations import (
+    masked_frame,
+    prepare_frame,
+    public_frame,
+    save_public_observation,
+)
 from ..battle.formation import card_name, cells, empty_card, tab_evidence
 from ..config import RUNTIME, file_lock, option
 from ..contracts import Observation, PageFacts
@@ -20,29 +25,15 @@ from .recognition.prompts import (
 )
 from .recognition.roguelike import FORMATION_PAGES, possible_formation
 from .recognition.sanity import home_sanity_extended_roi, home_sanity_roi
-from .recognition.uid import (
-    DEFAULT_HOME_UID_ROI,
-    parse_uid_roi,
-    protected_mask_boxes,
-    protected_uid_rois,
-    redact_home_observation,
-    validate_uid_roi,
+from .recognition.uid import home_uid_rois
+from .state import (
+    STAGE_CODE,
+    extract_stage_codes,
+    interpret,
+    stage_difficulty,
+    stage_matches,
 )
-from .state import STAGE_CODE, extract_stage_codes, interpret, stage_matches
 from .templates import prepare_bundle
-
-
-def _home_uid_rois(bound_roi=None):
-    configured = option('MAA_AGENT_VERIFIED_UID_ROI', '').strip()
-    effective = parse_uid_roi(configured) if configured else DEFAULT_HOME_UID_ROI
-    return (effective,) if bound_roi is None else (effective, validate_uid_roi(bound_roi))
-
-
-def _masked_frame(image, rois):
-    masked = image.copy()
-    for x, y, w, h in dict.fromkeys((DEFAULT_HOME_UID_ROI, *rois)):
-        masked[y:y + h, x:x + w] = 0
-    return masked
 
 
 def wait(job, seconds=30):
@@ -138,7 +129,9 @@ class ReadOnlyCapture:
             raise ValueError('Capture frame must support copying before masking UID regions')
         from PIL import Image
         path.parent.mkdir(parents=True, exist_ok=True)
-        public_image = _masked_frame(image, _home_uid_rois())
+        public_image = masked_frame(image, home_uid_rois())
+        if public_image is None:
+            raise ValueError('Capture frame could not be masked')
         Image.fromarray(public_image[:, :, ::-1]).save(path)
         from ..artifacts.retention import retention_checkpoint
         retention_checkpoint(protected=(path,), maa_debug_dir=self.settings.data / 'debug')
@@ -198,18 +191,24 @@ class Vision(ReadOnlyCapture):
         from .recognition.battle import battle_hud
         return self.capture(path, inspect_frame=lambda image: battle_hud(self, image))
 
+    @property
+    def last_mask_boxes(self):
+        return self._public_frame.mask_boxes
+
     def pixels(self, save=False, evidence_dir=None):
         image = _capture_image(self.controller)
         self.last_image = image
-        self.last_mask_boxes = _home_uid_rois()
-        result = {'state': 'unknown', 'observation_detail': 'pixels', 'words': [], 'matches': {},
-                  'observed_at': datetime.now(UTC).isoformat(), 'screenshot': None}
+        result: Observation = {'state': 'unknown', 'observation_detail': 'pixels', 'words': [], 'matches': {},
+                               'observed_at': datetime.now(UTC).isoformat(), 'screenshot': None}
+        self._public_frame = prepare_frame(result)
+        result = self._public_frame.observation
         if save:
             # Without OCR, page state is unknown; never persist an unmasked home UID region.
             if not hasattr(image, 'copy'):
                 return result
-            public_image = _masked_frame(image, _home_uid_rois())
-            return save_observation(public_image, result, evidence_dir or RUNTIME / 'observations', self.settings.data / 'debug')
+            public_image = masked_frame(image, self.last_mask_boxes)
+            return save_public_observation(public_image, result, evidence_dir or RUNTIME / 'observations',
+                                           self.settings.data / 'debug')
         return result
 
     def match(self, name, image):
@@ -238,7 +237,7 @@ class Vision(ReadOnlyCapture):
         observed_at = datetime.now(UTC).isoformat()
         self.last_image = image
         ocr = self.recognize('OCR', JOCR(roi=(0,0,1280,720), threshold=.6), image)
-        words = ocr.raw_detail.get('all', [])
+        words = list(ocr.raw_detail.get('all', []))
         selected = {'battle', 'story_skip', 'story_confirm'} if detail == 'story' else set(self.templates) - {'formation_card', 'battle_hp'}
         matches = {key:self.match(key,image) for key in self.templates if key in selected}
         match_flags = {key: bool(value) for key, value in matches.items()}
@@ -268,26 +267,23 @@ class Vision(ReadOnlyCapture):
             words.extend(w for w in extra.raw_detail.get('all',[]) if w.get('score',0) >= .85 and re.fullmatch(r'H\d+-\d+',w.get('text','')))
             result = interpret(words, match_flags)
         if detail == 'full' and result['state'] == 'home':
-            result = self._home_details(image, words, match_flags, result, observed_at, _home_uid_rois(mask_uid_roi))
+            result = self._home_details(image, words, match_flags, result, observed_at, home_uid_rois(mask_uid_roi))
         observation: Observation = {
             **result, 'matches': matches, 'words': words,
             'observed_at': observed_at, 'observation_detail': detail, 'screenshot': None,
         }
         if save and evidence_dir is None and str(option('MAA_AGENT_MAX_OBSERVATIONS', '')) == '0':
             save = False
-        uid_rois = protected_uid_rois(observation, mask_uid_roi)
-        mask_boxes = protected_mask_boxes(observation, uid_rois) if uid_rois else ()
-        self.last_mask_boxes = mask_boxes
-        for roi in uid_rois:
-            observation = cast(Observation, redact_home_observation(observation, roi))
+        self._public_frame = prepare_frame(observation, mask_uid_roi)
+        observation, mask_boxes = self._public_frame
         if save and mask_boxes:
             # Never persist an opaque capture that cannot be masked independently.
             save = hasattr(image, 'copy')
             if save:
-                image = _masked_frame(image, mask_boxes)
+                image = masked_frame(image, mask_boxes)
         if save:
-            save_observation(image, observation, evidence_dir or RUNTIME / 'observations',
-                             self.settings.data / 'debug', name=name)
+            save_public_observation(image, observation, evidence_dir or RUNTIME / 'observations',
+                                    self.settings.data / 'debug', name=name)
         elif maintain_cache:
             from ..artifacts.retention import retention_checkpoint
             retention_checkpoint(maa_debug_dir=self.settings.data / 'debug')
@@ -299,10 +295,12 @@ class Vision(ReadOnlyCapture):
             for roi, source in (((900,580,380,140), 'stage_ap_ocr'), ((850,0,430,100), 'stage_sanity_ocr')):
                 regional = self.recognize('OCR', JOCR(roi=roi, threshold=.6), image)
                 words.extend({**w, 'source': source} for w in regional.raw_detail.get('all', []))
-        header = self.recognize('OCR',JOCR(roi=(750,65,500,100),threshold=.8),image)
+        header = self.recognize('OCR', JOCR(roi=(750, 65, 500, 100), threshold=.8), image)
+        regional_words = header.raw_detail.get('all', [])
+        difficulties = {result.get('difficulty'), stage_difficulty(regional_words)}
         if not hasattr(self, '_stage_metadata'):
             self._stage_metadata = metadata(self.settings)
-        evidence = _resolve_stage_header(words + header.raw_detail.get('all', []), self._stage_metadata)
+        evidence = _resolve_stage_header(words + regional_words, self._stage_metadata)
         words.extend(evidence or [])
         result = interpret(words, match_flags)
         if result['state'] == 'stage_ready' and result.get('ap_cost') is None:
@@ -310,6 +308,15 @@ class Vision(ReadOnlyCapture):
             result = interpret(words, match_flags)
         if evidence is None:
             result['stage_text'] = []
+        else:
+            titles = result.get('stage_text', [])
+            for entry in evidence:
+                if entry['source'] == 'stage_title_metadata' and entry['source_text'] not in titles:
+                    titles.append(entry['source_text'])
+        if result['state'] == 'stage_ready':
+            difficulties.add(result.get('difficulty'))
+            difficulties.discard(None)
+            result['difficulty'] = 'conflict' if len(difficulties) > 1 else next(iter(difficulties), None)
         return result
 
     def _home_details(self, image, words, match_flags, result: PageFacts, observed_at, uid_rois=()) -> PageFacts:
@@ -339,7 +346,7 @@ class Vision(ReadOnlyCapture):
                 result = interpret(words, flags)
                 result.update(sanity_roi=numeric_roi, sanity_extended_roi=extended)
         from ..accounts.currency import FIELDS, observations
-        protected = (DEFAULT_HOME_UID_ROI, *(uid_rois or _home_uid_rois()))
+        protected = uid_rois or home_uid_rois()
 
         def currency_words():
             for word in words:
@@ -573,13 +580,10 @@ class Vision(ReadOnlyCapture):
             if mask_uid_roi is None:
                 observation = self.observe(evidence_dir=evidence_dir, name=name)
             else:
-                # Navigation needs the original words. Only the protected copy reaches disk.
                 observation = self.observe(save=False, maintain_cache=False, mask_uid_roi=mask_uid_roi)
-                rois = _home_uid_rois(mask_uid_roi)
-                image = _masked_frame(self.last_image, protected_mask_boxes(observation, rois))
-                evidence = redact_home_observation(observation, mask_uid_roi)
-                save_observation(image, evidence, evidence_dir or RUNTIME / 'observations',
-                                 self.settings.data / 'debug', name=name)
+                evidence, image = public_frame(self, observation, include_image=True, explicit_roi=mask_uid_roi)
+                save_public_observation(image, evidence, evidence_dir or RUNTIME / 'observations',
+                                        self.settings.data / 'debug', name=name)
                 observation['screenshot'] = evidence.get('screenshot')
             check_cancel(cancel_paths)
             if time.monotonic() >= deadline:
