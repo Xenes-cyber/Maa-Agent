@@ -25,6 +25,7 @@ class DeepExplorationProgress:
     def __init__(self, threshold: int = 3, previous: DeepExplorationStatus | None = None):
         self.threshold = threshold
         self.passes = previous['consecutive_passes'] if previous else 0
+        self.attempts = previous.get('consecutive_attempts', self.passes) if previous else 0
         self.max_skipped = previous['max_skipped_rewards'] if previous else 0
         self.skipped = 0
 
@@ -37,21 +38,22 @@ class DeepExplorationProgress:
             self.skipped += 1
             if self.skipped > self.max_skipped:
                 self.max_skipped = self.skipped
-                self.passes = 0
+                self.complete()
                 return True
         return False
 
     def finish(self, passed: bool) -> None:
         self.skipped = 0
+        self.attempts += 1
         self.passes = self.passes + 1 if passed else 0
 
     def complete(self) -> None:
-        self.passes = 0
+        self.passes = self.attempts = 0
 
     def state(self) -> DeepExplorationStatus:
         return {'threshold': self.threshold, 'consecutive_passes': self.passes,
-                'max_skipped_rewards': self.max_skipped,
-                'warning': 'deep_exploration_progress_unconfirmed' if self.passes >= self.threshold else None}
+                'consecutive_attempts': self.attempts, 'max_skipped_rewards': self.max_skipped,
+                'warning': 'deep_exploration_progress_unconfirmed' if self.attempts >= self.threshold else None}
 
 
 class ReclamationProgress:
@@ -96,67 +98,131 @@ class ReclamationProgress:
                 'repeated_step': {'task': self.task, 'attempts': self.repeats}, 'watchdog': {'seconds': seconds}}
 
 
+class _TaskCycle:
+    """One candidate period, compared against the original targets to bound rect drift."""
+
+    def __init__(self, samples):
+        self.started = samples[0][1]
+        self.targets = [key for key, _ in samples]
+        self.steps = len(self.targets)
+
+    @property
+    def repeats(self):
+        return self.steps // len(self.targets)
+
+    def advance(self, key):
+        target = self.targets[self.steps % len(self.targets)]
+        if (key[:2] != target[:2] or len(key[2]) != len(target[2])
+                or any(abs(a - b) > 4 for a, b in zip(key[2], target[2], strict=True))):
+            return False
+        self.steps += 1
+        return True
+
+
 class Progress:
     def __init__(self, repeats=30, seconds=90):
         if type(repeats) is not int or repeats < 0 or type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds < 0:
             raise ValueError('Watchdog limits require nonnegative values; zero disables the watchdog')
         self.repeat_limit, self.seconds = repeats, seconds
-        self.last_event = self.last_progress = self.started = time.monotonic()
-        self.key, self.stage, self.count, self.first_counter = None, None, 0, 0
+        self.last_event = self.last_progress = time.monotonic()
+        self.recent = []
+        self.cycles = {}
+        self.stage = None
+        self.first_counter = None
         self.latest = None
+        self.repeated_cycle = None
         self.context = None
+
+    def _reset(self, now):
+        self.last_progress = now
+        self.recent.clear()
+        self.cycles.clear()
+        self.latest = self.repeated_cycle = None
 
     def feed(self, message, body):
         now = time.monotonic()
         self.last_event = now
         what, details = body.get('what'), body.get('details') or {}
-        if what in ('RoguelikeStageInfo', 'StageInfo', 'RoguelikeSettlement', 'RoguelikeFloorChange', 'RoguelikeBattleStart', 'RoguelikeCombatEnd',
-                    'RoguelikeEvent', 'RoguelikeEventSelected', 'RoguelikeRecruit'):
+        if what in ('RoguelikeStageInfo', 'StageInfo', 'RoguelikeSettlement', 'RoguelikeFloorChange',
+                    'RoguelikeBattleStart', 'RoguelikeCombatEnd', 'RoguelikeEvent', 'RoguelikeEventSelected',
+                    'RoguelikeRecruit', 'MonthlySquadCompleted', 'DeepExplorationCompleted'):
             stage = details.get('stage_name') or details.get('name') or details.get('stage') or details.get('floor')
-            context = (what, str(stage))
-            if what in ('RoguelikeSettlement', 'RoguelikeBattleStart', 'RoguelikeCombatEnd') or context != self.context:
-                self.last_progress, self.key, self.count = now, None, 0
+            self._reset(now)
             if what in ('StageInfo', 'RoguelikeStageInfo', 'RoguelikeFloorChange'):
                 self.stage = stage if stage is not None else self.stage
-            self.context = context
-        native_task = str(details.get('task', ''))
+            self.context = (what, str(stage))
+            return
+        if message == 20002 and body.get('subtask') == 'RoguelikeSettlementTask':
+            self._reset(now)
+            return
+        native_task = str(details.get('task') or '')
+        # Taskless debug callbacks and task completions interleave real attempts.
+        if message != 20001 or not native_task or body.get('taskchain', 'Roguelike') != 'Roguelike':
+            return
         task = native_task.rsplit('@', 1)[-1]
         floor_read = task == 'NextLevel' and (native_task.startswith('BlackFlow@')
                                               or str(body.get('pre_task', '')).startswith('BlackFlow@'))
-        if message == 20001 and self.key and self.key[0] == 'NextLevel' and task and not floor_read:
-            self.last_progress, self.key, self.count = now, None, 0
-        if message == 20001 and task.endswith('Enter') and 'StageGuidance' not in task:
-            self.last_progress, self.key, self.count = now, None, 0
-        if message != 20001 or not ('StageGuidance' in task or floor_read):
+        if task in ('StartExplore', 'StartAction') or (task == 'NextLevel' and not floor_read):
+            self._reset(now)
             return
         found = details.get('result') or {}
-        signature = str(found.get('text', '')) if floor_read else str(found.get('template', ''))
-        key = (task, str(self.stage), tuple(found.get('rect') or []), signature)
-        if self.key and key[:2] == self.key[:2] and key[3] == self.key[3] and len(key[2]) == len(self.key[2]) \
-                and all(abs(a - b) <= 4 for a, b in zip(key[2], self.key[2], strict=True)):
-            key = self.key
-        counter = details.get('exec_times')
-        if key != self.key:
-            self.key, self.started, self.count = key, now, 0
-            self.first_counter = counter if type(counter) is int else 0
+        if not isinstance(found, dict):
+            self._reset(now)
+            return
+        rect = found.get('rect') or []
+        if not isinstance(rect, (list, tuple)) or not all(type(n) in (int, float) for n in rect):
+            self._reset(now)
+            return
+        guidance = 'StageGuidance' in task
+        template = str(found.get('template', ''))
+        signature = (None if floor_read else template, None if guidance else found.get('text'))
+        key = (task, signature, tuple(rect))
+        cycle = self._track(key, now, details.get('exec_times'), guidance or floor_read)
+        if cycle.repeats < 2 and not (guidance or floor_read):
             self.last_progress = now
-        self.count += 1
-        if type(counter) is int:
-            self.count = max(self.count, counter - self.first_counter + 1)
-        self.latest = {'task': task, 'stage': self.stage, 'rect': list(key[2]), 'template': str(found.get('template', '')),
-                       'exec_times': counter, 'attempts': self.count, 'match_score': found.get('score')}
+            self.latest = self.repeated_cycle = None
+            return
+        self.last_progress = cycle.started
+        self.repeated_cycle = {'period': len(cycle.targets), 'tasks': [target[0] for target in cycle.targets],
+                               'repeats': cycle.repeats}
+        target = cycle.targets[(cycle.steps - 1) % len(cycle.targets)]
+        self.latest = {'task': task, 'stage': self.stage, 'rect': list(target[2]), 'template': template,
+                       'exec_times': details.get('exec_times'), 'attempts': cycle.repeats, 'match_score': found.get('score')}
         if floor_read:
             self.latest.update(native_task=native_task, text=found.get('text'))
 
+    def _track(self, key, now, counter, use_counter):
+        # Keep only the last three starts and one fixed candidate per period.
+        self.recent = [*self.recent[-2:], (key, now)]
+        for period in range(1, len(self.recent) + 1):
+            candidate = self.cycles.get(period)
+            if candidate is None or not candidate.advance(key):
+                self.cycles[period] = _TaskCycle(self.recent[-period:])
+
+        # Only guidance and BlackFlow floor reads have a contiguous counter baseline.
+        single = self.cycles[1]
+        if single.steps == 1:
+            self.first_counter = counter if type(counter) is int else None
+        if use_counter and type(counter) is int and self.first_counter is not None:
+            single.steps = max(single.steps, counter - self.first_counter + 1)
+        best = max(self.cycles.values(), key=lambda c: (c.repeats, -c.started))
+        return best if best.repeats > 1 else single
+
     def state(self):
         now = time.monotonic()
-        duration = now - self.started if self.key else 0
-        stalled = bool(self.repeat_limit and self.seconds and self.key and self.count >= self.repeat_limit
-                       and duration >= self.seconds and now - self.last_progress >= self.seconds)
+        duration = now - self.last_progress if self.latest else 0
+        cycle = self.repeated_cycle
+        stalled = bool(self.repeat_limit and self.seconds and cycle and cycle['repeats'] >= self.repeat_limit
+                       and duration >= self.seconds)
+        reason = None
+        if stalled and cycle:
+            settlement = set(cycle['tasks']) == {'GamePass', 'ClickToStartPoint'}
+            reason = 'settlement_exit_loop' if settlement else 'repeated_task_cycle'
         return {'observed_at': datetime.now(UTC).isoformat(),
-                'status': 'no_progress' if stalled else 'progressing' if self.latest else 'observing',
+                'status': 'no_progress' if stalled else 'progressing' if self.recent or self.context else 'observing',
                 'last_event_seconds_ago': round(now - self.last_event, 2),
                 'last_progress_seconds_ago': round(now - self.last_progress, 2),
                 'last_signal': self.context,
-                'repeated_seconds': round(duration, 2), 'repeated_step': self.latest if self.key else None,
+                'repeated_seconds': round(duration, 2), 'repeated_step': self.latest,
+                'repeated_cycle': cycle, 'stall_reason': reason,
                 'watchdog': {'repeats': self.repeat_limit, 'seconds': self.seconds}, 'stalled': stalled}

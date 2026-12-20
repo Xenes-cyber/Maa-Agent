@@ -1,7 +1,7 @@
 """CLI contracts for account-aware squad selection and practice copies."""
 import json
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from maa_agent.accounts import account
 from maa_agent.battle import copilot, intel
@@ -59,6 +59,80 @@ class MatchingTests(CliTest):
 
     def local(self, *args, **options):
         return self.match('--file', self.plan, *args, **options)
+
+    def prts_summary(self):
+        self.save(self.root / 'stage_table.json', {'stages': {'main_01-07': {'code': '1-7'}}})
+        return {'stage_name': 'main_01-07', 'opers': [self.a], 'groups': [],
+                'minimum_required': 'v4.0', 'version': 1, 'doc': {'title': '摘要'}}
+
+    def test_prts_summaries_load_once_per_distinct_id_and_save_only_validated_full_content(self):
+        summary = self.prts_summary()
+        rows = [{'id': n, 'content': json.dumps(summary)} for n in (11, 11, 12, 13)]
+        full = {**summary, 'doc': {'title': '完整作业'}, 'opers': [], 'groups': [{'name': '前排', 'opers': [self.b]}],
+                'actions': [{'name': '前排', 'location': [2, 3]}, {'type': 'SkillDaemon'}]}
+        replies = [{'data': rows}, {'content': json.dumps(full)}, {'content': {**full, 'opers': [{'name': '丙'}]}}]
+        with patch.object(copilot, 'request', side_effect=replies) as request, patch.object(
+                config.Settings, 'load', side_effect=AssertionError), patch.object(
+                copilot, 'lint', wraps=copilot.lint) as lint:
+            code, short = self.match('--limit', '2', full=False)
+        self.assertEqual(code, 0, short)
+        self.assertEqual(request.call_args_list, [
+            call('query', {'page': 1, 'limit': 2, 'levelKeyword': 'main_01-07'}), call('get/11'), call('get/12')])
+        self.assertEqual((short['status'], short['source_count'], short['rejected_count']), ('matched', 2, 0))
+        report = config.read_json(short['report_file'])
+        self.assertEqual(report['sources'][1]['account']['missing'], ['丙'])
+        candidate, = report['candidates']
+        self.assertEqual((candidate['source_index'], candidate['operators']), (0, ['乙']))
+        self.assertEqual(config.read_json(candidate['file']), full)
+        self.assertEqual(lint.call_args.args[0], full)
+
+    def test_prts_summary_errors_skip_fetch_and_detail_failures_leave_later_candidates_usable(self):
+        summary = self.prts_summary()
+        rows = [{'id': 1, 'content': {**summary, 'opers': [{**self.a, 'skill': 4}]}},
+                {'id': 2, 'content': {**summary, 'groups': [{'name': '组', 'opers': []}]}},
+                {'id': 3, 'content': {**summary, 'opers': [{**self.a, 'skill_usage': True}]}},
+                *({'id': n, 'content': summary} for n in range(4, 10))]
+        full = {**summary, 'actions': [{'type': 'SkillDaemon'}]}
+        replies = [{'data': rows}, TimeoutError('detail timeout'), {'content': 'invalid'},
+                   {'content': summary}, {'content': {**full, 'stage_name': 'main_02-01'}},
+                   {'content': {**full, 'actions': [{'name': '甲', 'location': [1, -1]}]}}, {'content': full}]
+        with patch.object(copilot, 'request', side_effect=replies) as request:
+            status, report = self.match()
+        self.assertEqual(status, 0, report)
+        self.assertEqual(request.call_args_list[1:], [call(f'get/{n}') for n in range(4, 10)])
+        self.assertEqual([row['id'] for row in report['rejected']], list(range(1, 9)))
+        self.assertEqual([row['id'] for row in report['sources']], [9])
+        self.assertEqual(report['rejected'][3]['error'], 'detail timeout')
+        self.assertEqual(report['rejected'][6]['error'], 'stage_mismatch')
+        self.assertEqual(config.read_json(report['candidates'][0]['file']), full)
+
+    def test_prts_map_mismatch_and_failed_detail_leave_no_candidate_to_lint(self):
+        summary = self.prts_summary()
+        row = {'id': 12, 'content': summary}
+        wrong_map = self.save(self.root / 'map.json', {'stage': {'stageId': 'main_01-08'}})
+        replies = [{'data': [row]}, {'data': [row]}, {'content': {**summary, 'actions': []}}]
+        with patch.object(copilot, 'request', side_effect=replies) as request, patch.object(
+                copilot, 'lint', side_effect=AssertionError):
+            code, mismatch = self.match('--intel', wrong_map)
+            self.assertEqual(code, 0, mismatch)
+            self.assertEqual(mismatch['rejected'], [{'id': 12, 'error': 'stage_mismatch'}])
+            code, failed = self.match()
+        self.assertEqual(code, 0, failed)
+        self.assertEqual([c.args[0] for c in request.call_args_list], ['query', 'query', 'get/12'])
+        self.assertEqual((failed['status'], failed['sources'], failed['candidates']), ('no_match', [], []))
+        self.assertEqual(failed['rejected'][0]['id'], 12)
+        self.assertEqual(list(self.output.rglob('candidate-*.json')), [])
+
+    def test_local_summary_is_rejected_without_a_detail_request(self):
+        summary = self.prts_summary()
+        self.save(self.plan, summary)
+        valid = self.strategy([self.a], path=self.root / 'complete.json')
+        with patch.object(copilot, 'request', side_effect=AssertionError):
+            code, report = self.local('--file', valid)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report['rejected'], [
+            {'file': str(self.plan), 'error': 'A copilot stage_name and actions are required'}])
+        self.assertEqual(config.read_json(report['candidates'][0]['file']), config.read_json(valid))
 
     def test_original_assignment_has_priority_and_the_copy_pins_each_group_to_one_distinct_pick(self):
         self.strategy(groups=[{'name': '奶', 'opers': [self.a, self.b]}, {'name': '核心', 'opers': [self.a]}])

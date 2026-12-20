@@ -11,7 +11,9 @@ python -m maa_agent daemon list --active
 
 `runs --active` 按保存的执行状态和归档标记筛选，覆盖 `data/runs/` 和旧目录 `.runtime/runs/`。同步执行中的刷本、扫号和养成任务也能从这里取得 ID。
 
-若任务仍显示 `running`，可查看 `process_alive`。工具用 PID 和进程创建时间核对执行者。进程已退出或 PID 已被复用时，活动记录显示 `process_alive: false` 和 `stale: true`。加 `--alive-only` 只隐藏 `process_alive: false` 的记录，缺少进程信息的旧记录仍会列出。查询保留原始执行状态。
+加 `--alive-only` 仅列出 PID 与创建时间均匹配的存活进程（`process_alive: true`）。查看缺少进程信息的旧记录时，用 `runs --active`。进程已退出或 PID 已被复用时，活动记录显示 `process_alive: false` 和 `stale: true`。
+
+若普通任务停在 `queued`、`starting` 或 `running`，且已确认执行进程退出，`cancel RUN_ID` 会将结果记为 `cancelled`。若执行进程在发出取消请求后、写回结果前退出，`poll` 也会显示 `cancelled`，磁盘记录保持原样。两种情况都要重新观察游戏画面；`game_stopped: false` 表示游戏可能仍在运行。
 
 `poll`、`why`、`review-battle-frames` 和 `support-bundle` 支持 32 位任务号的唯一前缀，例如 `python -m maa_agent why a1b2c3`。前缀至少为 6 位小写十六进制字符。精确目录名优先；若前缀命中多个任务，请加长前缀或使用完整 ID。`cancel`、`runs archive`、`daemon stop` 和 `resume --parent` 请使用完整 ID。
 

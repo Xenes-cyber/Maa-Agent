@@ -205,7 +205,7 @@ class JobStartupTests(IsolatedTest):
         original_open = Path.open
         failure = PermissionError('fixture worker log failure')
         def open_log(path, mode='r', *args, **kwargs):
-            if path.name == 'worker.log':
+            if path.name in ('worker.log', 'worker-boot.log'):
                 raise failure
             return original_open(path, mode, *args, **kwargs)
         for sync in (False, True):
@@ -235,8 +235,16 @@ class JobStartupTests(IsolatedTest):
                 self.assertEqual(self.result(), saved)
 
     def test_successful_background_launch_keeps_the_queued_contract(self):
-        with patch.object(runner.subprocess, 'Popen', return_value=Mock(pid=123)):
+        with patch.object(runner.subprocess, 'Popen', return_value=Mock(pid=123)) as launch:
             result = runner.start_job(self.task, self.context, 10)
+        options = launch.call_args.kwargs
+        self.assertEqual(Path(options['stdout'].name), self.folder / 'worker-boot.log')
+        self.assertIs(options['stderr'], options['stdout'])
+        self.assertTrue(options['stdout'].closed)
+        self.assertFalse((self.folder / 'worker.log').exists())
+        flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0) | getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
+        self.assertEqual(options['creationflags'], flags)
+        self.assertEqual(options['start_new_session'], os.name != 'nt')
         self.assertEqual(result, {'run_id': self.folder.name, 'executor': 'queued', 'worker_pid': 123, 'next': 'poll'})
         self.assertEqual(self.result(), {'run_id': self.folder.name, 'executor': 'queued', 'game_result': 'unknown'})
 
@@ -409,6 +417,8 @@ class AgentWorkflowRegressions(IsolatedTest):
 
     def test_skill_refresh_keeps_extra_local_files(self):
         spec = importlib.util.spec_from_file_location('installer_fixture', PROJECT_ROOT / 'scripts/install_skills.py')
+        if spec is None or spec.loader is None:
+            self.fail('Expected a loadable skill installer')
         installer = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(installer)
         destination = self.root / 'skills'

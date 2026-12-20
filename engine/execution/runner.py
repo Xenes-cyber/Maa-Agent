@@ -31,7 +31,7 @@ from . import TERMINAL_EXECUTORS, isolation, leases
 from .cancellation import check_cancel
 from .logio import ProcessLog, recent_log_lines, worker_log
 from .ownership import device_lock
-from .runs import run_directories
+from .runs import run_directories, worker_alive
 from .waiting import wait_for_change
 
 
@@ -218,11 +218,12 @@ def start_job(task, context, timeout, sync=False):
             with worker_log(folder / 'worker.log'):
                 worker(run_id)
         else:
-            with (folder / 'worker.log').open('wb') as output:
-                process = subprocess.Popen([sys.executable,'-m','maa_agent','_worker',run_id], stdout=output, stderr=output,
-                                           env=child_environment(),
-                                           creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0), start_new_session=os.name != 'nt',
-                                           cwd=worker_directory())
+            # The child owns worker.log (including rotation); keep its inherited handles separate.
+            flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0) | getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
+            with (folder / 'worker-boot.log').open('wb') as output:
+                process = subprocess.Popen([sys.executable, '-m', 'maa_agent', '_worker', run_id],
+                                           stdout=output, stderr=output, env=child_environment(),
+                                           creationflags=flags, start_new_session=os.name != 'nt', cwd=worker_directory())
     except Exception as error:
         result = read_json(folder / 'result.json')
         if isinstance(result, dict) and result.get('executor') == 'queued':
@@ -373,8 +374,29 @@ def active_settlements(result: dict) -> dict:
         return {}
 
 
-def _poll_snapshot(folder):
+_EXITED_BEFORE_CANCEL = {'executor': 'cancelled', 'game_stopped': False, 'next': 'observe_or_verify',
+                         'reason': 'worker_exited_before_acknowledging_cancellation'}
+
+
+def _worker_status(folder):
     result = read_json(folder / 'result.json')
+    if result.get('executor') not in ('queued', 'starting', 'running'):
+        return result, None
+    alive = worker_alive(folder, result)
+    if alive is False:
+        # A worker can publish its final result between the first read and the PID check.
+        latest = read_json(folder / 'result.json')
+        if latest != result:
+            return latest, None
+    return result, alive
+
+
+def _poll_snapshot(folder):
+    result, alive = _worker_status(folder)
+    if alive is not None:
+        result.update(process_alive=alive, stale=not alive)
+        if not alive and (folder / 'cancel').exists():
+            result.update(_EXITED_BEFORE_CANCEL)
     context = result.get('context') or {}
     if (isinstance(context, dict) and context.get('kind') == 'roguelike' and context.get('mode') == 7
             and result.get('executor') == 'running' and (deep := active_settlements(result).get('deep_exploration'))):
@@ -420,7 +442,7 @@ def handoff_summary(folder: Path, result: dict) -> Handoff:
     last_observation = result.get('after') or result.get('before') or {}
     evidence = {name: str(folder / name) for name in (
         'request.json', 'result.json', 'copilot.json', 'task.json',
-        'cli.log', 'worker.log', 'verification.json', 'exit.json', 'plan.json', 'native/native-result.json',
+        'cli.log', 'worker.log', 'worker-boot.log', 'verification.json', 'exit.json', 'plan.json', 'native/native-result.json',
         'native-result.json', 'failure-evidence.json', 'native/failure-evidence.json', 'frames.json'
     ) if (folder / name).is_file()}
     screenshot = last_observation.get('screenshot')
@@ -455,6 +477,15 @@ def request_cancel(folder):
     if not (folder / 'request.json').exists():
         raise ValueError('Unknown run')
     (folder / 'cancel').touch()
+    pending = {'executor': 'cancellation_requested', 'game_stopped': False, 'next': 'poll_then_observe'}
+    try:
+        result, alive = _worker_status(folder)
+    except (OSError, ValueError):
+        return pending
+    if alive is False:
+        _write_result(folder, {**result, **_EXITED_BEFORE_CANCEL})
+        return _EXITED_BEFORE_CANCEL.copy()
+    return pending
 
 
 def cancel_and_wait(run_id, timeout=30):

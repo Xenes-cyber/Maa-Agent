@@ -1,5 +1,26 @@
 # 变更记录
 
+## v0.4.4
+
+### 集成战略结算死循环与恢复
+
+- 扩展肉鸽 `Progress` 监控以识别多步周期循环（覆盖 `GamePass` ↔ `ClickToStartPoint` 等 2–3 步交替循环），在达到阈值后拉起 `stalled: true` 并记录循环详情；遇到确认的结算出口死循环时优雅停止原生阶段并交由 `recovery` 精确收尾。
+- 补齐萨卡兹结局结算页（「憧憬未来」底部白勾 `(640, 665)`）与通关后「获得物资」弹窗 `(640, 640)` 的识别与恢复。
+- `roguelike --resume` 支持在 `home` / `terminal` 画面先通过安全 `entry_overlay` 进入主题大厅，再严格核验 `roguelike_hall_active`（无进行中探索仍硬报错，不自动新开）。
+- `deep_exploration` 在保留 `consecutive_passes` 的同时新增 `consecutive_attempts`，通关与 5 层失败均累计连续无推进尝试次数，达到阈值即触发 `deep_exploration_progress_unconfirmed` 告警，并在肉鸽 Skill 中补充萨卡兹特殊机制提示。
+
+### 作业匹配、演习提示与账号同步
+
+- 修复 `copilot match` 在线匹配 100% 拒绝候选的问题：改为先校验 PRTS `/copilot/query` 摘要并按账号预筛，再对入围候选按需通过 `/copilot/get/{id}` 获取含完整 `actions` 的文档执行全量校验与 `lint`。
+- `copilot lint` 新增非阻塞告警 `practice_top_row_banner`，对部署在顶排（`y <= 1`）且未显式设置 `skill_usage: 0` 的干员提示演习横幅遮挡风险，并同步更新战斗 Skill 文档。
+- 改进 `sync-account` 干员覆盖率保护：当已有 50+ 干员且仅因 OCR 漏识 1–2 名（覆盖率 ≥ 98%）时，自动保留旧库中缺失干员原记录并输出 `retained_missing_operators` 与 `warnings`，不再阻塞整包更新；大范围缺失时仍硬拦截并明确列出缺失干员姓名与 ID。
+
+### 运行态管理与设备锁
+
+- `runs --active --alive-only` 严格仅保留 `process_alive: true` 的活动任务，过滤掉 `process_alive: null` 的历史僵尸记录。
+- 异步 `run-copilot` 分离启动日志与独立进程组，且 `cancel` / `poll` 结合 `owner` 进程存活状态正确收口已退出的 `queued` / `starting` 任务。
+- `device_lock` 的 `maa.exe` 占用检测增加 2.5 秒短退避重试窗口，减少连续 `ui click` 时的瞬态 `device_busy` 误报（仍不自动终止外部进程）。
+
 ## v0.4.3
 
 ### 集成战略通关结局恢复

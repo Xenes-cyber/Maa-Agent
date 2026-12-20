@@ -121,6 +121,7 @@ class Progress(TypedDict, total=False):
 class DeepExplorationStatus(TypedDict):
     threshold: Positive
     consecutive_passes: Annotated[int, ('minimum', 0)]
+    consecutive_attempts: NotRequired[Annotated[int, ('minimum', 0)]]
     max_skipped_rewards: Annotated[int, ('minimum', 0)]
     warning: Literal['deep_exploration_progress_unconfirmed'] | None
 

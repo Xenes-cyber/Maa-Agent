@@ -153,6 +153,8 @@ def result_exit(result, command, operation=None):
     if command in ('poll', 'why', 'review-battle-frames', 'observe', 'verify', 'runs') \
             or command == 'daemon' and operation in ('status', 'list'):
         return 0
+    if command == 'cancel' and result.get('executor') == 'cancelled' and not result.get('error'):
+        return 0
     if command == 'daemon' and operation == 'stop' and not result.get('error') and (
             result.get('scheduler_removed') is True or result.get('stop_after_current') in ('armed', 'already_stopped')
             or result.get('stop_after_battle') in ('armed', 'already_stopped')):

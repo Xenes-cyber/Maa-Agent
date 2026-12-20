@@ -61,7 +61,8 @@ def prepare_entry(settings, plan, folder, *, finished_exploration=False, automat
     if not plan['resume'] and not finished_exploration and frame['state'] in (
             'roguelike_hall_active', 'roguelike_map', 'roguelike_rewards', 'roguelike_battle_report'):
         raise InterventionRequired('resume_required: existing exploration retained; repeat with --resume and the same native mode')
-    if frame['state'] in ('home', 'terminal') and (not plan['resume'] or finished_exploration):
+    if frame['state'] in ('home', 'terminal'):
+        result['before'] = frame
         native = execute_core(settings, [{'type': 'Roguelike', 'params': {'theme': theme, 'mode': 0,
                               'starts_count': 0, 'investment_enabled': False}}], folder / 'navigation',
                               remaining_time(), cancel_paths=cancel_paths,
@@ -73,7 +74,10 @@ def prepare_entry(settings, plan, folder, *, finished_exploration=False, automat
         frame = observe()
         if frame['state'] == 'roguelike_theme_blocked':
             raise InterventionRequired('theme_entry_blocked: resume or finish the active theme before changing themes')
-    result['before'] = frame
+        if (plan['resume'] and not finished_exploration
+                and frame['state'] not in ('roguelike_hall_active', 'roguelike_hall_fresh')):
+            raise ResumeBoundaryUnverified({**result, 'after': frame})
+    result.setdefault('before', frame)
     if possible_formation(frame):
         if not plan['resume'] or automatic or finished_exploration:
             raise InterventionRequired('formation_resume_required: inspect the preserved exploration before explicit --resume')

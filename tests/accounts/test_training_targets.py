@@ -1,4 +1,5 @@
 import copy
+import io
 import json
 import tempfile
 import unittest
@@ -7,6 +8,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from maa_agent.accounts import account, leveling, roster, training
+from maa_agent.battle import match_sources, requirements
 from maa_agent.config import Settings
 from maa_agent.device.labels import assertions, matching
 from maa_agent.errors import InterventionRequired
@@ -87,6 +89,81 @@ class AccountBoundaryTests(unittest.TestCase):
                                        self.catalog, previous, 'current')
         self.assertEqual(current['ownership_alias_candidates'][0]['catalog_id'], 'catalog-b')
 
+    def test_two_ocr_drops_retain_details_and_ownership_at_exactly_98_percent(self):
+        scanned = [self.operator(f'char_{i}') for i in range(98)]
+        missed = self.operator('char_missing', name='弑君者', rarity=6, skill_level=7, modules={'X': 2})
+        unknown = {'id': 'char_unknown', 'name': '待查', 'own': True, 'rarity': 4}
+        previous = {'operators': [*scanned, missed], 'owned_without_details': [unknown]}
+        event = self.scan([{**scanned[0], 'level': 61}, *scanned[1:], self.operator('new')],
+                          [{**missed, 'name': '弒君者'}])
+        current = account.merge_roster(event, self.catalog, previous, 'current')
+        match_sources.verify_roster(current)
+        self.assertEqual(len(current['operators']), 100)
+        self.assertEqual(current['operators'][0], missed)
+        self.assertEqual(current['operators'][1]['level'], 61)
+        self.assertEqual(current['owned_without_details'], [unknown])
+        self.assertEqual(roster.lookup(current, [], '待查')['status'], 'owned_details_unknown')
+        owned = requirements.index_roster(current)
+        self.assertIn('NEW', owned)
+        self.assertIn('待查', owned)
+        self.assertEqual(owned['弑君者']['modules'], {'X': 2})
+        self.assertEqual(current['retained_missing_operators'], [
+            {'id': op['id'], 'name': op['name'], 'reason': 'ocr_drop_retained_from_previous'}
+            for op in (missed, unknown)])
+        self.assertIn('弑君者', current['warnings'][0])
+        self.assertIn('char_unknown', current['warnings'][0])
+
+    def test_coverage_errors_name_missing_operators_and_limit_the_list(self):
+        for total, count in ((49, 1), (99, 2), (150, 3), (50, 12)):
+            operators = [self.operator(f'char_{i:02d}', name=f'干员{i:02d}') for i in range(total)]
+            with self.subTest(total=total, count=count), self.assertRaises(ValueError) as caught:
+                account.merge_roster(self.scan(operators[count:]), self.catalog, {'operators': operators}, 'current')
+            message = str(caught.exception)
+            self.assertIn('clear operator filters and rescan the complete roster', message)
+            self.assertIn(f'missing {count} of {total}', message)
+            self.assertIn('干员00 (char_00)', message)
+            self.assertNotIn('char_10', message)
+        unknown = [self.operator(f'char_{i}') for i in range(49)]
+        previous = {'operators': [self.operator('only')], 'owned_without_details': unknown}
+        with self.assertRaisesRegex(ValueError, 'ONLY .*only'):
+            account.merge_roster(self.scan([], unknown), self.catalog, previous, 'current')
+
+    def test_legacy_import_and_sync_publish_the_same_retention_warning(self):
+        scanned = [self.operator(f'char_{i}') for i in range(49)]
+        previous = {'operators': [*scanned, self.operator('missing', skill_level=7)]}
+        event = self.scan(scanned)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / 'accounts/current'
+            target.mkdir(parents=True)
+            catalog = root / 'catalog.json'
+            catalog.write_text(json.dumps(self.catalog), encoding='utf-8')
+            (target / 'roster.json').write_text(json.dumps(previous), encoding='utf-8')
+            log = root / 'scan.log'
+            log.write_text('OperBox: ' + json.dumps(event), encoding='utf-8')
+            with patch.object(roster, 'CATALOG', catalog), patch('sys.stdout', new_callable=io.StringIO) as out:
+                roster.import_scan(log, target)
+                imported = json.loads(out.getvalue())
+            self.assertEqual(imported['owned'], 50)
+            self.assertIn('OCR', imported['warnings'][0])
+            execution = {'executor': 'completed', 'completion_events': [
+                {'body': event}, {'body': {'what': 'DepotInfo', 'details': {'done': True, 'data': {'4001': 20}}}}]}
+            settings = Settings(root / 'maa', root / 'maa-data', root / 'adb', 'fixture')
+            with patch.object(account, 'DATA', root), patch.object(account, 'RUNS', root / 'runs'), \
+                    patch.object(roster, 'CATALOG', catalog), patch.object(account, 'device_lock'), \
+                    patch.object(account, 'retention_scope'), patch.object(account, 'execute_core', return_value=execution), \
+                    patch('maa_agent.device.vision.Vision') as vision:
+                vision.return_value.home.return_value = {'state': 'home'}
+                result = account.sync_account(settings)
+                current = account.checked_roster('current')
+            self.assertEqual(result['executor'], 'completed', result)
+            self.assertEqual(result['retained_missing_operators'][0]['id'], 'missing')
+            for key in ('warnings', 'retained_missing_operators'):
+                self.assertEqual(result[key], imported[key])
+                self.assertEqual(current[key], imported[key])
+            self.assertEqual(json.loads((target / 'scan.json').read_text(encoding='utf-8')), event)
+            self.assertEqual(json.loads((target / 'depot.json').read_text(encoding='utf-8'))['items'], {'4001': 20})
+
     def test_legacy_import_rejects_identity_loss_before_overwriting_records(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -150,6 +227,7 @@ class AccountBoundaryTests(unittest.TestCase):
                 result = account.sync_account(settings)
             self.assertEqual(result['executor'], 'error')
             self.assertIn('Reduced scan coverage', result['error'])
+            self.assertIn('A (a)', result['error'])
             self.assertEqual((archive / 'roster.json').read_text(encoding='utf-8'), old_roster)
             self.assertEqual((archive / 'depot.json').read_text(encoding='utf-8'), old_depot)
 

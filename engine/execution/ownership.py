@@ -3,6 +3,7 @@ import csv
 import json
 import os
 import subprocess
+import time
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
@@ -11,6 +12,8 @@ from ..errors import CommandError, InterventionRequired
 from . import isolation, leases
 
 LOCK_DIRECTORY = Path(os.environ.get('LOCALAPPDATA', Path.home() / 'AppData/Local')) / 'Maa-Agent/locks'
+_EXIT_GRACE = 2.5
+_EXIT_INTERVAL = .25
 
 
 class DeviceBusy(CommandError):
@@ -63,6 +66,25 @@ def adb_paths(configured):
     return detail
 
 
+def _external_owners(binding):
+    """Give an exiting maa-cli a short grace period while holding the device lock."""
+    deadline = time.monotonic() + _EXIT_GRACE
+    while True:
+        output = subprocess.check_output(
+            ['tasklist', '/FI', 'IMAGENAME eq maa.exe', '/FO', 'CSV', '/NH'],
+            encoding='utf-8', errors='replace', creationflags=subprocess.CREATE_NO_WINDOW)
+        owners = [{'image': row[0], 'pid': row[1]} for row in csv.reader(output.splitlines())
+                  if len(row) > 1 and row[0].lower() == 'maa.exe']
+        if owners and binding:
+            owners = [o for o in process_paths(owners) if not leases.other_cli(o, binding)]
+        if not owners:
+            return []
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return owners if binding else process_paths(owners)
+        time.sleep(min(_EXIT_INTERVAL, remaining))
+
+
 @contextmanager
 def device_lock(settings=None, *, account=None):
     """Global by default. Only explicitly verified, distinct bindings can share."""
@@ -79,16 +101,7 @@ def device_lock(settings=None, *, account=None):
             isolation.acquire(stack, LOCK_DIRECTORY, binding)
         except TimeoutError as error:
             raise DeviceBusy('device_busy: another harness operation owns the device') from error
-        output = subprocess.check_output(
-            ['tasklist', '/FI', 'IMAGENAME eq maa.exe', '/FO', 'CSV', '/NH'],
-            encoding='utf-8', errors='replace', creationflags=subprocess.CREATE_NO_WINDOW)
-        owners = [{'image': row[0], 'pid': row[1]} for row in csv.reader(output.splitlines())
-                  if len(row) > 1 and row[0].lower() == 'maa.exe']
-        if owners:
-            owners = process_paths(owners)
-            if binding:
-                owners = [o for o in owners if not leases.other_cli(o, binding)]
-        if owners:
+        if owners := _external_owners(binding):
             raise DeviceBusy(f'device_busy: external MAA/maa-cli processes: {owners}; close an idle desktop MAA window or stop the other controller first', owners)
         if binding:
             isolation.verify(settings, binding)

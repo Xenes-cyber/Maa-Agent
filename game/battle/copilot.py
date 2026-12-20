@@ -66,6 +66,29 @@ def operator_specs(content):
         yield from group.get('opers') or []
 
 
+def valid_grid(point):
+    return isinstance(point, list) and len(point) == 2 and all(type(n) is int and n >= 0 for n in point)
+
+
+def _practice_banner_risk(actions, index, specs):
+    deploy = actions[index]
+    point = deploy.get('location')
+    if not valid_grid(point) or point[1] > 1:
+        return False
+    if any(type(spec.get('skill_usage')) is not int or spec['skill_usage'] != 0 for spec in specs):
+        return True
+    # A later manual trigger or usage change can override a zero on the operator.
+    for later in actions[index + 1:]:
+        if later.get('name') != deploy['name'] and later.get('location') != point:
+            continue
+        kind = later.get('type', 'Deploy')
+        if kind in ('Retreat', 'Deploy'):
+            break
+        if kind == 'Skill' or kind == 'SkillUsage' and later.get('skill_usage') != 0:
+            return True
+    return False
+
+
 def lint(content, intel=None, game_data=None, *, tables=None):
     from .intel import CombatData, lint_map, root
     from .requirements import is_summon
@@ -75,16 +98,23 @@ def lint(content, intel=None, game_data=None, *, tables=None):
     for operator in operator_specs(content):
         if operator.get('requirements'):
             requirements.append({'name': operator.get('name'), 'requirements': operator['requirements']})
-    declared_opers = {op.get('name') for op in content.get('opers', [])}
-    declared_groups = set()
+    declared_opers = {op.get('name'): [op] for op in content.get('opers', [])}
+    declared_groups = {}
     group_members = {}
     for group in content.get('groups', []):
         if group.get('name'):
-            declared_groups.add(group['name'])
+            declared_groups[group['name']] = group.get('opers') or []
             for name in {member.get('name') for member in group.get('opers') or []}:
                 group_members.setdefault(name, []).append(group['name'])
     for index, action in enumerate(content['actions']):
         name = action.get('name')
+        if action.get('type', 'Deploy') == 'Deploy' and isinstance(name, str):
+            specs = declared_groups.get(name) or declared_opers.get(name)
+            if specs and _practice_banner_risk(content['actions'], index, specs):
+                warnings.append({'kind': 'practice_top_row_banner', 'action': index, 'name': name,
+                                 'location': action['location'],
+                                 'message': 'The practice 演习中 banner can cover skill buttons on rows 0–1. '
+                                            'Set skill_usage: 0 for unused skills or verify timing against real runs.'})
         if (action.get('type', 'Deploy') in ('Deploy', 'Retreat', 'Skill', 'SkillUsage')
                 and isinstance(name, str) and name and name not in declared_groups):
             if groups := group_members.get(name):

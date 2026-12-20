@@ -173,8 +173,7 @@ def _entry_command(args):
             result['current_observation'] = public_frame(vision, current)[0]
         return result
     if args.command == 'cancel':
-        request_cancel(run_folder(args.run_id))
-        return {'executor': 'cancellation_requested', 'game_stopped': False, 'next': 'poll_then_observe'}
+        return request_cancel(run_folder(args.run_id))
     if args.command == 'exit-battle':
         return _exit_battle(args)
     if args.command == 'run-copilot':

@@ -36,6 +36,21 @@ def _process_alive(owner):
         return None
 
 
+def worker_alive(folder, result):
+    """Prefer the worker's identity over the launcher recorded while queued."""
+    if (folder / 'host.json').is_file():
+        return None  # Managed jobs use daemon-state.json instead.
+    owner = _owner(result)
+    if owner is None:
+        try:
+            request = read_json(folder / 'request.json')
+        except (OSError, ValueError):
+            return None
+        if isinstance(request, dict):
+            owner = _owner(request)
+    return _process_alive(owner)
+
+
 def archive_run(run_id, reason=None):
     from .runner import run_folder
     folder = run_folder(run_id)
@@ -127,7 +142,7 @@ def list_runs(kind=None, active=False, limit=20, *, managed=False, alive_only=Fa
             row['process_alive'] = _process_alive(owners[row['run_id']])
         row['stale'] = row['active'] and row.get('process_alive') is False
     if alive_only:
-        rows = [row for row in rows if row.get('process_alive') is not False]
+        rows = [row for row in rows if row.get('process_alive') is True]
     return {'runs': rows[:limit], 'total': len(rows), 'limit': limit,
             'activity_basis': 'saved_executor and explicit archive; stale means active with process_alive=false',
             'device_access': False, 'scheduler_access': False}

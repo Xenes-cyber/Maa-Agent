@@ -200,7 +200,7 @@ class _Explorations:
         self.result.setdefault('settlement_images', []).extend(execution.get('settlement_images', []))
         return execution, len(facts)
 
-    def should_stop(self, execution, directory, remaining):
+    def should_stop(self, execution, directory, remaining, settlement_loop):
         if execution.get('stopped_after_battle'):
             self.result['stopped_after_battle'] = True
             pause = verify_battle_pause(self.settings, directory, self.theme, cancel_paths=self.cancellations)
@@ -209,11 +209,12 @@ class _Explorations:
                 self.result.update(executor='error', error=pause['error'])
             return True
         return (execution.get('mode_completion') or execution.get('stopped_after_current')
-                or remaining == 0 or execution['executor'] == 'cancelled')
+                or (remaining == 0 and not settlement_loop) or execution['executor'] == 'cancelled')
 
-    def try_recovery(self, attempt, at_boundary):
+    def try_recovery(self, attempt, at_boundary, settlement_loop):
         from .recovery import recover
-        recovery = recover(self.settings, 'resume', self.theme, owns_lock=True,
+        check_cancel(self.cancellations)
+        recovery = recover(self.settings, 'settlement' if settlement_loop else 'resume', self.theme, owns_lock=True,
                            folder=self.folder / f'recovery-{attempt}', cancel_paths=self.cancellations,
                            finished_exploration=at_boundary, timeout=min(_RECOVERY_CAP_SECONDS, self.remaining_time()))
         self.result.setdefault('recoveries', []).append(recovery)
@@ -283,8 +284,15 @@ class _Explorations:
 
             execution, settled = self.execute_phase(phase, directory, control, remaining)
             at_boundary = execution.get('at_exploration_boundary', False)
+            settlement_loop = (execution['executor'] == 'stalled'
+                               and (execution.get('progress') or {}).get('stall_reason') == 'settlement_exit_loop')
+            # Modes 6/7 count GamePass immediately. In mode 0 the same phase
+            # can contain earlier settlements but no receipt for this exit.
+            counted = settled > 0 and (not settlement_loop or at_boundary or mode in (6, 7))
+            if settlement_loop:
+                execution['at_exploration_boundary'] = at_boundary = True
             remaining = max(0, remaining - settled)
-            if self.should_stop(execution, directory, remaining):
+            if self.should_stop(execution, directory, remaining, settlement_loop):
                 return
             execution_error = execution.get('error')
             if isinstance(execution_error, str) and execution_error.startswith('resume_boundary_unverified:'):
@@ -295,15 +303,16 @@ class _Explorations:
                 continue
             recovery = None
             if attempts < self.plan.get('recovery_attempts', 8):
-                recovery = self.try_recovery(attempts + 1, at_boundary)
+                recovery = self.try_recovery(attempts + 1, at_boundary, settlement_loop)
                 if recovery.get('goal_status') == 'theme_entry_blocked':
                     self.result.update(executor='error', goal_status='theme_entry_blocked',
                                        error=recovery['error'], error_code='intervention_required',
                                        next='resume_or_finish_existing_theme')
                     return
-                if recovery.get('recovered') and recovery['executor'] == 'completed':
-                    if recovery.get('settlement_committed'):
-                        if not settled:
+                committed = recovery.get('settlement_committed')
+                if recovery['executor'] == 'completed' and (committed if settlement_loop else recovery.get('recovered')):
+                    if committed:
+                        if not counted:
                             self.result.setdefault('settlements', []).append({
                                 'source': 'recovered_settlement',
                                 'observation': recovery.get('after'),
@@ -311,11 +320,11 @@ class _Explorations:
                             })
                             remaining = max(0, remaining - 1)
                         at_boundary = True
-                        if remaining <= 0:
-                            self.result.update(executor='completed')
-                            return
                         if self.marker.is_file():
                             self.result.update(executor='completed', stopped_after_current=True)
+                            return
+                        if remaining <= 0:
+                            self.result.update(executor='completed')
                             return
                     attempts, phase_index, preserving = attempts + 1, phase_index + 1, not at_boundary
                     continue
@@ -356,7 +365,7 @@ def run(settings, plan, stop_current=False, timeout=86400, *, folder=None, owns_
     finally:
         if result.get('settlements'):
             fact = result['settlements'][-1]
-            passed = fact.get('boundary', {}).get('game_pass', fact['body'].get('details', {}).get('game_pass'))
+            passed = fact.get('boundary', {}).get('game_pass', fact.get('body', {}).get('details', {}).get('game_pass'))
             result['game_result'] = 'full_clear' if passed is True else 'failed' if passed is False else 'unknown'
         write_json(folder / 'result.json', result)
     return result
