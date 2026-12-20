@@ -129,6 +129,10 @@ def completed_scan(log):
     return event
 
 
+def _operator_order(operator):
+    return -operator['elite'], -operator['rarity'], -operator['level'], operator['name']
+
+
 def build_roster(event, catalog, observed_at):
     details = event['details']
     if details.get('done') is not True:
@@ -151,7 +155,7 @@ def build_roster(event, catalog, observed_at):
         for field in ('english_name', 'branch_id', 'level_caps', 'special_training', 'metadata_sources'):
             if field in metadata:
                 operators[-1][field] = metadata[field]
-    operators.sort(key=lambda o: (-o['elite'], -o['rarity'], -o['level'], o['name']))
+    operators.sort(key=_operator_order)
     unresolved = []
     aliases = []
     for entry in details['all_opers']:
@@ -183,20 +187,48 @@ def retain_confirmed_details(current, previous):
     detailed_ids = {operator['id'] for operator in current['operators']}
     owned_ids = detailed_ids | {operator['id'] for operator in current.get('owned_without_details', [])}
     owned_ids.update(alias['catalog_id'] for alias in current.get('ownership_alias_candidates', []))
-    previous_unknown = {operator['id'] for operator in previous.get('owned_without_details', [])}
-    if not old.keys() <= detailed_ids or not previous_unknown <= owned_ids:
-        raise ValueError('Reduced scan coverage: clear operator filters and rescan the complete roster')
+    previous_unknown = {operator['id']: operator for operator in previous.get('owned_without_details', [])}
+    missing_detailed = [op for key, op in old.items() if key not in detailed_ids]
+    missing_unknown = [op for key, op in previous_unknown.items() if key not in owned_ids]
+    missing = missing_detailed + missing_unknown
+    if missing:
+        prev_total = len(old) + len(previous_unknown)
+        missing_count = len(missing)
+        names = ', '.join(f"{op['name']} ({op['id']})" for op in missing[:10])
+        if missing_count > 10:
+            names += ', …'
+        if not (prev_total >= 50 and missing_count <= 2 and (prev_total - missing_count) / prev_total >= .98
+                and current['operators']):
+            raise ValueError('Reduced scan coverage: clear operator filters and rescan the complete roster; '
+                             f'missing {missing_count} of {prev_total}: {names}')
+        current['operators'].extend(op.copy() for op in missing_detailed)
+        current['operators'].sort(key=_operator_order)
+        # A formerly detailed operator can still appear in the new scan's ownership-only list.
+        detailed_ids.update(old)
+        current['owned_without_details'] = [
+            op for op in current.get('owned_without_details', []) if op['id'] not in detailed_ids]
+        current['owned_without_details'].extend(op.copy() for op in missing_unknown)
+        current['retained_missing_operators'] = [
+            {'id': op['id'], 'name': op['name'], 'reason': 'ocr_drop_retained_from_previous'} for op in missing]
+        current.setdefault('warnings', []).append(
+            f'OCR missed {missing_count} of {prev_total} operators. Retained previous records: {names}')
     for operator in current['operators']:
         for field in ('skill_level', 'masteries', 'modules', 'detail_observations', 'training_verified_at', 'training_evidence'):
             if old.get(operator['id'], {}).get(field) is not None:
                 operator[field] = old[operator['id']][field]
 
 
+def retention_fields(roster):
+    return {key: roster[key] for key in ('retained_missing_operators', 'warnings') if key in roster}
+
+
 def lookup(roster, all_opers, name):
     owned = next((o for o in roster['operators'] if name in (o['name'], o['id'])), None)
     if owned:
         return {'status': 'owned_e2' if owned['elite'] >= 2 else 'owned_below_e2', 'operator': owned}
-    known = next((o for o in all_opers if name in (o['name'], o['id'])), None)
+    known = next((o for o in roster.get('owned_without_details', []) if name in (o['name'], o['id'])), None)
+    if known is None:
+        known = next((o for o in all_opers if name in (o['name'], o['id'])), None)
     if known and known.get('own') is True:
         return {'status': 'owned_details_unknown', 'operator': known}
     if known and known.get('own') is False:
@@ -252,11 +284,11 @@ def _import_scan(log_path, account):
     write_json(account / 'roster.json', roster)
     elite = [o for o in roster['operators'] if o['elite'] >= 2]
     write_json(account / 'elite2.json', {**{k: v for k, v in roster.items() if k != 'operators'}, 'operators': elite})
-    lines = ['# 当前账号精二干员', '', f'扫描时间：{roster["observed_at"]}。精二 {len(elite)} 名；扫描到已拥有 {len(roster["operators"])} 名。',
+    lines = ['# 当前账号精二干员', '', f'扫描时间：{roster["observed_at"]}。精二 {len(elite)} 名；已记录拥有 {len(roster["operators"])} 名。',
              '', '等级和精英阶段来自 MAA 截图识别；职业/分支来自 PRTS，按干员 ID 关联。技能、专精和模组以 roster.json 中已确认记录为准。',
              '', '| 干员 | 星级 | 等级 | 职业 | 分支（副职业） | 标签 |', '|---|---:|---:|---|---|---|']
     for o in elite:
-        lines.append(f'| {o["name"]} | {o["rarity"]} | 精二 {o["level"]} | {o["profession"] or "待确认"} | {o["branch"] or "待确认"} | {"、".join(o["tags"])} |')
+        lines.append(f'| {o["name"]} | {o["rarity"]} | 精二 {o["level"]} | {o.get("profession") or "待确认"} | {o.get("branch") or "待确认"} | {"、".join(o.get("tags", []))} |')
     lines.extend(['', '## 数据范围', '', '全部已拥有名单见 `roster.json`，精二子集见 `elite2.json`；原始识别结果见 `scan.json`。',
                   '缺员判断应先查询全量名单，区分未拥有、拥有但未精二、识别未知。',
                   '战术替换须比较技能、射程、阻挡、费用、时序等条件。',
@@ -264,9 +296,12 @@ def _import_scan(log_path, account):
     if roster['owned_without_details']:
         lines.extend(['', '## 需要补查', '', '确认拥有但练度详情未识别：' + '、'.join(o['name'] for o in roster['owned_without_details']) + '。补查完成后更新精二子集。'])
     (account / 'README.md').write_text('\n'.join(lines) + '\n', encoding='utf-8')
-    print(json.dumps({'owned': len(roster['operators']), 'elite2': len(elite),
-                      'elite2_by_profession': dict(Counter(o['profession'] for o in elite)),
-                      'unmatched': [o['name'] for o in roster['operators'] if o['metadata_status'] == 'unmatched']}, ensure_ascii=True))
+    result = {'owned': len(roster['operators']), 'elite2': len(elite),
+              'elite2_by_profession': dict(Counter(o.get('profession') for o in elite)),
+              'unmatched': [o['name'] for o in roster['operators'] if o.get('metadata_status') == 'unmatched'],
+              **retention_fields(roster)}
+    print(json.dumps(result, ensure_ascii=True))
+    return result
 
 
 def main():

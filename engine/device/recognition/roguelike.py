@@ -51,10 +51,11 @@ def hall(words, flags):
     return None
 
 
+_SARKAZ_ENDINGS = ('憧憬未来', '双生加冕', '博取众议', '天使之死')
 _ENDING_TITLES = (
     '风雪蔽目', '浪离灯熄', '短暂光芒', '园丁', '无终奇语', '时光之沙',
     '沙洲遗闻', '无垠赠礼', '冰原尽头', '静谧时代', '大群意志', '失控',
-    '命运的宠儿', '思绪的尽头', '往昔的回响',
+    '命运的宠儿', '思绪的尽头', '往昔的回响', *_SARKAZ_ENDINGS,
 )
 _OVERVIEW_ANCHORS = ('本次探索', '已探索', '招募干员', '收藏品', '密文板', '总分', '得分', '抵达', '结局')
 
@@ -98,12 +99,31 @@ def ending_confirm_page(words, flags):
     return not hall(words, flags)
 
 
+def material_reward(words):
+    return bool(matching({'words': words}, ['获得物资'], [520, 95, 240, 115], .8))
+
+
+def _objective_result(words):
+    return bool(matching({'words': words}, ['探索目标已完成', '探索目标未完成'], [650, 160, 420, 130], .8, 'contains'))
+
+
+def sarkaz_final_check(frame):
+    """The objective page has a bottom check even when the score template misses."""
+    words, matches = frame.get('words', []), frame.get('matches', {})
+    if _overview_right_arrow(words) or matches.get('roguelike_failed'):
+        return False
+    return bool(matches.get('roguelike_pass') or _objective_result(words)
+                or matching(frame, _SARKAZ_ENDINGS, [360, 20, 560, 180], .8))
+
+
 def archive_page(words, flags):
     observation = {'words': words}
     header = matching(observation, ['查看数据回溯'], [20, 0, 300, 90], .8, 'contains')
     if header and matching(observation, ['通讯记录已收录'], [750, 160, 450, 150], .8, 'contains'):
         return 'roguelike_archive_settlement'
     title = matching(observation, list(_ENDING_TITLES), [360, 20, 560, 180], .8)
+    if (header or title or flags.get('roguelike_pass')) and _objective_result(words) and not _overview_right_arrow(words):
+        return 'roguelike_settlement'
     compact = ''.join(normalized(word['text']) for word in words if word.get('score', 0) >= .75)
     has_overview_cue = _overview_right_arrow(words) or any(anchor in compact for anchor in _OVERVIEW_ANCHORS)
     if header:
@@ -181,27 +201,30 @@ def possible_formation(frame):
 
 
 def classify(state, raw_words, compact, flags):
-    if not flags.get('battle'):
-        if result_page(raw_words):
-            return 'roguelike_battle_report'
-        if special_exp_settlement(raw_words):
-            return 'roguelike_special_exp'
-        if theme_entry_blocked(raw_words):
-            return 'roguelike_theme_blocked'
-        if (archive := archive_page(raw_words, flags)):
-            return archive
-        if ending_confirm_page(raw_words, flags):
-            return 'roguelike_ending_confirm'
+    if flags.get('battle') or state == 'in_battle':
+        return None
+    if material_reward(raw_words):
+        return 'reward'
+    if result_page(raw_words):
+        return 'roguelike_battle_report'
+    if special_exp_settlement(raw_words):
+        return 'roguelike_special_exp'
+    if theme_entry_blocked(raw_words):
+        return 'roguelike_theme_blocked'
     if state in ('unknown', 'navigable_page', 'operator_select', 'formation') and _formation_hint(compact, flags):
         # A partial list can contain both 干员 and 编队. Never infer the map from it.
         return _formation_page(compact, flags)
-    if state in ('home', 'quick_menu', 'in_battle', 'stage_ready', 'formation'):
+    if state in ('home', 'quick_menu', 'stage_ready', 'formation'):
         return None
-    if flags.get('roguelike_pass') or flags.get('roguelike_failed') or flags.get('roguelike_score'):
-        return 'roguelike_settlement'
     if (page := hall(raw_words, flags)):
         return page
-    if state in ('unknown', 'navigable_page') and not flags.get('battle'):
+    if (archive := archive_page(raw_words, flags)):
+        return archive
+    if ending_confirm_page(raw_words, flags):
+        return 'roguelike_ending_confirm'
+    if flags.get('roguelike_pass') or flags.get('roguelike_failed') or flags.get('roguelike_score'):
+        return 'roguelike_settlement'
+    if state in ('unknown', 'navigable_page'):
         if sum(label in compact for label in ('收藏品', '编队', '干员', '密文板', '思绪')) >= 2 and \
                 (flags.get('roguelike_back') or flags.get('menu')):
             return 'roguelike_rewards' if any(label in compact for label in ('收下', '直接离开', '不要了')) else 'roguelike_map'

@@ -11,7 +11,9 @@ from ..device.recognition.prompts import modal_target, waiting_for_dismissal
 from ..device.recognition.roguelike import (
     ending_skip_target,
     formation_return_target,
+    material_reward,
     possible_formation,
+    sarkaz_final_check,
 )
 from ..errors import InterventionRequired, task_error
 from ..execution.cancellation import check_cancel
@@ -164,6 +166,15 @@ class _Recovery:
         if state in _SETTLEMENT_PAGES:
             self.advance_settlement(frame)
             return False
+        if (state == 'reward' and self.finished_exploration and 'dismiss_battle_report' not in self.actions
+                and (self.final_confirmed or material_reward(frame.get('words', [])))):
+            # This is a separate confirmation. Wait through repeated animation
+            # frames and only commit when we actually observe the exit.
+            if 'dismiss_settlement_reward' not in self.actions:
+                self.click(640, 640)
+                self.actions.append('dismiss_settlement_reward')
+                self.settlement_seen = self.final_confirmed = True
+            return False
         if self.goal == 'settlement' and state == 'roguelike_hall_fresh' and not self.settlement_seen:
             self.result.update(executor='completed', recovered=bool(self.actions), settlement_committed=True,
                                status='already_closed')
@@ -277,11 +288,12 @@ class _Recovery:
         score = frame.get('matches', {}).get('roguelike_score')
         if self.final_confirmed:
             return
-        if frame['state'] == 'roguelike_archive_settlement' or score:
+        sarkaz_check = self.theme == 'Sarkaz' and sarkaz_final_check(frame)
+        if frame['state'] == 'roguelike_archive_settlement' or score or sarkaz_check:
             if score:
                 self.click_match(score)
             else:
-                self.click(640, 650)
+                self.click(640, 665 if sarkaz_check else 650)
             _record_collection(frame, self.result)
             self.actions.append('confirm_final_settlement')
             self.final_confirmed = True

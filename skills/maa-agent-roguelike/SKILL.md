@@ -16,7 +16,8 @@ maa-agent daemon status RUN_ID --wait 30
 
 - 列表按已保存状态筛选。对照 `process_alive`、`executor` 和 `progress`。有活跃控制器时只查进度或按用户要求停下。
 - `settlements.completed_runs` 是已结算次数。通关要看到 `game_pass`。委托、领奖、访谈收录各查对应证据。
-- 深入调查模式 7 默认连续通关 3 次仍未确认条目推进时，`deep_exploration.warning` 为 `deep_exploration_progress_unconfirmed`。向用户报告 `consecutive_passes` 并核对特殊条件，任务继续运行。启动时可加 `--deep-warn-after N` 调整次数。
+- 深入调查模式 7 默认连续尝试 3 局仍未确认条目推进时，`deep_exploration.warning` 为 `deep_exploration_progress_unconfirmed`。报告 `consecutive_attempts`（含第五层失败）和 `consecutive_passes`（连续通关）。提醒不会停止任务，可用 `--deep-warn-after N` 调整次数。
+- 萨卡兹的特殊目标要核对条目原文。例如 `#1-2 机械降门` 要用「巫术」思绪击败 5 次「门」。原生 MAA 不会自动执行这个特殊操作。收到提醒时核对目标计数，需手动完成时先停下控制器再交接。
 - 长期无推进、遇到未知页面或登录异常时保留对局，先看 `why RUN_ID`，核实原控制器已退出。
 
 ## 启动前选择一种情形
@@ -43,6 +44,8 @@ maa-agent daemon status RUN_ID --wait 30
 ```powershell
 maa-agent roguelike rogue.json --resume
 ```
+
+从首页（`home`）或终端（`terminal`）执行 `roguelike --resume` 时，先安全导航到原主题大厅。入口阶段禁止继续、新开和放弃。核实“继续探索”后才接手。只看到“开始探索”、其他主题占用或页面不明时停下，不会新开局。
 
 前台运行期间可在另一个终端用 `runs --active` 找到任务号，再用 `poll RUN_ID` 查进度。不要同时启动托管任务。
 

@@ -81,6 +81,16 @@ class TimelineTests(CliTest):
         self.assertNotIn('123456789', json.dumps(summary))
         self.assertNotIn('private', json.dumps(summary))
 
+    def test_consecutive_drops_confirm_the_first_low_sample_even_at_recording_end(self):
+        for lives in ([3, 3, 2, 1], [3, 3, 1, 0], [3, 3, 0, 0]):
+            with self.subTest(lives=lives):
+                folder = self.capture('practice', lives)
+                summary = timeline.failure_frame_summary(folder)
+                self.assertEqual((summary['leak_window'], summary['leak_time']), ([2, 4], 4))
+                status, result = self.review('--time-base', 'leak')
+                self.assertEqual(status, 0)
+                self.assertEqual(result['timelines']['practice']['leak_time'], 4)
+
     def test_action_only_summary_uses_latest_callbacks_even_beyond_the_cache_limit(self):
         self.capture('', [], actions=[(i, 'Skill', str(i)) for i in range(1, 9)] + [(19, 'Deploy', 'late')])
         (self.folder / 'frames.json').unlink()
@@ -124,10 +134,19 @@ class TimelineTests(CliTest):
     def run_worker(self, execution, after, *, preflight_error=None):
         self.save(self.folder / 'request.json', {'context': {'kind': 'copilot'}, 'task': {}, 'timeout': 10})
         vision = Mock()
-        vision.observe.side_effect = [{'state': 'stage_ready'}, after]
+        frames = [{'state': 'stage_ready'}, after]
+
+        def observe(*_args, **_kwargs):
+            item = frames.pop(0) if len(frames) > 1 else frames[0]
+            if isinstance(item, BaseException):
+                raise item
+            return item
+
+        vision.observe.side_effect = observe
         with patch.object(runner.Settings, 'load', return_value=self.settings), \
                 patch.object(runner.isolation, 'check_pin'), patch.object(runner, 'device_lock', return_value=nullcontext()), \
                 patch.object(runner, 'retention_scope', return_value=nullcontext()), \
+                patch.object(runner.time, 'sleep'), \
                 patch('maa_agent.artifacts.retention.retention_checkpoint'), \
                 patch('maa_agent.device.vision.Vision', return_value=vision), \
                 patch.object(runner, '_preflight', side_effect=preflight_error), \
@@ -139,6 +158,7 @@ class TimelineTests(CliTest):
         self.capture('', [3, 3], actions=[(1, 'Skill', 'UID: 123456789')])
         for execution, after, executor, outcome in (
                 ({'executor': 'completed'}, {'state': 'failure'}, 'completed', 'failed'),
+                ({'executor': 'completed'}, {'state': 'settlement', 'stars': 0}, 'completed', 'failed'),
                 ({'executor': 'completed'}, {'state': 'settlement', 'stars': 2}, 'completed', 'partial_clear'),
                 ({'executor': 'timed_out'}, {'state': 'settlement', 'stars': 3}, 'timed_out', 'full_clear'),
                 (InterruptedError(), None, 'cancelled', 'unknown'),
@@ -162,6 +182,28 @@ class TimelineTests(CliTest):
             self.assertNotIn('failure_frame_summary', self.run_worker(completed, {'state': 'settlement', 'stars': 3}))
             self.assertNotIn('failure_frame_summary', self.run_worker(None, None, preflight_error=ValueError('wrong stage')))
         summarize.assert_not_called()
+
+    def test_worker_rechecks_zero_star_settlement_animation_without_skip_story(self):
+        self.save(self.folder / 'request.json', {'context': {'kind': 'copilot'}, 'task': {}, 'timeout': 10})
+        vision = Mock()
+        vision.observe.side_effect = [
+            {'state': 'stage_ready'},
+            {'state': 'settlement', 'stars': 0, 'outcome': 'failed'},
+            {'state': 'settlement', 'stars': 3, 'outcome': 'unknown'},
+            {'state': 'settlement', 'stars': 3, 'outcome': 'unknown'},
+        ]
+        with patch.object(runner.Settings, 'load', return_value=self.settings), \
+                patch.object(runner.isolation, 'check_pin'), patch.object(runner, 'device_lock', return_value=nullcontext()), \
+                patch.object(runner, 'retention_scope', return_value=nullcontext()), \
+                patch.object(runner.time, 'sleep'), \
+                patch('maa_agent.artifacts.retention.retention_checkpoint'), \
+                patch('maa_agent.device.vision.Vision', return_value=vision), \
+                patch.object(runner, '_preflight'), \
+                patch.object(runner, 'execute', side_effect=[{'executor': 'completed'}]):
+            runner.worker(self.run_id)
+        saved = json.loads((self.folder / 'result.json').read_bytes())
+        self.assertEqual((saved['executor'], saved['game_result']), ('completed', 'full_clear'))
+        self.assertEqual(vision.observe.call_count, 4)
 
     def test_poll_redacts_saved_phase_summaries_and_preserves_run_paths(self):
         run_id = '123456789' + 'a' * 23
@@ -226,7 +268,8 @@ class TimelineTests(CliTest):
         self.assertNotIn('private', (self.folder / 'frames.json').read_text(encoding='utf8'))
 
     def test_single_low_frame_or_gap_never_establishes_a_leak(self):
-        for lives in ([3, 3, 2, 3, 3], [3, 3, 1, None, 1], [2, 2, 3, 3], [3, 2, 2], [3, 3, False, False]):
+        for lives in ([3, 3, 2, 3, 3], [3, 3, 1, 2], [3, 3, 2, None, 1], [3, 3, 1, None, 1],
+                      [2, 2, 3, 3], [3, 2, 2], [3, 3, False, False]):
             with self.subTest(lives=lives):
                 self.capture('real', lives)
                 status, result = self.review('--time-base', 'leak')
@@ -294,15 +337,23 @@ class TimelineTests(CliTest):
         from maa_agent.device.recognition.battle import battle_hud
         vision = Mock()
         image = object()
-        vision.match.return_value = {'box': [660, 12, 31, 34]}
-        vision.read_words.return_value = [{'text': '3', 'score': .99, 'box': [720, 13, 15, 27]}]
+        vision.match.return_value = {'box': [681, 13, 31, 34]}
+        vision.read_words.return_value = [{'text': '3', 'score': .99, 'box': [750, 18, 16, 23]}]
         hud = battle_hud(vision, image)
         self.assertEqual(hud['life_points'], 3)
-        vision.read_words.assert_called_once_with((700, 12, 100, 35), image=image)
+        vision.read_words.assert_called_once_with((742, 15, 34, 30), image=image)
         for words in ([], [{'text': '0', 'score': .65}], [{'text': '2/8', 'score': 1}],
                       [{'text': '1', 'score': 1}, {'text': '3', 'score': 1}]):
             vision.read_words.return_value = words
-            self.assertIsNone(battle_hud(vision, image).get('life_points'))
+            with patch('maa_agent.device.recognition.battle._colored_life', return_value=None) as fallback:
+                self.assertEqual(battle_hud(vision, image), {'source': 'hp_template', 'life_points': None})
+                fallback.assert_called_once_with(vision, image)
+        vision.read_words.return_value = []
+        with patch('maa_agent.device.recognition.battle._colored_life', return_value=1) as fallback:
+            self.assertEqual(battle_hud(vision, image), {'source': 'colored_counter', 'life_points': 1})
+            fallback.assert_called_once_with(vision, image)
+        vision.read_words.return_value = [{'text': '0', 'score': .99}]
+        self.assertEqual(battle_hud(vision, image), {'source': 'hp_template', 'life_points': 0})
 
     def test_unreadable_life_does_not_erase_the_battle_anchor(self):
         self.save(self.folder / 'frames.json', {'frames': [

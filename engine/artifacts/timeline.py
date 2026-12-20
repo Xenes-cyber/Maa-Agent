@@ -95,7 +95,7 @@ def _timed(row):
 
 
 def _observations(rows) -> _Anchors:
-    """Require two consecutive HUD frames and two matching readings per life value."""
+    """Require a stable baseline and two consecutive readings confirming a drop."""
     anchors: _Anchors = {'battle_start': None, 'battle_source': None, 'leak_time': None,
                          'leak_source': None, 'leak_window': None}
     previous_time = previous_life = stable_life = last_good = None
@@ -111,11 +111,14 @@ def _observations(rows) -> _Anchors:
         if previous_time is not None and elapsed > previous_time:
             if anchors['battle_start'] is None:
                 anchors.update(battle_start=previous_time, battle_source='observed_hud')
+            # Back-to-back leaks (3, 3, 2, 1) confirm the first drop just as
+            # two equal low readings do. A rebound or an OCR gap does not.
+            if (stable_life is not None and last_good is not None and previous_life is not None
+                    and life is not None and life <= previous_life < stable_life):
+                anchors.update(leak_time=previous_time, leak_source='observed_life_drop',
+                               leak_window=[last_good, previous_time])
+                break
             if life is not None and life == previous_life:
-                if stable_life is not None and last_good is not None and life < stable_life:
-                    anchors.update(leak_time=previous_time, leak_source='observed_life_drop',
-                                   leak_window=[last_good, previous_time])
-                    break
                 stable_life = life
         if life is not None and life == stable_life:
             last_good = elapsed

@@ -212,18 +212,20 @@ def settle(vision, folder, skip_story, seconds=90, *, save_auto_deploy=False, ca
     check_cancel(cancellations)
     frames = [after, final]
     settlement = ('settlement', 'auto_deploy_save_prompt')
-    if (after['state'] in settlement and final['state'] in settlement
-            and after.get('stars') != final.get('stars')):
-        # Let an animation finish, but never promote a single flickering frame to a clear.
+    changing = (after['state'] in settlement and final['state'] in settlement
+                and after.get('stars') != final.get('stars'))
+    # Both initial reads can precede the star-lighting animation. Confirm a
+    # dark row after a delay, without treating it as an explicit failure banner.
+    if changing or (final['state'] == 'settlement' and final.get('stars') == 0 and after['state'] != 'failure'):
         for _ in range(3):
-            time.sleep(.3)
+            time.sleep(.6 if final.get('stars') == 0 else .3)
             check_cancel(cancellations)
             final = vision.observe(evidence_dir=folder, name='after')
             check_cancel(cancellations)
             frames.append(final)
             if final['state'] == 'failure':
                 break
-            if (final['state'] in settlement and final.get('stars') in (2, 3)
+            if (final['state'] in settlement and final.get('stars') in (0, 2, 3)
                     and frames[-2]['state'] in settlement and final['stars'] == frames[-2].get('stars')):
                 break
         else:

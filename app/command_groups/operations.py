@@ -12,7 +12,7 @@ def add_runs(sub):
     runs.add_argument('--kind')
     runs.add_argument('--active', action='store_true')
     runs.add_argument('--alive-only', action='store_true',
-                      help='Exclude saved runs whose recorded owner process is no longer alive')
+                      help='Show only runs with a confirmed live owner (matching PID and creation time)')
     runs.add_argument('--limit', type=int, default=20)
 
 

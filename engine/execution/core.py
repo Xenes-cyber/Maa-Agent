@@ -93,6 +93,13 @@ def _read_execution(folder, reason: Executor | None = None, returncode=None,
             result['error'] = f'MaaCore worker exited {returncode}; inspect {folder / "core.log"}'
     if reason:
         result['executor'] = reason
+    if result.get('executor') == 'stalled' and not (result.get('progress') or {}).get('stalled'):
+        # The monitor publishes the triggering snapshot before AsstStop. A late
+        # callback can reset the live tracker before the final receipt is built.
+        with suppress(OSError, ValueError):
+            progress = read_json(folder / 'progress.json')
+            if isinstance(progress, dict) and progress.get('stalled'):
+                result['progress'] = progress
     if 'deep_exploration' not in result and result.get('executor') != 'completed':
         # A terminated worker can have published a warning before writing its final receipt.
         with suppress(OSError, ValueError):

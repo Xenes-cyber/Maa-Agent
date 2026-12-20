@@ -11,7 +11,9 @@ python -m maa_agent daemon list --active
 
 `runs --active` 按保存的执行状态和归档标记筛选，覆盖 `data/runs/` 和旧目录 `.runtime/runs/`。同步执行中的刷本、扫号和养成任务也能从这里取得 ID。
 
-若任务仍显示 `running`，可查看 `process_alive`。工具用 PID 和进程创建时间核对执行者。进程已退出或 PID 已被复用时，活动记录显示 `process_alive: false` 和 `stale: true`。加 `--alive-only` 只隐藏 `process_alive: false` 的记录，缺少进程信息的旧记录仍会列出。查询保留原始执行状态。
+加 `--alive-only` 仅列出 PID 与创建时间均匹配的存活进程（`process_alive: true`）。查看缺少进程信息的旧记录时，用 `runs --active`。进程已退出或 PID 已被复用时，活动记录显示 `process_alive: false` 和 `stale: true`。
+
+若普通任务停在 `queued`、`starting` 或 `running`，且已确认执行进程退出，`cancel RUN_ID` 会将结果记为 `cancelled`。若执行进程在发出取消请求后、写回结果前退出，`poll` 也会显示 `cancelled`，磁盘记录保持原样。两种情况都要重新观察游戏画面；`game_stopped: false` 表示游戏可能仍在运行。
 
 `poll`、`why`、`review-battle-frames` 和 `support-bundle` 支持 32 位任务号的唯一前缀，例如 `python -m maa_agent why a1b2c3`。前缀至少为 6 位小写十六进制字符。精确目录名优先；若前缀命中多个任务，请加长前缀或使用完整 ID。`cancel`、`runs archive`、`daemon stop` 和 `resume --parent` 请使用完整 ID。
 
@@ -262,6 +264,18 @@ python -m maa_agent recover --goal home --timeout 90
 `why` 同时识别 `.log.1`、`.jsonl.2` 等数字后缀。`stalled` 为已结束的执行状态，其日志继续参与容量清理。观察资产初始化采用独立文件锁；同尺寸、同修改时间的模型和模板复用已有副本，原生模板索引按资源目录与版本文件的修改时间刷新。手工添加模板后可在控制器收尾后移除 `.runtime/vision/template-index.json`，下次初始化会重建索引。
 
 框架目录先于资源对象初始化。冷启动的资产锁等待预算为 120 秒，资产通过临时文件替换发布，肉鸽结算模板按主题分别保留；损坏的派生模板索引会自动重建。账号写锁继续采用十秒预算。
+
+## 结算或失败后，只读等待目标页面
+
+离开结算页或失败页后，可能有 5～6 秒黑屏，画面状态为 `unknown`。导航或点击前，先等关卡页或地图页出现：
+
+```powershell
+maa-agent ui wait-state stage_ready navigable_page --timeout 15
+```
+
+`wait-state` 是独立命令，复用一个只读连接，免设备锁、零输入。指定一个或多个状态，命中任意一个即返回 `matched=true`、`state` 和 `observation`。默认总预算 15 秒，每次识别后等待 0.5 秒再取帧；用 `--interval` 调整间隔。加 `--save-last` 只保存命中帧，UID 经遮罩处理，路径见 `observation.screenshot`。
+
+超时返回退出码 1、`matched=false` 和 `error_code=timeout`。`last_state` 是最后读到的状态，`seen_states` 按首次出现顺序列出各状态；`attempts` 和 `elapsed_seconds` 分别记录识别次数与耗时。先用 `observe --no-save` 核对现场，再决定下一步。`ui batch` 步骤里的 `wait` 仅表示固定延时。
 
 ## 动态 UI 使用 JSONL 会话
 

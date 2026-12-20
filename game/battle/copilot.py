@@ -2,8 +2,11 @@
 import json
 import math
 import re
+import time
 from copy import deepcopy
+from http.client import HTTPException
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -66,6 +69,29 @@ def operator_specs(content):
         yield from group.get('opers') or []
 
 
+def valid_grid(point):
+    return isinstance(point, list) and len(point) == 2 and all(type(n) is int and n >= 0 for n in point)
+
+
+def _practice_banner_risk(actions, index, specs):
+    deploy = actions[index]
+    point = deploy.get('location')
+    if not valid_grid(point) or point[1] > 1:
+        return False
+    if any(type(spec.get('skill_usage')) is not int or spec['skill_usage'] != 0 for spec in specs):
+        return True
+    # A later manual trigger or usage change can override a zero on the operator.
+    for later in actions[index + 1:]:
+        if later.get('name') != deploy['name'] and later.get('location') != point:
+            continue
+        kind = later.get('type', 'Deploy')
+        if kind in ('Retreat', 'Deploy'):
+            break
+        if kind == 'Skill' or kind == 'SkillUsage' and later.get('skill_usage') != 0:
+            return True
+    return False
+
+
 def lint(content, intel=None, game_data=None, *, tables=None):
     from .intel import CombatData, lint_map, root
     from .requirements import is_summon
@@ -75,16 +101,23 @@ def lint(content, intel=None, game_data=None, *, tables=None):
     for operator in operator_specs(content):
         if operator.get('requirements'):
             requirements.append({'name': operator.get('name'), 'requirements': operator['requirements']})
-    declared_opers = {op.get('name') for op in content.get('opers', [])}
-    declared_groups = set()
+    declared_opers = {op.get('name'): [op] for op in content.get('opers', [])}
+    declared_groups = {}
     group_members = {}
     for group in content.get('groups', []):
         if group.get('name'):
-            declared_groups.add(group['name'])
+            declared_groups[group['name']] = group.get('opers') or []
             for name in {member.get('name') for member in group.get('opers') or []}:
                 group_members.setdefault(name, []).append(group['name'])
     for index, action in enumerate(content['actions']):
         name = action.get('name')
+        if action.get('type', 'Deploy') == 'Deploy' and isinstance(name, str):
+            specs = declared_groups.get(name) or declared_opers.get(name)
+            if specs and _practice_banner_risk(content['actions'], index, specs):
+                warnings.append({'kind': 'practice_top_row_banner', 'action': index, 'name': name,
+                                 'location': action['location'],
+                                 'message': 'The practice 演习中 banner can cover skill buttons on rows 0–1. '
+                                            'Set skill_usage: 0 for unused skills or verify timing against real runs.'})
         if (action.get('type', 'Deploy') in ('Deploy', 'Retreat', 'Skill', 'SkillUsage')
                 and isinstance(name, str) and name and name not in declared_groups):
             if groups := group_members.get(name):
@@ -95,12 +128,14 @@ def lint(content, intel=None, game_data=None, *, tables=None):
                 if not is_summon(action, tables.characters.get(name)):
                     warnings.append({'kind': 'undeclared_operator', 'action': index, 'name': name,
                                      'message': f'Declare {name} in opers or groups, or correct the action target'})
-        if (action.get('type') in ('Skill', 'Retreat') and 'location' not in action
-                and isinstance(name, str) and name.strip()):
+        named = isinstance(name, str) and bool(name.strip())
+        if action.get('type') in ('Skill', 'Retreat') and 'location' not in action and named:
             warnings.append({'kind': 'unlocated_action', 'action': index, 'name': name, 'type': action['type'],
                              'message': f'Add explicit location coordinates to {action["type"]} for {name} '
                                         'to reduce targeting delay and timing jitter'})
-        if action.get('type') == 'Skill' and 'location' in action and not any(k in action for k in ('costs', 'pre_delay')):
+        if (action.get('type') == 'Skill' and 'location' in action
+                and not (named and (name in declared_opers or name in declared_groups))
+                and 'costs' not in action and 'pre_delay' not in action):
             warnings.append({'action': index, 'message': 'Review device charge and skill timing for this location-based Skill'})
         if action.get('cost_changes', 0) >= 90:
             warnings.append({'action': index, 'message': 'Review the DP wait against the 99 DP cap'})
@@ -170,11 +205,23 @@ def request(endpoint, params=None):
     url = 'https://prts.maa.plus/copilot/' + endpoint
     if params:
         url += '?' + urlencode(params)
-    with urlopen(Request(url, headers={'User-Agent': f'Maa-Agent/{__version__}'}), timeout=30) as response:
+    backoff = iter((.5, 1.5))
+    while True:
         try:
-            result = json.load(response)
-        except (ValueError, UnicodeError) as error:
-            raise UpstreamFormat(f'upstream_format: PRTS response JSON failed: {error}') from error
+            with urlopen(Request(url, headers={'User-Agent': f'Maa-Agent/{__version__}'}), timeout=30) as response:
+                payload = response.read()
+            break
+        except HTTPError:
+            raise
+        except (OSError, HTTPException):
+            # OSError covers TLS, socket timeouts and URLError; HTTPException covers interrupted reads.
+            if (delay := next(backoff, None)) is None:
+                raise
+            time.sleep(delay)
+    try:
+        result = json.loads(payload)
+    except (ValueError, UnicodeError) as error:
+        raise UpstreamFormat(f'upstream_format: PRTS response JSON failed: {error}') from error
     if not isinstance(result, dict) or 'status_code' not in result:
         raise UpstreamFormat('upstream_format: PRTS response requires status_code and data')
     if result.get('status_code') == 404:

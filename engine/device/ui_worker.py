@@ -1,4 +1,4 @@
-"""Bound single-shot SDK work inside a parent-owned device lease."""
+"""Bound SDK work in a child process, leasing the device only for input."""
 import subprocess
 import sys
 import time
@@ -17,11 +17,13 @@ from ..config import (
     write_json,
 )
 from ..contracts import Object
-from ..execution import leases
+from ..execution import TERMINAL_EXECUTORS, leases
 from ..execution.logio import ProcessLog
 from ..execution.ownership import device_lock
 from ..execution.runner import process_owner
 from .actions import attach_label_evidence, coordinate_action, screen_action, tap_text
+
+_READ_ONLY = ('shot', 'wait-state')
 
 
 def _clear_result(path):
@@ -53,7 +55,8 @@ def _read_result(path, previous, *, final=False, terminated=False):
             time.sleep(.02)
 
 
-def single(settings, action, values, delay=0, timeout=60, *, recovery=False, theme='JieGarden', detail='full', folder=None):
+def single(settings, action, values, delay=0, timeout=60, *, recovery=False, theme='JieGarden', detail='full', folder=None,
+           interval=.5, save_last=False):
     from .ui_session import wait_seconds
     wait_seconds(delay)
     if type(timeout) is not int or timeout <= 0:
@@ -64,14 +67,17 @@ def single(settings, action, values, delay=0, timeout=60, *, recovery=False, the
     elif action == 'clickword':
         if len(values) != 1 or not str(values[0]).strip():
             raise ValueError('ui clickword requires one exact word')
-    elif action != 'shot' or values:
-        raise ValueError('Single UI operations use shot, click, swipe or clickword')
+    elif action not in _READ_ONLY or (action == 'shot' and values):
+        raise ValueError('Single UI operations use shot, wait-state, click, swipe or clickword')
     folder = Path(folder) if folder is not None else RUNS / uuid4().hex
     fields = worker_fields(settings)
-    with device_lock(settings) if action != 'shot' else nullcontext(), retention_scope(settings.data / 'debug'):
-        write_json(folder / 'request.json', {'context': {'kind': 'ui', 'action': action, 'recovery': recovery, 'theme': theme},
-                                            'settings': fields, 'values': values, 'delay': delay, 'detail': detail,
-                                            'owner': process_owner()})
+    with nullcontext() if action in _READ_ONLY else device_lock(settings), retention_scope(settings.data / 'debug'):
+        request: Object = {'context': {'kind': 'ui', 'action': action, 'recovery': recovery, 'theme': theme},
+                           'settings': fields, 'values': values, 'delay': delay, 'detail': detail,
+                           'owner': process_owner()}
+        if action == 'wait-state':
+            request.update(started=time.monotonic(), timeout=timeout, interval=interval, save_last=save_last, detail='state')
+        write_json(folder / 'request.json', request)
         path = folder / 'result.json'
         _clear_result(path)
         with ProcessLog(folder / 'worker.log') as log:
@@ -80,14 +86,15 @@ def single(settings, action, values, delay=0, timeout=60, *, recovery=False, the
                                        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             try:
                 log.attach(process.stdout)
-                deadline, finished, cancelled = time.monotonic() + timeout, None, False
+                deadline = request.get('started', time.monotonic()) + timeout
+                finished, cancelled = None, False
                 result = {}
                 while process.poll() is None:
                     cancelled = (folder / 'cancel').exists()
                     if cancelled:
                         break
                     result = _read_result(path, result)
-                    if result.get('executor') in ('completed', 'error') and finished is None:
+                    if result.get('executor') in TERMINAL_EXECUTORS and finished is None:
                         finished = time.monotonic()
                     if time.monotonic() >= deadline or (finished is not None and time.monotonic() - finished >= 5):
                         break
@@ -102,12 +109,16 @@ def single(settings, action, values, delay=0, timeout=60, *, recovery=False, the
                         process.kill()
                         process.wait(2)
             result = _read_result(path, result, final=True, terminated=terminated)
-            if result.get('executor') not in ('completed', 'error'):
-                if action != 'shot' and result.get('result_read_error') and result.get('input_status') != 'completed':
-                    result['input_status'] = 'uncertain'
-                result.update(executor='cancelled' if cancelled else 'error',
-                              error='cancelled' if cancelled else 'ui_operation_not_verified: inspect the current game before another input',
-                              input_status=result.get('input_status', 'not_sent'))
+            if result.get('executor') not in TERMINAL_EXECUTORS:
+                if action == 'wait-state' and terminated and not cancelled:
+                    from .ui import wait_state_timeout
+                    wait_state_timeout(request, result)
+                else:
+                    if action not in _READ_ONLY and result.get('result_read_error') and result.get('input_status') != 'completed':
+                        result['input_status'] = 'uncertain'
+                    result.update(executor='cancelled' if cancelled else 'error',
+                                  error='cancelled' if cancelled else 'ui_operation_not_verified: inspect the current game before another input',
+                                  input_status=result.get('input_status', 'not_sent'))
             result.update(run_id=folder.name, evidence_dir=str(folder), worker_terminated=terminated,
                           worker_exited=True, next='observe_before_next_input' if result.get('error') else 'inspect_result')
             write_json(path, result)
@@ -128,13 +139,20 @@ def worker(folder):
     try:
         options = {'recovery': True, 'theme': request['context']['theme']} if request['context'].get('recovery') else {}
         settings = Settings(**restore_worker_paths(request['settings']))
-        readonly = request['context']['action'] == 'shot'
+        action, values = request['context']['action'], request['values']
+        readonly = action in _READ_ONLY
         if not readonly:
             lease.enter_context(leases.inherit(settings))
         current = Vision(settings, readonly=readonly, **options)
-        action, values = request['context']['action'], request['values']
+        if action == 'wait-state':
+            from .ui import wait_state
+            try:
+                wait_state(current, folder, request, result, publish)
+            except InterruptedError:
+                result.update(executor='cancelled', error='cancelled')
+            return
         check_cancel((folder / 'cancel',))
-        if action != 'shot':
+        if not readonly:
             if action == 'clickword':
                 before = current.observe(save=False)
                 result['before'] = before

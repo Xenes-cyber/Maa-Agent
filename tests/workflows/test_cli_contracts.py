@@ -1,13 +1,30 @@
 """User-visible contracts for saved task records and the CLI."""
 from unittest.mock import patch
 
+from maa_agent.device.state import interpret, verdict
 from maa_agent.execution import runner
 
 from maa_agent import cli
-from tests.regression_helpers import CliTest
+from tests.regression_helpers import CliTest, word
 
 
 class CompatibilityTests(CliTest):
+    def test_zero_star_loss_fails_a_sync_run_but_succeeds_as_a_query(self):
+        page = interpret([word('行动结束')], {'stars_0': True})
+        with patch.object(cli.Settings, 'load', return_value=self.settings), \
+                patch('maa_agent.device.vision.Vision') as vision:
+            vision.return_value.observe.return_value = page
+            for command in ('observe', 'verify'):
+                status, result = self.invoke(command, '--no-save')
+                self.assertEqual((status, result['state'], result['stars'], result['outcome']),
+                                 (0, 'settlement', 0, 'failed'))
+        completed = {'executor': 'completed', 'exit_code': 0, 'after': page, 'game_result': verdict(page)}
+        with patch.object(cli, 'copilot_request', return_value=({}, 'main_01-07')), \
+                patch.object(cli, 'start_job', return_value=completed):
+            status, result = self.invoke('run-copilot', 'plan.json', '--expected-stage', '1-7', '--sync')
+        self.assertEqual((status, result['game_result'], result['error_code']), (1, 'failed', 'execution_failed'))
+        self.assertEqual(result['exit_code'], 0)  # The native process completed normally.
+
     def test_workers_do_not_append_cli_output(self):
         workers = {
             '_core-worker': 'maa_agent.execution.core.core_worker',

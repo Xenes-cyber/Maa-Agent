@@ -3,7 +3,8 @@ from unittest.mock import Mock, call, patch
 
 from maa_agent.battle import workflow
 from maa_agent.config import read_json
-from maa_agent.device.state import interpret
+from maa_agent.device.state import interpret, verdict
+from maa_agent.errors import InterventionRequired
 from maa_agent.execution import runner
 from maa_agent.managed import recovery
 
@@ -11,6 +12,38 @@ from tests.regression_helpers import IsolatedTest, word
 
 
 class WorkflowContracts(IsolatedTest):
+    def test_unlit_results_wait_for_stable_stars_before_recording_failure(self):
+        for readings, expected in (((0, 0, 0), 'failed'), ((None, 0, 0), 'failed'),
+                                   ((0, 0, 2, 2), 'partial_clear'), ((0, 3, 3), 'full_clear'),
+                                   ((0, 0, 2, 3, 3), 'full_clear')):
+            with self.subTest(readings=readings), patch.object(workflow.time, 'sleep') as delay, \
+                    patch('maa_agent.artifacts.retention.retention_checkpoint'):
+                vision = Mock()
+                vision.observe.side_effect = [interpret([word('行动结束')], {f'stars_{n}': True} if n is not None else {})
+                                              for n in readings]
+                final = workflow.settle(vision, self.root, False)
+                self.assertTrue(delay.called)
+                self.assertEqual(vision.observe.call_count, len(readings))
+                self.assertEqual(verdict(final), expected)
+                self.assertEqual(read_json(self.root / 'after.json'), final)
+                self.assertNotIn('failure_observed', final)
+                vision.click_match.assert_not_called()
+
+    def test_unstable_dark_results_do_not_confirm_a_failure_and_rereads_obey_cancel(self):
+        vision = Mock()
+        dark = interpret([word('行动结束')], {'stars_0': True})
+        unreadable = interpret([word('行动结束')])
+        vision.observe.side_effect = [dark, dark, unreadable, dark, unreadable]
+        with patch.object(workflow.time, 'sleep'), self.assertRaisesRegex(InterventionRequired, 'settlement_stars'):
+            workflow.settle(vision, self.root, False)
+        vision.observe.reset_mock()
+        vision.observe.side_effect = [dark, dark]
+        with patch.object(workflow.time, 'sleep', side_effect=lambda _: (self.root / 'cancel').touch()), \
+                self.assertRaises(InterruptedError):
+            workflow.settle(vision, self.root, False)
+        self.assertEqual(vision.observe.call_count, 2)
+        vision.click_match.assert_not_called()
+
     def test_interval_checks_preserve_errors_and_submission_order(self):
         folder = self.root / 'recording'
         task = {'tasks': []}

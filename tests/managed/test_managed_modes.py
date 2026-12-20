@@ -7,7 +7,7 @@ from maa_agent.execution import native as native_core
 from maa_agent.execution.events import completion_event
 from maa_agent.managed import daemon, recovery, roguelike
 
-from maa_agent import commands
+from maa_agent import commands, schema
 from tests.regression_helpers import IsolatedTest, settlement
 
 
@@ -127,7 +127,7 @@ class ModeBoundaryTests(IsolatedTest):
         super().setUp()
         self.session = native_core.NativeSession(self.settings, self.root)
         self.session.log = io.StringIO()
-        self.session.connection_log = io.StringIO()
+        self.session.connection_log = Mock()
 
     def feed(self, task, message=20001, **extra):
         body = {'subtask': 'ProcessTask', 'taskchain': 'Roguelike', 'details': {'task': task},
@@ -183,7 +183,7 @@ class ModeBoundaryTests(IsolatedTest):
         self.assertEqual(self.session.roguelike_settlements, [])
 
     def execute_callbacks(self, mode, tasks, **control):
-        api = Mock()
+        self.api = api = Mock()
         api.AsstAppendTask.return_value = 1
         api.AsstGetVersion.return_value = b'fixture'
         api.AsstRunning.return_value = False
@@ -206,11 +206,12 @@ class ModeBoundaryTests(IsolatedTest):
         snapshot = result['deep_exploration']
         self.assertEqual(snapshot['threshold'], 3)
         self.assertEqual(snapshot['consecutive_passes'], 5)
+        self.assertEqual(snapshot['consecutive_attempts'], 5)
         self.assertEqual(snapshot['warning'], 'deep_exploration_progress_unconfirmed')
         self.assertEqual(result['executor'], 'completed')
         self.assertEqual(len(result['roguelike_settlements']), 5)
         self.assertFalse(result['stopped_after_current'] or result['stopped_after_battle'])
-        self.session.lib.AsstStop.assert_not_called()
+        self.api.AsstStop.assert_not_called()
         saved = json.loads((self.root / 'settlements.json').read_text())
         self.assertEqual(saved['deep_exploration'], snapshot)
 
@@ -227,16 +228,36 @@ class ModeBoundaryTests(IsolatedTest):
         result = self.execute_callbacks(7, entry * 3 + entry[:2] + entry[1:])
         self.assertEqual(result['deep_exploration']['max_skipped_rewards'], 2)
         self.assertEqual(result['deep_exploration']['consecutive_passes'], 1)
+        self.assertEqual(result['deep_exploration']['consecutive_attempts'], 1)
         self.assertIsNone(result['deep_exploration']['warning'])
 
-    def test_failed_run_breaks_the_streak(self):
+    def test_failure_resets_only_the_clear_streak(self):
         result = self.execute_callbacks(7, ['StartExplore', 'GamePass'] * 3 + ['StartExplore', 'MissionFailedFlag2'])
         self.assertEqual(result['deep_exploration']['consecutive_passes'], 0)
-        self.assertIsNone(result['deep_exploration']['warning'])
+        self.assertEqual(result['deep_exploration']['consecutive_attempts'], 4)
+        self.assertEqual(result['deep_exploration']['warning'], 'deep_exploration_progress_unconfirmed')
+
+    def test_three_failed_attempts_warn_across_workers_without_double_counting(self):
+        entry = ['DeepExploration', 'DeepExplorationRewardMiss', 'StartExplore', 'MissionFailedFlag2', 'MissionFailedFlag2']
+        previous = self.execute_callbacks(7, entry * 2)['deep_exploration']
+        self.assertEqual(previous['consecutive_attempts'], 2)
+        self.assertIsNone(previous['warning'])
+        result = self.execute_callbacks(7, entry, deep_exploration=previous)
+        self.assertEqual(result['executor'], 'completed')
+        self.assertEqual(result['deep_exploration']['consecutive_passes'], 0)
+        self.assertEqual(result['deep_exploration']['consecutive_attempts'], 3)
+        self.assertEqual(result['deep_exploration']['warning'], 'deep_exploration_progress_unconfirmed')
+
+    def test_attempts_are_nonnegative_and_legacy_snapshots_remain_valid(self):
+        for name in ('result', 'poll', 'daemon-status'):
+            deep = schema.schema(name)['properties']['deep_exploration']
+            self.assertEqual(deep['properties']['consecutive_attempts'], {'type': 'integer', 'minimum': 0})
+            self.assertNotIn('consecutive_attempts', deep['required'])
 
     def test_all_objectives_completed_is_not_a_progress_warning(self):
         result = self.execute_callbacks(7, ['StartExplore', 'GamePass'] * 3 + ['DeepExplorationCompleted'])
         self.assertEqual(result['mode_completion']['body']['what'], 'DeepExplorationCompleted')
+        self.assertEqual(result['deep_exploration']['consecutive_attempts'], 0)
         self.assertIsNone(result['deep_exploration']['warning'])
         self.assertIsNone(json.loads((self.root / 'settlements.json').read_text())['deep_exploration']['warning'])
 
@@ -252,6 +273,7 @@ class ModeBoundaryTests(IsolatedTest):
             deep_warn_after=2, deep_exploration=prior, at_exploration_boundary=True)
         self.assertEqual(len(result['roguelike_settlements']), 1)
         self.assertEqual(result['deep_exploration']['consecutive_passes'], 2)
+        self.assertEqual(result['deep_exploration']['consecutive_attempts'], 2)
         self.assertEqual(result['deep_exploration']['threshold'], 2)
         self.assertIsNotNone(result['deep_exploration']['warning'])
 

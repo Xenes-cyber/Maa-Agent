@@ -49,6 +49,7 @@ maa-agent copilot adapt plan.json --output revised.json --replace "甲=乙:2" --
 
 ## 高难关调轴（UR-EX-8 突袭）
 
+- 部署在第 0、1 行（`y <= 1`）时，“演习中”横幅可能遮住技能按钮，造成演习与实战时序差异。遇到 `practice_top_row_banner` 提醒，若只需普攻或常规治疗，给干员或组内每位成员显式设置 `skill_usage: 0`；需要开技能时，单独核对触发时机。
 - 对照部署格，给 `Skill` 和 `Retreat` 显式填写 `location`，避免按名字找人造成演习与实战相差 1–2 秒。`copilot lint` 的 `unlocated_action` 仅作提醒，`action` 从 0 计数，转成 `--patch-action` 时加 1。
 - 弹药类技能的耗弹时机和随机效果可能改变残局。加 `--record-frames 5`，失败后看 `failure_frame_summary`，需要更多画面时用 `review-battle-frames`。对照掉点前后的弹药、技能和敌人位置，给关键动作留出时间余量，再演习验证。
 - 人工中断或手动打过后，先用 `observe --no-save` 或 `ui shot` 重新核对页面、关卡和理智，再继续。

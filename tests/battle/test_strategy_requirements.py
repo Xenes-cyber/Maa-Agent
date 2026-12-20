@@ -114,6 +114,51 @@ class StrategyRequirementsTests(IsolatedTest):
              'message': f'Add explicit location coordinates to {kind} for {name} to reduce targeting delay and timing jitter'}
             for index, kind, name in ((1, 'Skill', '芬'), (2, 'Retreat', '狙击'))])
 
+    def test_located_operator_and_group_skills_need_no_device_timing_review(self):
+        action = {'type': 'Skill', 'name': '山', 'location': [6, 6]}
+        for declaration in ({'opers': [{'name': '山'}]},
+                            {'groups': [{'name': '山', 'opers': [{'name': '芬'}]}]}):
+            with self.subTest(declaration=declaration):
+                doc = {'stage_name': 'main_01-07', **declaration, 'actions': [action, {'type': 'SkillDaemon'}]}
+                self.assertEqual(copilot.lint(doc, game_data=self.root)['warnings'], [])
+
+    def test_located_devices_still_need_timing_unless_costs_or_delay_are_explicit(self):
+        device = {'type': 'Skill', 'location': [4, 3]}
+        doc = {'stage_name': 'main_01-07',
+               'actions': [device, {**device, 'name': '装置'}, {**device, 'costs': 10},
+                           {**device, 'pre_delay': 250}, {'type': 'SkillDaemon'}]}
+        warnings = copilot.lint(doc, game_data=self.root)['warnings']
+        self.assertEqual([w['action'] for w in warnings if 'Review device charge' in w['message']], [0, 1])
+
+    def test_practice_banner_warning_checks_each_deployment_and_all_group_choices(self):
+        safe = {'name': '芬', 'skill_usage': 0}
+        auto = {'name': '克洛丝', 'skill_usage': 1}
+        doc = {'stage_name': 'main_01-07', 'opers': [safe, auto, {'name': '米格鲁'}],
+               'groups': [{'name': '混合组', 'opers': [{**safe, 'name': '香草'}, {**auto, 'name': '翎羽'}]},
+                          {'name': '普攻组', 'opers': [{**safe, 'name': '巡林者'}]}],
+               'actions': [{'name': '米格鲁', 'location': [3, 0]},
+                           {'type': 'Deploy', 'name': '克洛丝', 'location': [2, 1]},
+                           {'name': '混合组', 'location': [0, 1]}, {'name': '普攻组', 'location': [4, 0]},
+                           {'name': '芬', 'location': [1, 0]}, {'name': '克洛丝', 'location': [1, 2]},
+                           {'type': 'Retreat', 'name': '克洛丝', 'location': [2, 1]},
+                           *({'name': '米格鲁', 'location': p} for p in ([1], [-1, 1], [2, False], [3, -1], '1,0')),
+                           {'type': 'SkillDaemon'}]}
+        result = copilot.lint(doc, game_data=self.root)
+        self.assertTrue(result['valid'])
+        self.assertEqual([(row['kind'], row['action']) for row in result['warnings']],
+                         [('practice_top_row_banner', i) for i in (0, 1, 2)])
+        self.assertIn('skill_usage: 0', result['warnings'][0]['message'])
+
+    def test_practice_banner_warning_includes_scripted_skill_after_zero_usage_deploy(self):
+        doc = {'stage_name': 'main_01-07', 'opers': [{'name': '芬', 'skill_usage': 0}],
+               'actions': [{'name': '芬', 'location': [1, 0]}, {'type': 'Retreat', 'location': [1, 0]},
+                           {'name': '芬', 'location': [3, 1]}, {'type': 'Skill', 'location': [3, 1], 'costs': 20},
+                           {'name': '芬', 'location': [2, 1]}, {'type': 'SkillUsage', 'name': '芬', 'skill_usage': 1},
+                           {'type': 'SkillDaemon'}]}
+        result = copilot.lint(doc, game_data=self.root)
+        self.assertTrue(result['valid'])
+        self.assertEqual([row['action'] for row in result['warnings']], [2, 4])
+
     def test_lint_uses_local_entities_and_warns_once_about_missing_skill_daemon(self):
         self.save(self.root / 'character_table.json', {
             'token_drone': {'name': '医疗无人机'}, 'trap_device': {'name': '装置', 'profession': 'TRAP'}})

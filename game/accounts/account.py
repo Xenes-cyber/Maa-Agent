@@ -311,6 +311,7 @@ def sync_account(settings, key='current', refresh=False, timeout=1800):
                     inventory['verified_binding'] = active.fingerprint
                 _publish_scan(target, operators, current, inventory)
             result.update(owned=len(current['operators']), depot_items=len(depot), directory=str(target),
+                          **roster.retention_fields(current),
                           skills_masteries_modules='Existing confirmed values retained; scan leaves unknown fields unchanged')
             if after is None:
                 # Legacy scans publish first, then collect the closing currency reading.

@@ -36,6 +36,30 @@ class IsolationTests(CliTest):
         with patch.dict(os.environ, env):
             yield replace(self.settings, device=address)
 
+    def test_device_lock_waits_for_a_just_exited_cli_without_querying_paths(self):
+        self.tasklist.side_effect = ['"MAA.exe","41","Console"\n', '"maa.exe","41","Console"\n', '']
+        with patch.object(ownership, 'time') as clock, patch.object(ownership, 'process_paths') as paths:
+            clock.monotonic.side_effect = [0, 0, .25]
+            with ownership.device_lock():
+                self.assertEqual(self.tasklist.call_count, 3)
+            self.assertEqual([call.args[0] for call in clock.sleep.call_args_list], [.25, .25])
+            paths.assert_not_called()
+
+    def test_busy_after_the_grace_window_reports_the_latest_owner_and_keeps_it_running(self):
+        self.tasklist.side_effect = ['"maa.exe","41","Console"\n', '"maa.exe","42","Console"\n']
+        row = {'ProcessId': 42, 'ParentProcessId': 9, 'ExecutablePath': 'fixture/maa.exe'}
+        with patch.object(ownership, 'time') as clock, patch.object(ownership, '_process_rows', return_value=[row]), \
+                patch.object(config.Settings, 'load', return_value=self.settings):
+            clock.monotonic.side_effect = [0, 2.375, 2.5]
+            code, result = self.invoke('home')
+        clock.sleep.assert_called_once_with(.125)
+        self.assertEqual((code, result['error_code']), (4, 'device_busy'))
+        self.assertEqual(result['device_owners'], [
+            {'image': 'maa.exe', 'pid': '42', 'parent_pid': 9, 'path': 'fixture/maa.exe'}])
+        self.assertIs(result['automatic_process_termination'], False)
+        self.adb.assert_not_called()
+        self.vision.assert_not_called()
+
     def test_default_lock_remains_exclusive_in_both_directions(self):
         with ownership.device_lock(), self.bind() as settings, self.assertRaises(ownership.DeviceBusy):
             with ownership.device_lock(settings):
@@ -58,7 +82,7 @@ class IsolationTests(CliTest):
             with self.bind(*second) as other, ownership.device_lock(other):
                 guard.assert_clear()
             for index, same in enumerate([first.device, 'alpha', '12345678', 'MUMU-01']):
-                alias = list(second)
+                alias: list[str] = list(second)
                 alias[index] = same
                 with self.subTest(index=index), self.bind(*alias) as other, self.assertRaises(ownership.DeviceBusy):
                     with ownership.device_lock(other):
@@ -152,7 +176,7 @@ with leases.inherit(SimpleNamespace(device=sys.argv[2])):
                 subprocess.Popen([sys.executable, '-c', 'import sys;sys.stdin.read()'], stdin=subprocess.PIPE) as child:
             self.tasklist.return_value = f'"maa.exe","{child.pid}","Console"\n'
             row = {'ProcessId': child.pid, 'ParentProcessId': os.getpid(), 'ExecutablePath': str(sys.executable)}
-            with patch.object(ownership, '_process_rows', return_value=[row]):
+            with patch.object(ownership, '_process_rows', return_value=[row]), patch.object(ownership, '_EXIT_GRACE', 0):
                 with leases.register_cli(child, replace(first, cli=Path(sys.executable))):
                     with self.bind('127.0.0.1:16416', 'beta', '87654321', 'MUMU-02') as other:
                         with ownership.device_lock(other):
@@ -172,7 +196,10 @@ with leases.inherit(SimpleNamespace(device=sys.argv[2])):
         path = account.account_folder('alpha') / 'depot.json'
         with self.bind() as settings:
             with ownership.device_lock(settings):
-                pin = isolation.active().fingerprint
+                binding = isolation.active()
+                if binding is None:
+                    self.fail('Expected a verified device binding')
+                pin = binding.fingerprint
             for index, command in enumerate(('record', 'check')):
                 self.save(path, {'account': 'alpha', 'scan_complete': True, 'verified_binding': pin,
                                  'observed_at': f'2026-12-13T00:00:0{index}Z',
@@ -210,9 +237,12 @@ with leases.inherit(SimpleNamespace(device=sys.argv[2])):
         from maa_agent.execution import isolation
         self.replace(account, 'DATA', self.root / 'accounts-data')
         with self.bind() as settings, ownership.device_lock(settings):
+            binding = isolation.active()
+            if binding is None:
+                self.fail('Expected a verified device binding')
             for index, operation in enumerate((guard.record, guard.check)):
                 path = self.save(self.root / 'external.json', {
-                    'account': 'alpha', 'scan_complete': True, 'verified_binding': isolation.active().fingerprint,
+                    'account': 'alpha', 'scan_complete': True, 'verified_binding': binding.fingerprint,
                     'observed_at': f'2026-12-13T00:00:0{index}Z', 'items': {'4002': 50 - index, '4003': 3000}})
                 operation('alpha', path)
             self.assertTrue(guard.stop_path().is_file())

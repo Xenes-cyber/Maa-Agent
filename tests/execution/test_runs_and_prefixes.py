@@ -27,6 +27,8 @@ class RunLivenessTests(RunRecords):
         with patch.object(runner.subprocess, 'Popen', return_value=Mock(pid=42)), \
                 patch.object(runner.leases, 'creation_time', return_value=100):
             job = runner.start_job({}, {'kind': 'resume'}, 10)
+        if 'run_id' not in job:
+            self.fail('Detached job must return its run ID')
         folder = runner.RUNS / job['run_id']
         self.assertEqual(read_json(folder / 'request.json')['owner'], {'pid': 42, 'process_creation_time': 100})
         self.assertEqual(read_json(folder / 'result.json')['executor'], 'queued')
@@ -48,6 +50,8 @@ class RunLivenessTests(RunRecords):
                 patch.object(runner.Settings, 'load', side_effect=InterruptedError):
             result = runner.start_job({}, {'kind': 'resume'}, 10, sync=True)
         self.assertEqual(result['executor'], 'cancelled')
+        if 'run_id' not in result:
+            self.fail('Synchronous job must return its run ID')
         request = read_json(runner.RUNS / result['run_id'] / 'request.json')
         self.assertEqual(request['owner'], {'pid': os.getpid(), 'process_creation_time': None})
 
@@ -65,10 +69,13 @@ class RunLivenessTests(RunRecords):
         self.assertEqual(read_json(path), saved)
         self.assertFalse((folder / 'archive.json').exists())
 
-    def test_alive_filter_precedes_limit_and_keeps_unknown_legacy_runs(self):
+    def test_alive_filter_precedes_limit_and_requires_confirmed_liveness(self):
+        code, help_text = self.invoke_raw('runs', '--help')
+        self.assertEqual(code, 0)
+        self.assertIn('confirmed live owner', ' '.join(help_text.split()))
         for index, name in enumerate('abc', 1):
             folder = (self.legacy if name == 'a' else runner.RUNS) / (name * 32)
-            request = {'context': {'kind': 'copilot'}}
+            request: dict = {'context': {'kind': 'copilot'}}
             if name != 'a':
                 request['owner'] = {'pid': index, 'process_creation_time': 90}
             self.save(folder / 'request.json', request)
@@ -81,9 +88,10 @@ class RunLivenessTests(RunRecords):
             lookup.assert_called_once_with(3)
             self.assertTrue(page['runs'][0]['stale'])
             code, filtered = self.invoke('runs', '--kind', 'copilot', '--active', '--alive-only', '--limit', 1)
-            self.assertEqual((code, filtered['total']), (0, 2))
+            self.assertEqual((code, filtered['total']), (0, 1))
             self.assertEqual([row['run_id'] for row in filtered['runs']], ['b' * 32])
-            legacy = runs.list_runs(alive_only=True)['runs'][-1]
+            self.assertIs(filtered['runs'][0]['process_alive'], True)
+            legacy = runs.list_runs(active=True)['runs'][-1]
         self.assertEqual(legacy['run_id'], 'a' * 32)
         self.assertIsNone(legacy.get('process_alive'))
         self.assertFalse(legacy['stale'])
@@ -92,8 +100,9 @@ class RunLivenessTests(RunRecords):
         for name, owner in (('a', {'pid': 42}), ('b', {'pid': 42, 'process_creation_time': 1})):
             self.save(runner.RUNS / (name * 32) / 'result.json', {'executor': 'starting', 'owner': owner})
         with patch.object(daemon, 'creation_time', side_effect=PermissionError) as lookup:
-            rows = runs.list_runs(active=True, alive_only=True)['runs']
-        lookup.assert_called_once_with(42)
+            rows = runs.list_runs(active=True)['runs']
+            lookup.assert_called_once_with(42)
+            self.assertEqual(runs.list_runs(active=True, alive_only=True)['runs'], [])
         self.assertEqual(len(rows), 2)
         self.assertTrue(all(row.get('process_alive') is None and not row['stale'] for row in rows))
 
@@ -110,7 +119,7 @@ class RunLivenessTests(RunRecords):
             lookup.assert_called_once_with(8)
             self.assertEqual([r['run_id'] for r in rows if r['stale']], ['a' * 32])
             self.assertEqual(runs.list_runs(managed=True, alive_only=True)['total'], 0)
-            self.assertEqual(runs.list_runs(alive_only=True)['total'], 2)
+            self.assertEqual(runs.list_runs(alive_only=True)['total'], 0)
             self.assertEqual(runs.list_runs(active=True, alive_only=True)['runs'], [])
 
     def test_chain_progress_records_owner_for_stale_detection(self):
@@ -126,6 +135,74 @@ class RunLivenessTests(RunRecords):
         self.assertEqual(len(listed['runs']), 1)
         self.assertEqual((listed['runs'][0]['process_alive'], listed['runs'][0]['stale']), (False, True))
         self.assertEqual(filtered['runs'], [])
+
+    def test_dead_worker_cancel_finalizes_active_records_and_preserves_game_evidence(self):
+        for name, state in zip('abc', ('queued', 'starting', 'running'), strict=True):
+            folder = runner.RUNS / (name * 32)
+            self.save(folder / 'request.json', {'context': {'kind': 'copilot'},
+                                                'owner': {'pid': 12, 'process_creation_time': 90}})
+            saved: dict = {'run_id': folder.name, 'executor': state, 'game_result': 'unknown'}
+            if state != 'queued':
+                saved['owner'] = {'pid': 34, 'process_creation_time': 95}
+            path = self.save(folder / 'result.json', saved)
+            with self.subTest(state=state), patch.object(daemon, 'creation_time', return_value=None) as lookup:
+                _, stale = self.invoke('poll', folder.name)
+                self.assertEqual((stale['executor'], stale['process_alive'], stale['stale']), (state, False, True))
+                lookup.assert_called_once_with(12 if state == 'queued' else 34)
+                self.assertEqual(read_json(path), saved)
+                code, response = self.invoke('cancel', folder.name)
+                self.assertEqual(code, 0, response)
+                self.assertEqual(response, {'executor': 'cancelled', 'game_stopped': False,
+                                            'next': 'observe_or_verify',
+                                            'reason': 'worker_exited_before_acknowledging_cancellation'})
+                self.assertTrue((folder / 'cancel').exists())
+                self.assertEqual(read_json(path), {**saved, **response})
+                self.assertEqual(runner.poll(folder.name)['handoff']['next'], 'observe_or_verify')
+                self.assertEqual(runs.list_runs(active=True)['runs'], [])
+
+    def test_live_unknown_and_managed_workers_keep_their_saved_state_on_cancel(self):
+        for name, owner in (('a', {'pid': 12, 'process_creation_time': 90}),
+                            ('b', {'pid': 12}), ('c', {}), ('d', {'pid': 12, 'process_creation_time': 91})):
+            folder = runner.RUNS / (name * 32)
+            self.save(folder / 'request.json', {'context': {'kind': 'copilot'}})
+            if name == 'd':
+                self.save(folder / 'host.json', {'task_name': 'managed'})
+            saved = {'executor': 'starting', 'owner': owner}
+            path = self.save(folder / 'result.json', saved)
+            with self.subTest(name=name), patch.object(daemon, 'creation_time', return_value=90):
+                self.assertEqual(runner.request_cancel(folder)['executor'], 'cancellation_requested')
+                self.assertTrue((folder / 'cancel').exists())
+                self.assertEqual(runner.poll(folder.name)['executor'], 'starting')
+                self.assertEqual(read_json(path), saved)
+
+    def test_read_only_poll_recognizes_exit_after_cancel_and_wakes_long_wait(self):
+        folder = runner.RUNS / ('a' * 32)
+        self.save(folder / 'request.json', {'owner': {'pid': 12, 'process_creation_time': 90}})
+        saved = {'executor': 'running', 'owner': {'pid': 34, 'process_creation_time': 95}}
+        path = self.save(folder / 'result.json', saved)
+        with patch.object(daemon, 'creation_time', side_effect=[95, 95, 96]), patch('time.sleep') as sleep:
+            self.assertEqual(runner.request_cancel(folder)['executor'], 'cancellation_requested')
+            code, result = self.invoke('poll', folder.name, '--wait', '30')
+        sleep.assert_called_once()
+        self.assertEqual((code, result['executor'], result['game_stopped']), (0, 'cancelled', False))
+        self.assertEqual((result['process_alive'], result['stale']), (False, True))
+        self.assertEqual(result['handoff']['next'], 'observe_or_verify')
+        self.assertEqual(read_json(path), saved)
+
+    def test_worker_publication_during_owner_check_wins_over_cancel(self):
+        folder = runner.RUNS / ('a' * 32)
+        self.save(folder / 'request.json', {'owner': {'pid': 12, 'process_creation_time': 90}})
+        path = self.save(folder / 'result.json', {'executor': 'running'})
+        final = {'executor': 'completed', 'game_result': 'full_clear'}
+
+        def publish(pid):
+            self.save(path, final)
+            return None
+
+        with patch.object(daemon, 'creation_time', side_effect=publish):
+            runner.request_cancel(folder)
+            self.assertEqual(read_json(path), final)
+            self.assertEqual(runner.poll(folder.name)['executor'], 'completed')
 
 
 class RunPrefixTests(RunRecords):

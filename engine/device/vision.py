@@ -17,6 +17,7 @@ from ..contracts import Observation, PageFacts
 from ..errors import InterventionRequired, PendingOperation
 from ..execution.cancellation import check_cancel
 from ..operations.resources import metadata
+from .recognition.battle import unlit_star_match
 from .recognition.prompts import (
     defer_video_download,
     modal_target,
@@ -242,6 +243,10 @@ class Vision(ReadOnlyCapture):
         matches = {key:self.match(key,image) for key in self.templates if key in selected}
         match_flags = {key: bool(value) for key, value in matches.items()}
         result: PageFacts = interpret(words, match_flags)
+        if (result['state'] == 'settlement' and not match_flags.get('stars_3') and not match_flags.get('stars_2')
+                and (unlit := unlit_star_match(image))):
+            matches['stars_0'] = unlit
+            result = interpret(words, {**match_flags, 'stars_0': True})
         if detail == 'full' and result['state'] in ('stage_ready', 'story_ready'):
             result = self._stage_details(image, words, match_flags, result)
         if detail == 'full' and result['state'] == 'formation':

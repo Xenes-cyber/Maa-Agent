@@ -101,11 +101,13 @@ def _run_copilot(args):
     task, stage_id = copilot_request(args.file, formation=args.formation, borrow_missing=args.borrow_missing)
     context = {
         'kind': 'copilot', 'expected_stage': args.expected_stage, 'stage_id': stage_id,
-        'expected_kills': args.expected_kills, 'from_formation': args.from_formation, 'skip_story': args.skip_story,
+        'from_formation': args.from_formation, 'skip_story': args.skip_story,
         'activity': args.activity, 'selected_stage_id': args.selected_stage_id, 'difficulty': args.difficulty,
         'frame_interval': args.frame_interval, 'borrow_missing': args.borrow_missing,
         'save_auto_deploy': args.save_auto_deploy,
     }
+    if args.expected_kills is not None:
+        context['expected_kills'] = args.expected_kills
     return start_job(task, context, args.timeout, sync=args.sync)
 
 
@@ -169,12 +171,11 @@ def _entry_command(args):
             from .device.vision import Vision
             vision = Vision(Settings.load(), readonly=True)
             current = vision.observe()
-            current['outcome'] = verdict(current, result['handoff']['context'].get('expected_kills', 400))
+            current['outcome'] = verdict(current, result['handoff']['context'].get('expected_kills') or 400)
             result['current_observation'] = public_frame(vision, current)[0]
         return result
     if args.command == 'cancel':
-        request_cancel(run_folder(args.run_id))
-        return {'executor': 'cancellation_requested', 'game_stopped': False, 'next': 'poll_then_observe'}
+        return request_cancel(run_folder(args.run_id))
     if args.command == 'exit-battle':
         return _exit_battle(args)
     if args.command == 'run-copilot':
@@ -213,7 +214,7 @@ def _report_result(args, result):
             indent = None
     elif args.command == 'schema':
         output = result
-    elif args.command == 'ui' and getattr(args, 'compact', False):
+    elif args.command == 'ui' and args.action == 'batch' and getattr(args, 'compact', False):
         from .device.ui import compact_batch
         output = compact_batch(result)
     else:

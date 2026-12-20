@@ -4,12 +4,45 @@ from contextlib import nullcontext
 from unittest.mock import Mock, patch
 
 from maa_agent.device import state, ui, ui_session
-from maa_agent.device.recognition import roguelike
+from maa_agent.device.recognition import battle, roguelike
 
 from tests.regression_helpers import IsolatedTest, word
 
 
 class PageRecognitionTests(IsolatedTest):
+    def test_zero_stars_require_a_settlement_and_no_lit_template(self):
+        for label in ('行动结束', 'MISSION RESULTS'):
+            with self.subTest(label=label):
+                observation = state.interpret([word(label)], {'stars_0': True})
+                self.assertEqual((observation['state'], observation['stars'], observation['outcome']),
+                                 ('settlement', 0, 'failed'))
+                self.assertEqual(state.verdict(observation), 'failed')
+                self.assertEqual(state.verdict(state.interpret([word(label)])), 'unknown')
+        for evidence in ({'stars': 0}, {'outcome': 'failed'}):
+            self.assertEqual(state.verdict({'state': 'settlement', **evidence}), 'failed')
+        self.assertEqual(state.verdict({'state': 'settlement', 'stars': False}), 'unknown')
+        for flags, stars, verdict in (({'stars_2': True}, 2, 'partial_clear'),
+                                      ({'stars_3': True}, 3, 'full_clear'),
+                                      ({'stars_2': True, 'stars_3': True}, None, 'unknown')):
+            with self.subTest(flags=flags):
+                page = state.interpret([word('行动结束')], {'stars_0': True, **flags})
+                self.assertEqual((page['stars'], state.verdict(page)), (stars, verdict))
+        for labels, page in (([], 'unknown'), (['行动结束', '获得物资'], 'reward'),
+                             (['快捷编队', '开始行动'], 'formation')):
+            result = state.interpret([word(label, (500, 200, 150, 30)) for label in labels], {'stars_0': True})
+            self.assertEqual((result['state'], result['stars'], state.verdict(result)), (page, None, 'unknown'))
+
+    def test_life_counter_only_accepts_a_confident_number_before_a_loss_badge(self):
+        for labels, expected in ((['2', 'x -1'], 2), (['1', '×', '−2'], 1), (['0X-3'], 0),
+                                 (['10'], 10), (['x -2'], None), (['-1'], None), (['×', '-', '2'], None),
+                                 (['1', '2'], None), (['2/8'], None), (['2', 'noise'], None)):
+            with self.subTest(labels=labels):
+                self.assertEqual(battle._life_value([word(label) for label in labels]), expected)
+        badge = word('× -1', (825, 14, 64, 15))
+        for score, expected in ((.99, 2), (.6, None)):
+            life = word('2', (753, 23, 12, 16), score)
+            self.assertEqual(battle._life_value([badge, life]), expected)
+
     def test_missing_framework_details_stop_recognition_but_a_normal_miss_is_valid(self):
         from maa_agent.device.vision import Vision
         observer = Vision.__new__(Vision)
