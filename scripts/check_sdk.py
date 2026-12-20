@@ -39,6 +39,102 @@ def check_regions():
         raise RuntimeError('Missed a single-stem life counter')
 
 
+def check_leaked_life():
+    from unittest.mock import Mock
+
+    import numpy as np
+    from maa_agent.device.recognition.battle import battle_hud
+    from PIL import Image, ImageDraw
+
+    for hp, badge_x in ((2, 825), (1, 825), (1, 785), (0, 825)):
+        canvas = Image.new('RGB', (1280, 720), (40, 40, 40))
+        draw = ImageDraw.Draw(canvas)
+        red = (245, 95, 95)
+        draw.rectangle((684, 14, 708, 46), red if hp == 2 else (0, 165, 250))
+        draw.rounded_rectangle((badge_x, 14, badge_x + 63, 28), radius=7, fill=(180, 0, 0))
+        draw.text((badge_x + 16, 15), f'x -{3 - hp}', fill='white')
+        observer = Mock()
+        observer.match.return_value = None
+        assert battle_hud(observer, np.asarray(canvas)[:, :, ::-1]) is None
+        observer.read_words.assert_not_called()
+
+        if hp == 2:
+            draw.line((754, 26, 758, 23, 764, 25, 764, 29, 754, 38, 765, 38), fill=red, width=2)
+        elif hp == 1:
+            draw.line((756, 27, 761, 23, 761, 38), fill=red, width=2)
+        else:
+            draw.ellipse((754, 22, 764, 38), outline=red, width=2)
+        frame = np.asarray(canvas)[:, :, ::-1]
+        digits = [{'text': str(hp), 'score': .99}]
+        observer.read_words.return_value = digits
+        expected = {'source': 'colored_counter', 'life_points': hp}
+        assert battle_hud(observer, frame) == expected
+        observer.read_words.assert_called_once_with((743, 15, 32, 30), image=frame)
+        observer.match.return_value = {'box': [681, 13, 31, 34]}
+        observer.read_words.side_effect = [[], digits]
+        assert battle_hud(observer, frame) == expected
+        observer.read_words.side_effect = [digits + [{'text': f'x -{3 - hp}', 'score': .99}]]
+        assert battle_hud(observer, frame) == {'source': 'hp_template', 'life_points': hp}
+
+
+def settlement_row(lit, color=(64, 245, 255)):
+    from PIL import Image, ImageDraw
+
+    row = Image.new('RGB', (201, 55), (12, 14, 20))
+    draw = ImageDraw.Draw(row)
+    for index, cx in enumerate((27, 100, 173)):
+        fill = color if index < lit else (86, 86, 86)
+        draw.polygon([(cx, 0), (cx + 27, 13), (cx + 27, 41), (cx, 54), (cx - 27, 41), (cx - 27, 13)], fill)
+        for dx, y in ((0, 10), (-13, 19), (13, 19), (0, 26), (-13, 34), (13, 34), (0, 42)):
+            x = cx + dx
+            draw.line((x, y - 6, x, y, x - 6, y + 4), (16, 18, 26), width=5)
+            draw.line((x, y, x + 6, y + 4), (16, 18, 26), width=5)
+    return row
+
+
+def check_settlement_frames(observer, frame):
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    import numpy as np
+    from maa_agent.device.recognition.battle import unlit_star_match
+    from maa_agent.device.state import verdict
+
+    words = [{'text': 'MISSION RESULTS', 'score': .99, 'box': [69, 264, 166, 15]}]
+    recognize = observer.recognize
+    def with_title(kind, params, image):
+        if kind == 'OCR':
+            return SimpleNamespace(raw_detail={'all': words})
+        return recognize(kind, params, image)
+
+    frame.fill(0)
+    row = frame[293:348, 72:273]
+    templates = {f'stars_{n}': f'stars-{n}.png' for n in (2, 3)}
+    with patch.object(observer, 'templates', templates), patch.object(observer, 'recognize', with_title):
+        for lit, expected in ((3, 'full_clear'), (2, 'partial_clear'), (1, 'unknown'), (0, 'failed')):
+            row[:] = np.asarray(settlement_row(lit))[:, :, ::-1]
+            assert bool(unlit_star_match(frame)) == (lit == 0)
+            page = observer.observe(save=False, maintain_cache=False, detail='state')
+            assert (page['stars'], verdict(page)) == (None if lit == 1 else lit, expected), page
+        page = observer.observe(save=False, maintain_cache=False)
+        assert page['outcome'] == 'failed' and page['matches']['stars_0']
+        words.clear()
+        page = observer.observe(save=False, maintain_cache=False)
+        assert page['stars'] is None and 'stars_0' not in page['matches']
+    row[:] //= 2
+    assert not unlit_star_match(frame)
+    row[:] = np.asarray(settlement_row(0))[:, :, ::-1]
+    row[:, -55:] = 0
+    assert not unlit_star_match(frame)
+    for brightness in (0, 30, 86):
+        row.fill(brightness)
+        assert not unlit_star_match(frame)
+    for lit in (1, 2, 3):
+        row[:] = np.asarray(settlement_row(lit, (255, 215, 35)))[:, :, ::-1]
+        assert not unlit_star_match(frame)
+    frame.fill(0)
+
+
 def check_doctor_frames(root):
     from unittest.mock import patch
 
@@ -163,6 +259,7 @@ def run(root):
     from PIL import Image
 
     check_regions()
+    check_leaked_life()
     check_doctor_frames(root)
     template = np.random.default_rng(7).integers(0, 256, (24, 32, 3), dtype=np.uint8)
     frame = np.zeros((720, 1280, 3), dtype=np.uint8)
@@ -182,6 +279,8 @@ def run(root):
     Tasker.set_stdout_level(LoggingLevelEnum.Off)
     (root / 'bundle/image').mkdir(parents=True)
     Image.fromarray(template[:, :, ::-1]).save(root / 'bundle/image/sdk-template.png')
+    for lit in (2, 3):
+        settlement_row(lit).save(root / f'bundle/image/stars-{lit}.png')
     controls = {f'control-{index}.png': np.roll(template, index, axis=1) for index in range(5)}
     for name, control in controls.items():
         Image.fromarray(control[:, :, ::-1]).save(root / 'bundle/image' / name)
@@ -209,6 +308,7 @@ def run(root):
     observer.controller = controller
     check_uid_frames(observer)
     check_formation_frames(observer, frame, controls)
+    check_settlement_frames(observer, frame)
     observer.templates = {'battle': 'sdk-template.png'}
     frame[20:44, 1160:1192] = template
     with patch('maa_agent.artifacts.retention.retention_checkpoint'):
@@ -218,7 +318,8 @@ def run(root):
     print(json.dumps({'sdk_version': Library.version(), 'capture_shape': list(captured.shape),
                       'template_box': match.raw_detail['best']['box'], 'recovery_variants_checked': True,
                       'formation_frames_checked': True, 'battle_hud_checked': True, 'doctor_frames_checked': True,
-                      'uid_verification_checked': True, 'offline': True}))
+                      'uid_verification_checked': True, 'settlement_stars_checked': True,
+                      'leaked_life_checked': True, 'offline': True}))
     tasker.post_stop().wait()
     del observer, tasker, controller, resource
 

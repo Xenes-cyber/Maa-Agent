@@ -162,7 +162,8 @@ def add_jobs(sub):
     run = sub.add_parser('run-copilot')
     run.add_argument('file')
     run.add_argument('--expected-stage',required=True)
-    run.add_argument('--expected-kills',type=int,default=400)
+    run.add_argument('--expected-kills', type=int,
+                     help='Kill target for annihilation stages (battle_report); defaults to 400 only when evaluating the report')
     run.add_argument('--timeout',type=int,default=2400)
     run.add_argument('--sync', action='store_true', help='Keep execution in the foreground on short-lived terminals')
     run.add_argument('--formation', action=argparse.BooleanOptionalAction, default=True)

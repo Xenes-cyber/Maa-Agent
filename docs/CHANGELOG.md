@@ -15,6 +15,14 @@
 - `copilot lint` 新增非阻塞告警 `practice_top_row_banner`，对部署在顶排（`y <= 1`）且未显式设置 `skill_usage: 0` 的干员提示演习横幅遮挡风险，并同步更新战斗 Skill 文档。
 - 改进 `sync-account` 干员覆盖率保护：当已有 50+ 干员且仅因 OCR 漏识 1–2 名（覆盖率 ≥ 98%）时，自动保留旧库中缺失干员原记录并输出 `retained_missing_operators` 与 `warnings`，不再阻塞整包更新；大范围缺失时仍硬拦截并明确列出缺失干员姓名与 ID。
 
+### 战斗结算、血量识别与工具体验
+
+- 补齐演习/常规关卡 **0★ 失败结算**（`行动结束 / MISSION RESULTS` 且三星全暗）识别：`stars: 0`、`outcome: "failed"`、`game_result: "failed"`，并在 `settle()` 与 `run-copilot` 战后观察中增加短时动画复核，避免亮星动画前误判。
+- 修复 `battle_hud` 在漏怪变红及右侧出现 `x -1` / `x -2` 角标时的 `life_points: null` 与 `leak_time` 漏报：隔离防御点数字与损失角标区域，修复细数字 `1` 与塔标变红回退识别。
+- 修复 `copilot lint` 对“带 `location` 的已声明干员/分组 `Skill`”误报装置充能警告的问题，仅对未声明干员/地图装置的坐标技能给出提醒。
+- `run-copilot` 默认省略 `expected_kills`（仅在显式传入时写入 `context`，剿灭 `battle_report` 判定未传时仍默认按 `400` 兼容）。
+- `copilot.request()` 对 PRTS 瞬态 SSL / 连接错误增加最多 2 次短退避重试（0.5s、1.5s）；新增只读零输入命令 `ui wait-state STATE [STATE ...] [--timeout N]` 越过战后黑屏过渡页。
+
 ### 运行态管理与设备锁
 
 - `runs --active --alive-only` 严格仅保留 `process_alive: true` 的活动任务，过滤掉 `process_alive: null` 的历史僵尸记录。

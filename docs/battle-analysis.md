@@ -35,6 +35,12 @@ CLI 检测到错误日志时先留图，再进行后续识别。原生 Core 在�
 
 子任务错误可能由 Core 自行重试，错误图表示当时发生的事件，最终结果仍看 `executor` 与结算。成功退出后出现的战斗失败也结合结算图判断。图片继续使用独立 1 GiB 限额，旧图可能已经清理。
 
+## 演习结算显示 0 星
+
+“行动结束”或“MISSION RESULTS”页面上三枚徽章都呈暗灰色时，`observe` 返回 `state=settlement`、`stars=0`、`outcome=failed`。结算流程 `settle()` 会短暂等待并重新识别，避免在点亮动画开始前判负。黑屏、缺少徽章或星级模板相互冲突时，星级保持未知。
+
+`observe` 和 `verify` 查询成功时退出码为 0。同步执行的 `run-copilot --sync` 确认 `game_result=failed` 时退出码为 1，即使 JSON 里的原生执行器 `exit_code` 为 0。
+
 ## 失败时自动汇总战斗帧和动作
 
 执行器未正常完成，或结算结果未确认为 `full_clear` 或 `cleared` 时，先查 `poll RUN_ID`。`run-copilot` 的摘要在 `failure_frame_summary`，`advance-stage` 按阶段查看 `practice.failure_frame_summary` 或 `real.failure_frame_summary`。没有录制帧也没有动作回调时，结果省略该字段。
@@ -79,7 +85,7 @@ python -m maa_agent review-battle-frames RUN_ID --phase practice --time-base lea
 默认时间从执行器启动算起，包含编队和剧情。所有时间都按实际过去的秒数计算，游戏加速和暂停会影响画面进度。查询只读本地记录，按窗口均匀抽样。`frames_total` 是窗口内的记录数，图片是否还在看 `screenshot_available`。
 
 - `timelines.practice` 和 `timelines.real` 分别列出演习和实战的时间依据。连续两帧出现战斗界面，才把第一帧记为 `battle_start`。
-- 防御点下降前后的读数各需连续两帧一致。若第 6 秒还是 3 点，第 8 秒首次看到 2 点，第 10 秒仍为 2 点，`leak_window` 为 `[6, 8]`，查询以第 8 秒为零点。这个区间只说明防御点下降，具体原因要看截图。
+- 防御点先要连续两帧读数一致。首次读到更低的值后，下一帧持平或继续下降才确认掉点。若第 6 秒仍为 3 点，第 8 秒首次看到 2 点，第 10 秒为 2 点或 1 点，`leak_window` 为 `[6, 8]`，查询以第 8 秒为零点。右侧的 `× -N` 表示损失量。具体原因要看截图。
 - 每帧的 `nearest_action` 来自同一执行窗口内的作业动作回调。`delta_seconds` 为负表示回调早于截图。回调本身无法证明部署或技能生效。缺少回调时返回 `null`，记录不完整时查看 `actions_truncated`。
 
 每帧的 `phase` 与 `timelines` 中的键一致。根目录录制用 `root`，读取旧版输出的脚本请把对 `.` 的判断改为 `root`。多层目录统一用 `/` 分隔。

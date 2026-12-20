@@ -2,6 +2,7 @@ import io
 import json
 import sys
 from contextlib import nullcontext
+from pathlib import Path
 from unittest.mock import MagicMock, Mock, call, patch
 
 from maa_agent.accounts import account
@@ -155,6 +156,48 @@ class SupportAndFactsTests(IsolatedTest):
         self.assertEqual(start.call_args.args[0]['tasks'][0]['params']['support_unit_usage'], 1)
         self.assertTrue(start.call_args.args[1]['borrow_missing'])
 
+    def test_run_copilot_records_only_explicit_kill_targets(self):
+        self.replace(runner, 'RUNS', self.root / 'runs')
+        self.replace(runner.Settings, 'load', Mock(return_value=self.settings))
+        self.replace(runner, 'device_lock', Mock(return_value=nullcontext()))
+        self.replace(runner, 'retention_scope', Mock(return_value=nullcontext()))
+        self.replace(retention, 'retention_checkpoint', Mock())
+        self.replace(copilot, 'verify_stage_id', Mock(return_value={}))
+        self.replace(runner, 'execute', Mock(return_value={'executor': 'completed'}))
+        vision = self.stack.enter_context(patch('maa_agent.device.vision.Vision')).return_value
+        parser = cli._parser()
+        command = ['run-copilot', str(self.file), '--expected-stage', '1-7', '--sync']
+        for target in (None, 400, 80):
+            options = [] if target is None else ['--expected-kills', str(target)]
+            with self.subTest(target=target):
+                after = ({'state': 'settlement', 'stars': 3} if target is None else
+                         {'state': 'battle_report', 'kills': target, 'leaks': 0})
+                vision.observe.side_effect = [{'state': 'stage_ready', 'stage_text': ['1-7']}, after]
+                result = cli._run_copilot(parser.parse_args([*command, *options]))
+                self.assertEqual(result['game_result'], 'full_clear', result)
+                for filename in ('request.json', 'result.json'):
+                    path = Path(result['evidence_dir']) / filename
+                    context = json.loads(path.read_text('utf8'))['context']
+                    if target is None:
+                        self.assertNotIn('expected_kills', context)
+                    else:
+                        self.assertEqual(context['expected_kills'], target)
+
+    def test_worker_and_poll_use_report_default_for_missing_or_null_kill_target(self):
+        report = {'state': 'battle_report', 'kills': 400, 'leaks': 0}
+        args = cli._parser().parse_args(['poll', 'abc', '--observe'])
+        for context in ({}, {'expected_kills': None}, {'expected_kills': 80}):
+            expected = 'partial_clear' if context.get('expected_kills') == 80 else 'full_clear'
+            with self.subTest(context=context), patch.object(runner, '_observe_after_execution', return_value=report):
+                result = {'executor': 'completed'}
+                runner._finish_battle(Mock(), self.root, result, context)
+                self.assertEqual(result['game_result'], expected)
+                with patch.object(cli, 'poll', return_value={'handoff': {'context': context}}), \
+                        patch.object(cli.Settings, 'load'), patch('maa_agent.device.vision.Vision') as vision:
+                    vision.return_value.observe.return_value = dict(report)
+                    observed = cli._entry_command(args)
+                    self.assertEqual(observed['current_observation']['outcome'], expected)
+
     def test_worker_story_hook_keeps_explicit_proxy_permission(self):
         folder = self.root / 'worker'
         task = copilot.copilot_request(self.file)[0]
@@ -249,6 +292,130 @@ class SupportAndFactsTests(IsolatedTest):
                 patch.object(sys, 'stdin', None), self.assertRaises(SystemExit) as raised:
             cli.main()
         self.assertEqual(raised.exception.code, 2)
+
+
+class WaitStateTests(CliTest):
+    def setUp(self):
+        super().setUp()
+        self.replace(ui_worker, 'RUNS', self.root / 'runs')
+        self.load = self.replace(cli.Settings, 'load', Mock(return_value=self.settings))
+        self.replace(ui_worker.Settings, 'resource_root', Mock(return_value=self.root / 'resource'))
+        self.replace(ui_worker, 'device_lock', Mock(side_effect=AssertionError('input lock requested')))
+        self.replace(ui_worker.leases, 'inherit', Mock(side_effect=AssertionError('input lease requested')))
+        self.replace(ui_worker, 'retention_scope', Mock(return_value=nullcontext()))
+        self.replace(ui_worker, 'ProcessLog', MagicMock())
+        self.stack.enter_context(patch('maa_agent.accounts.guard.assert_clear'))
+        self.current = Mock(settings=self.settings)
+        self.current.tasker.post_stop.return_value = Mock(done=True, succeeded=True)
+        self.vision = self.stack.enter_context(patch('maa_agent.device.vision.Vision', return_value=self.current))
+        self.process = self.replace(ui_worker.subprocess, 'Popen', Mock(side_effect=self.run_inline))
+        self.clock = 0.
+        self.replace(ui.time, 'monotonic', lambda: self.clock)
+        self.sleep = self.replace(ui.time, 'sleep', Mock(side_effect=self.advance))
+
+    def advance(self, seconds):
+        self.clock += seconds
+
+    def run_inline(self, command, **kwargs):
+        self.folder = Path(command[-1])
+        ui_worker.worker(self.folder)
+        return Mock(poll=Mock(return_value=0))
+
+    def wait_for(self, *args, status=0):
+        code, result = self.invoke('ui', 'wait-state', *args)
+        self.assertEqual(code, status, result)
+        self.assertEqual(result['input_status'], 'not_sent')
+        self.process.assert_called_once()
+        ui_worker.device_lock.assert_not_called()
+        ui_worker.leases.inherit.assert_not_called()
+        self.assertEqual(self.current.controller.mock_calls, [])
+        self.current.click_match.assert_not_called()
+        return result
+
+    def test_immediate_match_is_compact_and_uses_one_readonly_connection(self):
+        self.current.observe.return_value = {'state': 'formation', 'words': [word('开始行动')], 'screenshot': None}
+        result = self.wait_for('home', 'formation', '--compact')
+        self.assertTrue(result['matched'])
+        self.assertEqual((result['state'], result['attempts'], result['elapsed_seconds']), ('formation', 1, 0))
+        self.assertEqual(result['target_states'], ['home', 'formation'])
+        self.assertEqual(result['observation'], {'state': 'formation', 'screenshot': None})
+        self.vision.assert_called_once()
+        self.assertIs(self.vision.call_args.kwargs['readonly'], True)
+        self.current.observe.assert_called_once_with(save=False, detail='state')
+        self.current.tasker.post_stop.assert_called_once()
+        self.sleep.assert_not_called()
+        request = json.loads((self.folder / 'request.json').read_text('utf8'))
+        self.assertEqual((request['timeout'], request['interval'], request['save_last']), (15, .5, False))
+
+    def test_black_transition_waits_for_stage_ready_on_the_same_connection(self):
+        self.current.observe.side_effect = [{'state': 'unknown'}] * 12 + [{'state': 'stage_ready'}]
+        result = self.wait_for('stage_ready', 'navigable_page', '--timeout', '15')
+        self.assertEqual(result['executor'], 'completed')
+        self.assertEqual((result['state'], result['observation']['state']), ('stage_ready', 'stage_ready'))
+        self.assertEqual((result['attempts'], result['elapsed_seconds']), (13, 6))
+        self.vision.assert_called_once()
+        self.assertEqual(self.current.observe.call_args_list, [call(save=False, detail='state')] * 13)
+        self.assertEqual(self.sleep.call_args_list, [call(.5)] * 12)
+
+    def test_timeout_reports_distinct_states_and_limits_the_last_sleep(self):
+        self.current.observe.side_effect = [{'state': state} for state in ('unknown', 'settlement', 'unknown')]
+        with patch.object(ui, 'save_public_observation') as save:
+            result = self.wait_for('home', '--timeout', '1', '--interval', '.4', '--save-last', status=1)
+        self.assertFalse(result['matched'])
+        self.assertEqual((result['executor'], result['error_code']), ('timed_out', 'timeout'))
+        self.assertEqual((result['last_state'], result['seen_states']), ('unknown', ['unknown', 'settlement']))
+        self.assertEqual((result['attempts'], result['elapsed_seconds']), (3, 1))
+        self.assertAlmostEqual(self.sleep.call_args.args[0], .2)
+        save.assert_not_called()
+
+    def test_save_last_masks_uid_on_the_exact_matching_frame(self):
+        self.current.observe.side_effect = [{'state': 'unknown'},
+                                            {'state': 'home', 'words': [word('UID:12345678', (32, 617, 160, 30))]}]
+        self.current.last_image = MagicMock()
+        with patch.dict(sys.modules, {'PIL': Mock()}), patch.object(retention, 'retention_checkpoint'):
+            result = self.wait_for('home', '--save-last', '--full')
+        self.assertEqual(self.current.observe.call_count, 2)
+        self.current.last_image.copy.return_value.__setitem__.assert_any_call((slice(610, 662), slice(20, 300)), 0)
+        self.assertEqual(result['observation']['screenshot'], str(self.folder / 'after.png'))
+        self.assertEqual(json.loads((self.folder / 'after.json').read_text('utf8')), result['observation'])
+        self.assertNotIn('12345678', json.dumps(result))
+
+    def test_invalid_states_and_timing_fail_before_loading_the_device(self):
+        for args in ((), ('',), ('home', '  '), ('home', '--timeout', '0'), ('home', '--timeout', '-2'),
+                     ('home', '--interval', '0'), ('home', '--interval', '-1'), ('home', '--interval', 'nan'),
+                     ('home', '--interval', 'inf'), ('home', '--wait', '1')):
+            with self.subTest(args=args):
+                status, result = self.invoke('ui', 'wait-state', *args)
+                self.assertEqual((status, result['error_code']), (2, 'bad_arguments'))
+        self.assertEqual(self.invoke('ui', 'shot', '--interval', '1')[0], 2)
+        self.load.assert_not_called()
+        self.process.assert_not_called()
+        self.vision.assert_not_called()
+
+    def test_cancellation_during_capture_stops_before_saving_or_matching(self):
+        def cancel(**kwargs):
+            (self.folder / 'cancel').touch()
+            return {'state': 'home'}
+        self.current.observe.side_effect = cancel
+        with patch.object(ui, 'save_public_observation') as save:
+            result = self.wait_for('home', '--save-last', status=1)
+        self.assertEqual(result['executor'], 'cancelled')
+        self.assertFalse(result['matched'])
+        save.assert_not_called()
+        self.sleep.assert_not_called()
+
+    def test_parent_timeout_preserves_progress_when_a_capture_blocks(self):
+        blocked = Mock(poll=Mock(return_value=None))
+        def start(command, **kwargs):
+            self.save(Path(command[-1]) / 'result.json', {'executor': 'running', 'last_state': 'unknown',
+                                                         'seen_states': ['failure', 'unknown'], 'attempts': 2})
+            return blocked
+        self.process.side_effect = start
+        result = self.wait_for('stage_ready', '--timeout', '1', status=1)
+        self.assertEqual((result['executor'], result['error_code']), ('timed_out', 'timeout'))
+        self.assertEqual((result['last_state'], result['seen_states']), ('unknown', ['failure', 'unknown']))
+        self.assertEqual((result['attempts'], result['elapsed_seconds']), (2, 1))
+        blocked.terminate.assert_called_once()
 
 
 class FastClickTests(CliTest):
@@ -384,7 +551,7 @@ class FastClickTests(CliTest):
         self.assertEqual(self.vision.observe.call_args_list, [
             call(evidence_dir=folder, name='before'), call(evidence_dir=folder, name='after')])
 
-    def test_save_last_requires_explicit_boolean_and_batch_action(self):
+    def test_save_last_requires_explicit_boolean_and_supported_action(self):
         for value in (1, 'false', None):
             with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'save_last'):
                 ui.batch(self.settings, self.root / 'absent.json', save_last=value)
@@ -393,7 +560,7 @@ class FastClickTests(CliTest):
                 with self.subTest(action=action):
                     status, result = self.invoke('ui', action, '--save-last')
                     self.assertEqual(status, 2)
-                    self.assertEqual(result['error'], '--save-last is an explicit ui batch mode')
+                    self.assertEqual(result['error'], '--save-last requires ui batch or ui wait-state')
             load.assert_not_called()
 
     def test_batch_clickword_and_fast_assertion_misses_publish_redacted_candidates(self):

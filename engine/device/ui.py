@@ -1,4 +1,5 @@
-"""Batch screen operations reuse one controller, OCR resource and device lock."""
+"""Read-only page waits and batches of screen operations on one connection."""
+import time
 from uuid import uuid4
 
 from ..artifacts.observations import compact, public_frame, save_public_observation
@@ -18,9 +19,46 @@ from .actions import (
 from .labels import assertions
 
 
-def fast_click_group(vision, steps, folder, result):
-    import time
+def wait_state_timeout(request, result):
+    """Report the latest completed read even when SDK setup or a capture blocks."""
+    result.update(executor='timed_out', error_code='timeout', error='wait_state_timeout: reached the target page wait limit',
+                  matched=False, input_status='not_sent', target_states=request['values'],
+                  last_state=result.get('last_state'), seen_states=result.get('seen_states', []),
+                  attempts=result.get('attempts', 0), elapsed_seconds=round(time.monotonic() - request['started'], 3))
 
+
+def wait_state(vision, folder, request, result, publish):
+    """Poll one read-only controller and save only the frame that matched."""
+    targets, started = request['values'], request['started']
+    deadline = started + request['timeout']
+    paths = (folder / 'cancel',)
+    result.update(phase='observing', matched=False, target_states=targets, attempts=0, seen_states=[])
+    publish()
+    while time.monotonic() < deadline:
+        check_cancel(paths)
+        frame = vision.observe(save=False, detail='state')
+        check_cancel(paths)
+        state = frame['state']
+        result['attempts'] += 1
+        result['last_state'] = state
+        if state not in result['seen_states']:
+            result['seen_states'].append(state)
+        now = time.monotonic()
+        if state in targets and now <= deadline:
+            public, image = public_frame(vision, frame, include_image=request['save_last'])
+            if request['save_last']:
+                save_public_observation(image, public, folder, vision.settings.data / 'debug', name='after')
+            result.update(executor='completed', phase='completed', matched=True, state=state, observation=public,
+                          elapsed_seconds=round(now - started, 3))
+            return
+        publish()
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(request['interval'], remaining))
+    wait_state_timeout(request, result)
+
+
+def fast_click_group(vision, steps, folder, result):
     from .vision import wait
     paths = (folder / 'cancel',)
     check_cancel(paths)
@@ -132,7 +170,6 @@ def batch(settings, source, *, fast_clicks=False, save_last=False):
                 elif action in ('click', 'swipe'):
                     screen_action(vision, coordinate_action(action, step['values']))
                 if step.get('wait'):
-                    import time
                     time.sleep(step['wait'])
                 if action == 'shot':
                     after = before

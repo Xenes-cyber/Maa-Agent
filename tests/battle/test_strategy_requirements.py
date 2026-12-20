@@ -114,6 +114,22 @@ class StrategyRequirementsTests(IsolatedTest):
              'message': f'Add explicit location coordinates to {kind} for {name} to reduce targeting delay and timing jitter'}
             for index, kind, name in ((1, 'Skill', '芬'), (2, 'Retreat', '狙击'))])
 
+    def test_located_operator_and_group_skills_need_no_device_timing_review(self):
+        action = {'type': 'Skill', 'name': '山', 'location': [6, 6]}
+        for declaration in ({'opers': [{'name': '山'}]},
+                            {'groups': [{'name': '山', 'opers': [{'name': '芬'}]}]}):
+            with self.subTest(declaration=declaration):
+                doc = {'stage_name': 'main_01-07', **declaration, 'actions': [action, {'type': 'SkillDaemon'}]}
+                self.assertEqual(copilot.lint(doc, game_data=self.root)['warnings'], [])
+
+    def test_located_devices_still_need_timing_unless_costs_or_delay_are_explicit(self):
+        device = {'type': 'Skill', 'location': [4, 3]}
+        doc = {'stage_name': 'main_01-07',
+               'actions': [device, {**device, 'name': '装置'}, {**device, 'costs': 10},
+                           {**device, 'pre_delay': 250}, {'type': 'SkillDaemon'}]}
+        warnings = copilot.lint(doc, game_data=self.root)['warnings']
+        self.assertEqual([w['action'] for w in warnings if 'Review device charge' in w['message']], [0, 1])
+
     def test_practice_banner_warning_checks_each_deployment_and_all_group_choices(self):
         safe = {'name': '芬', 'skill_usage': 0}
         auto = {'name': '克洛丝', 'skill_usage': 1}

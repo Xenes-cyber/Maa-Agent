@@ -265,6 +265,8 @@ def interpret(words, flags=None) -> PageFacts:
         stars = 3
     elif flags.get('stars_2') and not flags.get('stars_3'):
         stars = 2
+    elif state == 'settlement' and flags.get('stars_0') and not flags.get('stars_3') and not flags.get('stars_2'):
+        stars = 0
     result: PageFacts = {
         'state': state, 'outcome': 'unknown', 'kills': None, 'leaks': None, 'stars': stars,
         'remaining_life': None, 'auto_deploy_unlocked': True if '可以使用代理指挥了' in compact else None,
@@ -282,7 +284,7 @@ def interpret(words, flags=None) -> PageFacts:
     elif state == 'battle_report':
         result.update(kills=_report_number(words, '已歼灭'), leaks=_report_number(words, '已攻入敌方数'),
                       remaining_life=_report_number(words, '剩余防御点数'))
-    elif state == 'failure':
+    elif state == 'failure' or stars == 0:
         result['outcome'] = 'failed'
     elif state == 'in_battle':
         for w in words:
@@ -294,15 +296,18 @@ def interpret(words, flags=None) -> PageFacts:
 
 
 def verdict(observation, expected_kills=400):
+    stars = observation.get('stars')
+    if observation.get('state') == 'settlement' and (
+            (type(stars) is int and stars == 0) or observation.get('outcome') == 'failed'):
+        return 'failed'
     if observation.get('settlement_conflict'):
         return 'unknown'
-    if observation.get('failure_observed') or observation['state'] == 'failure' or (
-            observation['state'] == 'settlement' and observation.get('outcome') == 'failed'):
+    if observation.get('failure_observed') or observation['state'] == 'failure':
         return 'failed'
     if observation['state'] in ('settlement', 'auto_deploy_save_prompt'):
-        if observation.get('stars') == 3:
+        if stars == 3:
             return 'full_clear'
-        if observation.get('stars') == 2:
+        if stars == 2:
             return 'partial_clear'
     if observation['state'] != 'battle_report':
         return 'unknown'

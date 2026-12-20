@@ -265,6 +265,18 @@ python -m maa_agent recover --goal home --timeout 90
 
 框架目录先于资源对象初始化。冷启动的资产锁等待预算为 120 秒，资产通过临时文件替换发布，肉鸽结算模板按主题分别保留；损坏的派生模板索引会自动重建。账号写锁继续采用十秒预算。
 
+## 结算或失败后，只读等待目标页面
+
+离开结算页或失败页后，可能有 5～6 秒黑屏，画面状态为 `unknown`。导航或点击前，先等关卡页或地图页出现：
+
+```powershell
+maa-agent ui wait-state stage_ready navigable_page --timeout 15
+```
+
+`wait-state` 是独立命令，复用一个只读连接，免设备锁、零输入。指定一个或多个状态，命中任意一个即返回 `matched=true`、`state` 和 `observation`。默认总预算 15 秒，每次识别后等待 0.5 秒再取帧；用 `--interval` 调整间隔。加 `--save-last` 只保存命中帧，UID 经遮罩处理，路径见 `observation.screenshot`。
+
+超时返回退出码 1、`matched=false` 和 `error_code=timeout`。`last_state` 是最后读到的状态，`seen_states` 按首次出现顺序列出各状态；`attempts` 和 `elapsed_seconds` 分别记录识别次数与耗时。先用 `observe --no-save` 核对现场，再决定下一步。`ui batch` 步骤里的 `wait` 仅表示固定延时。
+
 ## 动态 UI 使用 JSONL 会话
 
 单次 `ui click` 每次都要启动 SDK 和连接设备。固定多步操作选 `ui batch FILE --compact`。需要边看边决定下一步时选 `ui session --stop-on-error`，复用同一连接，首个请求出错就结束会话。每个输入仍需核对当前页面。只想看一眼可用 `observe` 或[只读 MCP](./agent-integration.md#可选的只读-mcp)。

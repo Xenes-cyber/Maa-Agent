@@ -287,6 +287,22 @@ def _observe_after_execution(vision, folder, result, context):
         if (result['executor'] != 'completed' or after.get('failure_observed')
                 or after.get('settlement_conflict') or after['state'] not in waiting):
             break
+    if (not context.get('skip_story') and result['executor'] == 'completed'
+            and after['state'] == 'settlement' and after.get('stars') == 0):
+        # Confirm a dark star row after the settlement animation window.
+        previous = after
+        for _ in range(3):
+            check_cancel((folder / 'cancel',))
+            time.sleep(.6 if after.get('stars') == 0 else .3)
+            check_cancel((folder / 'cancel',))
+            after = _retain_frame(vision.observe(evidence_dir=folder, name='after'), folder, 'after')
+            result['after'] = after
+            _write_result(folder, {**result, 'executor': 'running'})
+            if after['state'] == 'failure' or after['state'] != 'settlement':
+                break
+            if after.get('stars') in (0, 2, 3) and after['stars'] == previous.get('stars'):
+                break
+            previous = after
     return after
 
 
@@ -297,7 +313,7 @@ def _finish_battle(vision, folder, result, context):
             after.get('failure_observed') or after.get('settlement_conflict')):
         after = confirm_proxy_save(vision, after, context.get('save_auto_deploy') is True, (folder / 'cancel',))
         result['after'] = _retain_frame(after, folder, 'after')
-    result['game_result'] = verdict(after, context.get('expected_kills', 400))
+    result['game_result'] = verdict(after, context.get('expected_kills') or 400)
     if context.get('save_auto_deploy') is True and result['executor'] == 'completed' and result['game_result'] == 'full_clear':
         result['settlement_return'] = dismiss_settlement(vision, folder, context.get('skip_story', False), save_auto_deploy=True)
     if after['state'] == 'in_battle':

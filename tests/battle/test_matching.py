@@ -1,13 +1,68 @@
 """CLI contracts for account-aware squad selection and practice copies."""
+import io
 import json
+import ssl
+import unittest
+from http.client import IncompleteRead, RemoteDisconnected
 from pathlib import Path
-from unittest.mock import call, patch
+from unittest.mock import MagicMock, call, patch
+from urllib.error import HTTPError, URLError
 
 from maa_agent.accounts import account
 from maa_agent.battle import copilot, intel
 
 from maa_agent import config
 from tests.regression_helpers import CliTest
+
+
+class CopilotRequestTests(unittest.TestCase):
+    def test_transient_connection_failure_retries_the_same_query(self):
+        for error in (ssl.SSLError('UNEXPECTED_EOF_WHILE_READING'), URLError('reset'),
+                      TimeoutError(), ConnectionResetError(), RemoteDisconnected()):
+            response = io.BytesIO(b'{"status_code":200,"data":{"id":12}}')
+            with self.subTest(error=error), patch.object(copilot, 'urlopen', side_effect=[error, response]) as open_url, \
+                    patch.object(copilot.time, 'sleep') as sleep:
+                self.assertEqual(copilot.request('query', {'page': 2}), {'id': 12})
+                self.assertEqual([c.args[0].full_url for c in open_url.call_args_list],
+                                 ['https://prts.maa.plus/copilot/query?page=2'] * 2)
+                sleep.assert_called_once_with(.5)
+
+    def test_incomplete_response_retries_the_read_from_a_new_connection(self):
+        broken = MagicMock()
+        broken.__enter__.return_value.read.side_effect = IncompleteRead(b'{')
+        complete = io.BytesIO(b'{"status_code":200,"data":42}')
+        with patch.object(copilot, 'urlopen', side_effect=[broken, complete]), patch.object(copilot.time, 'sleep') as sleep:
+            self.assertEqual(copilot.request('get/42'), 42)
+        broken.__exit__.assert_called_once()
+        sleep.assert_called_once_with(.5)
+
+    def test_persistent_tls_error_raises_after_three_attempts(self):
+        failure = ssl.SSLError('UNEXPECTED_EOF_WHILE_READING')
+        with patch.object(copilot, 'urlopen', side_effect=failure) as open_url, patch.object(copilot.time, 'sleep') as sleep:
+            with self.assertRaises(ssl.SSLError) as raised:
+                copilot.request('query')
+        self.assertIs(raised.exception, failure)
+        self.assertEqual(open_url.call_count, 3)
+        self.assertEqual(sleep.call_args_list, [call(.5), call(1.5)])
+
+    def test_http_error_is_final_even_for_service_unavailable(self):
+        failure = HTTPError('https://prts.maa.plus/copilot/query', 503, 'unavailable', {}, None)
+        with patch.object(copilot, 'urlopen', side_effect=failure) as open_url, patch.object(copilot.time, 'sleep') as sleep:
+            with self.assertRaises(HTTPError) as raised:
+                copilot.request('query')
+        self.assertIs(raised.exception, failure)
+        open_url.assert_called_once()
+        sleep.assert_not_called()
+
+    def test_upstream_status_and_invalid_payloads_are_final(self):
+        for body, error in ((b'{"status_code":503}', ValueError), (b'{"status_code":404}', copilot.NotFound),
+                            (b'{"status_code":200}', copilot.UpstreamFormat), (b'{', copilot.UpstreamFormat)):
+            with self.subTest(body=body), patch.object(copilot, 'urlopen', return_value=io.BytesIO(body)) as open_url, \
+                    patch.object(copilot.time, 'sleep') as sleep:
+                with self.assertRaises(error):
+                    copilot.request('query')
+                open_url.assert_called_once()
+                sleep.assert_not_called()
 
 
 class MatchingTests(CliTest):

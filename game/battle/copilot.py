@@ -2,8 +2,11 @@
 import json
 import math
 import re
+import time
 from copy import deepcopy
+from http.client import HTTPException
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -125,12 +128,14 @@ def lint(content, intel=None, game_data=None, *, tables=None):
                 if not is_summon(action, tables.characters.get(name)):
                     warnings.append({'kind': 'undeclared_operator', 'action': index, 'name': name,
                                      'message': f'Declare {name} in opers or groups, or correct the action target'})
-        if (action.get('type') in ('Skill', 'Retreat') and 'location' not in action
-                and isinstance(name, str) and name.strip()):
+        named = isinstance(name, str) and bool(name.strip())
+        if action.get('type') in ('Skill', 'Retreat') and 'location' not in action and named:
             warnings.append({'kind': 'unlocated_action', 'action': index, 'name': name, 'type': action['type'],
                              'message': f'Add explicit location coordinates to {action["type"]} for {name} '
                                         'to reduce targeting delay and timing jitter'})
-        if action.get('type') == 'Skill' and 'location' in action and not any(k in action for k in ('costs', 'pre_delay')):
+        if (action.get('type') == 'Skill' and 'location' in action
+                and not (named and (name in declared_opers or name in declared_groups))
+                and 'costs' not in action and 'pre_delay' not in action):
             warnings.append({'action': index, 'message': 'Review device charge and skill timing for this location-based Skill'})
         if action.get('cost_changes', 0) >= 90:
             warnings.append({'action': index, 'message': 'Review the DP wait against the 99 DP cap'})
@@ -200,11 +205,23 @@ def request(endpoint, params=None):
     url = 'https://prts.maa.plus/copilot/' + endpoint
     if params:
         url += '?' + urlencode(params)
-    with urlopen(Request(url, headers={'User-Agent': f'Maa-Agent/{__version__}'}), timeout=30) as response:
+    backoff = iter((.5, 1.5))
+    while True:
         try:
-            result = json.load(response)
-        except (ValueError, UnicodeError) as error:
-            raise UpstreamFormat(f'upstream_format: PRTS response JSON failed: {error}') from error
+            with urlopen(Request(url, headers={'User-Agent': f'Maa-Agent/{__version__}'}), timeout=30) as response:
+                payload = response.read()
+            break
+        except HTTPError:
+            raise
+        except (OSError, HTTPException):
+            # OSError covers TLS, socket timeouts and URLError; HTTPException covers interrupted reads.
+            if (delay := next(backoff, None)) is None:
+                raise
+            time.sleep(delay)
+    try:
+        result = json.loads(payload)
+    except (ValueError, UnicodeError) as error:
+        raise UpstreamFormat(f'upstream_format: PRTS response JSON failed: {error}') from error
     if not isinstance(result, dict) or 'status_code' not in result:
         raise UpstreamFormat('upstream_format: PRTS response requires status_code and data')
     if result.get('status_code') == 404:
