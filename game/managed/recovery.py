@@ -7,12 +7,14 @@ from uuid import uuid4
 from ..artifacts.retention import retention_scope
 from ..config import RUNS, read_json, write_json
 from ..device.labels import matching
-from ..device.recognition.prompts import modal_target, waiting_for_dismissal
+from ..device.recognition.prompts import ModalDismissals, modal_target
 from ..device.recognition.roguelike import (
+    ending_credits_roll,
     ending_skip_target,
     formation_return_target,
     material_reward,
     possible_formation,
+    sarkaz_confirmation_page,
     sarkaz_final_check,
 )
 from ..errors import InterventionRequired, task_error
@@ -58,8 +60,18 @@ def finished_context(run_id):
 
 
 _SETTLEMENT_PAGES = ('roguelike_settlement', 'roguelike_settlement_overview', 'roguelike_archive_settlement')
+_RETRY_DELAY = 4
+_ACTION_LIMIT = 6
 _MODAL_PAGES = ('data_sync_prompt', 'announcement', 'daily_supplies', 'monthly_sign_in', 'exploration_notes',
                 'roguelike_notes_update', 'roguelike_tutorial', 'roguelike_interview_subpage')
+
+
+def desktop_handoff():
+    hint = ('The emulator desktop is visible. Bring Arknights to the foreground or restart it, '
+            'then verify the account and current exploration before resuming.')
+    return {'executor': 'error', 'status': 'game_not_in_foreground', 'observed_state': 'android_desktop',
+            'error_code': 'intervention_required', 'error': f'game_not_in_foreground: {hint}',
+            'next': 'restart_then_inspect', 'actionable_hint': hint}
 
 
 def _record_collection(observation, result):
@@ -92,6 +104,8 @@ class _Recovery:
         self.last_return = None
         self.settlement_seen = False
         self.final_confirmed = False
+        self.sarkaz_retry = None
+        self.dismissals = ModalDismissals(self.actions)
         self.home_since = None
         self.unclassified_frames = 0
 
@@ -100,13 +114,25 @@ class _Recovery:
         if time.monotonic() >= self.deadline:
             raise TimeoutError('recovery_transition_timeout: inspect loading or announcement state')
 
-    def click(self, x, y):
-        from ..device.vision import wait
+    def check_input(self, *, settlement_reward=False):
         self.check_active()
+        # The complete ending chain can use six distinct controls before its
+        # one separate material popup. A repeated input never earns that exception.
+        if len(self.actions) >= _ACTION_LIMIT and not (
+                settlement_reward and len(self.actions) == len(set(self.actions)) == _ACTION_LIMIT):
+            raise ValueError('recovery_limit: inspect the retained exploration and modal evidence')
+
+    def click(self, x, y, *, settlement_reward=False):
+        from ..accounts.guard import assert_clear
+        from ..device.vision import wait
+        assert_clear()
+        if getattr(self.vision, 'readonly', False) is True:
+            raise ValueError('readonly_connection: recovery requires a controller operation')
+        self.check_input(settlement_reward=settlement_reward)
         wait(self.vision.controller.post_click(x, y))
 
     def click_match(self, target):
-        self.check_active()
+        self.check_input()
         self.vision.click_match(target)
 
     def run(self):
@@ -135,13 +161,20 @@ class _Recovery:
     def step(self, frame):
         """Return true only when recovery can end without another observation."""
         state = frame['state']
+        # Invalidate before waiting on loading frames. A return is not a continuous dwell.
+        if state not in _SETTLEMENT_PAGES:
+            self.sarkaz_retry = None
+        self.dismissals.observe(state)
+        if state == 'android_desktop':
+            self.result.update(desktop_handoff())
+            return True
         if self.pending_return or self.last_return or possible_formation(frame):
             return self.return_to_map(frame)
         if self.waiting_for_page(frame):
             return False
         if state == 'sanity_prompt':
             raise ValueError('sanity_prompt: consumption remains disabled during recovery')
-        if self.goal == 'settlement' and state in ('in_battle', 'roguelike_map', 'roguelike_rewards'):
+        if self.goal == 'settlement' and state in ('in_battle', 'roguelike_setup', 'roguelike_map', 'roguelike_rewards'):
             raise InterventionRequired('settlement_context_required: the current page is an ongoing exploration; inspect before final recovery')
 
         if (self.final_confirmed and state in ('roguelike_hall_fresh', 'home')
@@ -171,7 +204,7 @@ class _Recovery:
             # This is a separate confirmation. Wait through repeated animation
             # frames and only commit when we actually observe the exit.
             if 'dismiss_settlement_reward' not in self.actions:
-                self.click(640, 640)
+                self.click(640, 640, settlement_reward=True)
                 self.actions.append('dismiss_settlement_reward')
                 self.settlement_seen = self.final_confirmed = True
             return False
@@ -184,7 +217,7 @@ class _Recovery:
                                next='resume_or_finish_existing_theme')
             raise InterventionRequired(f'theme_entry_blocked: another theme has an active exploration; inspect it before entering {self.theme}')
         # A sixth dismissal can reveal the home screen. Verify it without another input.
-        if len(self.actions) >= 6 and state != 'home':
+        if len(self.actions) >= _ACTION_LIMIT and state != 'home':
             raise ValueError('recovery_limit: inspect the retained exploration and modal evidence')
         if state in _MODAL_PAGES:
             self.handle_modal(frame)
@@ -220,7 +253,7 @@ class _Recovery:
         if self.pending_return is None:
             self.pending_return = state
             return False
-        if len(self.actions) >= 6:
+        if len(self.actions) >= _ACTION_LIMIT:
             raise InterventionRequired('recovery_limit: inspect the retained formation')
         self.click_match(target)
         self.actions.append('back_from_' + state.removeprefix('roguelike_'))
@@ -262,11 +295,14 @@ class _Recovery:
         self.unclassified_frames = 0
         if 'skip_ending_credits' in self.actions:
             return
-        target = ending_skip_target(frame.get('words', []))
+        words = frame.get('words', [])
+        target = ending_skip_target(words)
         if target is not None:
             self.click_match(target)
             self.actions.append('skip_ending_credits')
         elif 'wake_ending_skip' not in self.actions:
+            if not ending_credits_roll(words, frame.get('recognized_text', '')):
+                raise InterventionRequired('recovery_target_not_verified: inspect the ending credits before continuing')
             self.click(640, 360)
             self.actions.append('wake_ending_skip')
 
@@ -282,18 +318,46 @@ class _Recovery:
             self.click(640, 650)
         self.actions.append('confirm_ending_banner')
 
+    def retry_sarkaz_confirmation(self, frame):
+        if not self.sarkaz_retry:
+            return
+        previous, due = self.sarkaz_retry
+        current = sarkaz_confirmation_page(frame) if sarkaz_final_check(frame) else None
+        if current is None:
+            self.sarkaz_retry = None
+            return
+        ending, objective = current
+        if current != previous:
+            self.sarkaz_retry = None
+            # The first check can advance the narrative overview to the objective.
+            # Only the same ending may start a fresh dwell on that final page.
+            if objective and previous == (ending, None):
+                self.sarkaz_retry = current, time.monotonic() + _RETRY_DELAY
+            return
+        if not objective or time.monotonic() < due:
+            return
+        self.sarkaz_retry = None
+        self.click(640, 665)
+        self.actions.append('confirm_final_settlement')
+        _record_collection(frame, self.result)
+
     def advance_settlement(self, frame):
         self.finished_exploration = self.settlement_seen = True
         self.unclassified_frames = 0
         score = frame.get('matches', {}).get('roguelike_score')
         if self.final_confirmed:
+            self.retry_sarkaz_confirmation(frame)
             return
         sarkaz_check = self.theme == 'Sarkaz' and sarkaz_final_check(frame)
         if frame['state'] == 'roguelike_archive_settlement' or score or sarkaz_check:
-            if score:
+            if sarkaz_check:
+                self.click(640, 665)
+                if page := sarkaz_confirmation_page(frame):
+                    self.sarkaz_retry = page, time.monotonic() + _RETRY_DELAY
+            elif score:
                 self.click_match(score)
             else:
-                self.click(640, 665 if sarkaz_check else 650)
+                self.click(640, 650)
             _record_collection(frame, self.result)
             self.actions.append('confirm_final_settlement')
             self.final_confirmed = True
@@ -311,12 +375,12 @@ class _Recovery:
         target = modal_target(frame)
         if state in ('roguelike_notes_update', 'roguelike_tutorial') and (target is None or target['theme'] != self.theme):
             raise InterventionRequired('recovery_target_not_verified: inspect the selected theme and modal')
-        if waiting_for_dismissal(state, self.actions):
+        if self.dismissals.waiting(state, target):
             return
         if target is None:
             raise InterventionRequired('recovery_target_not_verified: inspect the exact modal controls')
         self.click_match(target)
-        self.actions.append(state)
+        self.dismissals.record(state, target)
         self.unclassified_frames = 0
 
     def battle_report(self, frame):

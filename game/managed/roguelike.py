@@ -13,6 +13,7 @@ from ..execution.ownership import device_lock
 from ..execution.runner import process_owner, run_folder
 from .overlays import resume_overlay
 from .progress import phase_files
+from .recovery import desktop_handoff
 from .roguelike_safety import (
     RESUME_BOUNDARY_ERROR,
     ResumeBoundaryUnverified,
@@ -154,11 +155,11 @@ class _Explorations:
                             folder=self.folder / 'startup-recovery', cancel_paths=self.cancellations,
                             timeout=min(_RECOVERY_CAP_SECONDS, self.remaining_time()))
         self.result['startup_recovery'] = preflight
-        if preflight['executor'] != 'completed':
+        if preflight['executor'] != 'completed' and preflight.get('status') != 'game_not_in_foreground':
             self.result.update(executor=preflight['executor'], error=preflight.get('error'))
             return False
         tasks = self.plan['startup']
-        if preflight.get('status') == 'unclassified_current_page':
+        if preflight.get('status') in ('unclassified_current_page', 'game_not_in_foreground'):
             client = tasks[0].get('params', {}).get('client_type', 'Official')
             if game_running(self.settings, client) is not False:
                 self.result.update(executor='error',
@@ -205,7 +206,9 @@ class _Explorations:
             self.result['stopped_after_battle'] = True
             pause = verify_battle_pause(self.settings, directory, self.theme, cancel_paths=self.cancellations)
             self.result['battle_pause'] = pause
-            if not pause['verified']:
+            if pause.get('observation', {}).get('state') == 'android_desktop':
+                self.result.update(desktop_handoff())
+            elif not pause['verified']:
                 self.result.update(executor='error', error=pause['error'])
             return True
         return (execution.get('mode_completion') or execution.get('stopped_after_current')
@@ -224,11 +227,17 @@ class _Explorations:
 
     def report_resume_boundary(self, *checks, error=RESUME_BOUNDARY_ERROR):
         state = _observed_state(*checks, *reversed(self.result.get('entry_checks', [])), self.result)
+        if state == 'android_desktop':
+            self.result.update(desktop_handoff())
+            return
         hint = ('--resume requires the roguelike map or the theme lobby with an active exploration. '
                 'After the controller stops, manually collect battle loot and relics and resolve recruit tickets '
                 f'to return to the map, or run maa-agent recover --goal resume --theme {self.theme} for a verified prompt. '
                 'Check the page before retrying --resume with the same task and mode.')
         self.result.update(error=error, next='inspect_then_resume', observed_state=state, actionable_hint=hint)
+        if state == 'roguelike_setup':
+            self.result['actionable_hint'] = ('Finish squad selection and initial recruitment manually. '
+                                              'Verify the exploration map before retrying --resume with the same task and mode.')
 
     def report_incomplete(self, execution, preserving, recovery=None):
         limit = theme_entry_limit(execution)
@@ -304,6 +313,9 @@ class _Explorations:
             recovery = None
             if attempts < self.plan.get('recovery_attempts', 8):
                 recovery = self.try_recovery(attempts + 1, at_boundary, settlement_loop)
+                if recovery.get('status') == 'game_not_in_foreground':
+                    self.result.update(desktop_handoff())
+                    return
                 if recovery.get('goal_status') == 'theme_entry_blocked':
                     self.result.update(executor='error', goal_status='theme_entry_blocked',
                                        error=recovery['error'], error_code='intervention_required',

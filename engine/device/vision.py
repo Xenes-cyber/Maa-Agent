@@ -19,10 +19,10 @@ from ..execution.cancellation import check_cancel
 from ..operations.resources import metadata
 from .recognition.battle import unlit_star_match
 from .recognition.prompts import (
+    ModalDismissals,
     defer_video_download,
     modal_target,
     story_skip_matches,
-    waiting_for_dismissal,
 )
 from .recognition.roguelike import FORMATION_PAGES, possible_formation
 from .recognition.sanity import home_sanity_extended_roi, home_sanity_roi
@@ -578,7 +578,7 @@ class Vision(ReadOnlyCapture):
         deadline = time.monotonic() + timeout
         actions = 0
         home_since = None
-        closed_modals: list[str] = []
+        dismissals = ModalDismissals([])
         observation = {}
         while time.monotonic() < deadline:
             check_cancel(cancel_paths)
@@ -594,6 +594,7 @@ class Vision(ReadOnlyCapture):
             if time.monotonic() >= deadline:
                 break
             state = observation['state']
+            dismissals.observe(state)
             if state == 'home':
                 if settle_seconds:
                     if home_since is None:
@@ -603,6 +604,8 @@ class Vision(ReadOnlyCapture):
                         continue
                 return observation
             home_since = None
+            if state == 'android_desktop':
+                raise InterventionRequired('game_not_in_foreground: restore Arknights from the emulator desktop before continuing')
             if state == 'in_battle':
                 raise InterventionRequired('battle_active: home recovery does not abandon combat')
             if state in FORMATION_PAGES or ('roguelike_return' in getattr(self, 'templates', {}) and possible_formation(observation)):
@@ -620,14 +623,14 @@ class Vision(ReadOnlyCapture):
                     wait(self.controller.post_click(843, 495))
             elif state in ('data_sync_prompt', 'announcement', 'daily_supplies', 'monthly_sign_in', 'roguelike_notes_update',
                            'roguelike_tutorial', 'roguelike_interview_subpage'):
-                if waiting_for_dismissal(state, closed_modals):
+                target = modal_target(observation)
+                if dismissals.waiting(state, target):
                     time.sleep(.5)
                     continue
-                target = modal_target(observation)
                 if target is None:
                     raise InterventionRequired('recovery_target_not_verified: inspect the current modal before home navigation')
                 self.click_match(target)
-                closed_modals.append(state)
+                dismissals.record(state, target)
                 if state in ('data_sync_prompt', 'monthly_sign_in', 'announcement'):
                     settle_seconds = max(2, settle_seconds)
             elif state in ('settlement','battle_report','failure'):

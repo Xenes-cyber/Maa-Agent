@@ -84,6 +84,21 @@ def _themed_home(words):
                      home_label('基建', 900, 530, 1180, 680))) >= 2)
 
 
+def _android_desktop(words):
+    """Require the Android status clock and a row of separate, short app captions."""
+    if not any(w['box'][0] < 80 and w['box'][1] < 32 and w['score'] >= .8
+               and re.fullmatch(r'(?:[01]?\d|2[0-3])[:：][0-5]\d[▲△]?', ''.join(w['text'].split())) for w in words):
+        return False
+    labels = [(w['text'].strip(), w['box'][0] + w['box'][2] / 2, w['box'][1]) for w in words
+              if w['score'] >= .8 and 130 <= w['box'][1] <= 620 and 1 < len(w['text'].strip()) <= 12]
+    for label, x, y in labels:
+        if label == '明日方舟':
+            neighbors = {text for text, cx, cy in labels if abs(cx - x) >= 100 and abs(cy - y) <= 10}
+            if len(neighbors) >= 2:
+                return True
+    return False
+
+
 def _base_page(raw_words, words, compact, flags):
     if '作战简报' in compact and '已歼灭' in compact:
         return 'battle_report'
@@ -115,6 +130,8 @@ def _base_page(raw_words, words, compact, flags):
         return 'operator_select'
     if '资源收集' in compact or '剿灭作战' in compact and '开始行动' not in compact:
         return 'terminal'
+    if '明日方舟' in compact and _android_desktop(words):
+        return 'android_desktop'
     return 'navigable_page' if flags.get('menu') else 'unknown'
 
 
@@ -135,6 +152,8 @@ def _story_page(state, raw_words, flags, story_available):
 
 
 def _overlay_page(state, raw_words, words, compact, flags):
+    if state == 'android_desktop':
+        return state
     # Modal precedence is significant even when the underlying page was recognized.
     if ('恢复理智' in compact or '补充理智' in compact) and any(t in compact for t in ('源石', '理智药', '应急理智')):
         return 'sanity_prompt'
