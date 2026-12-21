@@ -44,6 +44,12 @@ def hall(words, flags):
         return 'roguelike_hall_active'
     if flags.get('roguelike_start') or matching(observation, ['开始探索'], right, .8):
         return 'roguelike_hall_fresh'
+    # Sarkaz deep exploration renders 开始探索 as 开始探险 in OCR. A card alone
+    # cannot certify exit from settlement or authorize a fresh exploration.
+    if (flags.get('menu') and matching(observation, ['开始探险'], right, .8)
+            and matching(observation, ['深入探索'], [280, 600, 280, 120], .8)
+            and matching(observation, ['探索条目'], [0, 420, 360, 150], .8)):
+        return 'roguelike_hall_fresh'
     labels = {normalized(w['text']) for w in words if w.get('score', 0) >= .8 and w['box'][0] >= 950
               and 490 <= w['box'][1] < 650}
     if {'开始', '探索'} <= labels:
@@ -60,23 +66,28 @@ _ENDING_TITLES = (
 _OVERVIEW_ANCHORS = ('本次探索', '已探索', '招募干员', '收藏品', '密文板', '总分', '得分', '抵达', '结局')
 
 
+def _login_or_lobby(compact):
+    return (any(label in compact for label in ('开始唤醒', '清除缓存', '账号管理', '公开招募', '干员寻访', '仓库',
+                                                '服务器', '神经连接', '正在连接', '正在同步', '加载中'))
+            or bool(re.search(r'\d+[%％]|VER[:：]\d', compact.upper())))
+
+
 def ending_skip_target(words):
-    """Match the top-right English SKIP >> control on roguelike ending credits."""
-    matches = []
-    for word in words:
-        text = re.sub(r'[\s>»›]+', '', word.get('text', '')).upper()
-        x, y, width, _ = word['box']
-        if word.get('score', 0) >= .7 and text == 'SKIP' and x + width / 2 >= 1000 and y < 120:
-            matches.append(word)
-    return matches[0] if len(matches) == 1 else None
+    """Credits have horizontal chevrons. Recruitment has a triangle above a bare SKIP."""
+    matches = matching({'words': words}, ['SKIP>>', 'SKIP»', 'SKIP››', 'SKIP>', 'SKIP›'], [1000, 0, 280, 120], .7)
+    if len(matches) != 1 or _login_or_lobby(''.join(normalized(w['text']) for w in words if w.get('score', 0) >= .75)):
+        return None
+    return matches[0]
 
 
 def ending_credits_roll(words, compact):
-    """Identify faded-out roguelike ending credits without confusing startup or lobby screens."""
-    if any(label in compact for label in ('开始唤醒', '清除缓存', '账号管理', '公开招募', '干员寻访', '仓库')):
+    """Only a centered credit counts. The login footer carries the same studio logos."""
+    if _login_or_lobby(compact):
         return False
-    upper = compact.upper()
-    return any(token in upper for token in ('HYPERGRYPH', 'STUDIOMONTAGNE', '鹰角网络'))
+    centered = [w for w in words if w.get('score', 0) >= .75
+                and 320 <= w['box'][0] + w['box'][2] / 2 <= 960 and 120 <= w['box'][1] < 585]
+    labels = {normalized(w['text']) for w in centered}
+    return bool(labels & {'hypergryph', 'studiomontagne', '鹰角网络'} or {'studio', 'montagne'} <= labels)
 
 
 def _overview_right_arrow(words):
@@ -104,7 +115,7 @@ def material_reward(words):
 
 
 def _objective_result(words):
-    return bool(matching({'words': words}, ['探索目标已完成', '探索目标未完成'], [650, 160, 420, 130], .8, 'contains'))
+    return matching({'words': words}, ['探索目标已完成', '探索目标未完成'], [650, 160, 420, 130], .8, 'contains')
 
 
 def sarkaz_final_check(frame):
@@ -114,6 +125,18 @@ def sarkaz_final_check(frame):
         return False
     return bool(matches.get('roguelike_pass') or _objective_result(words)
                 or matching(frame, _SARKAZ_ENDINGS, [360, 20, 560, 180], .8))
+
+
+def sarkaz_confirmation_page(frame):
+    """Identify the overview and its objective without relying on a transient score template."""
+    titles = matching(frame, _SARKAZ_ENDINGS, [360, 20, 560, 180], .8)
+    title = normalized(titles[0]['text']) if len(titles) == 1 else None
+    if frame['state'] == 'roguelike_settlement_overview' and title:
+        return title, None
+    objectives = _objective_result(frame.get('words', []))
+    if frame['state'] == 'roguelike_settlement' and len(objectives) == 1 and len(titles) <= 1:
+        return title, normalized(objectives[0]['text'])
+    return None
 
 
 def archive_page(words, flags):
@@ -200,6 +223,35 @@ def possible_formation(frame):
         re.sub(r'\s', '', frame.get('recognized_text', '')), frame.get('matches', {}))
 
 
+def _exploration_page(words, compact, flags):
+    if not (flags.get('roguelike_back') or flags.get('menu')):
+        return None
+    if any(label in compact for label in ('探索条目', '探索条件', '深入探索')):
+        return None
+    right = {normalized(w['text']) for w in words if w.get('score', 0) >= .75
+             and w['box'][0] >= 950 and 240 <= w['box'][1] <= 480}
+    if ({'开始', '讲述'} <= right or any(label in compact for label in ('选择分队', '初始招募', '选择招募组合', '开始讲述'))):
+        return 'roguelike_setup'
+    # Reward confirmations leave the entire map toolbar visible underneath.
+    if '已领取所有奖励' in compact:
+        return 'roguelike_rewards'
+    labels = {'收藏品', '干员', '编队', '密文板', '思绪'}
+    bar = {normalized(w['text']) for w in words if w.get('score', 0) >= .75 and w['box'][1] >= 600} & labels
+    if len(bar) >= 2:
+        if any(t in compact for t in ('收下', '直接离开', '不要了', '选择古朴奇物', '以上收藏品可供交换')):
+            return 'roguelike_rewards'
+        # The toolbar also survives the blurred transition before the loot appears.
+        # Require visible route text, without depending on a theme's floor name.
+        body = [normalized(w['text']) for w in words if w.get('score', 0) >= .75 and 100 <= w['box'][1] < 600]
+        if any(len(label) >= 2 for label in body) and ('编队' in bar or bar & {'思绪', '密文板'}):
+            return 'roguelike_map'
+    if flags.get('menu'):
+        top = {normalized(w['text']) for w in words if w.get('score', 0) >= .75 and w['box'][1] < 180}
+        if {'编队', '干员'} <= top:
+            return 'roguelike_map'
+    return None
+
+
 def classify(state, raw_words, compact, flags):
     if flags.get('battle') or state == 'in_battle':
         return None
@@ -225,9 +277,8 @@ def classify(state, raw_words, compact, flags):
     if flags.get('roguelike_pass') or flags.get('roguelike_failed') or flags.get('roguelike_score'):
         return 'roguelike_settlement'
     if state in ('unknown', 'navigable_page'):
-        if sum(label in compact for label in ('收藏品', '编队', '干员', '密文板', '思绪')) >= 2 and \
-                (flags.get('roguelike_back') or flags.get('menu')):
-            return 'roguelike_rewards' if any(label in compact for label in ('收下', '直接离开', '不要了')) else 'roguelike_map'
+        if (page := _exploration_page(raw_words, compact, flags)):
+            return page
         if ending_skip_target(raw_words) or ending_credits_roll(raw_words, compact):
             return 'roguelike_ending_credits'
     return None

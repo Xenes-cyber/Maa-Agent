@@ -118,7 +118,7 @@ class ResumeAndOcrTests(IsolatedTest):
                     self.assertTrue(result['recovered'])
                     self.assertEqual(result['actions'], ['data_sync_prompt', 'daily_supplies', 'monthly_sign_in', 'announcement'])
             self.assertEqual(vision.click_match.call_count, 4)
-            self.assertEqual(vision.click_match.call_args_list[2].args[0]['box'], [1201, 53, 30, 30])
+            self.assertEqual(vision.click_match.call_args_list[2].args[0]['box'], [1200, 53, 30, 30])
 
     def test_visible_supply_overlay_takes_precedence_over_calendar_behind_it(self):
         words = [word('十二月签到', (108, 55, 180, 40)), word('月卡配给（已签到）'),
@@ -157,8 +157,8 @@ class ResumeAndOcrTests(IsolatedTest):
                     self.assertEqual(result['actions'], ['data_sync_prompt', 'monthly_sign_in', 'daily_supplies',
                                                          'monthly_sign_in', 'announcement'])
                 self.assertEqual([call.args[0]['box'] for call in vision.click_match.call_args_list],
-                                 [[760, 480, 80, 30], [1201, 53, 30, 30], [1000, 1, 270, 340],
-                                  [1201, 53, 30, 30], [1175, 40, 58, 58]])
+                                 [[760, 480, 80, 30], [1200, 53, 30, 30], [1000, 1, 270, 340],
+                                  [1200, 53, 30, 30], [1175, 40, 58, 58]])
 
     def test_cross_day_last_action_allows_home_verification_but_no_seventh_input(self):
         sync, calendar, supplies, announcement = self._cross_day_prompts()

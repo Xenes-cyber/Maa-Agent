@@ -44,7 +44,7 @@ _LOG_METADATA = re.compile(
 )
 _HOME_OCR_FIELDS = {'recognized_text', 'words', 'stage_text', 'matches'}
 _HOME_PROTECTED_STATES = frozenset({
-    'home', 'unknown', 'quick_menu', 'announcement', 'daily_supplies', 'monthly_sign_in', 'data_sync_prompt',
+    'home', 'unknown', 'android_desktop', 'quick_menu', 'announcement', 'daily_supplies', 'monthly_sign_in', 'data_sync_prompt',
 })
 _HOME_POSSIBLE_STATES = frozenset({
     'navigable_page', 'reward', 'video_resource_prompt', 'sanity_prompt', 'base_exit_confirm',

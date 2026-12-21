@@ -166,11 +166,19 @@ class SarkazSettlementTests(IsolatedTest):
         self.assertEqual(len(result['actions']), 7)
         self.assertEqual(self.vision.controller.post_click.call_args_list[-2:], [call(640, 665), call(640, 640)])
 
-    def test_native_score_match_wins_and_a_reward_alone_requires_terminal_context(self):
+    def test_objective_uses_the_fixed_check_and_ordinary_scores_keep_the_native_target(self):
         target = {'box': [611, 634, 58, 58]}
         result = self.recover(page([HEADER, TITLE, OBJECTIVE], roguelike_score=target), FRESH)
         self.assertTrue(result['settlement_committed'])
+        self.vision.controller.post_click.assert_called_once_with(640, 665)
+        self.vision.click_match.assert_not_called()
+        self.vision.reset_mock()
+        result = self.recover(page([], roguelike_score=target), FRESH)
+        self.assertTrue(result['settlement_committed'])
         self.vision.click_match.assert_called_once_with(target)
+        self.vision.controller.post_click.assert_not_called()
+
+    def test_a_reward_alone_requires_terminal_context(self):
         popup = page([REWARD])
         self.assertFalse(self.recover(popup, goal='resume')['recovered'])
         self.vision.controller.post_click.assert_not_called()

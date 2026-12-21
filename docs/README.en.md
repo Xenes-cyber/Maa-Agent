@@ -14,7 +14,7 @@ Tell your AI assistant what to do in Arknights on your Windows PC.
 
 [简体中文](../README.md) | **English**
 
-[Getting Started](#getting-started) · [Main Features](#main-features) · [Source Map](#source-map) · [Docs](#docs) · [Agent Guide](../AGENTS.md) · [v0.4.4 changes](./CHANGELOG.md)
+[Getting Started](#getting-started) · [Main Features](#main-features) · [Source Map](#source-map) · [Docs](#docs) · [Agent Guide](../AGENTS.md) · [v0.4.5 changes](./CHANGELOG.md)
 
 </div>
 

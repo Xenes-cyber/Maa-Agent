@@ -1,5 +1,6 @@
 """Recognize shared prompts and locate their verified controls."""
 import re
+import time
 
 from ..labels import joined_words, matching, normalized
 from . import roguelike
@@ -9,15 +10,26 @@ def daily_supplies_prompt(words):
     return bool(matching({'words': words}, ['今日配给'], [500, 50, 300, 150], .8))
 
 
-def monthly_sign_in_prompt(words):
+def monthly_sign_in_title(words):
+    """Return the signed calendar's month, independent of its ticking countdown."""
     if not any('签' in w.get('text', '') for w in words) or daily_supplies_prompt(words):
-        return False
-    titles = joined_words(words, [0, 0, 1200, 260], .8)
-    if not any(re.fullmatch(r'(?:十[一二]?|[一二三四五六七八九]|0?[1-9]|1[0-2])月签到', normalized(w['text']))
-               for w in titles):
-        return False
+        return None
+    titles = {normalized(w['text']) for w in joined_words(words, [0, 0, 1200, 260], .8)
+              if re.fullmatch(r'(?:十[一二]?|[一二三四五六七八九]|0?[1-9]|1[0-2])月签到', normalized(w['text']))}
+    if not titles:
+        return None
+    # Joined OCR may also contain the suffix 一月签到 of 十一月签到.
+    title = max(titles, key=len)
+    if any(not title.endswith(other) for other in titles):
+        return None
     labels = [normalized(w['text']) for w in joined_words(words, [0, 0, 1280, 720], .8)]
-    return any('月卡配给' in label for label in labels) and any('已签到' in label for label in labels)
+    if any('月卡配给' in label for label in labels) and any('已签到' in label for label in labels):
+        return title
+    return None
+
+
+def monthly_sign_in_prompt(words):
+    return monthly_sign_in_title(words) is not None
 
 
 def auto_deploy_save_prompt(words):
@@ -63,6 +75,34 @@ def waiting_for_dismissal(state: str, actions: list[str]) -> bool:
     return state in ('daily_supplies', 'exploration_notes', 'roguelike_notes_update', 'roguelike_tutorial') and state in actions
 
 
+class ModalDismissals:
+    """Track one continuous signed calendar across observations, including loading frames."""
+
+    def __init__(self, actions: list[str]):
+        self.actions = actions
+        self.calendar_retry = None
+
+    def observe(self, state):
+        if state != 'monthly_sign_in':
+            self.calendar_retry = None
+
+    def waiting(self, state, target):
+        if not waiting_for_dismissal(state, self.actions):
+            return False
+        if state != 'monthly_sign_in' or not self.calendar_retry:
+            return True
+        title, due = self.calendar_retry
+        if not target or target.get('title') != title:
+            self.calendar_retry = None
+            return True
+        return time.monotonic() < due
+
+    def record(self, state, target):
+        self.actions.append(state)
+        if state == 'monthly_sign_in':
+            self.calendar_retry = (target['title'], time.monotonic() + 4) if self.actions.count(state) == 1 else None
+
+
 def modal_target(observation):
     state, words = observation['state'], observation.get('words', [])
     if state in ('roguelike_notes_update', 'roguelike_tutorial'):
@@ -73,8 +113,8 @@ def modal_target(observation):
         return {'box': [633, 501, 40, 42], 'source': 'verified_blackflow_notes_layout'}
     if state == 'daily_supplies' and daily_supplies_prompt(words):
         return {'box': [1000, 1, 270, 340], 'source': 'native_daily_supplies_layout'}
-    if state == 'monthly_sign_in' and monthly_sign_in_prompt(words):
-        return {'box': [1201, 53, 30, 30], 'source': 'verified_monthly_sign_in_layout'}
+    if state == 'monthly_sign_in' and (title := monthly_sign_in_title(words)):
+        return {'box': [1200, 53, 30, 30], 'source': 'verified_monthly_sign_in_layout', 'title': title}
     if state == 'data_sync_prompt':
         buttons = matching(observation, ['确定', '确认'], [300, 400, 680, 180], .8)
         if len(buttons) == 1:

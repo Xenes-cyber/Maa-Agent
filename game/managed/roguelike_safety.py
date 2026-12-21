@@ -7,7 +7,7 @@ from ..errors import InterventionRequired
 from ..execution.cancellation import check_cancel
 from ..execution.core import execute_core
 from .overlays import entry_overlay
-from .recovery import recover
+from .recovery import desktop_handoff, recover
 
 FINAL_PAGES = {'roguelike_ending_credits', 'roguelike_ending_confirm', 'roguelike_settlement',
                'roguelike_settlement_overview', 'roguelike_archive_settlement', 'roguelike_special_exp'}
@@ -18,7 +18,8 @@ class ResumeBoundaryUnverified(InterventionRequired):
     """Keep the failed entry check without handing an unverified screen to Core."""
 
     def __init__(self, entry):
-        super().__init__(RESUME_BOUNDARY_ERROR)
+        desktop = entry.get('after', {}).get('state') == 'android_desktop'
+        super().__init__(desktop_handoff()['error'] if desktop else RESUME_BOUNDARY_ERROR)
         self.entry = {**entry, 'verified': False}
 
 
@@ -47,6 +48,8 @@ def prepare_entry(settings, plan, folder, *, finished_exploration=False, automat
             check_cancel(cancel_paths)
             frame = capture(settings, folder, theme, min(45, remaining_time()))
             check_cancel(cancel_paths)
+            if frame['state'] == 'android_desktop':
+                raise ResumeBoundaryUnverified({**result, 'after': frame})
             loading = frame['state'] == 'unknown' and (not frame.get('words') or any(
                 text in frame.get('recognized_text', '').upper() for text in ('RHODES', '加载中', '正在连接', '正在同步')))
             if not loading or time.monotonic() >= transition_deadline:
@@ -59,7 +62,7 @@ def prepare_entry(settings, plan, folder, *, finished_exploration=False, automat
     if frame['state'] == 'in_battle':
         raise InterventionRequired('battle_context_required: wait for the current controller to pause after battle before resuming')
     if not plan['resume'] and not finished_exploration and frame['state'] in (
-            'roguelike_hall_active', 'roguelike_map', 'roguelike_rewards', 'roguelike_battle_report'):
+            'roguelike_hall_active', 'roguelike_setup', 'roguelike_map', 'roguelike_rewards', 'roguelike_battle_report'):
         raise InterventionRequired('resume_required: existing exploration retained; repeat with --resume and the same native mode')
     if frame['state'] in ('home', 'terminal'):
         result['before'] = frame
@@ -90,6 +93,8 @@ def prepare_entry(settings, plan, folder, *, finished_exploration=False, automat
         check_cancel(cancel_paths)
         if returned.get('executor') == 'cancelled':
             raise InterruptedError('cancelled')
+        if returned.get('status') == 'game_not_in_foreground':
+            raise ResumeBoundaryUnverified({**result, 'after': returned['after']})
         remaining_time()
         if (returned.get('executor') != 'completed' or not returned.get('recovered')
                 or returned.get('after', {}).get('state') != 'roguelike_map'):
@@ -107,6 +112,8 @@ def prepare_entry(settings, plan, folder, *, finished_exploration=False, automat
         check_cancel(cancel_paths)
         if final.get('executor') == 'cancelled':
             raise InterruptedError('cancelled')
+        if final.get('status') == 'game_not_in_foreground':
+            raise ResumeBoundaryUnverified({**result, 'after': final['after']})
         if not final.get('settlement_committed'):
             raise InterventionRequired('settlement_not_verified: inspect the final confirmation and collection page')
         frame = final['after']
@@ -141,6 +148,8 @@ def verify_battle_pause(settings, folder, theme, *, cancel_paths=(), timeout=60)
         except (PermissionError, ValueError) as error:
             frame, reason = {}, str(error)
         check_cancel(cancel_paths)
+        if frame.get('state') == 'android_desktop':
+            return {'verified': False, 'observation': frame, 'error': desktop_handoff()['error']}
         formation = frame['state'] if frame and formation_return_target(frame) else None
         if formation and formation == previous_formation:
             return {'verified': True, 'observation': frame, 'requires_map_return': True,
