@@ -230,14 +230,18 @@ class _Explorations:
         if state == 'android_desktop':
             self.result.update(desktop_handoff())
             return
-        hint = ('--resume requires the roguelike map or the theme lobby with an active exploration. '
-                'After the controller stops, manually collect battle loot and relics and resolve recruit tickets '
-                f'to return to the map, or run maa-agent recover --goal resume --theme {self.theme} for a verified prompt. '
-                'Check the page before retrying --resume with the same task and mode.')
+        hint = ('Native MAA did not finish resolving this non-map screen under --resume. '
+                'After confirming the controller stopped, inspect the screen with observe --full and let the agent '
+                'autonomously resolve remaining loot, relics, parts, recruit tickets, or prompts via ui click/batch '
+                f'(or run maa-agent recover --goal resume --theme {self.theme} for a verified prompt), '
+                'never tapping abandon, new-run, sanity-potion, or originite controls. '
+                'Verify the roguelike map or active theme lobby before retrying --resume with the same task and mode.')
         self.result.update(error=error, next='inspect_then_resume', observed_state=state, actionable_hint=hint)
         if state == 'roguelike_setup':
-            self.result['actionable_hint'] = ('Finish squad selection and initial recruitment manually. '
-                                              'Verify the exploration map before retrying --resume with the same task and mode.')
+            self.result['actionable_hint'] = (
+                'Inspect with observe --full and let the agent autonomously finish squad selection and initial '
+                'recruitment via ui click/batch according to the run objective. '
+                'Verify the exploration map before retrying --resume with the same task and mode.')
 
     def report_incomplete(self, execution, preserving, recovery=None):
         limit = theme_entry_limit(execution)

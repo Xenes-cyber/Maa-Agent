@@ -282,16 +282,35 @@ class FieldRecoveryTests(IsolatedTest):
         recover = self.stack.enter_context(patch.object(roguelike_safety, 'recover'))
         capture = self.stack.enter_context(patch.object(roguelike_safety, 'capture'))
         for frame in (page(*DESKTOP), page(*BAR, word('选择分队'), roguelike_back=BACK),
-                      page(*BAR, word('已领取所有奖励'), roguelike_back=BACK), page(*DEEP, menu=MENU),
-                      page(word('SKIP', (1200, 39, 46, 24)))):
+                      page(*DEEP, menu=MENU), page(word('SKIP', (1200, 39, 46, 24)))):
             capture.return_value = frame
             result = roguelike.run(self.settings, roguelike.task_plan(resume=True), folder=self.root / 'run', owns_lock=True)
             self.assertEqual(result['observed_state'], frame['state'])
             self.assertFalse(result['entry_checks'][-1]['verified'])
             if frame['state'] == 'android_desktop':
                 self.assert_desktop_stop(result)
+            else:
+                self.assertIn('autonomously', result['actionable_hint'])
         native.assert_not_called()
         recover.assert_not_called()
+
+    def test_resume_hands_roguelike_rewards_to_native_maa_first_and_falls_back_to_agent(self):
+        reward_page = page(*BAR, word('已领取所有奖励'), roguelike_back=BACK)
+        self.assertEqual(reward_page['state'], 'roguelike_rewards')
+        capture = self.stack.enter_context(patch.object(roguelike_safety, 'capture', return_value=reward_page))
+        self.stack.enter_context(patch.object(roguelike, 'resume_overlay', return_value=self.root / 'overlay'))
+        native = self.stack.enter_context(patch.object(roguelike, 'execute_core', return_value={'executor': 'completed'}))
+        recover = self.stack.enter_context(patch.object(
+            recovery, 'recover', return_value={'executor': 'completed', 'recovered': False, 'after': reward_page}))
+        plan = roguelike.task_plan(resume=True)
+        plan['recovery_attempts'] = 1
+        result = roguelike.run(self.settings, plan, folder=self.root / 'run', owns_lock=True)
+        self.assertTrue(capture.called)
+        native.assert_called_once()
+        recover.assert_called_once()
+        self.assertEqual(result['observed_state'], 'roguelike_rewards')
+        self.assertEqual(result['next'], 'inspect_then_resume')
+        self.assertIn('autonomously', result['actionable_hint'])
 
     def test_desktop_diagnosis_reaches_parent_when_native_stopped_before_count(self):
         self.stack.enter_context(patch.object(roguelike_safety, 'capture', return_value={'state': 'roguelike_hall_fresh'}))

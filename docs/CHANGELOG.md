@@ -1,5 +1,12 @@
 # 变更记录
 
+## v0.4.6
+
+### 集成战略无人值守续跑（默认 MAA 领取 + AI 自主兜底）
+
+- `roguelike --resume` 在战后奖励/藏品/零件/招募券选择页（`roguelike_rewards`）和单场战报（`roguelike_battle_report`）默认直接交由受 `resume_overlay` 保护的原生 MAA 自动领取并续跑（依然严格禁止放弃探索与覆盖新开局）。
+- 原生 MAA 未能处理该页面而停机（或停在选分队/初始招募 `roguelike_setup`、奖励确认、未知弹窗、模拟器桌面）时，返回 `observed_state` 与面向 Agent 自主接管的 `actionable_hint`，同步更新 `maa-agent-roguelike` Skill 与文档：通宵无人值守场景全程由 AI 观察截图后自主判断处理，不再停下等待玩家手动介入。
+
 ## v0.4.5
 
 ### 集成战略恢复与边界识别加固

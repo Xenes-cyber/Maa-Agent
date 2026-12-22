@@ -17,7 +17,7 @@ maa-agent daemon status RUN_ID --wait 30
 - 列表按已保存状态筛选。对照 `process_alive`、`executor` 和 `progress`。有活跃控制器时只查进度或按用户要求停下。
 - `settlements.completed_runs` 是已结算次数。通关要看到 `game_pass`。委托、领奖、访谈收录各查对应证据。
 - 深入调查模式 7 默认连续尝试 3 局仍未确认条目推进时，`deep_exploration.warning` 为 `deep_exploration_progress_unconfirmed`。报告 `consecutive_attempts`（含第五层失败）和 `consecutive_passes`（连续通关）。提醒不会停止任务，可用 `--deep-warn-after N` 调整次数。
-- 萨卡兹的特殊目标要核对条目原文。例如 `#1-2 机械降门` 要用「巫术」思绪击败 5 次「门」。原生 MAA 不会自动执行这个特殊操作。收到提醒时核对目标计数，需手动完成时先停下控制器再交接。
+- 萨卡兹的特殊目标要核对条目原文。例如 `#1-2 机械降门` 要用「巫术」思绪击败 5 次「门」。原生 MAA 不会自动执行这个特殊操作。收到提醒时核对目标计数；无人值守期间若可由 AI 自主操作推进，先停下控制器观察后再处理，不要卡在原地等待人工介入。
 - 长期无推进、遇到未知页面或登录异常时保留对局，先看 `why RUN_ID`，核实原控制器已退出。
 
 ## 启动前选择一种情形
@@ -49,13 +49,16 @@ maa-agent roguelike rogue.json --resume
 
 前台运行期间可在另一个终端用 `runs --active` 找到任务号，再用 `poll RUN_ID` 查进度。不要同时启动托管任务。
 
-## 战后停在结算或战利品页
+## 战后停在结算或战利品页（默认 MAA 领取，失败后 AI 接管）
 
-若 `roguelike --resume` 返回 `resume_boundary_unverified` 和 `next=inspect_then_resume`，按以下顺序交接。
+战利品、收藏品、零件、招募券选择页（`roguelike_rewards`）和单场战报（`roguelike_battle_report`）在 `--resume` 时**默认先交给原生 MAA 自动领取并续跑**（受 `resume_overlay` 保护，禁止放弃与新开局）。
 
-1. 记录 `run_id`，查看 `observed_state`、`actionable_hint` 和 `entry_checks`。确认原控制器已退出，用 `observe --full` 核对最新画面。单场战斗结算不代表整局探索已结束。
-2. 若是战利品、收藏品或招募券选择页（如 `settlement`、`reward`、`roguelike_rewards`），交给玩家手动领取和选择，直到返回探索地图。禁止自动点选、放弃或反复重试。若只需处理已核实的战报或弹窗，可用下方恢复命令，将 `JieGarden` 换成原主题。遇到奖励选择仍交给玩家。
-3. 再次观察，确认回到探索地图（`roguelike_map`）或显示“继续探索”的原主题大厅（`roguelike_hall_active`），再按原任务和模式加 `--resume` 续跑。只看到“开始探索”或页面不明时停下核实。
+仅当原生 MAA 仍未能处理并返回 `resume_boundary_unverified` 和 `next=inspect_then_resume`（或停在选分队/初始招募 `roguelike_setup`、奖励确认页、未知弹窗、模拟器桌面）时，**由 AI 全程自主判断并推进，不要停下等待玩家手动介入**：
+
+1. 记录 `run_id`，查看 `observed_state`、`actionable_hint` 和 `entry_checks`。确认原控制器已退出，用 `observe --full` 或 `ui shot` 核对最新画面。单场战斗结算不代表整局探索已结束。
+2. 若停在已核实的弹窗或单场战报，优先执行下方恢复命令（将 `JieGarden` 换成原主题）。若 MAA 仍无法自动推进，AI 对照最新截图按当前挂机目标自主决策，通过 `ui click` / `ui batch` 完成战利品领取、收藏品/零件/招募券选择、选分队或确认弹窗，每步操作后先观察确认画面变化。
+3. 严守底线：禁止点击“放弃本次探索”、禁止新开覆盖已有对局、禁止消耗理智药或源石、禁止不看图盲点或原地反复空重试 `--resume`。
+4. 确认回到探索地图（`roguelike_map`）或显示“继续探索”的原主题大厅（`roguelike_hall_active`），再按原任务和模式加 `--resume` 续跑。若游戏闪退回模拟器桌面（`android_desktop`），由 AI 自主重启游戏并确认账号与已有对局后再 `--resume`。
 
 ```powershell
 maa-agent recover --goal resume --theme JieGarden
