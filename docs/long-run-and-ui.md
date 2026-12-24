@@ -127,7 +127,7 @@ python -m maa_agent daemon status RUN_ID --wait 30
 
 从首页或终端启动时，先用独立的零新开局导航进入目标大厅。导航阶段的开始、继续、放弃和难度入口均保留识别条件并转为停止，再由画面确认新开局按钮。发现已有探索时保持现场。此导航阶段的内部模式 0 仅用于到达大厅，实际目标仍使用请求的模式 0/6/7。
 
-接续探索时，先核实地图工具栏或原主题大厅的“继续探索”。选择分队、初始招募和“开始讲述”属于 `roguelike_setup`。“已领取所有奖励”仍有确认层，归入 `roguelike_rewards`。这些页面和深入探索条目卡片都不能当作地图接管。请先手动完成选择或确认，核实返回地图后再用原任务加 `--resume`。
+接续探索时，地图工具栏（`roguelike_map`）、原主题大厅的“继续探索”（`roguelike_hall_active`）、战后奖励/招募页（`roguelike_rewards`）和单场战报（`roguelike_battle_report`）默认直接交由受 `resume_overlay` 保护的原生 MAA 自动领取并续跑（禁止放弃与新开局）。选择分队、初始招募和“开始讲述”属于 `roguelike_setup`；“已领取所有奖励”确认层归入 `roguelike_rewards`。若原生 MAA 未能自动处理而停下，结果返回 `observed_state` 与 `actionable_hint`，交由 Agent 观察画面后自主判断处理（不要求人工介入），核实回到地图后再用原任务加 `--resume`。
 
 画面显示模拟器桌面时，`observed_state` 为 `android_desktop`，`status` 为 `game_not_in_foreground`。恢复和接续会停止并保留画面，不会点桌面图标。请将游戏切回前台，必要时重新启动，核对账号和现有探索后再接续。
 

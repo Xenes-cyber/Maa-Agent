@@ -6,6 +6,7 @@ from unittest.mock import Mock, patch
 from maa_agent.execution import native as native_core
 from maa_agent.execution.events import completion_event
 from maa_agent.managed import daemon, recovery, roguelike
+from maa_agent.managed.progress import Progress
 
 from maa_agent import commands, schema
 from tests.regression_helpers import IsolatedTest, settlement
@@ -133,6 +134,23 @@ class ModeBoundaryTests(IsolatedTest):
         body = {'subtask': 'ProcessTask', 'taskchain': 'Roguelike', 'details': {'task': task},
                 'first': ['Sami@Roguelike@Begin'], 'pre_task': 'Sami@Roguelike@ClickToStartPoint', **extra}
         self.session._receive(message, json.dumps(body).encode(), None)
+
+    @patch('maa_agent.managed.progress.time')
+    def test_blackflow_floor_loop_after_battle_has_its_own_watchdog_interval(self, clock):
+        clock.monotonic.return_value = 0
+        self.session.progress = Progress()
+        for i, task in enumerate(['BattlePause'] * 30 + ['BattleCancelSelection'] * 30):
+            clock.monotonic.return_value = i * 4
+            self.feed('BlackFlow@Roguelike@' + task)
+            self.assertFalse(self.session.progress.state()['stalled'])
+
+        for _ in range(30):
+            self.feed('NextLevel', pre_task='BlackFlow@Roguelike@NextLevel')
+        self.assertFalse(self.session.progress.state()['stalled'])
+        clock.monotonic.return_value += 90
+        status = self.session.progress.state()
+        self.assertEqual(status['stall_reason'], 'repeated_task_cycle')
+        self.assertEqual(status['repeated_cycle'], {'period': 1, 'tasks': ['NextLevel'], 'repeats': 30})
 
     def test_recorded_mode_six_gamepass_counts_once_and_arms_boundary_stop(self):
         self.session.roguelike_mode = 6

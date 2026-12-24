@@ -122,7 +122,7 @@ def prepare_entry(settings, plan, folder, *, finished_exploration=False, automat
     if plan['resume'] and 'previous_completion' not in result:
         if frame['state'] == 'roguelike_hall_fresh' and not finished_exploration:
             raise InterventionRequired('resume_not_verified: the theme hall has no current exploration')
-        if frame['state'] not in ('roguelike_map', 'roguelike_hall_active'):
+        if frame['state'] not in ('roguelike_map', 'roguelike_hall_active', 'roguelike_rewards', 'roguelike_battle_report'):
             raise ResumeBoundaryUnverified({**result, 'after': frame})
         result.update(verified=True, route='preserved_exploration', after=frame)
         return result

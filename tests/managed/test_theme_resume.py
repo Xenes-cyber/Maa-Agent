@@ -112,29 +112,33 @@ class ResumeBoundaryTests(IsolatedTest):
         self.assertEqual(result['observed_state'], state)
         self.assertEqual(result['game_result'], 'unknown')
         for phrase in ('--resume', 'roguelike map', 'theme lobby', 'loot', 'relics', 'recruit tickets',
-                       'maa-agent recover --goal resume --theme Sami'):
+                       'autonomously', 'maa-agent recover --goal resume --theme Sami'):
             self.assertIn(phrase, result['actionable_hint'])
 
-    def test_postbattle_and_unclassified_choices_stop_at_readonly_entry(self):
+    def test_unverified_and_setup_pages_stop_at_readonly_entry_for_agent_judgment(self):
         self.plan['recovery_attempts'] = 2
-        for state in ('settlement', 'reward', 'roguelike_rewards', 'roguelike_battle_report', 'unknown'):
+        for state in ('settlement', 'reward', 'roguelike_setup', 'unknown'):
             with self.subTest(state=state):
                 self.capture.return_value = {'state': state, 'words': [word('收藏品'), word('招募券')]}
                 result = self.resume()
-                self.assert_boundary(result, state)
                 self.assertEqual(result['executor'], 'error')
                 self.assertEqual(result['error_code'], 'intervention_required')
+                self.assertEqual(result['observed_state'], state)
                 self.assertFalse(result['entry_checks'][-1]['verified'])
                 self.assertEqual(result['entry_checks'][-1]['after'], self.capture.return_value)
                 self.assertEqual(result['phases'], [])
+                self.assertIn('autonomously', result['actionable_hint'])
+                self.assertNotIn('manually', result['actionable_hint'])
+                if state != 'roguelike_setup':
+                    self.assert_boundary(result, state)
         self.native.assert_not_called()
         self.overlay.assert_not_called()
         self.entry_recovery.assert_not_called()
         self.recover.assert_not_called()
 
-    def test_verified_map_and_active_lobby_still_resume_without_starting_a_new_run(self):
+    def test_verified_map_lobby_and_reward_pages_resume_with_maa_first_then_fallback_to_agent(self):
         self.native.return_value = {'executor': 'completed', 'roguelike_settlements': [settlement()]}
-        for state in ('roguelike_map', 'roguelike_hall_active'):
+        for state in ('roguelike_map', 'roguelike_hall_active', 'roguelike_rewards', 'roguelike_battle_report'):
             with self.subTest(state=state):
                 self.capture.return_value = {'state': state}
                 result = self.resume()
@@ -142,6 +146,15 @@ class ResumeBoundaryTests(IsolatedTest):
                 self.assertEqual(self.native.call_args.args[1][0]['params']['starts_count'], 0)
                 self.assertNotIn('actionable_hint', result)
         self.entry_recovery.assert_not_called()
+
+        # If native MAA stops without resolving rewards, hand off to the agent instead of looping.
+        self.plan['recovery_attempts'] = 1
+        self.capture.return_value = {'state': 'roguelike_rewards'}
+        self.native.return_value = {'executor': 'completed'}
+        self.recover.return_value = {'executor': 'completed', 'recovered': False, 'after': {'state': 'roguelike_rewards'}}
+        fallback = self.resume()
+        self.assert_boundary(fallback, 'roguelike_rewards')
+        self.assertEqual(len(fallback['phases']), 1)
 
     def test_verified_exploration_settlement_keeps_the_existing_finalization_path(self):
         self.capture.return_value = {'state': 'roguelike_settlement_overview'}

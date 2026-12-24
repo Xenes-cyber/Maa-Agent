@@ -25,6 +25,26 @@ class CycleTests(IsolatedTest):
         self.elapsed = 0
         self.replace(progress, 'time', SimpleNamespace(monotonic=lambda: self.elapsed))
 
+    def test_long_battle_polling_does_not_stall_or_mask_a_later_settlement_loop(self):
+        monitor = progress.Progress()
+        monitor.feed(20003, {'what': 'RoguelikeBattleStart'})
+        polls = ('BattlePause', 'BattlePause', 'BattleCancelSelection')
+        for i, task in enumerate(polls * 40):
+            self.elapsed = i
+            body = event(task, i + 1)
+            body['details']['result'] = {'rect': [], 'template': ''}
+            monitor.feed(20001, body)
+            status = monitor.state()
+            self.assertFalse(status['stalled'])
+            self.assertIsNone(status['repeated_cycle'])
+            self.assertEqual(status['last_progress_seconds_ago'], 0)
+
+        # A missing CombatEnd callback must not disable the next watchdog interval.
+        for task in EXIT * 30:
+            self.elapsed += 2
+            monitor.feed(20001, event(task))
+        self.assertEqual(monitor.state()['stall_reason'], 'settlement_exit_loop')
+
     def test_recorded_sarkaz_loop_ignores_debug_callbacks_and_cumulative_counts(self):
         monitor = progress.Progress()
         for i in range(31):
