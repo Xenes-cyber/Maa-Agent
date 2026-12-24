@@ -13,6 +13,7 @@ from maa_agent.device.recognition.prompts import modal_target
 from maa_agent.device.recognition.roguelike import possible_formation
 from maa_agent.device.state import interpret, stage_matches, verdict
 from maa_agent.device.vision import Vision, stage_header_evidence
+from maa_agent.errors import InterventionRequired
 from maa_agent.execution import runner
 from maa_agent.execution.runner import run_folder
 
@@ -460,6 +461,46 @@ class StateTests(unittest.TestCase):
         vision.controller.post_click.assert_not_called()
         with self.assertRaisesRegex(ValueError,'different_stage'):
             vision.open_stage('JT8-30')
+
+    def test_hard_stage_first_clear_identifies_drawer_but_cannot_replace_a_button(self):
+        title = word('OPERATION H13-2')
+        first = word('首次通关', 954, 410)
+        start = word('开始行动', 1100, 628)
+        practice = word('演习', 920, 630)
+        words = [title, first, practice, start]
+        page = {**interpret(words), 'words': words}
+        self.assertEqual(page['state'], 'stage_ready')
+        self.assertIsNone(page['difficulty'])
+        self.assertEqual(workflow.verify_stage_button(page, 'H13-2', 'adverse'), practice['box'])
+        self.assertEqual(workflow.verify_stage_button(page, 'H13-2', 'standard', '开始行动'), start['box'])
+        with self.assertRaisesRegex(InterventionRequired, 'stage_not_verified'):
+            workflow.verify_stage_button(page, 'H13-3', 'adverse')
+        with self.assertRaisesRegex(InterventionRequired, 'difficulty_not_verified'):
+            workflow.verify_stage_button({**page, 'difficulty': 'conflict'}, 'H13-2', 'adverse')
+        for invalid in ([title, first], [first, start], [word('13-2'), first, start],
+                        [word('H13-1'), *words], [title, word('首次通关奖励'), start]):
+            self.assertNotEqual(interpret(invalid)['state'], 'stage_ready')
+
+    @patch('maa_agent.device.vision.time.sleep')
+    def test_sandbox_locks_stop_badge_retries_but_unlocked_h_stages_remain_accessible(self, sleep):
+        for chapter in (15, 16, 17):
+            for number in range(1, 5):
+                code = f'H{chapter}-{number}'
+                vision = Vision.__new__(Vision)
+                vision.click_match = Mock()
+                badge = {'state': 'navigable_page', 'words': [word(code)]}
+                gate = {'state': 'unknown', 'words': [word('沙盘推演'), word('累计推演计分达到要求后解锁')]}
+                vision.observe = Mock(side_effect=[badge, gate])
+                with self.assertRaisesRegex(InterventionRequired, f'sandbox_score_required: {code}'):
+                    vision.open_stage(code)
+                vision.click_match.assert_called_once()
+                vision.observe = Mock(return_value={'state': 'stage_ready', 'stage_text': [code],
+                                                    'words': [word(code), word('沙盘推演'), word('已解锁')]})
+                self.assertTrue(vision.open_stage(code)['stage_verified'])
+        vision.observe = Mock(side_effect=[{'state': 'navigable_page', 'words': [word('H15-1'), word('H15-2'),
+                                                                              word('沙盘推演未解锁')]},
+                                           {'state': 'stage_ready', 'stage_text': ['H15-1']}])
+        self.assertTrue(vision.open_stage('H15-1')['stage_verified'])
 
     def test_stage_navigation_reverses_at_map_edge(self):
         vision = Vision.__new__(Vision)

@@ -57,6 +57,16 @@ def prepare_entry(settings, plan, folder, *, finished_exploration=False, automat
             time.sleep(.5)
         return frame
     frame = observe()
+    if frame['state'] in ('login_expired', 'data_sync_prompt'):
+        restored = recover(settings, 'resume', theme, owns_lock=True, folder=folder / 'login',
+                           cancel_paths=cancel_paths, timeout=remaining_time())
+        result['login_recovery'] = restored
+        check_cancel(cancel_paths)
+        if restored.get('executor') == 'cancelled':
+            raise InterruptedError('cancelled')
+        if restored.get('executor') != 'completed':
+            raise ResumeBoundaryUnverified({**result, 'after': restored.get('after', frame)})
+        frame = restored['after']
     if frame['state'] == 'roguelike_theme_blocked':
         raise InterventionRequired('theme_entry_blocked: resume or finish the active theme before changing themes')
     if frame['state'] == 'in_battle':

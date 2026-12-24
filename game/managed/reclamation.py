@@ -144,7 +144,7 @@ def prepare_entry(settings, folder, paths, deadline, record, *, settling=False):
             state = frame['state']
             if state in ('sanity_prompt', 'in_battle'):
                 raise InterventionRequired('ra1_entry_not_verified: inspect current game before resuming')
-            if state in ('data_sync_prompt', 'daily_supplies', 'monthly_sign_in', 'announcement'):
+            if state in ('login_expired', 'data_sync_prompt', 'daily_supplies', 'monthly_sign_in', 'announcement'):
                 _recover_sync(settings, current, folder, paths, deadline, record)
                 attempts.clear()
                 continue

@@ -78,6 +78,31 @@ class PracticeTests(StrategyFixture):
         self.lock.assert_called_once_with(self.settings, account='current')
         self.assertEqual(self.invoke('poll', result['run_id'])[1]['game_result'], 'full_clear')
 
+    def test_practice_waits_out_update_banner_and_forwards_story_and_time_budget(self):
+        banner = {**FORM, 'words': [word('即将进行闪断更新', (220, 20, 500, 36))]}
+        self.observe.side_effect = [stage(), stage(), {'state': 'story'}, banner, FORM, WIN, WIN]
+        code, result = self.run_match('--practice', '--timeout', '720', '--skip-story')
+        self.assertEqual(code, 0, result)
+        self.assertEqual(result['game_result'], 'full_clear')
+        self.assertEqual(self.core.call_args.args[3], 720)
+        self.vision.story_step.assert_called_once()
+        self.core.call_args.kwargs['on_tick']()
+        self.assertEqual(self.vision.story_step.call_count, 2)
+        self.assertEqual([c.args[0]['text'] for c in self.vision.click_match.call_args_list], ['演习'])
+        self.assertEqual(self.run_match('--skip-story')[0], 2)
+
+    def test_hard_stage_notes_do_not_change_the_source_or_start_practice(self):
+        for stage_code, expected in (('H13-2', '32/36'), ('H14-3', '仍需演习验证'), ('H16-4', '沙盘推演')):
+            file = self.save(self.root / f'{stage_code}.json', {**config.read_json(self.plan), 'stage_name': stage_code})
+            original = file.read_bytes()
+            status, report = self.invoke('copilot', 'match', stage_code, '--file', file, '--output-dir', self.output,
+                                         '--game-data', self.root, '--compact')
+            self.assertEqual(status, 0, report)
+            self.assertIn(expected, ''.join(report['field_notes']))
+            self.assertTrue(report['candidates'])
+            self.assertEqual(file.read_bytes(), original)
+        self.core.assert_not_called()
+
     def test_attempts_require_separate_authorization_and_are_bounded(self):
         for args in [('--attempts', '2'), ('--practice', '--attempts', '0'), ('--practice', '--attempts', '4'),
                      ('--practice', '--inspect'), ('--practice', '--timeout', '0'), ('--prac',)]:
