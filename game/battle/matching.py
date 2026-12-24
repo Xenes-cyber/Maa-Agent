@@ -7,6 +7,7 @@ from .. import config
 from ..accounts.account import checked_roster
 from . import copilot, intel, match_sources, requirements, substitution
 from .assignment import alternatives, short_positions
+from .hard_stages import field_notes
 from .practice import blockers, practice_only
 
 
@@ -106,7 +107,9 @@ def _distinct(candidates):
 
 def match(stage, account='current', *, files=None, directory=None, output=None, map_file=None,
           top=3, page=1, limit=20, keyword=None, activity=None, stage_id=None, difficulty='standard',
-          inspect=False, inspect_limit=5, practice=False, attempts=None, timeout=2400):
+          inspect=False, inspect_limit=5, practice=False, attempts=None, timeout=2400, skip_story=False):
+    if skip_story and not practice:
+        raise ValueError('--skip-story requires --practice')
     if attempts is not None and (not practice or not 1 <= attempts <= 3):
         raise ValueError('Use --practice --attempts 1..3')
     if timeout <= 0 or inspect and practice:
@@ -143,12 +146,14 @@ def match(stage, account='current', *, files=None, directory=None, output=None, 
               'inspection_needed': [{'name': name, 'fields': sorted(fields)} for name, fields in missing.items()],
               'candidates': saved, 'report_file': str(folder / 'match.json'),
               'status': 'matched' if saved else 'inspection_needed' if missing else 'no_match'}
+    if notes := field_notes(stage):
+        report['field_notes'] = notes
     if inspection:
         report['inspection'] = inspection
         if inspection.get('executor') in ('error', 'cancelled'):
             report.update({key: inspection[key] for key in ('run_id', 'executor', 'error', 'error_code') if key in inspection})
     config.write_json(folder / 'match.json', report)
     if practice:
-        report.update(practice_only(report, documents, roster, attempts or 1, timeout))
+        report.update(practice_only(report, documents, roster, attempts or 1, timeout, skip_story=skip_story))
         config.write_json(folder / 'match.json', report)
     return report

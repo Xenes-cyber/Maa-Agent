@@ -6,6 +6,7 @@ from ..config import read_json
 from ..execution.runner import validate_frame_interval
 from ..operations.resources import metadata
 from .copilot import AmbiguousStage, decode_content, stage_ids, validate
+from .hard_stages import field_notes
 from .manifest import entry_options, load_entries, manifest_path, validate_entry
 
 
@@ -31,7 +32,9 @@ class StagePlan:
         return 'story' if self.path is None else 'ready'
 
     def summary(self):
+        notes = field_notes(self.code)
         return {'index': self.index, 'stage': self.code, 'type': self.kind,
+                **({'field_notes': notes} if notes else {}),
                 'difficulty': self.options.get('difficulty', 'standard'), 'status': self.status,
                 'stage_id': self.document['stage_name'] if self.document else None, 'issues': self.issues}
 

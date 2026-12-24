@@ -42,6 +42,7 @@ def add_strategies(sub):
     device.add_argument('--practice', action='store_true', help='Practice only at a verified stage. Never enters a real battle')
     match.add_argument('--attempts', type=int, help='Total distinct practice attempts (1..3), only after verified failure')
     match.add_argument('--timeout', type=int, default=2400, help='Copilot timeout per practice attempt in seconds')
+    match.add_argument('--skip-story', action='store_true', help='Skip story during an authorized practice attempt')
     device.add_argument('--inspect', action='store_true', help='Open unknown operator details, then recheck the same plans')
     match.add_argument('--inspect-limit', type=int, default=5, help='Maximum operators to inspect per match')
     match.add_argument('--top', type=int, default=3, help='Save up to 1..5 different candidate squads')
@@ -204,7 +205,7 @@ def dispatch(args):
             from ..battle.matching import match
             result = match(args.stage, args.account, files=args.file, directory=args.game_data, output=args.output_dir,
                            inspect=args.inspect, inspect_limit=args.inspect_limit, practice=args.practice,
-                           attempts=args.attempts, timeout=args.timeout,
+                           attempts=args.attempts, timeout=args.timeout, skip_story=args.skip_story,
                            map_file=args.intel, top=args.top, page=args.page, limit=args.limit, keyword=args.keyword,
                            activity=args.activity, stage_id=args.stage_id, difficulty=args.difficulty)
         elif args.operation == 'fetch':

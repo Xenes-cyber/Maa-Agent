@@ -2,8 +2,26 @@
 import re
 import time
 
+from ...config import startup_client
 from ..labels import joined_words, matching, normalized
 from . import roguelike
+
+
+def update_banner(words):
+    return '闪断更新' in ''.join(normalized(w['text']) for w in words
+                             if w['box'][1] < 120 and w.get('score', 0) >= .8)
+
+
+def login_page(words):
+    """Require a dialog body or branded title. A scrolling notice cannot authorize login."""
+    labels = ''.join(normalized(w['text']) for w in words if w.get('score', 0) >= .8)
+    if '登录认证已失效' in labels and matching({'words': words}, ['登录认证已失效'],
+                                            [180, 180, 920, 240], .85, 'contains'):
+        return 'login_expired'
+    if ('start' in labels and any(t in labels for t in ('明日方舟', 'arknights', '鹰角网络', 'hypergryph'))
+            and matching({'words': words}, ['START'], [0, 0, 1280, 720], .85)):
+        return 'login_title'
+    return None
 
 
 def daily_supplies_prompt(words):
@@ -76,7 +94,7 @@ def waiting_for_dismissal(state: str, actions: list[str]) -> bool:
 
 
 class ModalDismissals:
-    """Track one continuous signed calendar across observations, including loading frames."""
+    """Keep retry and login authorization scoped to one recovery sequence."""
 
     def __init__(self, actions: list[str]):
         self.actions = actions
@@ -86,7 +104,27 @@ class ModalDismissals:
         if state != 'monthly_sign_in':
             self.calendar_retry = None
 
+    def target(self, observation):
+        state = observation['state']
+        if state not in ('login_expired', 'login_title'):
+            return modal_target(observation)
+        words = observation.get('words', [])
+        if startup_client() != 'Bilibili' or login_page(words) != state:
+            return None
+        labels = ''.join(normalized(w['text']) for w in words)
+        if any(t in labels for t in ('切换账号', '切换帐号', '验证码', '密码', '扫码', '选择服务器', '支付', '充值')):
+            return None
+        if state == 'login_expired':
+            buttons = matching(observation, ['确定', '确认'], [300, 400, 680, 180], .85)
+        elif self.actions[-1:] == ['login_expired']:
+            buttons = matching(observation, ['START'], [0, 0, 1280, 720], .85)
+        else:
+            return None
+        return buttons[0] if len(buttons) == 1 else None
+
     def waiting(self, state, target):
+        if state in ('login_expired', 'login_title', 'data_sync_prompt'):
+            return state in self.actions
         if not waiting_for_dismissal(state, self.actions):
             return False
         if state != 'monthly_sign_in' or not self.calendar_retry:

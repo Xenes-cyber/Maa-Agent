@@ -12,6 +12,7 @@ from ..artifacts.observations import (
     save_public_observation,
 )
 from ..battle.formation import card_name, cells, empty_card, tab_evidence
+from ..battle.hard_stages import check_sandbox_gate
 from ..config import RUNTIME, file_lock, option
 from ..contracts import Observation, PageFacts
 from ..errors import InterventionRequired, PendingOperation
@@ -21,7 +22,6 @@ from .recognition.battle import unlit_star_match
 from .recognition.prompts import (
     ModalDismissals,
     defer_video_download,
-    modal_target,
     story_skip_matches,
 )
 from .recognition.roguelike import FORMATION_PAGES, possible_formation
@@ -525,6 +525,8 @@ class Vision(ReadOnlyCapture):
             check_cancel(cancel_paths)
             if observation['state'] == 'home':
                 raise InterventionRequired('chapter_map_not_verified: stage searches the current chapter map; use navigate CODE --route FILE or inspect the activity entrance first')
+            if observation['state'] in ('unknown', 'navigable_page', 'stage_ready'):
+                check_sandbox_gate(code, observation, clicked_candidate)
             if observation['state'] in ('stage_ready', 'story_ready'):
                 if stage_matches(code, observation.get('stage_text', [])):
                     return {**observation, 'stage_verified':True}
@@ -534,7 +536,8 @@ class Vision(ReadOnlyCapture):
                 closed_drawer = True
                 time.sleep(1)
                 continue
-            if observation['state'] in ('in_battle','formation','failure','settlement','battle_report'):
+            if observation['state'] in ('in_battle','formation','failure','settlement','battle_report',
+                                        'login_expired','login_title','data_sync_prompt','sanity_prompt'):
                 raise ValueError('unsafe_page_for_stage_navigation')
             if observation['state'] == 'unknown':
                 time.sleep(.5)
@@ -608,12 +611,17 @@ class Vision(ReadOnlyCapture):
                 raise InterventionRequired('game_not_in_foreground: restore Arknights from the emulator desktop before continuing')
             if state == 'in_battle':
                 raise InterventionRequired('battle_active: home recovery does not abandon combat')
+            if 'login_expired' in dismissals.actions and state in ('unknown', 'navigable_page'):
+                time.sleep(.5)
+                continue
             if state in FORMATION_PAGES or ('roguelike_return' in getattr(self, 'templates', {}) and possible_formation(observation)):
                 raise InterventionRequired('formation_resume_required: inspect the preserved formation before resuming')
             navigation = observation.get('matches', {})
-            if actions >= 5:
-                raise ValueError('recovery_limit: homepage not verified after 5 actions')
-            if state == 'base_exit_confirm' or '离开罗德岛基建' in observation.get('recognized_text', ''):
+            limit = 5 + sum(state_name in dismissals.actions for state_name in ('login_expired', 'login_title'))
+            if actions >= limit:
+                raise ValueError(f'recovery_limit: homepage not verified after {limit} actions')
+            if state == 'base_exit_confirm' or (state not in ('login_expired', 'login_title')
+                                                and '离开罗德岛基建' in observation.get('recognized_text', '')):
                 buttons = [w for w in observation.get('words', []) if w.get('score', 0) >= .8
                            and w.get('text', '').strip() in ('确认', '确定', '离开', '退出')
                            and 640 <= w['box'][0] <= 1050 and 420 <= w['box'][1] <= 580]
@@ -621,9 +629,10 @@ class Vision(ReadOnlyCapture):
                     self.click_match(buttons[0])
                 else:
                     wait(self.controller.post_click(843, 495))
-            elif state in ('data_sync_prompt', 'announcement', 'daily_supplies', 'monthly_sign_in', 'roguelike_notes_update',
+            elif state in ('login_expired', 'login_title', 'data_sync_prompt', 'announcement', 'daily_supplies',
+                           'monthly_sign_in', 'roguelike_notes_update',
                            'roguelike_tutorial', 'roguelike_interview_subpage'):
-                target = modal_target(observation)
+                target = dismissals.target(observation)
                 if dismissals.waiting(state, target):
                     time.sleep(.5)
                     continue
@@ -631,7 +640,7 @@ class Vision(ReadOnlyCapture):
                     raise InterventionRequired('recovery_target_not_verified: inspect the current modal before home navigation')
                 self.click_match(target)
                 dismissals.record(state, target)
-                if state in ('data_sync_prompt', 'monthly_sign_in', 'announcement'):
+                if state in ('login_expired', 'login_title', 'data_sync_prompt', 'monthly_sign_in', 'announcement'):
                     settle_seconds = max(2, settle_seconds)
             elif state in ('settlement','battle_report','failure'):
                 wait(self.controller.post_click(1200,620))

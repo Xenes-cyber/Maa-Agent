@@ -28,6 +28,8 @@ TITLE = word('憧憬未来', (548, 88, 185, 61))
 OBJECTIVE = word('探索目标未完成', (744, 215, 172, 28))
 FRESH = page(*DEEP, word('开始探险', (1062, 569, 168, 49)), menu=MENU)
 LOADING = {'state': 'unknown', 'words': []}
+EXPIRED = page(word('登录认证已失效，请重新登录', (376, 282, 496, 40)), word('确认', (562, 475, 98, 35)))
+TITLE_START = page(word('明日方舟', (450, 164, 380, 80)), word('START', (539, 542, 194, 44)))
 
 
 def calendar(title='十二月签到', countdown='23:53:33'):
@@ -169,6 +171,55 @@ class FieldRecoveryTests(IsolatedTest):
             self.assertEqual(result['actions'], [])
         self.vision.controller.post_click.assert_not_called()
         self.vision.click_match.assert_not_called()
+
+    @patch('maa_agent.device.recognition.prompts.startup_client', return_value='Bilibili')
+    def test_bilibili_relogin_after_sync_waits_for_update_and_uses_each_control_once(self, client):
+        sync = page(word('数据已更新，即将进行同步', (410, 260, 415, 40)), word('确定', (570, 470, 110, 42)))
+        frames = [sync, sync, EXPIRED, EXPIRED, LOADING, TITLE_START, TITLE_START, page(word('正在下载热更新')),
+                  *[{'state': 'home'}] * 5]
+        self.assertEqual(EXPIRED['state'], 'login_expired')
+        self.assertEqual(TITLE_START['state'], 'login_title')
+        self.assertTrue(protected_uid_rois(EXPIRED))
+        self.assertTrue(protected_uid_rois(TITLE_START))
+        result = self.recover(*frames)
+        self.assertEqual(result['after']['state'], 'home')
+        self.assertTrue(result['recovered'], result)
+        self.assertEqual(result['actions'], ['data_sync_prompt', 'login_expired', 'login_title'])
+        self.assertEqual([c.args[0]['text'] for c in self.vision.click_match.call_args_list], ['确定', '确认', 'START'])
+        self.vision.controller.post_click.assert_not_called()
+        vision = Vision.__new__(Vision)
+        vision.observe = Mock(side_effect=frames)
+        vision.click_match = Mock()
+        self.assertEqual(vision.home()['state'], 'home')
+        self.assertEqual(vision.click_match.call_args_list, self.vision.click_match.call_args_list)
+
+    @patch('maa_agent.device.recognition.prompts.startup_client', return_value='Bilibili')
+    def test_login_requires_the_right_client_dialog_and_unambiguous_title(self, client):
+        for frame in (TITLE_START, page(*EXPIRED['words'], word('确定', (802, 472, 74, 34))),
+                      {**EXPIRED, 'words': [EXPIRED['words'][1]]}, page(*EXPIRED['words'], word('验证码'))):
+            result = self.recover(frame)
+            self.assertIn('recovery_target_not_verified', result['error'])
+        for client_type in (None, 'Official'):
+            client.return_value = client_type
+            self.assertEqual(self.recover(EXPIRED)['executor'], 'error')
+        self.vision.click_match.assert_not_called()
+        self.assertNotEqual(page(word('闪断更新后登录认证已失效', (220, 30, 500, 40)))['state'], 'login_expired')
+        client.return_value = 'Bilibili'
+        result = self.recover(EXPIRED, page(*TITLE_START['words'], word('切换账号')))
+        self.assertIn('recovery_target_not_verified', result['error'])
+        self.assertEqual(result['actions'], ['login_expired'])
+        result = self.recover(EXPIRED, *[page(word('START'))] * 8, timeout=3)
+        self.assertIn('recovery_transition_timeout', result['error'])
+        self.assertFalse(result['recovered'])
+        self.assertEqual(result['actions'], ['login_expired'])
+
+    def test_resume_rechecks_the_hall_after_login_and_cannot_start_fresh(self):
+        with patch.object(roguelike_safety, 'capture', side_effect=[EXPIRED, FRESH]), \
+                patch.object(roguelike_safety, 'recover', return_value={'executor': 'completed', 'after': {'state': 'home'}}), \
+                patch.object(roguelike_safety, 'execute_core', return_value={'executor': 'completed'}) as core:
+            with self.assertRaisesRegex(InterventionRequired, 'resume_not_verified'):
+                roguelike_safety.prepare_entry(self.settings, roguelike.task_plan(resume=True), self.root / 'entry')
+            self.assertEqual(core.call_args.args[1][0]['params']['starts_count'], 0)
 
     def test_calendar_retry_waits_for_same_signed_month_ignoring_countdown(self):
         sync = {'state': 'data_sync_prompt', 'words': [word('确认', (760, 480, 80, 30))]}

@@ -110,6 +110,10 @@ python -m maa_agent advance-stage 17-3 data/copilots/17-3-adapted.json
 - `--activity act56side` / `--stage-id act56side_01`：绑定本次活动或精确内部 ID。画面标题能唯一定位到另一关时停止；标题缺失时沿用指定的选择。
 - `--reuse-practice-formation`：同一关演习三星后，核对第 4 编队、人数与完整干员名单，再省去实战重复编队；证据待确认时重新编队，并在结果中说明原因。
 
+H 关没有“险地作战”切换。先核对完整 H 编号，再区分“演习”和“开始行动”。H15 至 H17 各章的第 1 至 4 关要看对应章节的沙盘推演累计计分。遇到 `sandbox_score_required` 时先核实该章解锁要求。作业匹配与连推预检中的 `field_notes` 仅提供实测经验，不代表当前账号已解锁或已通关。
+
+只演习时可用 `maa-agent copilot match H13-2 --file plan.json --practice --timeout 720 --skip-story`。超时按每次演习单独计算，默认仍为 2400 秒。H13-2 双炸弹和 H14-3 对波的实测差异见[作战指南](../skills/maa-agent-battle/SKILL.md)。
+
 演习结算与关间衔接使用公共返回流程：等待加载结束，处理剧情和已识别的奖励弹窗，再进入已确认的地图或关卡页。
 本版继续按场次启动 maa-cli；编队复用减少自动搜索和选人开销，长期 Core 会话留待后续单独优化。
 

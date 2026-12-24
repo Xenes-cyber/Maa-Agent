@@ -131,7 +131,7 @@ def match_summary(result):
             issues['validation_failed'] += 1
         if source['account']['assignment_conflicts']:
             issues['assignment_conflict'] += 1
-    out = {key: result[key] for key in ('stage', 'account', 'difficulty', 'report_file', 'status',
+    out = {key: result[key] for key in ('stage', 'account', 'difficulty', 'report_file', 'status', 'field_notes',
                                        'executor', 'game_result', 'error_code', 'run_id', 'next') if key in result}
     out.update(source_count=len(result['sources']), rejected_count=len(result['rejected']),
                candidates=candidates, candidate_count=len(result['candidates']),

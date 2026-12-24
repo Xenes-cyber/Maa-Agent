@@ -7,7 +7,7 @@ from uuid import uuid4
 from ..artifacts.retention import retention_scope
 from ..config import RUNS, read_json, write_json
 from ..device.labels import matching
-from ..device.recognition.prompts import ModalDismissals, modal_target
+from ..device.recognition.prompts import ModalDismissals
 from ..device.recognition.roguelike import (
     ending_credits_roll,
     ending_skip_target,
@@ -62,7 +62,7 @@ def finished_context(run_id):
 _SETTLEMENT_PAGES = ('roguelike_settlement', 'roguelike_settlement_overview', 'roguelike_archive_settlement')
 _RETRY_DELAY = 4
 _ACTION_LIMIT = 6
-_MODAL_PAGES = ('data_sync_prompt', 'announcement', 'daily_supplies', 'monthly_sign_in', 'exploration_notes',
+_MODAL_PAGES = ('login_expired', 'login_title', 'data_sync_prompt', 'announcement', 'daily_supplies', 'monthly_sign_in', 'exploration_notes',
                 'roguelike_notes_update', 'roguelike_tutorial', 'roguelike_interview_subpage')
 
 
@@ -150,9 +150,14 @@ class _Recovery:
         if state != 'home':
             self.home_since = None
         text = frame.get('recognized_text', '').upper()
+        if 'login_expired' in self.actions and state in ('unknown', 'navigable_page'):
+            # A hot update can interleave blank frames, progress text and the title.
+            # None proves a successful login or authorizes another input.
+            return True
         if state == 'unknown':
             return not frame.get('words') or any(value in text for value in ('RHODES', '正在同步', '正在连接', '加载中'))
-        if state == 'home' and any(action in self.actions for action in ('data_sync_prompt', 'monthly_sign_in', 'announcement')):
+        if state == 'home' and any(action in self.actions for action in (
+                'login_expired', 'data_sync_prompt', 'monthly_sign_in', 'announcement')):
             if self.home_since is None:
                 self.home_since = time.monotonic()
             return time.monotonic() - self.home_since < 2
@@ -372,7 +377,7 @@ class _Recovery:
         state = frame['state']
         if state == 'exploration_notes' and self.theme != 'BlackFlow':
             raise InterventionRequired('recovery_target_not_verified: exploration notes require the BlackFlow context')
-        target = modal_target(frame)
+        target = self.dismissals.target(frame)
         if state in ('roguelike_notes_update', 'roguelike_tutorial') and (target is None or target['theme'] != self.theme):
             raise InterventionRequired('recovery_target_not_verified: inspect the selected theme and modal')
         if self.dismissals.waiting(state, target):

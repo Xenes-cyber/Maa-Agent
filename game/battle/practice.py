@@ -11,6 +11,7 @@ from ..errors import InterventionRequired, task_error
 from ..execution import ownership
 from ..execution.cancellation import check_cancel
 from . import copilot, workflow
+from .hard_stages import check_sandbox_gate
 
 
 def blockers(document, roster):
@@ -32,10 +33,11 @@ def blockers(document, roster):
     return sorted(set(issues))
 
 
-def _ready(vision, folder, retry, cancel):
+def _ready(vision, folder, retry, cancel, code):
     for _ in range(30 if retry else 1):
         check_cancel(cancel)
         page = vision.observe(evidence_dir=folder, name='stage')
+        check_sandbox_gate(code, page, clicked=False)
         if page['state'] == 'stage_ready':
             return page
         if page['state'] not in ('unknown', 'failure', 'settlement'):
@@ -54,7 +56,7 @@ def _verify_account(context, roster):
 
 def _enter(settings, vision, folder, context, roster, internal, retry, cancel):
     code, difficulty = context['expected_stage'], context['difficulty']
-    page = _ready(vision, folder, retry, cancel)
+    page = _ready(vision, folder, retry, cancel, code)
     if internal not in copilot.stage_ids(settings, code, observation=page, difficulty=difficulty):
         raise InterventionRequired('stage_id_not_verified')
     confirm = workflow.confirm_stage_button(settings, vision, folder, page, {**context, 'stage_id': internal},
@@ -62,7 +64,7 @@ def _enter(settings, vision, folder, context, roster, internal, retry, cancel):
     _verify_account(context, roster)
     check_cancel(cancel)
     tap_text(vision, confirm, '演习')
-    workflow.prepared_page(vision, folder, False, detail='state', cancel_paths=cancel)
+    workflow.prepared_page(vision, folder, context['skip_story'], detail='state', cancel_paths=cancel)
 
 
 def _dismiss_loss(vision, folder, phase, cancel, context, roster):
@@ -94,7 +96,7 @@ def _attempts(settings, vision, result, folder, plans, roster, timeout):
         result['game_result'] = 'unknown'
         result.pop('after', None)
         config.write_json(folder / 'result.json', result)
-        phase = workflow.run_phase(settings, vision, doc, path, timeout, True, False)
+        phase = workflow.run_phase(settings, vision, doc, path, timeout, True, context['skip_story'])
         config.write_json(path / 'result.json', phase)
         outcome = phase.get('game_result', 'unknown')
         practice['attempts'].append({'file': candidate['file'], 'executor': phase['executor'],
@@ -117,7 +119,7 @@ def _attempts(settings, vision, result, folder, plans, roster, timeout):
     result['executor'] = 'completed'
 
 
-def practice_only(report, documents, roster, attempts, timeout):
+def practice_only(report, documents, roster, attempts, timeout, *, skip_story=False):
     from ..device.vision import Vision
     plans = list(zip(report['candidates'], documents, strict=True))[:attempts]
     if not plans or plans[0][0]['practice_blockers']:
@@ -125,7 +127,7 @@ def practice_only(report, documents, roster, attempts, timeout):
                 'error': 'practice_precondition_failed: inspect the match report', 'practice': {'attempts': []}}
     folder = config.RUNS / uuid4().hex
     context = {'kind': 'copilot-practice', 'expected_stage': report['stage'], 'account': report['account'],
-               'difficulty': report['difficulty'], 'stage_id': plans[0][1]['stage_name']}
+               'difficulty': report['difficulty'], 'stage_id': plans[0][1]['stage_name'], 'skip_story': skip_story}
     result = {'context': context, 'run_id': folder.name, 'executor': 'running', 'game_result': 'unknown',
               'practice': {'limit': attempts, 'attempts': []}, 'resource_limits': {'medicine': 0, 'stone': 0}}
     config.write_json(folder / 'request.json', {'context': context, 'report_file': report['report_file']})

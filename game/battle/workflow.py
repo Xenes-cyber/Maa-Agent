@@ -8,7 +8,7 @@ from ..artifacts.retention import retain_observation, retention_scope
 from ..artifacts.timeline import failure_frame_summary
 from ..config import RUNS, write_json
 from ..device.actions import stage_button, tap_text
-from ..device.recognition.prompts import auto_deploy_save_prompt
+from ..device.recognition.prompts import auto_deploy_save_prompt, update_banner
 from ..device.state import button_matches, formation_counts, stage_matches, verdict
 from ..errors import InterventionRequired, task_error
 from ..execution.cancellation import check_cancel
@@ -16,6 +16,7 @@ from ..execution.ownership import device_lock
 from ..execution.runner import execute, process_owner, validate_frame_interval
 from .copilot import copilot_request, metadata, stage_ids
 from .formation import slot_names
+from .hard_stages import fixed_difficulty
 from .preflight import prepare_chain
 from .progress import ChainProgress
 
@@ -109,6 +110,9 @@ def prepared_page(vision, folder, skip_story, allow_battle=False, detail='full',
         check_cancel(cancellations)
         observation = vision.observe(save=False, detail=detail)
         check_cancel(cancellations)
+        if observation['state'] == 'formation' and update_banner(observation.get('words', [])):
+            time.sleep(1)
+            continue
         if observation['state'] == 'formation' or (allow_battle and observation['state'] == 'in_battle'):
             return observation
         if observation['state'] == 'sanity_prompt':
@@ -291,7 +295,7 @@ def verify_stage(observation, code, difficulty):
 
 def verify_stage_button(page, code, difficulty, text='演习'):
     verify_stage(page, code, difficulty)
-    if text == '演习' and page.get('difficulty') is None and difficulty != 'standard':
+    if text == '演习' and page.get('difficulty') is None and difficulty != 'standard' and not fixed_difficulty(code):
         raise InterventionRequired('difficulty_not_verified')
     return stage_button(page, text)['box']
 

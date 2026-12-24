@@ -7,6 +7,7 @@ from .recognition.prompts import (
     auto_deploy_save_prompt,
     base_exit_prompt,
     daily_supplies_prompt,
+    login_page,
     monthly_sign_in_prompt,
     story_skip_matches,
     video_resource_prompt,
@@ -122,8 +123,15 @@ def _base_page(raw_words, words, compact, flags):
         return 'paradox_ready'
     if button_matches(raw_words, '开始剧情') and any(t in compact.upper() for t in ('STORY', 'REC')):
         return 'story_ready'
-    if button_matches(raw_words, '开始行动') and ('敌方情报' in compact or '地图' in compact):
-        return 'stage_ready'
+    if button_matches(raw_words, '开始行动'):
+        if '敌方情报' in compact or '地图' in compact:
+            return 'stage_ready'
+        # 首次通关 is supporting evidence, never a button or a stage identity.
+        if '首次通关' in compact and '首次通关奖励' not in compact:
+            codes = {code for w in words if w['box'][0] > 750 and w['box'][1] < 180
+                     for code in extract_stage_codes(w['text'])}
+            if len(codes) == 1 and re.fullmatch(r'H\d+-\d+', next(iter(codes))):
+                return 'stage_ready'
     if home:
         return 'home'
     if all(t in bar for t in ('等级', '稀有度', '信赖值')):
@@ -161,6 +169,9 @@ def _overlay_page(state, raw_words, words, compact, flags):
         return 'video_resource_prompt'
     if '数据已更新' in compact and '同步' in compact:
         return 'data_sync_prompt'
+    if (('登录认证已失效' in compact or state in ('unknown', 'navigable_page') and 'START' in compact.upper())
+            and (login := login_page(raw_words))):
+        return login
     if not flags.get('battle'):
         if monthly_sign_in_prompt(raw_words):
             return 'monthly_sign_in'
