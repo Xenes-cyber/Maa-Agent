@@ -64,6 +64,13 @@ maa-agent roguelike rogue.json --resume
 maa-agent recover --goal resume --theme JieGarden
 ```
 
+## 黑流树海（BlackFlow）原生 MAA 无法推进时
+
+先查 `why RUN_ID`，确认原控制器已退出。AI 用 `observe --full` 或 `ui shot` 核对画面，每步操作后重新观察，保留当前探索。
+
+- MaaCore 在**第 0 行（Row 0）**识别不到 `YOU ARE HERE` 时，可能退回大厅。确认原主题大厅显示“继续探索”后，AI 进入原局，核实仍在起点，按图选择可达节点前进一格。确认已到第 1 行，再用原任务加 `--resume` 续跑。
+- **第 4 层行动力归零**后，若 MaaCore 在“追猎/灭身”页反复匹配 `NextLevel`，看门狗会拦截循环。AI 核对当前画面和可选操作，按原挂机目标自主决定下一步。确认页面已推进且可续跑后再 `--resume`，避免原地重试。
+
 ## 按用户要求停止
 
 | 用户要求 | 命令和交接条件 |

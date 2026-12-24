@@ -162,7 +162,9 @@ class Progress:
         task = native_task.rsplit('@', 1)[-1]
         floor_read = task == 'NextLevel' and (native_task.startswith('BlackFlow@')
                                               or str(body.get('pre_task', '')).startswith('BlackFlow@'))
-        if task in ('StartExplore', 'StartAction') or (task == 'NextLevel' and not floor_read):
+        # MaaCore polls pause and selection throughout combat, even in a healthy long battle.
+        if (task in ('StartExplore', 'StartAction', 'BattlePause', 'BattleCancelSelection')
+                or (task == 'NextLevel' and not floor_read)):
             self._reset(now)
             return
         found = details.get('result') or {}

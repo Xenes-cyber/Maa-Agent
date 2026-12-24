@@ -7,6 +7,10 @@
 - `roguelike --resume` 在战后奖励/藏品/零件/招募券选择页（`roguelike_rewards`）和单场战报（`roguelike_battle_report`）默认直接交由受 `resume_overlay` 保护的原生 MAA 自动领取并续跑（依然严格禁止放弃探索与覆盖新开局）。
 - 原生 MAA 未能处理该页面而停机（或停在选分队/初始招募 `roguelike_setup`、奖励确认、未知弹窗、模拟器桌面）时，返回 `observed_state` 与面向 Agent 自主接管的 `actionable_hint`，同步更新 `maa-agent-roguelike` Skill 与文档：通宵无人值守场景全程由 AI 观察截图后自主判断处理，不再停下等待玩家手动介入。
 
+### 集成战略长战斗看门狗修复
+
+- 修复长战斗中看门狗误停 MaaCore 的问题。`BattlePause` 和 `BattleCancelSelection` 的正常轮询不再触发 `repeated_task_cycle`。看门狗仍会拦截 `GamePass` ↔ `ClickToStartPoint` 结算循环和黑流树海反复匹配 `NextLevel` 的循环。
+
 ## v0.4.5
 
 ### 集成战略恢复与边界识别加固
