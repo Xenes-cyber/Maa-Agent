@@ -6,6 +6,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from ..artifacts.evidence import copy_evidence
+from ..artifacts.observations import write_compact_result
 from ..artifacts.retention import retain_observation, retention_scope
 from ..config import DATA, RUNS, file_lock, read_json, write_bytes, write_json
 from ..device.recognition import uid
@@ -216,7 +217,7 @@ def sync_account(settings, key='current', refresh=False, timeout=1800):
     write_json(folder / 'request.json', {'context': context, 'tasks': tasks, 'timeout': timeout})
     result = {'run_id': folder.name, 'context': context, 'account': key, 'executor': 'running',
               'evidence_dir': str(folder)}
-    write_json(folder / 'result.json', result)
+    write_compact_result(folder, result)
     try:
         check_cancel(cancellations, preparing=True)
         if refresh or not roster.CATALOG.is_file():
@@ -337,5 +338,5 @@ def sync_account(settings, key='current', refresh=False, timeout=1800):
         record_task_exception(result, error)
     finally:
         result = uid.redact_diagnostics(result)
-        write_json(folder / 'result.json', result)
+        write_compact_result(folder, result)
     return result

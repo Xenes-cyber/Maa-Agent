@@ -3,6 +3,7 @@ import re
 from uuid import uuid4
 
 from ..artifacts.evidence import copy_evidence
+from ..artifacts.observations import write_compact_result
 from ..artifacts.retention import retain_observation, retention_scope
 from ..config import RUNS, write_json
 from ..device.state import STAGE_CODE, stage_matches
@@ -84,7 +85,7 @@ def fight(settings, stage, times, series=0, drops=None, timeout=7200, *, from_cu
               'context': context, 'evidence_dir': str(folder)}
     with device_lock(settings), retention_scope(settings.data / 'debug'):
         write_json(folder / 'request.json', {'context': context, 'tasks': [{'type': 'Fight', 'params': params}], 'owner': process_owner()})
-        write_json(folder / 'result.json', result)
+        write_compact_result(folder, result)
         try:
             from ..execution.cancellation import check_cancel
             check_cancel((folder / 'cancel',))
@@ -120,5 +121,5 @@ def fight(settings, stage, times, series=0, drops=None, timeout=7200, *, from_cu
         except Exception as error:
             record_task_exception(result, error)
         finally:
-            write_json(folder / 'result.json', result)
+            write_compact_result(folder, result)
     return result

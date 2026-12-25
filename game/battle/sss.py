@@ -3,6 +3,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from ..artifacts.evidence import copy_evidence
+from ..artifacts.observations import write_compact_result
 from ..artifacts.retention import retain_observation, retention_scope
 from ..config import RUNS, read_json, write_json
 from ..execution import record_task_exception
@@ -78,13 +79,13 @@ def run_sss(settings, file_path, loop_times=1, timeout=3600, *, folder=None):
     cancellations = (folder / 'cancel',)
     with device_lock(settings), retention_scope(settings.data / 'debug'):
         write_json(folder / 'request.json', {'context': context, 'tasks': tasks, 'timeout': timeout, 'owner': process_owner()})
-        write_json(folder / 'result.json', result)
+        write_compact_result(folder, result)
         try:
             check_cancel(cancellations)
             vision = Vision(settings, readonly=True)
             before = vision.observe(evidence_dir=folder, name='before')
             result['before'] = retain_observation(before, folder, 'before')
-            write_json(folder / 'result.json', result)
+            write_compact_result(folder, result)
             check_cancel(cancellations)
             native = execute_core(settings, tasks, folder, timeout)
             result['executor'] = native['executor']
@@ -102,5 +103,5 @@ def run_sss(settings, file_path, loop_times=1, timeout=3600, *, folder=None):
         except Exception as error:
             record_task_exception(result, error)
         finally:
-            write_json(folder / 'result.json', result)
+            write_compact_result(folder, result)
     return result

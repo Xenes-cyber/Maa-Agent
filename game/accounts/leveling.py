@@ -4,6 +4,7 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
+from ..artifacts.observations import write_compact_result
 from ..artifacts.retention import retention_scope
 from ..config import RUNS, read_json, write_json
 from ..device.labels import joined_words, matching
@@ -254,7 +255,7 @@ def level_operator(settings, name, to, key='current', role=None, from_current=Fa
     result = {'run_id': folder.name, 'context': {'kind': 'level-operator', 'operator': name, 'account': key},
               'executor': 'running', 'target': target, 'evidence_dir': str(folder), 'confirmed_facts': {}}
     write_json(folder / 'request.json', {'context': result['context'], 'target': target, 'from_current': from_current})
-    write_json(folder / 'result.json', result)
+    write_compact_result(folder, result)
     try:
         check_cancel(cancellations)
         roster_file = account_folder(key) / 'roster.json'
@@ -297,5 +298,5 @@ def level_operator(settings, name, to, key='current', role=None, from_current=Fa
             if record and result['confirmed_facts']:
                 _record_level(result, key, name, folder)
         finally:
-            write_json(folder / 'result.json', result)
+            write_compact_result(folder, result)
     return result

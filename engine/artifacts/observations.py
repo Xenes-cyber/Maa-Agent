@@ -124,6 +124,13 @@ def restore_ocr_raw(folder: Path, payload: dict[str, Any]) -> dict[str, Any]:
         sub_dir = folder / sub
         if isinstance(payload.get(sub), dict) and (sub_dir / 'ocr_raw.json').is_file():
             restore_ocr_raw(sub_dir, payload[sub])
+    practice_info = payload.get('practice')
+    if isinstance(practice_info, dict) and isinstance(practice_info.get('attempts'), list):
+        for idx, attempt in enumerate(practice_info['attempts'], 1):
+            if isinstance(attempt, dict):
+                att_dir = Path(attempt['evidence_dir']) if attempt.get('evidence_dir') else folder / f'practice-{idx}'
+                if (att_dir / 'ocr_raw.json').is_file():
+                    restore_ocr_raw(att_dir, attempt)
     return payload
 
 

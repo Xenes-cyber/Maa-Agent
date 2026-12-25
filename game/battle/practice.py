@@ -5,6 +5,7 @@ from uuid import uuid4
 from .. import config
 from ..accounts.account import checked_roster
 from ..artifacts import retention
+from ..artifacts.observations import write_compact_result
 from ..device.actions import tap_text
 from ..device.state import verdict
 from ..errors import InterventionRequired, task_error
@@ -95,14 +96,14 @@ def _attempts(settings, vision, result, folder, plans, roster, timeout):
         # A blocked retry leaves the previous attempt as the last played game.
         result['game_result'] = 'unknown'
         result.pop('after', None)
-        config.write_json(folder / 'result.json', result)
+        write_compact_result(folder, result)
         phase = workflow.run_phase(settings, vision, doc, path, timeout, True, context['skip_story'])
-        config.write_json(path / 'result.json', phase)
+        write_compact_result(path, phase)
         outcome = phase.get('game_result', 'unknown')
         practice['attempts'].append({'file': candidate['file'], 'executor': phase['executor'],
                                      'game_result': outcome, 'evidence_dir': str(path)})
         result.update(game_result=outcome, after=phase.get('after'))
-        config.write_json(folder / 'result.json', result)
+        write_compact_result(folder, result)
         check_cancel(cancel)
         if phase['executor'] != 'completed' or phase.get('error'):
             result.update(executor=phase['executor'], error=phase.get('error', 'practice_execution_failed'))
@@ -131,7 +132,7 @@ def practice_only(report, documents, roster, attempts, timeout, *, skip_story=Fa
     result = {'context': context, 'run_id': folder.name, 'executor': 'running', 'game_result': 'unknown',
               'practice': {'limit': attempts, 'attempts': []}, 'resource_limits': {'medicine': 0, 'stone': 0}}
     config.write_json(folder / 'request.json', {'context': context, 'report_file': report['report_file']})
-    config.write_json(folder / 'result.json', result)
+    write_compact_result(folder, result)
     try:
         settings = config.Settings.load()
         with ownership.device_lock(settings, account=report['account']), retention.retention_scope(settings.data / 'debug'):
@@ -141,5 +142,5 @@ def practice_only(report, documents, roster, attempts, timeout, *, skip_story=Fa
     except Exception as error:
         result.update(executor='error', **task_error(error))
     finally:
-        config.write_json(folder / 'result.json', result)
+        write_compact_result(folder, result)
     return result

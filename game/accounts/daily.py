@@ -4,6 +4,7 @@ from copy import deepcopy
 from uuid import uuid4
 
 from ..artifacts.evidence import copy_evidence
+from ..artifacts.observations import write_compact_result
 from ..artifacts.retention import retain_observation, retention_scope
 from ..config import ROOT, RUNS, Settings, project_path, read_json, write_json
 from ..execution.cancellation import check_cancel
@@ -115,7 +116,7 @@ def daily(settings, source=None, timeout=1800, *, skip_infrast=False, infrast_fi
               'resource_limits': {'medicine': 0, 'stone': 0, 'credit_fight': False, 'training': False}}
     with device_lock(settings), retention_scope(settings.data / 'debug'):
         write_json(folder / 'request.json', {'context': context, 'tasks': tasks, 'timeout': timeout})
-        write_json(folder / 'result.json', result)
+        write_compact_result(folder, result)
         vision, started = None, now()
         try:
             check_cancel(paths)
@@ -141,5 +142,5 @@ def daily(settings, source=None, timeout=1800, *, skip_infrast=False, infrast_fi
             result['evidence'] = failure_evidence(settings, folder, started, vision.capture if vision else None)
         finally:
             result['summary'] = {'before': home_summary(result.get('before')), 'after': home_summary(result.get('after'))}
-            write_json(folder / 'result.json', result)
+            write_compact_result(folder, result)
     return result
