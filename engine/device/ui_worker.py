@@ -155,9 +155,11 @@ def worker(folder):
             return
         check_cancel((folder / 'cancel',))
         if not readonly:
-            if action == 'clickword':
-                before = current.observe(save=False)
+            from .ui import enforce_ui_input_guard
+            before = current.observe(save=False) if action == 'clickword' else current.observe(save=False, detail='state')
+            if isinstance(before, dict):
                 result['before'] = before
+            enforce_ui_input_guard(before, action)
             result.update(phase='input', input_status='uncertain')
             publish()
             check_cancel((folder / 'cancel',))

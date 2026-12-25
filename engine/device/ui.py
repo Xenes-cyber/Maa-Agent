@@ -63,6 +63,21 @@ def wait_state(vision, folder, request, result, publish):
     wait_state_timeout(request, result)
 
 
+_GUARDED_BLOCKED_STATES = ('android_desktop', 'sanity_prompt', 'auto_deploy_save_prompt')
+
+
+def enforce_ui_input_guard(observation: object, action: str) -> None:
+    """Refuse raw UI inputs on desktop, sanity-refill, and proxy-save modals."""
+    if not isinstance(observation, dict):
+        return
+    state = observation.get('state')
+    if state in _GUARDED_BLOCKED_STATES:
+        raise InterventionRequired(
+            f'guarded_input_blocked: raw {action} is refused on {state}; '
+            'use dedicated workflow commands instead'
+        )
+
+
 def fast_click_group(vision, steps, folder, result):
     from .vision import wait
     paths = (folder / 'cancel',)
@@ -71,7 +86,7 @@ def fast_click_group(vision, steps, folder, result):
     result['before'] = before
     result['last_observation'] = before
     check_cancel(paths)
-    if before['state'] in ('sanity_prompt', 'auto_deploy_save_prompt'):
+    if before['state'] in _GUARDED_BLOCKED_STATES:
         raise InterventionRequired('fast_click_page_not_verified: resolve this modal through its explicit workflow')
     if steps[0].get('expect_state') and before['state'] != steps[0]['expect_state']:
         raise InterventionRequired('fast_click_page_not_verified: inspect the group starting page')
@@ -166,6 +181,8 @@ def batch(settings, source, *, fast_clicks=False, save_last=False):
                             latest = before
                         result['steps'].append({'index': index, 'action': action, 'skipped': True, 'observation': before})
                         continue
+                if action != 'shot':
+                    enforce_ui_input_guard(before, action)
                 if step.get('expect_state') and before['state'] != step['expect_state']:
                     raise ValueError(f'Step {index}: expected {step["expect_state"]}, observed {before["state"]}')
                 before_assertions = assertions(before, step.get('before', []))
@@ -202,9 +219,6 @@ def batch(settings, source, *, fast_clicks=False, save_last=False):
     return result
 
 
-_GUARDED_BLOCKED_STATES = ('android_desktop', 'sanity_prompt', 'auto_deploy_save_prompt')
-
-
 def guarded_input(settings, action: str, values: list[int], *, expect_state: str | None = None, delay: float = 0):
     """Guarded low-level tap/swipe for ad-hoc popups; blocks desktop, sanity refills, and proxy-save prompts."""
     from .ui_session import wait_seconds
@@ -231,11 +245,7 @@ def guarded_input(settings, action: str, values: list[int], *, expect_state: str
             before = vision.observe(evidence_dir=folder, name='before')
             result['before'] = before
             check_cancel((folder / 'cancel',))
-            if before['state'] in _GUARDED_BLOCKED_STATES:
-                raise InterventionRequired(
-                    f"guarded_input_blocked: raw {action} is refused on {before['state']}; "
-                    'use dedicated workflow commands instead'
-                )
+            enforce_ui_input_guard(before, action)
             if expect_state and before['state'] != expect_state:
                 raise InterventionRequired(
                     f"guarded_input_state_mismatch: expected {expect_state}, observed {before['state']}"

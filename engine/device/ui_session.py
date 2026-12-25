@@ -108,6 +108,8 @@ def _capture_request(vision, request, folder):
     detail = request.get('detail', 'full' if request.get('full') else 'state')
     if detail not in ('full', 'state', 'pixels'):
         raise ValueError('Session detail uses full, state or pixels')
+    if action in _INPUT_ACTIONS and detail == 'pixels':
+        detail = 'state'
     if action == 'targets' and 'color' in request and not any(
             request.get(key) for key in ('before', 'when', 'expect_state', 'full', 'detail')):
         detail = 'pixels'
@@ -125,6 +127,9 @@ def _text_targets(before, request, labels):
 def _apply_request(vision, request, before, folder):
     """Validate visual evidence before any input. Only a target query returns matches."""
     action = request['action']
+    if action in _INPUT_ACTIONS:
+        from .ui import enforce_ui_input_guard
+        enforce_ui_input_guard(before, action)
     if request.get('expect_state') and before['state'] != request['expect_state']:
         raise InterventionRequired('session_state_not_verified: inspect the current observation')
     checked = assertions(before, request.get('before', []))
