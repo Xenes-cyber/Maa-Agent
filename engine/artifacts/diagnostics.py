@@ -175,6 +175,8 @@ def _collect_facts(records):
 
 
 def explain(run_id=None, log_dir=None, since=None, until=None, limit=100):
+    from .timeline import collect_run_timelines
+
     if type(limit) is not int or not 1 <= limit <= 2000:
         raise ValueError('limit uses 1..2000')
     folder, roots, start, end = _diagnostic_sources(run_id, log_dir, since, until)
@@ -185,24 +187,36 @@ def explain(run_id=None, log_dir=None, since=None, until=None, limit=100):
         if isinstance(value, list):
             facts[key] = value[-limit:]
     evidence = []
+    aligned_timelines = {}
     if folder:
         for path in folder.rglob('failure-evidence.json'):
             evidence.append(read_json(path))
-    return redact_diagnostics({
+        aligned_timelines = collect_run_timelines(folder, write=True)
+    payload = {
         'run_id': folder.name if folder else None,
         'window': {'since': start.isoformat() if start else None, 'until': end.isoformat() if end else None},
         'facts': facts, 'totals': totals, 'logs': files, 'bytes_read': total_bytes,
         'truncated': cut or malformed or any(n > limit for n in totals.values()),
         'evidence': evidence, 'device_access': False,
-    })
+    }
+    if aligned_timelines:
+        payload['aligned_timeline'] = (aligned_timelines['root']
+                                       if set(aligned_timelines) == {'root'} else aligned_timelines)
+    return redact_diagnostics(payload)
 
 
 def review_frames(run_id, since=0, until=None, limit=12, *, phase=None, time_base='executor',
                   battle_start=None, leak_at=None):
     from ..execution.runner import run_folder
-    from .timeline import select_frames
+    from .timeline import collect_run_timelines, select_frames
     root = run_folder(run_id, allow_prefix=True)
     if not root.is_dir():
         raise ValueError('Unknown run')
-    return {'run_id': root.name, 'device_access': False,
-            **select_frames(root, phase, time_base, since, until, limit, battle_start, leak_at)}
+    selected = select_frames(root, phase, time_base, since, until, limit, battle_start, leak_at)
+    aligned_timelines = collect_run_timelines(root, write=True)
+    if phase and phase in aligned_timelines:
+        selected['aligned_timeline'] = aligned_timelines[phase]
+    elif aligned_timelines:
+        selected['aligned_timeline'] = (aligned_timelines['root']
+                                        if set(aligned_timelines) == {'root'} else aligned_timelines)
+    return {'run_id': root.name, 'device_access': False, **selected}

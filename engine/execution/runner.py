@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from ..artifacts import timeline
 from ..artifacts.evidence import attach_evidence, restore_evidence
-from ..artifacts.observations import protect_home
+from ..artifacts.observations import protect_home, restore_ocr_raw, write_compact_result
 from ..artifacts.retention import retain_observation, retention_scope
 from ..config import (
     RUNS,
@@ -70,8 +70,77 @@ def validate_frame_interval(interval: float, message='record-frames uses zero (d
         raise ValueError(message)
 
 
+def validate_stall_timeout(stall_timeout: float | int | None) -> float | None:
+    if stall_timeout is None:
+        return None
+    if isinstance(stall_timeout, bool) or type(stall_timeout) not in (int, float) or not math.isfinite(stall_timeout) or stall_timeout <= 0:
+        raise ValueError('stall-timeout requires a positive number of seconds')
+    return float(stall_timeout)
+
+
+_LOG_KILL_RE = re.compile(r'text:\s*(\d{1,4})\s*/\s*(\d{1,4})\s*,\s*rect')
+
+
+class _StallTracker:
+    """Detect zero progress across CopilotAction callbacks and kill-counter changes."""
+
+    def __init__(self, folder: Path, debug_dir: Path, timeout_seconds: float):
+        self.timeout_seconds = timeout_seconds
+        self.last_progress = time.monotonic()
+        self.max_kills = -1
+        self.action_count = 0
+        self.sources: list[tuple[Path, int]] = []
+        cli_log = folder / 'cli.log'
+        self.sources.append((cli_log, 0))
+        asst_log = debug_dir / 'asst.log'
+        if asst_log.is_file():
+            with suppress(OSError):
+                self.sources.append((asst_log, asst_log.stat().st_size))
+
+    def observe_hud(self, hud: dict | None) -> None:
+        if isinstance(hud, dict) and type(hud.get('kills')) is int and hud['kills'] > self.max_kills:
+            self.max_kills = hud['kills']
+            self.last_progress = time.monotonic()
+
+    def poll_logs(self) -> bool:
+        progressed = False
+        updated_sources: list[tuple[Path, int]] = []
+        for path, offset in self.sources:
+            if not path.is_file():
+                updated_sources.append((path, offset))
+                continue
+            try:
+                size = path.stat().st_size
+                if size < offset:
+                    offset = 0
+                if size > offset:
+                    with path.open('rb') as handle:
+                        handle.seek(offset)
+                        chunk = handle.read(min(size - offset, 512 * 1024))
+                        offset = handle.tell()
+                    text = chunk.decode('utf-8-sig', errors='replace')
+                    for line in text.splitlines():
+                        if ('"what":"CopilotAction"' in line or '"what": "CopilotAction"' in line
+                                or 'BattleFormation' in line or 'MissionStart' in line
+                                or 'BattleOfficiallyBegin' in line):
+                            self.action_count += 1
+                            progressed = True
+                        for km in _LOG_KILL_RE.finditer(line):
+                            kills_val, total_val = int(km[1]), int(km[2])
+                            if 0 < total_val <= 2000 and total_val not in (12, 13) and kills_val > self.max_kills:
+                                self.max_kills = kills_val
+                                progressed = True
+            except OSError:
+                pass
+            updated_sources.append((path, offset))
+        self.sources = updated_sources
+        if progressed:
+            self.last_progress = time.monotonic()
+        return (time.monotonic() - self.last_progress) >= self.timeout_seconds
+
+
 def _write_result(folder, result):
-    write_json(folder / 'result.json', redact_diagnostics(result))
+    write_compact_result(folder, result)
 
 
 def _retain_frame(observation, folder, name):
@@ -79,12 +148,13 @@ def _retain_frame(observation, folder, name):
     return retain_observation(public, folder, name)
 
 
-def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, capture=None, frame_interval: float = 0, cancel_paths=()):
+def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, capture=None, frame_interval: float = 0, cancel_paths=(), stall_timeout: float | None = None):
     """Caller owns device_lock. No shell interpolation and bounded cancellation."""
     folder.mkdir(parents=True, exist_ok=True)
     write_json(folder / 'task.json', task)
     from ..artifacts.diagnostics import failure_evidence, now
     validate_frame_interval(frame_interval, 'frame_interval requires at least two seconds')
+    checked_stall = validate_stall_timeout(stall_timeout)
     evidence, frames = None, []
     cancellations = (folder / 'cancel', *(Path(path) for path in cancel_paths))
     check_cancel(cancellations)
@@ -138,6 +208,9 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
             reason = None
             next_tick = 0
             caller = leases.foreground_caller()
+            stall_tracker = (_StallTracker(folder, settings.data / 'debug', checked_stall)
+                             if checked_stall is not None else None)
+            next_stall_check = time.monotonic() + 1.0
             while process.poll() is None:
                 from ..accounts.guard import assert_clear
                 assert_clear()
@@ -150,6 +223,8 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
                 if frame_interval and capture is not None and time.monotonic() >= next_frame:
                     try:
                         frame = capture(folder / 'frames' / f'{len(frames):05d}.png')
+                        if stall_tracker is not None and isinstance(frame, dict):
+                            stall_tracker.observe_hud(frame.get('battle_hud'))
                         timed = timeline.timed_frame(frame, window['started_at'], time.monotonic() - started)
                         frames.append(redact_diagnostics(timed))
                     except Exception as error:
@@ -157,6 +232,12 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
                                        'capture_error': redact_uid_text(str(error))})
                     write_json(folder / 'frames.json', {'time_base': 'executor_wall_seconds', 'frames': frames})
                     next_frame = time.monotonic() + frame_interval
+                if stall_tracker is not None and time.monotonic() >= next_stall_check:
+                    if stall_tracker.poll_logs():
+                        reason = 'stalled'
+                        evidence = record_failure(capture)
+                        break
+                    next_stall_check = time.monotonic() + 1.0
                 if on_tick is not None and time.monotonic() >= next_tick:
                     acted = bool(on_tick())
                     next_tick = time.monotonic() + (.35 if acted else 3)
@@ -191,6 +272,11 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
             'exit_code': process.returncode,
             'log_capture_complete': not log.drain_incomplete,
             'game_result': 'unknown', 'game_stopped': False}
+    if reason == 'stalled':
+        result['error'] = f'stalled: no CopilotAction or kill progress for {checked_stall:g}s'
+        result['error_code'] = 'no_progress'
+    with suppress(Exception):
+        timeline.build_aligned_timeline(folder, write=True)
     if evidence is not None:
         attach_evidence(result, redact_diagnostics(evidence))
     return result
@@ -386,6 +472,8 @@ def worker(run_id):
             options = {}
             if context.get('skip_story'):
                 options['on_tick'] = lambda: vision.story_step(cancel_paths=(folder / 'cancel',))
+            if context.get('stall_timeout') is not None:
+                options['stall_timeout'] = context['stall_timeout']
             interval = context.get('frame_interval', 0)
             execution_started = True
             result.update(execute(settings, request['task'], folder, request['timeout'], **options,
@@ -453,9 +541,11 @@ def _poll_snapshot(folder):
     return result
 
 
-def poll(run_id: str, *, wait: float = 0) -> Poll:
+def poll(run_id: str, *, wait: float = 0, full: bool = False) -> Poll:
     folder = run_folder(run_id, allow_prefix=True)
     result = wait_for_change(lambda: _poll_snapshot(folder), wait)
+    if full:
+        restore_ocr_raw(folder, result)
     if folder.name != run_id:
         result['run_id'] = folder.name
     if code := saved_error_code(result):
@@ -490,7 +580,7 @@ def handoff_summary(folder: Path, result: dict) -> Handoff:
         context = {}
     last_observation = result.get('after') or result.get('before') or {}
     evidence = {name: str(folder / name) for name in (
-        'request.json', 'result.json', 'copilot.json', 'task.json',
+        'request.json', 'result.json', 'ocr_raw.json', 'timeline.json', 'copilot.json', 'task.json',
         'cli.log', 'worker.log', 'worker-boot.log', 'verification.json', 'exit.json', 'plan.json', 'native/native-result.json',
         'native-result.json', 'failure-evidence.json', 'native/failure-evidence.json', 'frames.json'
     ) if (folder / name).is_file()}

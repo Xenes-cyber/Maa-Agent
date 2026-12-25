@@ -39,6 +39,7 @@ def schedule_stages(settings, source, options, *, stage=None, from_stage=None):
             borrow_operator=options.get('borrow_operator'),
             account=options.get('account'),
             sandbox=options.get('sandbox', False),
+            allow_avoid=options.get('allow_avoid', False),
         )
         plan = {'kind': 'advance-stage', **_snapshot(stage, task.document, options)}
     else:

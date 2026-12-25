@@ -377,7 +377,9 @@ class WaitStateTests(CliTest):
         self.assertEqual(self.current.observe.call_count, 2)
         self.current.last_image.copy.return_value.__setitem__.assert_any_call((slice(610, 662), slice(20, 300)), 0)
         self.assertEqual(result['observation']['screenshot'], str(self.folder / 'after.png'))
-        self.assertEqual(json.loads((self.folder / 'after.json').read_text('utf8')), result['observation'])
+        from maa_agent.artifacts.observations import compact
+        self.assertEqual(json.loads((self.folder / 'after.json').read_text('utf8')), compact(result['observation']))
+        self.assertIn('after', json.loads((self.folder / 'ocr_raw.json').read_text('utf8')))
         self.assertNotIn('12345678', json.dumps(result))
 
     def test_invalid_states_and_timing_fail_before_loading_the_device(self):
@@ -534,7 +536,9 @@ class FastClickTests(CliTest):
         folder = ui.RUNS / result['run_id']
         last = ui.compact_batch(result)['last_observation']
         self.assertEqual(last['screenshot'], str(folder / 'step-0-after.png'))
-        self.assertEqual(json.loads((folder / 'step-0-after.json').read_text('utf8')), last)
+        from maa_agent.artifacts.observations import compact
+        self.assertEqual(json.loads((folder / 'step-0-after.json').read_text('utf8')), compact(last))
+        self.assertIn('step-0-after', json.loads((folder / 'ocr_raw.json').read_text('utf8')))
         self.assertNotIn('12345678', json.dumps(result))
 
     def test_save_last_reuses_existing_shot_and_fast_group_captures(self):

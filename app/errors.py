@@ -153,6 +153,12 @@ def result_exit(result, command, operation=None):
     if command in ('poll', 'why', 'review-battle-frames', 'observe', 'verify', 'runs') \
             or command == 'daemon' and operation in ('status', 'list'):
         return 0
+    if command == 'cancel' and 'exit_verified' in result:
+        if not result.get('error') and result.get('exit_verified') is True and (
+                'stage' not in result or result['stage'].get('stage_verified') is True):
+            return 0
+        result.setdefault('error_code', 'intervention_required')
+        return 3
     if command == 'cancel' and result.get('executor') == 'cancelled' and not result.get('error'):
         return 0
     if command == 'daemon' and operation == 'stop' and not result.get('error') and (

@@ -1,5 +1,38 @@
 # 变更记录
 
+## v0.5.0
+
+### 战斗排障自动化：对齐时间线与 MaaCore 静默坑标记
+
+- `why`、`review-battle-frames` 和战斗失败摘要新增自动合并的对齐时间线（落盘 `timeline.json` 并附带 `aligned_timeline`），将 `asst.log` 动作事件、击杀读数与录帧 HUD（`kills`、`life_points`）统一到同一时间轴，直接给出首次掉血帧序号、时刻、击杀进度以及掉血前 10 秒内执行的动作列表。
+- 自动扫描并高亮四类 MaaCore 静默坑：`oper_role_analyze_unknown_role`（如 PRTS 故障斜线遮挡最右侧 2 张牌）、`swipe_out_of_bounds`（顶排 `Up` 等方向拖拽终点越界导致静默取消部署）、`action_stalled`（单步 `Deploy`/`UseSkill` 长时间卡停）和 `kills_wait_blocks_auto_skill`（`SkillDaemon` 前等待击杀阈值阻塞已部署干员的 `skill_usage: 1` 自动技能）。
+
+### 作业静态体检与账号练度/避坑匹配
+
+- `copilot lint` 新增五项静态排雷：顶排朝上滑屏越界风险（`top_row_up_swipe_risk`）、`SkillDaemon` 前 `kills` 等待阻塞自动技能（`kills_wait_blocks_auto_skill`）、动作缺少目标（`missing_action_target`）、进入 `SkillDaemon` 前超长延迟/冷却阻塞（`pre_daemon_long_delay`）以及 11–12 人满编最右侧牌槽遮挡风险（`rightmost_card_prts_lock_risk`）。
+- `copilot match` 新增 `--avoid 遥,望,W`（自动合并全局 `policy` 避坑名单）、`--allow-borrow` 与 `--pin-groups`：结合账号真实精英/等级/专精/模组练度打分排序，输出 `recommended_borrow`（需借哪 1 人）、`low_training_warnings`（低于高压图阈值的自有干员）与 `group_expansions`（推荐的 `groups` 展开方案，加 `--pin-groups` 直接展开写死至 `opers`）。
+
+### 无进展看门狗与一键中断退战
+
+- `run-copilot`、`advance-stage` 和 `advance-chain` 新增 `--stall-timeout SECONDS`：当 `kills` 与 `CopilotAction` 连续指定秒数无任何推进时，自动截留现场失败帧并以 `executor: "stalled"` 退出，无需苦等总超时。
+- `cancel RUN_ID` 新增 `--exit-battle [--expected-stage CODE]`：一步完成等待执行器停止、放弃当前战斗退回地图及可选重开目标关卡。
+
+### 跨章节原生导航、断线/热更自动恢复与受控 tap/swipe
+
+- `navigate` 支持位置参数或 `--stage CODE` 及 `--difficulty standard|adverse`：主线与绝境关卡可自动从首页/终端进入「主题曲」跳转目标章节，自动切换 EP 9–14 章节地图「磨难险地/标准环境」与 EP 15–17 抽屉「险地作战/标准作战」（兼容 `开始作战` 按钮）。
+- 非战斗阶段（选关、导航、结算返回）内置自动恢复中间件，遇到 `登录认证已失效`、标题页 `START`、`数据已更新`、签到及公告弹窗时自动安全恢复。
+- 新增受护栏约束的顶层 `tap X Y`、`swipe X1 Y1 X2 Y2 [MS]`，支持 `--expect-state`，并硬拦截模拟器桌面、理智恢复弹窗与代理保存弹窗上的裸坐标点击。
+
+### 演习转实战诊断与临期理智药护栏
+
+- `advance-stage` / `advance-chain` 在 `--practice-first` 演习未满三星时立即停止进入实战，并在顶层附带 `practice_diagnosis`（首次掉血帧、静默坑列表与 `timeline.json` 路径）。
+- 新增 `--potion-max-expiry-days N`：源石永久硬锁为 `0`，默认不喝药；显式授权且未超出 `policy` 上限时，仅在 OCR 核实处于「使用药剂恢复」页且首瓶药剂剩余 `<= N` 天（或小时/分钟级临期）时饮用。
+
+### 玩家级 `policy` 硬约束与默认日志瘦身
+
+- `policy` 命令扩展 `show`、`set`、`check`（保留 `export`），支持通过 `config/policy.toml` 固化 `allow_originite_prime = false`（硬锁不可开启）、`auto_deploy_save = "deny"`（结算弹出代理覆盖提示时自动点 `×` 取消并拦截 `--save-auto-deploy`）、`max_potion_expiry_days`、`avoid_operators` 与高理智养成提醒（`sanity_reminder_threshold`）。
+- `result.json`、`before.json` 与 `after.json` 默认仅写入精简结构化字段，原始 OCR `words`、`matches` 与 `recognized_text` 自动拆分至同目录 `ocr_raw.json`（`poll RUN_ID --full` 可按需拼回）。
+
 ## v0.4.7
 
 ### 助战替换自有低练干员与第 13 号助战位计数

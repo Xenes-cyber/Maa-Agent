@@ -27,6 +27,9 @@ def _local_ids(stage, maps, selection):
     if numbers and not selection['activity']:
         prefix = 'tough' if selection['difficulty'] == 'adverse' else 'main'
         ids.add(f'{prefix}_{int(numbers[1]):02}-{int(numbers[2]):02}')
+    hard = re.fullmatch(r'H(\d{1,2})-(\d{1,2})', stage.strip().upper())
+    if hard and not selection['activity']:
+        ids.add(f'main_{int(hard[1]):02}-{int(hard[2]):02}#f#')
     return ids
 
 

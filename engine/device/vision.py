@@ -154,6 +154,23 @@ class ReadOnlyCapture:
         return frame
 
 
+def try_recover_non_battle(vision, observation, dismissals: ModalDismissals, *, cancel_paths=()) -> bool:
+    """Invoke non-battle interrupt recovery only for real recoverable states and explicit boolean True."""
+    if not isinstance(observation, dict):
+        return False
+    state = observation.get('state')
+    in_login_flow = 'login_expired' in dismissals.actions and state in ('unknown', 'navigable_page')
+    if not in_login_flow and state not in (
+        'login_expired', 'login_title', 'data_sync_prompt', 'announcement',
+        'daily_supplies', 'monthly_sign_in',
+    ):
+        return False
+    recover = getattr(vision, 'recover_non_battle_interrupt', None)
+    if not callable(recover):
+        return False
+    return recover(observation, dismissals, cancel_paths=cancel_paths) is True
+
+
 class Vision(ReadOnlyCapture):
     def __init__(self, settings, *, readonly=False, operator_level=False, recovery=False, theme='JieGarden'):
         from maa.controller import AdbController
@@ -196,8 +213,25 @@ class Vision(ReadOnlyCapture):
         return node.recognition
 
     def capture_battle(self, path):
+        from contextlib import suppress
+
         from .recognition.battle import battle_hud
-        return self.capture(path, inspect_frame=lambda image: battle_hud(self, image))
+
+        def inspect(image):
+            hud = battle_hud(self, image)
+            if hud and callable(getattr(self, 'read_words', None)):
+                with suppress(Exception):
+                    for item in self.read_words((360, 12, 340, 62), image=image):
+                        if item.get('score', 0) < .7:
+                            continue
+                        match = re.fullmatch(r'(\d{1,4})\s*/\s*(\d{1,4})',
+                                             (item.get('text') or '').strip().replace('O', '0'))
+                        if match:
+                            hud = {**hud, 'kills': int(match[1]), 'total_kills': int(match[2])}
+                            break
+            return hud
+
+        return self.capture(path, inspect_frame=inspect)
 
     @property
     def last_mask_boxes(self):
@@ -287,6 +321,8 @@ class Vision(ReadOnlyCapture):
             **result, 'matches': matches, 'words': words,
             'observed_at': observed_at, 'observation_detail': detail, 'screenshot': None,
         }
+        from ..operations.policy import attach_policy_reminders
+        attach_policy_reminders(cast(dict, observation))
         if save and evidence_dir is None and str(option('MAA_AGENT_MAX_OBSERVATIONS', '')) == '0':
             save = False
         self._public_frame = prepare_frame(observation, mask_uid_roi)
@@ -522,7 +558,57 @@ class Vision(ReadOnlyCapture):
                 return True
         return False
 
-    def open_stage(self, code, *, cancel_paths=()):
+    def recover_non_battle_interrupt(self, observation, dismissals: ModalDismissals, *, cancel_paths=()) -> bool:
+        """Auto-recover login expiry, title START, data sync, and daily popups outside combat."""
+        state = observation.get('state')
+        dismissals.observe(state)
+        if 'login_expired' in dismissals.actions and state in ('unknown', 'navigable_page'):
+            text = (observation.get('recognized_text') or '').upper()
+            if state == 'unknown' or any(cue in text for cue in ('RHODES', '正在同步', '正在连接', '加载中', 'START')):
+                time.sleep(.5)
+                return True
+        if state not in ('login_expired', 'login_title', 'data_sync_prompt', 'announcement',
+                         'daily_supplies', 'monthly_sign_in'):
+            return False
+        if len(dismissals.actions) >= 8:
+            raise InterventionRequired('recovery_limit: non-battle interrupt persisted after 8 dismissals')
+        target = dismissals.target(observation)
+        if dismissals.waiting(state, target):
+            time.sleep(.5)
+            return True
+        if target is None:
+            raise InterventionRequired(f'recovery_target_not_verified: inspect {state} modal controls')
+        check_cancel(cancel_paths)
+        self.click_match(target)
+        dismissals.record(state, target)
+        time.sleep(1.0)
+        return True
+
+    def _switch_stage_difficulty(self, observation, code: str, difficulty: str | None, cancel_paths=()):
+        if difficulty not in ('standard', 'adverse'):
+            return observation
+        actual = observation.get('difficulty')
+        if actual == difficulty or actual == 'conflict':
+            return observation
+        target_label = '险地作战' if difficulty == 'adverse' else '标准作战'
+        candidates = [
+            w for w in observation.get('words', [])
+            if w.get('score', 0) >= .75 and target_label in (w.get('text') or '').replace(' ', '')
+            and (w['box'][0] >= 600 and (w['box'][1] >= 560 or w['box'][1] <= 240))
+        ]
+        if not candidates:
+            return observation
+        best = max(candidates, key=lambda item: item.get('score', 0))
+        check_cancel(cancel_paths)
+        self.click_match(best)
+        time.sleep(1.0)
+        check_cancel(cancel_paths)
+        refreshed = self.observe()
+        if refreshed['state'] == 'stage_ready' and stage_matches(code, refreshed.get('stage_text', [])):
+            return refreshed
+        return observation
+
+    def open_stage(self, code, *, cancel_paths=(), difficulty=None):
         """Open a stage within the current chapter; never press Start Operation."""
         if getattr(self, 'readonly', False):
             raise ValueError('readonly_connection: stage navigation sends input')
@@ -534,18 +620,25 @@ class Vision(ReadOnlyCapture):
         repeated = 0
         closed_drawer = False
         clicked_candidate = False
+        switched_map_env = False
+        dismissals = ModalDismissals([])
         prefix = code.partition('-')[0]
         hard_stage = re.fullmatch(r'H\d+', prefix)
-        for attempt in range(18):
+        effective_diff = 'adverse' if (hard_stage and difficulty is None) else difficulty
+        for attempt in range(22):
             check_cancel(cancel_paths)
             observation = self.observe()
             check_cancel(cancel_paths)
+            if try_recover_non_battle(self, observation, dismissals, cancel_paths=cancel_paths):
+                continue
             if observation['state'] == 'home':
                 raise InterventionRequired('chapter_map_not_verified: stage searches the current chapter map; use navigate CODE --route FILE or inspect the activity entrance first')
             if observation['state'] in ('unknown', 'navigable_page', 'stage_ready'):
                 check_sandbox_gate(code, observation, clicked_candidate)
             if observation['state'] in ('stage_ready', 'story_ready'):
                 if stage_matches(code, observation.get('stage_text', [])):
+                    if observation['state'] == 'stage_ready' and difficulty in ('standard', 'adverse'):
+                        observation = self._switch_stage_difficulty(observation, code, difficulty, cancel_paths)
                     return {**observation, 'stage_verified':True}
                 if closed_drawer or clicked_candidate:
                     raise ValueError('different_stage_open: close the stage drawer and inspect the map')
@@ -557,12 +650,34 @@ class Vision(ReadOnlyCapture):
                 wait(self.controller.post_click(58, 45))
                 time.sleep(1)
                 continue
-            if observation['state'] in ('in_battle','formation','failure','settlement','battle_report',
-                                        'login_expired','login_title','data_sync_prompt','sanity_prompt'):
+            if observation['state'] in ('in_battle','formation','failure','settlement','battle_report','sanity_prompt'):
                 raise ValueError('unsafe_page_for_stage_navigation')
             if observation['state'] == 'unknown':
                 time.sleep(.5)
                 continue
+            all_words = observation.get('words', [])
+            if not switched_map_env and effective_diff in ('adverse', 'standard'):
+                # EP 9-14 maps expose H-stages and adverse stages only when switched to 磨难险地.
+                desired_env = '磨难险地' if effective_diff == 'adverse' else '标准环境'
+                current_env = '标准环境' if effective_diff == 'adverse' else '磨难险地'
+                raw_compact = ''.join((w.get('text') or '').replace(' ', '') for w in all_words if w.get('score', 0) >= .75)
+                env_btn = next((w for w in all_words if w.get('score', 0) >= .8
+                                and desired_env in (w.get('text') or '').replace(' ', '')), None)
+                if env_btn is not None:
+                    self.click_match(env_btn)
+                    switched_map_env = True
+                    previous_codes = None
+                    time.sleep(1.0)
+                    continue
+                if hard_stage and current_env in raw_compact:
+                    cur_btn = next((w for w in all_words if w.get('score', 0) >= .8
+                                    and current_env in (w.get('text') or '').replace(' ', '')), None)
+                    if cur_btn is not None:
+                        self.click_match(cur_btn)
+                        switched_map_env = True
+                        previous_codes = None
+                        time.sleep(1.0)
+                        continue
             words = [w for w in observation.get('words', []) if w.get('score',0) >= .85
                      and '解锁' not in w.get('text', '') and '通关' not in w.get('text', '')]
             enter = next((w for w in words if w['text'] == '前往章节'),None)

@@ -2,12 +2,15 @@
 from pathlib import Path
 
 from ..config import read_json
+from ..execution.runner import validate_stall_timeout
+from ..operations.policy import enforce_auto_deploy_save, enforce_potion_expiry
 from .sandbox import validate_sandbox_options
 
 STAGE_OPTIONS = ('practice_first', 'zero_ap', 'difficulty', 'formation', 'skip_story', 'timeout',
                  'activity', 'stage_id', 'reuse_practice_formation', 'frame_interval', 'navigation', 'startup', 'event',
-                 'borrow_operator', 'account', 'sandbox_lv1', 'sandbox_lv2', 'sandbox_skip_scored')
-OPT_IN_OPTIONS = ('borrow_missing', 'save_auto_deploy', 'sandbox')
+                 'borrow_operator', 'account', 'sandbox_lv1', 'sandbox_lv2', 'sandbox_skip_scored',
+                 'stall_timeout', 'potion_max_expiry_days')
+OPT_IN_OPTIONS = ('borrow_missing', 'save_auto_deploy', 'sandbox', 'allow_avoid')
 
 
 def load_entries(source, from_stage):
@@ -33,7 +36,7 @@ def validate_entry(entry, index, options):
     if entry.get('type', 'battle') == 'battle' and (not isinstance(entry.get('file'), str) or not entry['file'].strip()):
         raise ValueError(f'Chain battle entry {index} requires a copilot file')
     for key in ('practice_first', 'zero_ap', 'formation', 'skip_story', 'reuse_practice_formation',
-                'borrow_missing', 'save_auto_deploy', 'startup', 'sandbox', 'sandbox_skip_scored'):
+                'borrow_missing', 'save_auto_deploy', 'startup', 'sandbox', 'sandbox_skip_scored', 'allow_avoid'):
         value = entry.get(key, options.get(key))
         if type(value) is not bool and (value is not None or key in entry and key != 'zero_ap'):
             raise ValueError(f'{key} requires a JSON boolean')
@@ -41,9 +44,12 @@ def validate_entry(entry, index, options):
         value = entry.get(key, options.get(key))
         if value is not None and (not isinstance(value, str) or not value.strip()):
             raise ValueError(f'{key} requires a non-empty string')
+    validate_stall_timeout(entry.get('stall_timeout', options.get('stall_timeout')))
+    enforce_potion_expiry(entry.get('potion_max_expiry_days', options.get('potion_max_expiry_days')))
     borrow_op = entry.get('borrow_operator', options.get('borrow_operator'))
     borrow = bool(entry.get('borrow_missing', options.get('borrow_missing', False)) or borrow_op)
     save = entry.get('save_auto_deploy', options.get('save_auto_deploy', False))
+    enforce_auto_deploy_save(bool(save))
     formation = entry.get('formation', options.get('formation', True))
     if borrow and (save or not formation):
         raise ValueError('Support-assisted clearing uses automatic formation and a separate proxy-recording goal')

@@ -171,7 +171,8 @@ def _prepare_borrow_document(content: dict, *, borrow_operator: str | None = Non
 
 
 def copilot_request(path, formation=True, formation_index=4, document=None, *,
-                    borrow_missing=False, borrow_operator=None, account=None, sandbox=False):
+                    borrow_missing=False, borrow_operator=None, account=None, sandbox=False,
+                    allow_avoid=False):
     if type(borrow_missing) is not bool:
         raise ValueError('borrow_missing requires an explicit boolean')
     if borrow_operator is not None:
@@ -183,6 +184,15 @@ def copilot_request(path, formation=True, formation_index=4, document=None, *,
         raise ValueError('Borrowing missing operators uses native automatic formation')
     path = Path(path).resolve()
     content = deepcopy(validate(document if document is not None else read_json(path)))
+    if not allow_avoid:
+        from ..operations.policy import enforce_strategy_policy
+        filtered_doc = content
+        if borrow_operator:
+            filtered_doc = {
+                **content,
+                'opers': [op for op in (content.get('opers') or []) if op.get('name') != borrow_operator],
+            }
+        enforce_strategy_policy(filtered_doc, allow_avoid=False)
     specific_support = None
     if borrow_missing:
         content, specific_support = _prepare_borrow_document(
@@ -247,8 +257,91 @@ def lint(content, intel=None, game_data=None, *, tables=None):
             declared_groups[group['name']] = group.get('opers') or []
             for name in {member.get('name') for member in group.get('opers') or []}:
                 group_members.setdefault(name, []).append(group['name'])
+    squad_slots = len(content.get('opers', [])) + len(content.get('groups', []))
+    if squad_slots >= 11:
+        warnings.append({
+            'kind': 'rightmost_card_prts_lock_risk',
+            'squad_slots': squad_slots,
+            'message': ('Squad uses 11–12 slots; on PRTS-glitch stages (such as H15-4) diagonal bars can occlude '
+                        'the rightmost 2 cards and trigger oper_role_analyze unknown role. '
+                        'Keep high-cost key operators out of the rightmost slots or trim unused slots.'),
+        })
+    auto_skill_names = {
+        spec.get('name') for spec in operator_specs(content)
+        if spec.get('skill_usage') == 1 and isinstance(spec.get('name'), str)
+    }
+    for g_name, members in declared_groups.items():
+        if any(member.get('skill_usage') == 1 for member in members):
+            auto_skill_names.add(g_name)
+    deployed_auto: list[str] = []
+    seen_daemon = False
     for index, action in enumerate(content['actions']):
+        kind = action.get('type', 'Deploy')
         name = action.get('name')
+        named_target = isinstance(name, str) and bool(name.strip())
+        point = action.get('location')
+        if kind == 'SkillDaemon':
+            seen_daemon = True
+            if index > 0:
+                prev = content['actions'][index - 1]
+                long_delay = max(
+                    (int(prev.get(field) or 0) for field in ('post_delay', 'rear_delay') if type(prev.get(field)) is int),
+                    default=0,
+                )
+                daemon_pre = int(action.get('pre_delay') or 0) if type(action.get('pre_delay')) is int else 0
+                cooling = prev.get('cooling') if type(prev.get('cooling')) is int else action.get('cooling')
+                if long_delay >= 5000 or daemon_pre >= 5000 or (type(cooling) is int and cooling >= 2):
+                    warnings.append({
+                        'kind': 'pre_daemon_long_delay',
+                        'action': index,
+                        'delay_ms': max(long_delay, daemon_pre),
+                        'cooling': cooling if type(cooling) is int else None,
+                        'message': ('Long delay or cooling gate right before SkillDaemon freezes automatic skills '
+                                    'until SkillDaemon starts; verify auto-skill timing during this window.'),
+                    })
+        if not seen_daemon and type(action.get('kills')) is int and action['kills'] > 0 and deployed_auto:
+            warnings.append({
+                'kind': 'kills_wait_blocks_auto_skill',
+                'action': index,
+                'kills': action['kills'],
+                'blocked_operators': list(deployed_auto),
+                'message': (f"Waiting for kills={action['kills']} before SkillDaemon blocks skill_usage=1 "
+                            f"auto-triggers on already deployed {deployed_auto}."),
+            })
+        if kind == 'Deploy' and not named_target:
+            warnings.append({
+                'kind': 'missing_action_target',
+                'action': index,
+                'type': kind,
+                'message': 'Deploy action is missing operator/group name; MaaCore cannot select a card.',
+            })
+        elif kind == 'SkillUsage' and not named_target:
+            warnings.append({
+                'kind': 'missing_action_target',
+                'action': index,
+                'type': kind,
+                'message': 'SkillUsage action requires an operator or group name.',
+            })
+        if kind == 'Deploy' and valid_grid(point) and point[1] <= 3 and str(action.get('direction', '')).upper() == 'UP':
+            warnings.append({
+                'kind': 'top_row_up_swipe_risk',
+                'action': index,
+                'name': name,
+                'location': point,
+                'direction': action.get('direction'),
+                'message': ('Deploying with direction Up near the top edge (y <= 3) can drag above y=0 '
+                            'and silently cancel deployment; verify screen margin or adjust camera/direction.'),
+            })
+        if not seen_daemon:
+            if kind == 'Deploy' and named_target and name in auto_skill_names and name not in deployed_auto:
+                deployed_auto.append(name)
+            elif kind == 'SkillUsage' and named_target:
+                if action.get('skill_usage') == 1 and name not in deployed_auto:
+                    deployed_auto.append(name)
+                elif action.get('skill_usage') != 1 and name in deployed_auto:
+                    deployed_auto.remove(name)
+            elif kind == 'Retreat' and named_target and name in deployed_auto:
+                deployed_auto.remove(name)
         if action.get('type', 'Deploy') == 'Deploy' and isinstance(name, str):
             specs = declared_groups.get(name) or declared_opers.get(name)
             if specs and _practice_banner_risk(content['actions'], index, specs):

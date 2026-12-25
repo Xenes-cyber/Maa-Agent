@@ -28,7 +28,7 @@ maa-agent why RUN_ID
 | `upstream_format` | 检查资源版本和来源。`not_found` 则核对路径、任务号或关卡 |
 | `game_result` 为 `unknown` | 缺少结算依据。当前截图与失败时的图分开解释 |
 
-`why` 查 `totals`、`facts`、`truncated`。`shot_now` 是检测时画面，`maa_shots` 是同一时间段的留图，原生缓存帧可能稍早。过期图片先查 `screenshot_available`。
+`why` 查 `aligned_timeline`（含 `first_life_drop` 首次掉血帧、前 10 秒动作及 `pitfalls` 静默坑高亮，同时落盘 `timeline.json`）、`totals`、`facts`、`truncated`。`shot_now` 是检测时画面，`maa_shots` 是同一时间段的留图，原生缓存帧可能稍早。`result.json`、`before.json` 与 `after.json` 默认只保留精简字段，需看原始 OCR 框体时读同目录 `ocr_raw.json` 或用 `poll RUN_ID --full`。过期图片先查 `screenshot_available`。
 
 ## 有战斗录制时
 

@@ -20,6 +20,21 @@ def add_commands(sub):
     output = ui.add_mutually_exclusive_group()
     output.add_argument('--full', action='store_true')
     output.add_argument('--compact', action='store_true', help='Keep full OCR only for the final batch observation')
+    tap = sub.add_parser('tap', help='Guarded 1280x720 tap; refuses desktop, sanity-refill and proxy-save modals')
+    tap.add_argument('x', type=int)
+    tap.add_argument('y', type=int)
+    tap.add_argument('--expect-state', help='Require this observed page state before tapping')
+    tap.add_argument('--wait', type=float, default=0, help='Post-tap wait in seconds')
+    _add_observation_output(tap)
+    swipe = sub.add_parser('swipe', help='Guarded 1280x720 swipe; refuses desktop, sanity-refill and proxy-save modals')
+    swipe.add_argument('x1', type=int)
+    swipe.add_argument('y1', type=int)
+    swipe.add_argument('x2', type=int)
+    swipe.add_argument('y2', type=int)
+    swipe.add_argument('duration', nargs='?', type=int, help='Optional swipe duration in ms (50..10000)')
+    swipe.add_argument('--expect-state', help='Require this observed page state before swiping')
+    swipe.add_argument('--wait', type=float, default=0, help='Post-swipe wait in seconds')
+    _add_observation_output(swipe)
 
 
 def _add_observation_output(parser):
@@ -43,6 +58,16 @@ def add_verify(sub):
 
 
 def dispatch(args):
+    if args.command in ('tap', 'swipe'):
+        from ..device.ui import guarded_input
+        if args.command == 'tap':
+            coords = [args.x, args.y]
+        else:
+            coords = [args.x1, args.y1, args.x2, args.y2]
+            if args.duration is not None:
+                coords.append(args.duration)
+        return True, guarded_input(Settings.load(), args.command, coords,
+                                   expect_state=args.expect_state, delay=args.wait)
     if args.command == 'ui':
         from ..device.ui_session import wait_seconds
         delay = wait_seconds(getattr(args, 'wait', 0))

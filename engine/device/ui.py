@@ -2,7 +2,12 @@
 import time
 from uuid import uuid4
 
-from ..artifacts.observations import compact, public_frame, save_public_observation
+from ..artifacts.observations import (
+    compact,
+    public_frame,
+    save_public_observation,
+    write_compact_result,
+)
 from ..artifacts.retention import retention_scope
 from ..config import RUNS, read_json, write_json
 from ..errors import InterventionRequired, task_error
@@ -194,6 +199,61 @@ def batch(settings, source, *, fast_clicks=False, save_last=False):
             attach_label_evidence(result, error)
         finally:
             write_json(folder / 'result.json', result)
+    return result
+
+
+_GUARDED_BLOCKED_STATES = ('android_desktop', 'sanity_prompt', 'auto_deploy_save_prompt')
+
+
+def guarded_input(settings, action: str, values: list[int], *, expect_state: str | None = None, delay: float = 0):
+    """Guarded low-level tap/swipe for ad-hoc popups; blocks desktop, sanity refills, and proxy-save prompts."""
+    from .ui_session import wait_seconds
+    from .vision import Vision
+
+    wait_seconds(delay)
+    kind = 'click' if action == 'tap' else action
+    checked = coordinate_action(kind, values)
+    folder = RUNS / uuid4().hex
+    result: dict = {
+        'run_id': folder.name,
+        'executor': 'running',
+        'context': {'kind': f'guarded-{action}', 'values': values,
+                    **({'expect_state': expect_state} if expect_state else {})},
+        'input_status': 'not_sent',
+        'evidence_dir': str(folder),
+    }
+    with device_lock(settings), retention_scope(settings.data / 'debug'):
+        write_json(folder / 'request.json', {'context': result['context'], 'owner': process_owner()})
+        write_compact_result(folder, result)
+        try:
+            check_cancel((folder / 'cancel',))
+            vision = Vision(settings)
+            before = vision.observe(evidence_dir=folder, name='before')
+            result['before'] = before
+            check_cancel((folder / 'cancel',))
+            if before['state'] in _GUARDED_BLOCKED_STATES:
+                raise InterventionRequired(
+                    f"guarded_input_blocked: raw {action} is refused on {before['state']}; "
+                    'use dedicated workflow commands instead'
+                )
+            if expect_state and before['state'] != expect_state:
+                raise InterventionRequired(
+                    f"guarded_input_state_mismatch: expected {expect_state}, observed {before['state']}"
+                )
+            result['input_status'] = 'uncertain'
+            write_compact_result(folder, result)
+            screen_action(vision, checked)
+            result['input_status'] = 'completed'
+            if delay:
+                time.sleep(delay)
+            after = vision.observe(evidence_dir=folder, name='after')
+            result.update(executor='completed', after=after, before_state=before['state'], state=after['state'])
+        except InterruptedError:
+            result.update(executor='cancelled', game_stopped=False)
+        except Exception as error:
+            result.update(executor='error', **task_error(error))
+        finally:
+            write_compact_result(folder, result)
     return result
 
 

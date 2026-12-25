@@ -25,7 +25,9 @@ class WorkflowContracts(IsolatedTest):
                 self.assertTrue(delay.called)
                 self.assertEqual(vision.observe.call_count, len(readings))
                 self.assertEqual(verdict(final), expected)
-                self.assertEqual(read_json(self.root / 'after.json'), final)
+                from maa_agent.artifacts.observations import compact
+                self.assertEqual(read_json(self.root / 'after.json'), compact(final))
+                self.assertIn('after', read_json(self.root / 'ocr_raw.json'))
                 self.assertNotIn('failure_observed', final)
                 vision.click_match.assert_not_called()
 

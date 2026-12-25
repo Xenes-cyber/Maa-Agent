@@ -88,7 +88,11 @@ Draft202012Validator(schema).validate(result)
 | `daemon status RUN_ID` | `process_alive`、`progress`、`settlements.completed_runs` | 分开看进程、推进和结算次数。肉鸽通关还要查结算的 `game_pass` |
 | `plan-training PLAN --account KEY` | `status`、`shortages`、`crafts`、`experience`、`lmd` | [离线估算](./training.md#先在本地算材料)可用顶层 `modules`。`unresolved` 有待核对项，`precision_limited` 提示精度限制 |
 | `raise-operator PLAN --confirm TOKEN` | `training_status`、`pending`、`verified` | `waiting_for_training` 仍在训练，批量读取 `operators[]` |
-| `why RUN_ID`、`review-battle-frames RUN_ID` | `totals`、`facts`、`truncated` 或 `frames`、`timelines` | 对照日志时间和采样区间，旧图可能已清理 |
+| `poll RUN_ID [--wait N] [--full\|--compact]` | `executor`、`game_result`、`handoff.evidence` | 默认读取精简 `result.json`，`--full` 自动拼回 `ocr_raw.json` 原始识别框体 |
+| `cancel RUN_ID [--exit-battle] [--expected-stage CODE]` | `executor`、`exit_verified`、`stage.stage_verified` | 加 `--exit-battle` 可一步完成停任务、放弃当前战斗并可选重开目标关卡 |
+| `policy [show\|set\|check\|export]` | `allow_originite_prime`、`auto_deploy_save`、`avoid_operators`、`max_potion_expiry_days` | 固化 0 源石硬锁、自动点 `×` 拒绝代理保存、全局避坑干员与临期药上限 |
+| `tap X Y` / `swipe X1 Y1 X2 Y2 [MS]` | `before_state`、`state`、`input_status` | 受控底层坐标操作，支持 `--expect-state`，硬拦截桌面、理智恢复与代理保存弹窗 |
+| `why RUN_ID`、`review-battle-frames RUN_ID` | `aligned_timeline.first_life_drop`、`aligned_timeline.pitfalls`、`totals` | 自动输出 `timeline.json`，对齐首次掉血帧、前 10 秒动作及 MaaCore 四类静默坑 |
 | `support-bundle RUN_ID` | `file`、`members`、`uploaded` | 本地诊断摘要，解压检查后再自行分享 |
 
 ### 首页观察与 UID 核验
