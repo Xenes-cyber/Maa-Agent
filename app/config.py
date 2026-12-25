@@ -158,8 +158,10 @@ def child_environment():
     env = os.environ.copy()
     env.update(MAA_AGENT_ROOT=str(ROOT), MAA_AGENT_RUNTIME_DIR=str(RUNTIME), MAA_AGENT_RUNS_DIR=str(RUNS),
                MAA_AGENT_ACCOUNT_DATA_DIR=str(DATA))
-    if env.get('MAA_AGENT_SETTINGS'):
-        env['MAA_AGENT_SETTINGS'] = str(Path(env['MAA_AGENT_SETTINGS']).resolve())
+    for path_key in ('MAA_AGENT_SETTINGS', 'MAA_AGENT_POLICY_FILE', 'MAA_AGENT_GAME_DATA_DIR',
+                     'MAA_AGENT_CONFIG_DIR', 'MAA_AGENT_DATA_DIR'):
+        if env.get(path_key):
+            env[path_key] = str(project_path(env[path_key]))
     return env
 
 

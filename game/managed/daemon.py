@@ -68,6 +68,18 @@ switch ($env:MAA_AGENT_SCHEDULER_ACTION) {
     return json.loads(result.stdout) if action == 'status' and result.stdout.strip() else {}
 
 
+_DAEMON_ENV_KEYS = (
+    'MAA_AGENT_ROOT', 'MAA_AGENT_RUNTIME_DIR', 'MAA_AGENT_RUNS_DIR',
+    'MAA_AGENT_ACCOUNT_DATA_DIR', 'MAA_AGENT_SETTINGS',
+    'MAA_AGENT_POLICY_FILE', 'MAA_AGENT_GAME_DATA_DIR',
+    'MAA_AGENT_CONFIG_DIR', 'MAA_AGENT_DATA_DIR',
+    'MAA_AGENT_CLIENT_TYPE', 'MAA_AGENT_FULL_OUTPUT',
+    'MAA_AGENT_MAX_OBSERVATIONS', 'MAA_AGENT_SCREENSHOT_MB', 'MAA_AGENT_LOG_MB',
+    'MAA_AGENT_WATCHDOG_REPEATS', 'MAA_AGENT_WATCHDOG_SECONDS',
+    'MAA_AGENT_RECOVERY_ATTEMPTS', 'MAA_AGENT_DEEP_EXPLORATION_WARN_AFTER',
+)
+
+
 def start(settings, plan, stop_current=False, timeout=604800, *, stop_battle=False):
     if stop_current and stop_battle:
         raise ValueError('Choose one stop boundary: current exploration or battle')
@@ -80,8 +92,7 @@ def start(settings, plan, stop_current=False, timeout=604800, *, stop_battle=Fal
         raise ValueError('daemon_host_environment: the project Windows Python environment requires pythonw.exe for hidden hosting')
     host = {'task_name': 'Maa-Agent-' + run_id, 'python': str(python),
             'arguments': subprocess.list2cmdline([str(folder / 'bootstrap.py')]), 'cwd': worker_directory()}
-    environment = {key: value for key, value in child_environment().items() if key in
-                   ('MAA_AGENT_ROOT', 'MAA_AGENT_RUNTIME_DIR', 'MAA_AGENT_RUNS_DIR', 'MAA_AGENT_ACCOUNT_DATA_DIR', 'MAA_AGENT_SETTINGS')}
+    environment = {key: value for key, value in child_environment().items() if key in _DAEMON_ENV_KEYS and value}
     if 'MAA_STATE_DIR' in os.environ:
         environment['MAA_STATE_DIR'] = os.environ['MAA_STATE_DIR']
     environment['MAA_AGENT_CORE_DIR'] = str(project_path(option('MAA_AGENT_CORE_DIR', settings.data / 'lib')))
