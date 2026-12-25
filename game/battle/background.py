@@ -33,7 +33,13 @@ def schedule_stages(settings, source, options, *, stage=None, from_stage=None):
     if stage is not None:
         validate_entry({'stage': stage, 'file': str(source)}, 1, options)
         validate_frame_interval(options['frame_interval'])
-        task, _ = copilot_request(source, options['formation'], borrow_missing=options.get('borrow_missing', False))
+        task, _ = copilot_request(
+            source, options['formation'],
+            borrow_missing=options.get('borrow_missing', False),
+            borrow_operator=options.get('borrow_operator'),
+            account=options.get('account'),
+            sandbox=options.get('sandbox', False),
+        )
         plan = {'kind': 'advance-stage', **_snapshot(stage, task.document, options)}
     else:
         prepared = prepare_chain(settings, source, from_stage, options, collect_invalid=True)

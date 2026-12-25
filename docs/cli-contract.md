@@ -71,7 +71,7 @@ Draft202012Validator(schema).validate(result)
 | --- | --- | --- |
 | `setup --detect` | `selected`、`missing`、`ambiguous`、`can_write` | 确认目标和路径后才用 `setup --write`，看 `written` |
 | `doctor [--observe]` | `ok`、`checks[].status`、`checks[].fix` | 检查失败项，观察检查可能跳过 |
-| `observe [--full]` | `state`、`screenshot`、`observed_at` | `--full` 取完整识别信息，观察不会移交设备控制权 |
+| `observe [--no-save] [--compact\|--full]` | `state`、`screenshot`、`observed_at` | 默认与 `--compact` 省略原始 OCR/模板明细，`--full` 取完整识别信息；观察不会移交设备控制权 |
 | `verify-uid [--account KEY] [--uid-roi X,Y,W,H]` | `status`、`can_write`、`reason`、`binding_source` | 只读核对首页 UID。仅 `matched` 且 `can_write=true`、无错误时退出 `0`。`mismatch`、`occluded`、`missing`、`wrong_page`、`unbound` 和识别异常均退出 `3`，请[核对首页和档案绑定](farming-and-inspection.md#核对首页账号) |
 | `sync-account [--account KEY]` | `executor`、`uid_verification.before`、`uid_verification.after` | 已绑定档案在扫描前和发布前核对同一绑定，核验包含读取货币的首页原帧。核验失败或识别异常时保留原档案，退出 `3`。未绑定旧档案省略 `uid_verification` |
 | `runs --active`、`poll RUN_ID` | `runs[].run_id`、`executor`、`handoff.next` | 活跃列表按已保存的执行状态过滤，历史截图先看 `handoff.last_observation.screenshot_available` |
@@ -82,7 +82,7 @@ Draft202012Validator(schema).validate(result)
 | `copilot lint FILE --account KEY` | `valid`、`account.band`、`account.inspection_needed` | 缺练度证据时按名单补查 |
 | `copilot adapt FILE --output NEW` | `file`、`changes`、`valid` | 逐项检查换人和调轴结果，先演习 |
 | `advance-chain FILE --check-only` | `valid`、`stages[].status`、`stages[].issues` | `blocked` 先修正，`needs_confirmation` 先消除关卡歧义 |
-| `advance-stage CODE FILE` | `practice.game_result`、`real.game_result`、`game_result` | 实战三星以实战结算 `full_clear` 为依据 |
+| `advance-stage CODE FILE` | `practice.game_result`、`real.game_result`、`game_result`、`sandbox` | 实战三星以实战结算 `full_clear` 为依据；`--sandbox` 支持沙盘推演选词条、`已得分` 跳过与直退地图失败判定；`--borrow-operator NAME` 强制助战替换已有低练干员 |
 | `advance-chain FILE` | `progress.current`、`progress.stages`、`completed` | 从中途开始时仅指选中后缀。复盘要使用关卡子任务号 |
 | `fight CODE --times N` | `progress.goal_status`、`progress.completed_times`、`progress.drops` | `reached` 代表达到次数或任一掉落目标，逐项检查实际掉落 |
 | `daemon status RUN_ID` | `process_alive`、`progress`、`settlements.completed_runs` | 分开看进程、推进和结算次数。肉鸽通关还要查结算的 `game_pass` |

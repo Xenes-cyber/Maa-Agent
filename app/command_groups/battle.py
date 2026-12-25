@@ -5,6 +5,21 @@ from pathlib import Path
 from ..config import Settings, read_json
 
 
+def _add_borrow_and_sandbox_options(parser):
+    parser.add_argument('--borrow-operator', metavar='NAME',
+                        help='Force native support selection for this strategy operator (implies --borrow-missing)')
+    parser.add_argument('--account', metavar='KEY',
+                        help='Local account roster to consult when preparing support requirements')
+    parser.add_argument('--sandbox', action='store_true',
+                        help='Prepare and evaluate EP 15/16/17 Sandbox Simulation (沙盘推演)')
+    parser.add_argument('--sandbox-lv1', choices=['auto', 'left', 'right'], default='auto',
+                        help='LV.1 assumption side when --sandbox prepares assumptions')
+    parser.add_argument('--sandbox-lv2', choices=['auto', 'left', 'right'], default='auto',
+                        help='LV.2 assumption side when --sandbox prepares assumptions')
+    parser.add_argument('--sandbox-skip-scored', action=argparse.BooleanOptionalAction, default=True,
+                        help='Skip combat when both LV.1 and LV.2 assumptions already show 已得分')
+
+
 def _output_mode(parser):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--full', action='store_true', help='Print the complete JSON record')
@@ -92,6 +107,7 @@ def add_strategies(sub):
         parser.add_argument('--formation', action=argparse.BooleanOptionalAction, default=True)
         parser.add_argument('--borrow-missing', action='store_true', help='Explicitly permit native support selection for one missing operator')
         parser.add_argument('--save-auto-deploy', action='store_true', help='Explicitly approve the visible proxy-save confirmation')
+        _add_borrow_and_sandbox_options(parser)
         parser.add_argument('--skip-story', action=argparse.BooleanOptionalAction, default=True)
         parser.add_argument('--timeout', type=int, default=2400)
         parser.add_argument('--activity')
@@ -172,6 +188,7 @@ def add_jobs(sub):
     run.add_argument('--skip-story', action='store_true')
     run.add_argument('--borrow-missing', action='store_true', help='Explicitly allow support selection for one missing operator')
     run.add_argument('--save-auto-deploy', action='store_true', help='Explicitly approve proxy-save confirmation after the clear')
+    _add_borrow_and_sandbox_options(run)
     run.add_argument('--activity')
     run.add_argument('--stage-id', dest='selected_stage_id')
     run.add_argument('--difficulty', choices=['standard', 'adverse'])

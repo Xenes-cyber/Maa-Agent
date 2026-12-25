@@ -50,16 +50,154 @@ class CopilotTask(dict):
         self.document = deepcopy(document)
 
 
-def copilot_request(path, formation=True, formation_index=4, document=None, *, borrow_missing=False):
+_LEVEL_CAPS_BY_RARITY = {
+    1: (30,),
+    2: (30,),
+    3: (40, 55),
+    4: (45, 60, 70),
+    5: (50, 70, 80),
+    6: (50, 80, 90),
+}
+
+
+def _operator_caps(name: str, char: dict | None, actual: dict | None) -> tuple[int, tuple[int, ...]]:
+    if char and isinstance(char.get('phases'), list) and char['phases']:
+        caps = tuple(int(p['maxLevel']) for p in char['phases'] if isinstance(p, dict) and type(p.get('maxLevel')) is int)
+        if caps:
+            return len(caps) - 1, caps
+    if actual and isinstance(actual.get('level_caps'), list) and actual['level_caps']:
+        caps = tuple(int(v) for v in actual['level_caps'] if type(v) is int)
+        if caps:
+            return len(caps) - 1, caps
+    rarity = (actual or {}).get('rarity')
+    if type(rarity) is int and rarity in _LEVEL_CAPS_BY_RARITY:
+        caps = _LEVEL_CAPS_BY_RARITY[rarity]
+        return len(caps) - 1, caps
+    return 2, (50, 80, 90)
+
+
+def _load_optional_roster(account: str | None, *, default_current: bool = False) -> dict | None:
+    from ..accounts.account import account_folder, checked_roster
+    if account is not None:
+        return checked_roster(account)
+    if default_current:
+        path = account_folder('current') / 'roster.json'
+        if path.is_file():
+            try:
+                return checked_roster('current')
+            except (OSError, ValueError):
+                return None
+    return None
+
+
+def _raise_spec_above_owned(spec: dict, char: dict | None, actual: dict | None) -> None:
+    from .requirements import _mastery_level, skill_unlock_elite
+    req = dict(spec.get('requirements') or {})
+    max_elite, caps = _operator_caps(spec['name'], char, actual)
+    unlock = skill_unlock_elite(spec, char)
+    if unlock > 0:
+        req['elite'] = max(req.get('elite', 0), unlock)
+    if actual is None:
+        if max_elite > 0:
+            req['elite'] = max(req.get('elite', 0), max_elite)
+    else:
+        own_elite = actual.get('elite')
+        own_level = actual.get('level')
+        if type(own_elite) is not int or own_elite < max_elite:
+            if max_elite > 0:
+                req['elite'] = max(req.get('elite', 0), max_elite)
+        else:
+            req['elite'] = max_elite
+            cap = caps[min(own_elite, len(caps) - 1)]
+            if type(own_level) is int and own_level < cap:
+                req['level'] = max(req.get('level', 0), own_level + 1)
+            else:
+                index = spec.get('skill', 1) - 1
+                actual_skill = _mastery_level(actual, index)
+                if actual_skill is None and type(actual.get('skill_level')) is int and actual['skill_level'] < 7:
+                    actual_skill = actual['skill_level']
+                if type(actual_skill) is int and actual_skill < 10:
+                    req['skill_level'] = max(req.get('skill_level', 0), actual_skill + 1)
+                elif max_elite == 2 and req.get('skill_level', 0) < 8:
+                    req['skill_level'] = 8
+    if req:
+        spec['requirements'] = req
+
+
+def _prepare_borrow_document(content: dict, *, borrow_operator: str | None = None,
+                             account: str | None = None) -> tuple[dict, str | None]:
+    from .intel import character_index
+    from .requirements import assess, index_roster, is_summon, skill_unlock_elite
+
+    prepared = deepcopy(content)
+    characters = character_index()
+    for spec in operator_specs(prepared):
+        char = characters.get(spec.get('name'))
+        if is_summon(spec, char):
+            continue
+        unlock = skill_unlock_elite(spec, char)
+        if unlock > 0:
+            req = dict(spec.get('requirements') or {})
+            if req.get('elite', 0) < unlock:
+                req['elite'] = unlock
+                spec['requirements'] = req
+
+    roster = _load_optional_roster(account, default_current=borrow_operator is not None)
+    owned = index_roster(roster) if roster is not None else {}
+
+    target = borrow_operator
+    if target is not None:
+        matched = [spec for spec in operator_specs(prepared)
+                   if spec.get('name') == target and not is_summon(spec, characters.get(target), owned)]
+        if not matched:
+            raise ValueError(f'Borrowed operator {target} is not declared in this strategy')
+        for spec in matched:
+            _raise_spec_above_owned(spec, characters.get(target), owned.get(target))
+        return prepared, target
+
+    if roster is not None:
+        report = assess(prepared, owned, characters)
+        if not report['assignment_conflicts'] and not report['missing']:
+            selected = list(report['operators'])
+            for group in report['groups']:
+                chosen = next((op for op in group['alternatives'] if op['name'] == group['selected']), None)
+                if chosen is not None:
+                    selected.append(chosen)
+            under = [op['name'] for op in selected if op.get('owned')
+                     and any(d['status'] == 'below_requirement' for d in op['differences'])]
+            if len(under) == 1:
+                target = under[0]
+    return prepared, target
+
+
+def copilot_request(path, formation=True, formation_index=4, document=None, *,
+                    borrow_missing=False, borrow_operator=None, account=None, sandbox=False):
     if type(borrow_missing) is not bool:
         raise ValueError('borrow_missing requires an explicit boolean')
+    if borrow_operator is not None:
+        if not isinstance(borrow_operator, str) or not borrow_operator.strip():
+            raise ValueError('borrow_operator requires a non-empty operator name')
+        borrow_operator = borrow_operator.strip()
+        borrow_missing = True
     if borrow_missing and not formation:
         raise ValueError('Borrowing missing operators uses native automatic formation')
     path = Path(path).resolve()
-    content = validate(document if document is not None else read_json(path))
-    task = {'tasks': [{'name': 'AgentCopilot', 'type': 'Copilot', 'params': {
+    content = deepcopy(validate(document if document is not None else read_json(path)))
+    specific_support = None
+    if borrow_missing:
+        content, specific_support = _prepare_borrow_document(
+            content, borrow_operator=borrow_operator, account=account)
+    if sandbox:
+        # Prevent MaaCore from toggling difficulty switches on an already-enabled sandbox stage drawer.
+        content.pop('difficulty', None)
+    params = {
         'filename': str(path), 'formation': formation, 'formation_index': formation_index,
-        'support_unit_usage': 1 if borrow_missing else 0, 'ignore_requirements': False, 'use_sanity_potion': False}}]}
+        'support_unit_usage': 2 if specific_support else (1 if borrow_missing else 0),
+        'ignore_requirements': False, 'use_sanity_potion': False,
+    }
+    if specific_support:
+        params['support_unit_name'] = specific_support
+    task = {'tasks': [{'name': 'AgentCopilot', 'type': 'Copilot', 'params': params}]}
     return CopilotTask(task, content), content['stage_name']
 
 
@@ -158,7 +296,7 @@ class AmbiguousStage(InterventionRequired):
         super().__init__(f'Ambiguous stage {code}: {choices}; select --activity or --stage-id')
 
 
-def stage_ids(settings, code, activity=None, stage_id=None, observation=None, difficulty=None, *, maps=None):
+def stage_ids(settings, code, activity=None, stage_id=None, observation=None, difficulty=None, *, maps=None, sandbox=False):
     expected = ''.join(code.split()).upper()
     rows = [m for m in (metadata(settings) if maps is None else maps) if m.get('stageId') and expected in
             (''.join((m.get('code') or '').split()).upper(), ''.join((m.get('name') or '').split()).upper())]
@@ -175,10 +313,15 @@ def stage_ids(settings, code, activity=None, stage_id=None, observation=None, di
     if not stage_id:
         modes = {m['stageId'].split('_', 1)[0] for m in rows} & {'easy', 'main', 'tough'}
         if len(modes) > 1:
-            selected = difficulty or (observation or {}).get('difficulty') or 'standard'
-            prefix = {'standard': 'main', 'adverse': 'tough'}.get(selected)
-            rows = [m for m in rows if m['stageId'].split('_', 1)[0] not in modes
-                    or (prefix and m['stageId'].startswith(prefix + '_'))]
+            if sandbox:
+                non_easy = [m for m in rows if m['stageId'].split('_', 1)[0] != 'easy']
+                if non_easy:
+                    rows = non_easy
+            else:
+                selected = difficulty or (observation or {}).get('difficulty') or 'standard'
+                prefix = {'standard': 'main', 'adverse': 'tough'}.get(selected)
+                rows = [m for m in rows if m['stageId'].split('_', 1)[0] not in modes
+                        or (prefix and m['stageId'].startswith(prefix + '_'))]
     ids = {m['stageId'] for m in rows}
     if not ids:
         raise NotFound(f'Stage {code} is absent from installed MAA map metadata')
@@ -187,7 +330,11 @@ def stage_ids(settings, code, activity=None, stage_id=None, observation=None, di
             raise InterventionRequired(f'stage_id_not_verified: visible title for {code} identifies {next(iter(named))}, '
                                        'which differs from the selected stage')
         ids = named
-    families = {(m['stageId'].split('#', 1)[0], m.get('levelId')) for m in rows if m['stageId'] in ids}
+    if sandbox:
+        families = {re.sub(r'^(?:easy|main|tough)_', '', m['stageId'].split('#', 1)[0])
+                    for m in rows if m['stageId'] in ids}
+    else:
+        families = {(m['stageId'].split('#', 1)[0], m.get('levelId')) for m in rows if m['stageId'] in ids}
     if len(families) > 1:
         choices = [{'id': m['stageId'], 'name': m.get('name')} for m in rows]
         raise AmbiguousStage(code, choices)
@@ -195,7 +342,8 @@ def stage_ids(settings, code, activity=None, stage_id=None, observation=None, di
 
 
 def verify_stage_id(settings, code, internal, observation=None, **selection):
-    candidates = stage_ids(settings, code, observation=observation, **selection)
+    sandbox = bool(selection.pop('sandbox', False)) or str(internal).endswith('#s')
+    candidates = stage_ids(settings, code, observation=observation, sandbox=sandbox, **selection)
     if internal not in candidates:
         raise ValueError(f'Copilot stage {internal} differs from the selected activity/stage ID for {code}')
     return {'stage_id': internal, 'allowed_stage_ids': sorted(candidates)}

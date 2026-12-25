@@ -46,20 +46,23 @@ def execute_core(settings, tasks, folder, timeout: float = 1800, cancel_paths=()
         return {'executor': 'cancelled', 'events': [], 'evidence_dir': str(folder)}
     reason: Executor | None = None
     guard_error = None
-    with retention_scope(settings.data / 'debug'), ProcessLog(folder / 'core.log') as log:
+    with (retention_scope(settings.data / 'debug'), ExitStack() as claims,
+          ProcessLog(folder / 'core.log') as log):
         process = subprocess.Popen([sys.executable, '-m', 'maa_agent', '_core-worker', str(folder)],
                                    cwd=worker_directory(), env=settings.cli_environment(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                    creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        claims.enter_context(leases.kill_on_close_job(process))
         try:
             log.attach(process.stdout)
             deadline = time.monotonic() + timeout + 30
+            caller = leases.foreground_caller()
             while True:
                 from ..accounts.guard import assert_clear
                 try:
                     assert_clear()
                 except ValueError as error:
                     guard_error = str(error)
-                cancelled = any(path.exists() for path in cancellations)
+                cancelled = any(path.exists() for path in cancellations) or not leases.caller_alive(caller)
                 if cancelled or guard_error or time.monotonic() >= deadline:
                     reason = 'cancelled' if cancelled or guard_error else 'timed_out'
                     (folder / 'cancel').touch()
@@ -148,6 +151,7 @@ class CoreSession:
                                             cwd=worker_directory(), env=self.settings.cli_environment(), stdin=subprocess.PIPE,
                                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            self.stack.enter_context(leases.kill_on_close_job(self.process))
             self.stack.callback(_stop_worker, self.process)
             self.log.attach(self.process.stdout)
             return self
@@ -172,6 +176,7 @@ class CoreSession:
             return {'executor': 'error', 'error': f'Native session input closed: {error}; inspect {self.folder}', 'events': []}
         deadline, grace = time.monotonic() + timeout + 30, None
         reason: Executor | None = None
+        caller = leases.foreground_caller()
         while True:
             if (folder / 'native-result.json').is_file() or self.process.poll() is not None:
                 result = _read_execution(folder, reason, self.process.returncode, None)
@@ -180,7 +185,7 @@ class CoreSession:
                 if result['executor'] == 'error' and error_file.is_file():
                     result['error'] = read_json(error_file)['error']
                 return result
-            cancelled = any(path.exists() for path in cancellations)
+            cancelled = any(path.exists() for path in cancellations) or not leases.caller_alive(caller)
             if reason is None and (cancelled or time.monotonic() >= deadline):
                 reason = 'cancelled' if cancelled else 'timed_out'
                 (folder / 'cancel').touch()

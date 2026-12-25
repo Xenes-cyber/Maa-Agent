@@ -22,16 +22,24 @@ def add_commands(sub):
     output.add_argument('--compact', action='store_true', help='Keep full OCR only for the final batch observation')
 
 
+def _add_observation_output(parser):
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument('--full', action='store_true', help='Include raw OCR words and template matches')
+    output.add_argument('--compact', action='store_true', help='Omit raw OCR words and template matches (default)')
+
+
 def add_observation(sub):
     capture = sub.add_parser('observe')
     capture.add_argument('--no-save', action='store_true')
-    capture.add_argument('--full', action='store_true')
+    _add_observation_output(capture)
     sub.add_parser('home')
 
 
 def add_verify(sub):
     verify = sub.add_parser('verify')
     verify.add_argument('--expected-kills',type=int,default=400)
+    verify.add_argument('--no-save', action='store_true')
+    _add_observation_output(verify)
 
 
 def dispatch(args):

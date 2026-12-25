@@ -7,6 +7,7 @@ from .recognition.prompts import (
     auto_deploy_save_prompt,
     base_exit_prompt,
     daily_supplies_prompt,
+    in_battle_dialogue_target,
     login_page,
     monthly_sign_in_prompt,
     story_skip_matches,
@@ -31,8 +32,8 @@ def extract_stage_codes(text):
 
 def button_candidates(words, label, *, threshold=.65):
     """Keep every box inside the game control so callers can check for overlap."""
-    aliases = {'开始行动': ('开始行动', '开始行', '行动开始'), '演习': ('演习',),
-               '开始剧情': ('开始剧情', '开始剧')}
+    aliases = {'开始行动': ('开始行动', '开始行', '行动开始'), '开始推演': ('开始推演', '开始推'),
+               '演习': ('演习',), '开始剧情': ('开始剧情', '开始剧')}
     for word in words:
         text = re.sub(r'\s+', '', word.get('text', ''))
         x, y, width, height = word['box']
@@ -121,8 +122,12 @@ def _base_page(raw_words, words, compact, flags):
         return 'formation'
     if '悖论模拟' in compact and '开始模拟' in compact:
         return 'paradox_ready'
+    if '选择沙盘推演假设' in compact:
+        return 'sandbox_assumptions'
     if button_matches(raw_words, '开始剧情') and any(t in compact.upper() for t in ('STORY', 'REC')):
         return 'story_ready'
+    if button_matches(raw_words, '开始推演') and any(t in compact for t in ('沙盘推演', '敌方情报', '地图', '未选择假设')):
+        return 'stage_ready'
     if button_matches(raw_words, '开始行动'):
         if '敌方情报' in compact or '地图' in compact:
             return 'stage_ready'
@@ -154,7 +159,10 @@ def _story_page(state, raw_words, flags, story_available):
         state = 'story'
     dialogue_log = any(w.get('score', 0) >= .7 and w.get('text', '').strip().upper() == 'LOG'
                        and w['box'][0] < 220 and w['box'][1] < 120 for w in raw_words)
-    if dialogue_log and not flags.get('battle') and state in ('unknown', 'navigable_page', 'story'):
+    if not flags.get('battle') and (
+        (dialogue_log and state in ('unknown', 'navigable_page', 'story'))
+        or (state == 'unknown' and in_battle_dialogue_target(raw_words, flags) is not None)
+    ):
         state = 'story_dialogue'
     return state
 
@@ -241,6 +249,38 @@ def _read_formation(result, words):
         result['formation_count_source'] = 'conflicting_ocr_counts'
 
 
+def _roi_text(words, roi):
+    rx, ry, rw, rh = roi
+    selected = []
+    for w in words:
+        bx, by, bw, bh = w['box']
+        cx, cy = bx + bw / 2, by + bh / 2
+        if rx <= cx <= rx + rw and ry <= cy <= ry + rh:
+            selected.append((by, bx, w['text'].strip()))
+    selected.sort()
+    return ' '.join(text for _, _, text in selected if text)
+
+
+def _read_sandbox_assumptions(words):
+    lv1_header = _roi_text(words, (40, 185, 420, 80))
+    lv2_header = _roi_text(words, (40, 400, 420, 80))
+    lv1_scored = '已得分' in lv1_header.replace(' ', '')
+    lv2_scored = '已得分' in lv2_header.replace(' ', '')
+    return {
+        'lv1_scored': lv1_scored,
+        'lv2_scored': lv2_scored,
+        'all_scored': lv1_scored and lv2_scored,
+        'lv1': {
+            'left': _roi_text(words, (40, 255, 585, 150)),
+            'right': _roi_text(words, (645, 255, 605, 150)),
+        },
+        'lv2': {
+            'left': _roi_text(words, (40, 455, 585, 150)),
+            'right': _roi_text(words, (645, 455, 605, 150)),
+        },
+    }
+
+
 def _read_stage(result, raw_words):
     costs = set()
     cost_words = ([w for w in raw_words if w.get('source') == 'stage_ap_zoom_ocr']
@@ -259,6 +299,12 @@ def _read_stage(result, raw_words):
                 costs.add(int(match[1]))
     if len(costs) == 1:
         result['ap_cost'] = costs.pop()
+    if button_matches(raw_words, '开始推演'):
+        result['sandbox_mode'] = True
+        if result['ap_cost'] is None:
+            result['ap_cost'] = 0
+        compact_stage = ''.join(re.sub(r'\s+', '', w.get('text', '')) for w in raw_words if w.get('score', 0) >= .7)
+        result['sandbox_assumptions_unselected'] = '未选择假设' in compact_stage
     result['difficulty'] = stage_difficulty(raw_words)
 
 
@@ -311,6 +357,13 @@ def interpret(words, flags=None) -> PageFacts:
         read_sanity(result, raw_words, flags)
         if state == 'stage_ready':
             _read_stage(result, raw_words)
+    elif state == 'sandbox_assumptions':
+        result['sandbox_assumptions'] = _read_sandbox_assumptions(words)
+    elif state == 'settlement' and stars != 0 and ('累计推演得分' in compact or '推演得分' in compact):
+        label = '累计推演得分' if '累计推演得分' in compact else '推演得分'
+        result.update(sandbox_settlement=True, sandbox_score=_report_number(words, label))
+    elif state == 'navigable_page' and '推演计分' in compact:
+        result['sandbox_score'] = _report_number(words, '推演计分')
     elif state == 'battle_report':
         result.update(kills=_report_number(words, '已歼灭'), leaks=_report_number(words, '已攻入敌方数'),
                       remaining_life=_report_number(words, '剩余防御点数'))
@@ -335,7 +388,7 @@ def verdict(observation, expected_kills=400):
     if observation.get('failure_observed') or observation['state'] == 'failure':
         return 'failed'
     if observation['state'] in ('settlement', 'auto_deploy_save_prompt'):
-        if stars == 3:
+        if stars == 3 or observation.get('sandbox_settlement') is True:
             return 'full_clear'
         if stars == 2:
             return 'partial_clear'

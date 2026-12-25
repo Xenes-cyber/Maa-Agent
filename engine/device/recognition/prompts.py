@@ -65,6 +65,63 @@ def story_skip_matches(words):
     return matches
 
 
+_NON_DIALOGUE_TOKENS = (
+    'RHODES', 'ISLAND', 'LOADING', 'OPERATION', 'MISSION', 'RESULTS', 'FAILED', 'START',
+    'HYPERGRYPH', 'ARKNIGHTS', 'IQUIT', 'UID', 'ID:', 'ID：', 'SUPPORTUNIT',
+    '鹰角网络', '开始唤醒', '确认', '确定', '取消', '放弃行动', '作战完成度', '理智', '源石', '合成玉',
+    '公开招募', '干员寻访', '快捷编队', '助战', '推演', '解锁', '签到', '配给',
+    '下载', '热更新', '闪断更新', '数据已更新', '同步', '登录', '公告', '获得物资',
+    '首次通关', '蚀刻章', '模组', '敌方情报', '代理指挥', '演习',
+)
+_STAGE_BANNER_RE = re.compile(
+    r'(?<![A-Z0-9-])(?:H?\d{1,2}-\d{1,2}|[A-Z]{2,4}-(?:TR-|EX-|ST-|S-)?\d{1,2})(?![A-Z0-9-])'
+)
+
+
+def in_battle_dialogue_target(raw_words, flags=None):
+    """Locate an unskippable in-battle speaker + subtitle dialogue box without LOG/Skip controls."""
+    flags = flags or {}
+    if any(flags.get(key) for key in ('battle', 'menu', 'home_entry', 'stars_3', 'stars_2', 'stars_0')):
+        return None
+    confident = [w for w in raw_words if w.get('score', 0) >= .7
+                 and isinstance(w.get('text'), str) and w['text'].strip()
+                 and isinstance(w.get('box'), (list, tuple)) and len(w['box']) == 4]
+    if not 2 <= len(confident) <= 6:
+        return None
+    joined = ''.join(re.sub(r'\s+', '', str(w.get('text', '')))
+                     for w in raw_words if w.get('score', 0) >= .55).upper()
+    if any(token in joined for token in _NON_DIALOGUE_TOKENS) or _STAGE_BANNER_RE.search(joined):
+        return None
+    best = None
+    for speaker in confident:
+        stext = ''.join(speaker['text'].split())
+        sx, sy, _, sh = speaker['box']
+        if not (1 <= len(stext) <= 16 and sh <= 52):
+            continue
+        if not any(c.isalpha() or '\u4e00' <= c <= '\u9fff' or c in ('?', '？') for c in stext):
+            continue
+        bottom_band = 180 <= sx <= 760 and 430 <= sy <= 565
+        avatar_band = 70 <= sx <= 520 and 40 <= sy <= 430
+        if not (bottom_band or avatar_band):
+            continue
+        for line in confident:
+            if line is speaker:
+                continue
+            ltext = ''.join(line['text'].split())
+            lx, ly, lw, lh = line['box']
+            if not (18 <= ly - sy <= 90 and abs(lx - sx) <= 220 and 120 <= lx <= 960 and lh <= 80):
+                continue
+            has_cjk = any('\u4e00' <= c <= '\u9fff' for c in ltext)
+            has_punct = any(p in ltext for p in ('…', '...', '—', '？', '！', '?', '!'))
+            if len(ltext) < 2 or not (has_cjk or has_punct):
+                continue
+            if re.fullmatch(r'[\d\s+\-*/.,:：]+', ltext):
+                continue
+            if best is None or lw > best['box'][2]:
+                best = line
+    return best
+
+
 def video_resource_prompt(words):
     body = ''.join(w.get('text', '') for w in words if w.get('score', 0) >= .65
                    and 180 <= w['box'][1] <= 420 and 200 <= w['box'][0] <= 1100)

@@ -1,5 +1,24 @@
 # 变更记录
 
+## v0.4.7
+
+### 助战替换自有低练干员与第 13 号助战位计数
+
+- `run-copilot`、`advance-stage` 和 `advance-chain` 启用 `--borrow-missing` 时，自动在执行副本中为非召唤物补齐二、三技能解锁所需的精英阶段门槛（`skill: 2 -> elite: 1`、`skill: 3 -> elite: 2`，不改动原作业文件，同时保留一技能精一干员），避免账号内尚未解锁对应技能的低练干员抢占编队而不借助战。
+- 新增 `--borrow-operator NAME`（以及可选 `--account KEY`，在清单与命令行均可用）：显式指定需强制借入助战的干员（切换 `support_unit_usage: 2`、`support_unit_name: NAME` 并将该干员要求抬高至高于自有练度），或在传入 `--account` 时自动识别唯一欠练的自有干员改走助战。
+- 编队页新增第 13 号助战卡槽识别（`support_occupied`）：输出 `formation_own_count` 与 `formation_support_occupied`，`formation_count` 计入自备与助战总人数（如 7 自备 + 1 助战报告 `formation_count: 8`，并与顶栏 `7/12` 兼容），非借人编队复用在检测到残留助战时自动重建。
+
+### EP 15/16/17 沙盘推演原生支持
+
+- `advance-stage`、`advance-chain` 和 `run-copilot` 新增 `--sandbox`、`--sandbox-lv1 auto|left|right`、`--sandbox-lv2 auto|left|right` 和 `--[no-]sandbox-skip-scored`。
+- 原生支持切入险地作战与沙盘推演、点开 `(1225, 200)` 假设选择页读取 `sandbox_assumptions` 与 LV.1/LV.2 `已得分` 状态（均已得分时默认以 `sandbox.status: "already_scored"` 直接跳过）、自动优先避开封禁部署位词条、执行副本剥离 `difficulty` 字段防止误关推演开关、识别无星级图标的 `累计推演得分` 结算为 `full_clear`，并将推演失败后直接退回地图（`after.state == "navigable_page"`）准确判定为 `failed`（非零退出码）。
+
+### 战斗内台词跳过、进程清理与 CLI 参数对齐
+
+- 修复 `16-17` 等关卡进入战斗后、部署 HUD 出现前弹出的无 `跳过`/`LOG` 按钮场内台词（如 `矿工A`）无法跳过的问题：将其识别为 `story_dialogue` 自动点击字幕，并在检测到连续对话点击时将剧情轮询间隔从 `3s` 自适应加速至 `0.35s`。
+- 通过 Windows Job Object（`kill_on_close_job`）与跨 `.venv` 启动器的前台父进程链存活监测绑定子进程生命周期（异步 `_worker` 与 `_daemon-worker` 自动豁免），提前中止外层包装脚本时即时回收底层 `maa-cli\maa.exe` 并释放设备锁。
+- `observe` 与 `verify` 统一支持互斥的 `--compact` / `--full` 输出模式参数。
+
 ## v0.4.6
 
 ### 集成战略无人值守续跑（默认 MAA 领取 + AI 自主兜底）

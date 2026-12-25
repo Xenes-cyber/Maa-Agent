@@ -131,15 +131,17 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
                                        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             claims.enter_context(leases.register_cli(process, settings))
+            claims.enter_context(leases.kill_on_close_job(process))
             capture_setup.start()
             log.attach(process.stdout)
             deadline = time.monotonic() + timeout
             reason = None
             next_tick = 0
+            caller = leases.foreground_caller()
             while process.poll() is None:
                 from ..accounts.guard import assert_clear
                 assert_clear()
-                cancelled = any(path.exists() for path in cancellations)
+                cancelled = any(path.exists() for path in cancellations) or not leases.caller_alive(caller)
                 if cancelled or time.monotonic() > deadline:
                     reason = 'cancelled' if cancelled else 'timed_out'
                     if reason == 'timed_out':
@@ -156,8 +158,8 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
                     write_json(folder / 'frames.json', {'time_base': 'executor_wall_seconds', 'frames': frames})
                     next_frame = time.monotonic() + frame_interval
                 if on_tick is not None and time.monotonic() >= next_tick:
-                    on_tick()
-                    next_tick = time.monotonic() + 3
+                    acted = bool(on_tick())
+                    next_tick = time.monotonic() + (.35 if acted else 3)
                 time.sleep(.25)
         finally:
             if process is not None:
@@ -249,12 +251,16 @@ def _preflight(settings, request, result):
         _, internal = copilot_request(request['task']['tasks'][0]['params']['filename'])
         if context.get('stage_id') and context['stage_id'] != internal:
             raise InterventionRequired('precondition_failed: stored stage ID differs from the executable Copilot')
+        sandbox = bool(context.get('sandbox')) or str(internal).endswith('#s')
         difficulty = context.get('difficulty')
-        if difficulty and before.get('difficulty') and before['difficulty'] != difficulty:
+        if sandbox and before.get('difficulty') == 'conflict':
+            raise InterventionRequired('precondition_failed: stage difficulty header readings disagree')
+        if not sandbox and difficulty and before.get('difficulty') and before['difficulty'] != difficulty:
             raise InterventionRequired('precondition_failed: stage difficulty differs from the requested mode')
         result['stage_binding'] = verify_stage_id(
             settings, context['expected_stage'], internal, before,
-            activity=context.get('activity'), stage_id=context.get('selected_stage_id'), difficulty=difficulty)
+            activity=context.get('activity'), stage_id=context.get('selected_stage_id'),
+            difficulty=difficulty, sandbox=sandbox)
         context['stage_id'] = internal
     elif context['kind'] == 'resume':
         parent = read_json(run_folder(context['parent']) / 'request.json')
@@ -307,12 +313,17 @@ def _observe_after_execution(vision, folder, result, context):
 
 
 def _finish_battle(vision, folder, result, context):
+    from ..battle.sandbox import apply_sandbox_after, is_sandbox_context
     from ..battle.workflow import confirm_proxy_save, dismiss_settlement
     after = _observe_after_execution(vision, folder, result, context)
     if after['state'] == 'auto_deploy_save_prompt' and not (
             after.get('failure_observed') or after.get('settlement_conflict')):
         after = confirm_proxy_save(vision, after, context.get('save_auto_deploy') is True, (folder / 'cancel',))
         result['after'] = _retain_frame(after, folder, 'after')
+    updated = apply_sandbox_after(after, executor=result['executor'], sandbox=is_sandbox_context(context))
+    if updated is not after:
+        after = _retain_frame(updated, folder, 'after')
+        result['after'] = after
     result['game_result'] = verdict(after, context.get('expected_kills') or 400)
     if context.get('save_auto_deploy') is True and result['executor'] == 'completed' and result['game_result'] == 'full_clear':
         result['settlement_return'] = dismiss_settlement(vision, folder, context.get('skip_story', False), save_auto_deploy=True)
@@ -350,6 +361,28 @@ def worker(run_id):
             if (folder / 'cancel').exists():
                 result.update(executor='cancelled', game_stopped=False)
                 return
+            if context.get('kind') == 'copilot' and context.get('sandbox') and not context.get('from_formation'):
+                from ..battle.sandbox import prepare_sandbox_stage
+                from ..battle.workflow import prepared_page
+                from ..device.actions import tap_text
+
+                cancellations = (folder / 'cancel',)
+                ready, sandbox_info = prepare_sandbox_stage(
+                    vision, folder, context['expected_stage'], before,
+                    lv1=context.get('sandbox_lv1', 'auto'), lv2=context.get('sandbox_lv2', 'auto'),
+                    skip_scored=context.get('sandbox_skip_scored', True), cancel_paths=cancellations,
+                )
+                result['sandbox'] = sandbox_info
+                _write_result(folder, result)
+                if sandbox_info['status'] == 'already_scored':
+                    result.update(executor='completed', exit_code=0, after=_retain_frame(ready, folder, 'after'),
+                                  game_result='full_clear', next='review_result')
+                    return
+                check_cancel(cancellations)
+                tap_text(vision, ready, '开始推演', min_x=900)
+                formation_enabled = bool(request['task']['tasks'][0]['params'].get('formation', True))
+                prepared_page(vision, folder, context.get('skip_story', False),
+                              allow_battle=not formation_enabled, detail='state')
             options = {}
             if context.get('skip_story'):
                 options['on_tick'] = lambda: vision.story_step(cancel_paths=(folder / 'cancel',))

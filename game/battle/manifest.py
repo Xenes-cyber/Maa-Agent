@@ -2,10 +2,12 @@
 from pathlib import Path
 
 from ..config import read_json
+from .sandbox import validate_sandbox_options
 
 STAGE_OPTIONS = ('practice_first', 'zero_ap', 'difficulty', 'formation', 'skip_story', 'timeout',
-                 'activity', 'stage_id', 'reuse_practice_formation', 'frame_interval', 'navigation', 'startup', 'event')
-OPT_IN_OPTIONS = ('borrow_missing', 'save_auto_deploy')
+                 'activity', 'stage_id', 'reuse_practice_formation', 'frame_interval', 'navigation', 'startup', 'event',
+                 'borrow_operator', 'account', 'sandbox_lv1', 'sandbox_lv2', 'sandbox_skip_scored')
+OPT_IN_OPTIONS = ('borrow_missing', 'save_auto_deploy', 'sandbox')
 
 
 def load_entries(source, from_stage):
@@ -31,15 +33,28 @@ def validate_entry(entry, index, options):
     if entry.get('type', 'battle') == 'battle' and (not isinstance(entry.get('file'), str) or not entry['file'].strip()):
         raise ValueError(f'Chain battle entry {index} requires a copilot file')
     for key in ('practice_first', 'zero_ap', 'formation', 'skip_story', 'reuse_practice_formation',
-                'borrow_missing', 'save_auto_deploy', 'startup'):
+                'borrow_missing', 'save_auto_deploy', 'startup', 'sandbox', 'sandbox_skip_scored'):
         value = entry.get(key, options.get(key))
         if type(value) is not bool and (value is not None or key in entry and key != 'zero_ap'):
             raise ValueError(f'{key} requires a JSON boolean')
-    borrow = entry.get('borrow_missing', options.get('borrow_missing', False))
+    for key in ('borrow_operator', 'account'):
+        value = entry.get(key, options.get(key))
+        if value is not None and (not isinstance(value, str) or not value.strip()):
+            raise ValueError(f'{key} requires a non-empty string')
+    borrow_op = entry.get('borrow_operator', options.get('borrow_operator'))
+    borrow = bool(entry.get('borrow_missing', options.get('borrow_missing', False)) or borrow_op)
     save = entry.get('save_auto_deploy', options.get('save_auto_deploy', False))
     formation = entry.get('formation', options.get('formation', True))
     if borrow and (save or not formation):
         raise ValueError('Support-assisted clearing uses automatic formation and a separate proxy-recording goal')
+    sandbox = bool(entry.get('sandbox', options.get('sandbox', False)))
+    if entry.get('type') == 'story' and sandbox:
+        raise ValueError('Story entries do not support sandbox simulation')
+    lv1 = entry.get('sandbox_lv1', options.get('sandbox_lv1', 'auto'))
+    lv2 = entry.get('sandbox_lv2', options.get('sandbox_lv2', 'auto'))
+    skip_scored = entry.get('sandbox_skip_scored', options.get('sandbox_skip_scored', True))
+    validate_sandbox_options(sandbox, 'auto' if lv1 is None else lv1, 'auto' if lv2 is None else lv2,
+                             True if skip_scored is None else skip_scored, save_auto_deploy=bool(save))
     if entry.get('navigation') is not None and not isinstance(entry['navigation'], str):
         raise ValueError('navigation requires a route filename')
 

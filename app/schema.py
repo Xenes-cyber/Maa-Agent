@@ -82,8 +82,11 @@ def _constraints(shape: Any, obj: c.Object) -> None:
         obj['allOf'].append(_when('kind', 'module', required=['module']))
     elif shape is c.StageEntry:
         obj['anyOf'] = [{'required': ['file']}, {'required': ['type'], 'properties': {'type': {'const': 'story'}}}]
-        obj['allOf'] = [_when('borrow_missing', True, properties={
-            'formation': {'const': True}, 'save_auto_deploy': {'const': False}})]
+        obj['allOf'] = [
+            _when('borrow_missing', True, properties={
+                'formation': {'const': True}, 'save_auto_deploy': {'const': False}}),
+            _when('sandbox', True, properties={'save_auto_deploy': {'const': False}}),
+        ]
         fields['frame_interval']['anyOf'] = [{'const': 0}, {'minimum': 2}]
     elif shape is c.NavigationStep:
         obj['anyOf'] = [{'properties': {'action': {'const': 'home'}}}, {'required': ['expect_state']},

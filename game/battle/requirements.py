@@ -62,6 +62,25 @@ def is_summon(spec, char, owned=()):
     return not any(training.get(field, 0) > minimum for field, minimum in defaults.items())
 
 
+def skill_unlock_elite(spec, char=None) -> int:
+    """Return the promotion phase required to unlock the operator's selected skill."""
+    skill = spec.get('skill', 1)
+    if type(skill) is not int or skill <= 1:
+        return 0
+    if is_summon(spec, char):
+        return 0
+    index = skill - 1
+    if char and not system_entity(char) and 0 <= index < len(char.get('skills') or []):
+        phase = (char['skills'][index].get('unlockCond') or {}).get('phase')
+        if isinstance(phase, str) and phase.startswith('PHASE_') and phase[-1].isdigit():
+            return int(phase[-1])
+    if skill == 2:
+        return 1
+    if skill == 3:
+        return 2
+    return 0
+
+
 def inspect_spec(spec, owned, characters):
     name = spec.get('name')
     char = characters.get(name)
@@ -102,11 +121,9 @@ def inspect_spec(spec, owned, characters):
     if char and 'skills' in char and index >= len(char['skills'] or []):
         differences.append({'field': 'skill_slot', 'required': index + 1, 'actual': len(char['skills'] or []),
                             'status': 'unknown'})
-    if char and 0 <= index < len(char.get('skills') or []):
-        phase = char['skills'][index].get('unlockCond', {}).get('phase')
-        required_elite = int(phase[-1]) if isinstance(phase, str) and phase.startswith('PHASE_') else None
-        if required_elite is not None and actual and actual.get('elite') is not None and actual['elite'] < required_elite:
-            differences.append({'field': 'skill_unlock', 'required': required_elite, 'actual': actual['elite'], 'status': 'below_requirement'})
+    required_elite = skill_unlock_elite(spec, char)
+    if required_elite > 0 and actual and actual.get('elite') is not None and actual['elite'] < required_elite:
+        differences.append({'field': 'skill_unlock', 'required': required_elite, 'actual': actual['elite'], 'status': 'below_requirement'})
     meaningful = any(type(value) is int and value > (1 if field in ('potentiality', 'potential') else 0)
                      for field, value in requirements.items())
     return {'name': name, 'owned': actual is not None,
