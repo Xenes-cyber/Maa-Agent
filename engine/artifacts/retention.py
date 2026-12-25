@@ -152,10 +152,11 @@ def _trim_cache(keep=None, max_mb=None, apply=True, protected=(), *,
                     continue
                 pair, size = [path], stat.st_size
                 if any(resolved.is_relative_to(directory) for directory in paired_dirs):
-                    sidecar = path.with_suffix('.json')
-                    if sidecar.is_file() and not sidecar.is_symlink():
-                        size += sidecar.stat().st_size
-                        pair.append(sidecar)
+                    for suffix in ('.json', '.ocr.json'):
+                        sidecar = path.with_suffix(suffix)
+                        if sidecar.is_file() and not sidecar.is_symlink():
+                            size += sidecar.stat().st_size
+                            pair.append(sidecar)
                 pictures.append((stat.st_mtime_ns, pair, size))
             except FileNotFoundError:
                 continue
@@ -278,6 +279,9 @@ def retention_scope(maa_debug_dir=None, interval=2):
 
 def retain_observation(observation, folder, name):
     """Retain task facts even after the corresponding picture ages out."""
+    from .observations import compact, full_disk_output, record_ocr_raw
+
+    folder = Path(folder)
     result = dict(observation)
     source = result.get('screenshot')
     if source and Path(source).is_file():
@@ -286,6 +290,10 @@ def retain_observation(observation, folder, name):
         if Path(source).resolve() != target.resolve():
             shutil.copy2(source, target)
         result['screenshot'] = str(target)
-    write_json(folder / f'{name}.json', result)
+    if full_disk_output():
+        write_json(folder / f'{name}.json', result)
+    else:
+        record_ocr_raw(folder, name, result)
+        write_json(folder / f'{name}.json', compact(result))
     retention_checkpoint(protected=(Path(result['screenshot']),) if result.get('screenshot') else ())
     return result

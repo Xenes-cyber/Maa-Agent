@@ -32,7 +32,8 @@ def extract_stage_codes(text):
 
 def button_candidates(words, label, *, threshold=.65):
     """Keep every box inside the game control so callers can check for overlap."""
-    aliases = {'开始行动': ('开始行动', '开始行', '行动开始'), '开始推演': ('开始推演', '开始推'),
+    aliases = {'开始行动': ('开始行动', '开始行', '行动开始', '开始作战', '开始作'),
+               '开始推演': ('开始推演', '开始推'),
                '演习': ('演习',), '开始剧情': ('开始剧情', '开始剧')}
     for word in words:
         text = re.sub(r'\s+', '', word.get('text', ''))

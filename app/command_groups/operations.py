@@ -44,9 +44,21 @@ def add_policy(sub):
     target.add_argument('--client', choices=('codex', 'claude'))
     target.add_argument('--target', type=Path)
     install.add_argument('--update', action='store_true', help='Refresh bundled files and keep extra local files')
-    policy = sub.add_parser('policy', help='Export optional Claude/Codex command approval templates')
-    policy.add_argument('operation', choices=['export'])
-    policy.add_argument('--output', required=True, type=Path)
+    policy = sub.add_parser('policy', help='Manage player hard-constraint policy or export harness approval templates')
+    policy.add_argument('operation', nargs='?', choices=['show', 'set', 'check', 'export'], default='show')
+    policy.add_argument('--output', type=Path, help='Fresh directory for policy export')
+    policy.add_argument('--file', type=Path, help='Optional strategy JSON file for policy check')
+    policy.add_argument('--auto-deploy-save', choices=['prompt', 'deny', 'allow'],
+                        help='Set Auto Deploy overwrite confirmation behavior')
+    policy.add_argument('--max-potion-expiry-days', type=int,
+                        help='Maximum allowed expiring sanity potion days (0 disables all potions)')
+    policy.add_argument('--avoid', action='append', default=[], metavar='NAMES',
+                        help='Comma-separated operator names to avoid by default')
+    policy.add_argument('--clear-avoid', action='store_true', help='Clear existing avoid_operators before applying --avoid')
+    policy.add_argument('--sanity-reminder', type=int, metavar='SANITY',
+                        help='Attach a training/farming reminder when observed sanity >= SANITY (0 disables)')
+    policy.add_argument('--high-pressure-min-elite', type=int, choices=[0, 1, 2])
+    policy.add_argument('--high-pressure-min-level', type=int)
 
 
 def add_resources(sub):
@@ -89,8 +101,15 @@ def add_job_control(sub):
     query.add_argument('run_id')
     query.add_argument('--wait', type=float, default=0, metavar='SECONDS', help='Wait for a saved status or progress change')
     query.add_argument('--observe',action='store_true',help='Attach fresh read-only game observation')
+    mode = query.add_mutually_exclusive_group()
+    mode.add_argument('--full', action='store_true', help='Re-attach raw OCR fields from ocr_raw.json')
+    mode.add_argument('--compact', action='store_true', help='Omit raw OCR fields (default)')
     cancel = sub.add_parser('cancel')
     cancel.add_argument('run_id')
+    cancel.add_argument('--exit-battle', action='store_true',
+                        help='Wait for executor termination and abandon an active battle back to the map')
+    cancel.add_argument('--expected-stage',
+                        help='With --exit-battle, reopen and verify this stage after leaving combat')
 
 
 def dispatch(args):
@@ -123,8 +142,24 @@ def dispatch(args):
         from ..operations.skills import client_directory, install
         return True, install(args.target or client_directory(args.client), args.update)
     if args.command == 'policy':
-        from ..operations.policy import export
-        return True, export(args.output)
+        from ..operations import policy as policy_mod
+        if args.operation == 'export':
+            if args.output is None:
+                raise ValueError('policy export requires --output DIR')
+            return True, policy_mod.export(args.output)
+        if args.operation == 'show':
+            return True, policy_mod.load_policy()
+        if args.operation == 'check':
+            return True, policy_mod.check_policy(args.file)
+        return True, policy_mod.update_policy(
+            auto_deploy_save=args.auto_deploy_save,
+            max_potion_expiry_days=args.max_potion_expiry_days,
+            avoid=args.avoid or None,
+            clear_avoid=args.clear_avoid,
+            sanity_reminder_threshold=args.sanity_reminder,
+            high_pressure_min_elite=args.high_pressure_min_elite,
+            high_pressure_min_level=args.high_pressure_min_level,
+        )
     if args.command == 'sync-resources':
         from ..operations.resources import sync_resources
         return True, sync_resources(Settings.load(), args.source)

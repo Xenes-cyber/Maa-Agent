@@ -113,10 +113,14 @@ def inspection_summary(result):
 
 
 def _match_candidate(candidate):
-    return {'file': candidate['file'], 'source_index': candidate['source_index'],
-            'operators': candidate['operators'], 'band': candidate['account']['band'],
-            'practice_blockers': candidate['practice_blockers'],
-            'map_checked': 'map_check' in candidate['checks'], 'replacements': candidate['replacements']}
+    out = {'file': candidate['file'], 'source_index': candidate['source_index'],
+           'operators': candidate['operators'], 'band': candidate['account']['band'],
+           'practice_blockers': candidate['practice_blockers'],
+           'map_checked': 'map_check' in candidate['checks'], 'replacements': candidate['replacements']}
+    for extra in ('recommended_borrow', 'low_training_warnings', 'group_expansions', 'training_score'):
+        if candidate.get(extra):
+            out[extra] = candidate[extra]
+    return out
 
 
 def match_summary(result):
@@ -132,6 +136,7 @@ def match_summary(result):
         if source['account']['assignment_conflicts']:
             issues['assignment_conflict'] += 1
     out = {key: result[key] for key in ('stage', 'account', 'difficulty', 'report_file', 'status', 'field_notes',
+                                       'avoid_operators', 'borrow_recommendations',
                                        'executor', 'game_result', 'error_code', 'run_id', 'next') if key in result}
     out.update(source_count=len(result['sources']), rejected_count=len(result['rejected']),
                candidates=candidates, candidate_count=len(result['candidates']),

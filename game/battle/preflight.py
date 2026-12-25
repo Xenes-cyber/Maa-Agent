@@ -3,7 +3,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..config import read_json
-from ..execution.runner import validate_frame_interval
+from ..execution.runner import validate_frame_interval, validate_stall_timeout
+from ..operations.policy import (
+    check_strategy_avoid,
+    enforce_auto_deploy_save,
+    enforce_potion_expiry,
+)
 from ..operations.resources import metadata
 from .copilot import AmbiguousStage, decode_content, operator_specs, stage_ids, validate
 from .hard_stages import field_notes
@@ -63,6 +68,9 @@ def _check_options(stage):
         if type(interval) not in (int, float):
             raise ValueError('frame_interval must be numeric')
         validate_frame_interval(interval)
+        validate_stall_timeout(options.get('stall_timeout'))
+        enforce_potion_expiry(options.get('potion_max_expiry_days'))
+        enforce_auto_deploy_save(bool(options.get('save_auto_deploy', False)))
         for key in ('activity', 'stage_id', 'event', 'borrow_operator', 'account'):
             if options.get(key) is not None and (not isinstance(options[key], str) or (key in ('borrow_operator', 'account') and not options[key].strip())):
                 raise ValueError(f'{key} requires text')
@@ -97,6 +105,19 @@ def _check_battle(stage, maps, resource_error):
         if not any(spec.get('name') == target for spec in operator_specs(stage.document)):
             stage.issue('invalid_options', f'Borrowed operator {target} is not declared in this strategy',
                         'check_manifest_options')
+    if stage.document and not stage.options.get('allow_avoid'):
+        borrow_target = (stage.options.get('borrow_operator') or '').strip() or None
+        check_doc = stage.document
+        if borrow_target:
+            check_doc = {
+                **stage.document,
+                'opers': [op for op in (stage.document.get('opers') or []) if op.get('name') != borrow_target],
+            }
+        avoid_report = check_strategy_avoid(check_doc)
+        if not avoid_report['allowed']:
+            stage.issue('policy_avoid_operator',
+                        f"Strategy uses policy-avoided operators: {avoid_report['blocked_fixed_operators'] or avoid_report['blocked_groups']}",
+                        'adapt_strategy_or_allow_avoid')
     if not maps:
         stage.issue('map_index_unavailable', resource_error or 'Map index is missing or empty', 'check_or_sync_resources')
         return

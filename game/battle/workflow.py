@@ -4,16 +4,27 @@ from pathlib import Path
 from typing import TypedDict
 from uuid import uuid4
 
+from ..artifacts.observations import write_compact_result
 from ..artifacts.retention import retain_observation, retention_scope
 from ..artifacts.timeline import failure_frame_summary
 from ..config import RUNS, write_json
 from ..device.actions import stage_button, tap_text
-from ..device.recognition.prompts import auto_deploy_save_prompt, update_banner
+from ..device.recognition.prompts import (
+    ModalDismissals,
+    auto_deploy_save_prompt,
+    update_banner,
+)
 from ..device.state import button_matches, formation_counts, stage_matches, verdict
 from ..errors import InterventionRequired, task_error
 from ..execution.cancellation import check_cancel
 from ..execution.ownership import device_lock
-from ..execution.runner import execute, process_owner, validate_frame_interval
+from ..execution.runner import (
+    execute,
+    process_owner,
+    validate_frame_interval,
+    validate_stall_timeout,
+)
+from ..operations.policy import enforce_auto_deploy_save, enforce_potion_expiry
 from .copilot import copilot_request, metadata, stage_ids
 from .formation import slot_names
 from .hard_stages import fixed_difficulty
@@ -23,11 +34,13 @@ from .progress import ChainProgress
 
 class PhaseOptions(TypedDict, total=False):
     frame_interval: float
+    stall_timeout: float | None
     progress: ChainProgress
     borrow_missing: bool
     borrow_operator: str | None
     account: str | None
     sandbox: bool
+    allow_avoid: bool
     save_auto_deploy: bool
 
 
@@ -43,7 +56,11 @@ def confirm_proxy_save(vision, observation, approved, cancel_paths=()):
         raise InterventionRequired('auto_deploy_save_not_verified: failure was observed before proxy save prompt')
     if not auto_deploy_save_prompt(observation.get('words', [])):
         raise InterventionRequired('auto_deploy_save_not_verified: inspect the current save confirmation')
+    policy_mode = enforce_auto_deploy_save(approved is True)
     if approved is not True:
+        if policy_mode == 'deny':
+            closed = dismiss_proxy_save(vision, observation, cancel_paths)
+            return {**closed, 'auto_deploy_save': 'denied_by_policy'}
         raise ProxySaveWaiting(observation)
     check_cancel(cancel_paths)
     vision.click_match({'box': [1167, 250, 25, 24], 'source': 'verified_proxy_save_layout'})
@@ -77,6 +94,8 @@ def _wait_proxy_save(vision, choice, cancel_paths):
 
 def save_auto_deploy(settings, *, cancel=False):
     from ..device.vision import Vision
+    if not cancel:
+        enforce_auto_deploy_save(True)
     folder = RUNS / uuid4().hex
     result = {'run_id': folder.name, 'executor': 'running', 'evidence_dir': str(folder),
               'context': {'kind': 'save-auto-deploy'}}
@@ -84,7 +103,7 @@ def save_auto_deploy(settings, *, cancel=False):
         result['context']['cancel'] = True
     with device_lock(settings), retention_scope(settings.data / 'debug'):
         write_json(folder / 'request.json', {'context': result['context'], 'owner': process_owner()})
-        write_json(folder / 'result.json', result)
+        write_compact_result(folder, result)
         try:
             check_cancel((folder / 'cancel',))
             vision = Vision(settings)
@@ -103,7 +122,7 @@ def save_auto_deploy(settings, *, cancel=False):
         except Exception as error:
             result.update(executor='error', **task_error(error), next='inspect_proxy_save_prompt')
         finally:
-            write_json(folder / 'result.json', result)
+            write_compact_result(folder, result)
     return result
 
 
@@ -127,7 +146,7 @@ def prepared_page(vision, folder, skip_story, allow_battle=False, detail='full',
 
 
 def dismiss_settlement(vision, folder, skip_story, timeout=60, require_transition=False, *, save_auto_deploy=False, cancel_paths=()):
-    from ..device.vision import wait
+    from ..device.vision import try_recover_non_battle, wait
     deadline = time.monotonic() + timeout
     last_click = float('-inf')
     clicks = {}
@@ -135,15 +154,19 @@ def dismiss_settlement(vision, folder, skip_story, timeout=60, require_transitio
     proxy_confirmed = False
     transitioned = not require_transition
     cancellations = (folder / 'cancel', folder.parent / 'cancel', *cancel_paths)
+    dismissals = ModalDismissals([])
     while time.monotonic() < deadline:
         check_cancel(cancellations)
         observation = vision.observe(save=False, detail='state')
         check_cancel(cancellations)
         state = observation['state']
         trace.append(state)
+        if try_recover_non_battle(vision, observation, dismissals, cancel_paths=cancellations):
+            transitioned = True
+            continue
         if state == 'auto_deploy_save_prompt':
-            confirm_proxy_save(vision, observation, save_auto_deploy, cancellations)
-            proxy_confirmed = True
+            choice = confirm_proxy_save(vision, observation, save_auto_deploy, cancellations)
+            proxy_confirmed = choice.get('auto_deploy_save') == 'confirmed'
             transitioned = True
             continue
         if state not in ('stage_ready', 'story_ready', 'navigable_page'):
@@ -258,8 +281,8 @@ def _with_failure_summary(folder, outcome):
 
 
 def run_phase(settings, vision, document, folder, timeout, formation, skip_story, frame_interval: float = 0, *,
-              borrow_missing=False, borrow_operator=None, account=None, sandbox=False,
-              save_auto_deploy=False, progress=None):
+              stall_timeout: float | None = None, borrow_missing=False, borrow_operator=None, account=None,
+              sandbox=False, allow_avoid=False, save_auto_deploy=False, progress=None):
     from .sandbox import apply_sandbox_after
 
     if borrow_operator is not None:
@@ -268,10 +291,12 @@ def run_phase(settings, vision, document, folder, timeout, formation, skip_story
         raise ValueError('Support-assisted clearing and proxy recording use separate phases')
     if sandbox and save_auto_deploy:
         raise ValueError('Sandbox simulation does not record Auto Deploy')
+    enforce_auto_deploy_save(bool(save_auto_deploy))
     folder.mkdir(parents=True, exist_ok=True)
     task, internal = copilot_request(
         folder / 'copilot.json', formation=formation, document=document,
-        borrow_missing=borrow_missing, borrow_operator=borrow_operator, account=account, sandbox=sandbox,
+        borrow_missing=borrow_missing, borrow_operator=borrow_operator, account=account,
+        sandbox=sandbox, allow_avoid=allow_avoid,
     )
     write_json(folder / 'copilot.json', task.document)
     parents = (folder.parent / 'cancel', *(progress.cancel_paths if progress else ()))
@@ -283,7 +308,7 @@ def run_phase(settings, vision, document, folder, timeout, formation, skip_story
         return False
     capture = vision.capture_battle if frame_interval else vision.capture
     result = execute(settings, task, folder, timeout, on_tick=tick, capture=capture, frame_interval=frame_interval,
-                     cancel_paths=parents)
+                     cancel_paths=parents, stall_timeout=stall_timeout)
     if result['executor'] != 'completed':
         return _with_failure_summary(folder, {**result, 'error': f'Copilot executor {result["executor"]}; inspect {folder / "cli.log"}'})
     try:
@@ -342,7 +367,7 @@ def confirm_stage_button(settings, vision, folder, page, context, text, cancel_p
     return confirm
 
 
-def _check_stage_cost(settings, before, result):
+def _check_stage_cost(settings, before, result, *, allow_expiring_potion=False):
     # The original frame in result['before'] stays intact when metadata supplies the cost.
     context = result['context']
     code, internal, zero_ap = context['expected_stage'], context['stage_id'], context['zero_ap']
@@ -361,12 +386,13 @@ def _check_stage_cost(settings, before, result):
             raise InterventionRequired('zero_ap_not_verified: explicitly confirmed zero cost is required')
     elif before.get('ap_cost') is None or before.get('sanity') is None:
         raise InterventionRequired('sanity_not_verified: inspect the stage cost and current sanity')
-    elif before['sanity'] < before['ap_cost']:
+    elif before['sanity'] < before['ap_cost'] and not allow_expiring_potion:
         raise ValueError('low_sanity: task stopped with medicine and stones disabled')
     return before, zero_ap
 
 
-def _reopen_after_practice(settings, vision, folder, context, skip_story, practice, *, cancel_paths=()):
+def _reopen_after_practice(settings, vision, folder, context, skip_story, practice, *,
+                           allow_expiring_potion=False, cancel_paths=()):
     if practice.get('game_result') != 'full_clear':
         raise ValueError('practice_not_three_stars: inspect or adapt the strategy before spending sanity')
     after = practice['after']
@@ -374,10 +400,14 @@ def _reopen_after_practice(settings, vision, folder, context, skip_story, practi
         raise InterventionRequired('practice_settlement_not_verified')
     dismiss_settlement(vision, folder / 'practice', skip_story, cancel_paths=cancel_paths)
     code, difficulty = context['expected_stage'], context['difficulty']
-    before = vision.open_stage(code, cancel_paths=(folder / 'cancel', *cancel_paths))
+    try:
+        before = vision.open_stage(code, cancel_paths=(folder / 'cancel', *cancel_paths), difficulty=difficulty)
+    except TypeError:
+        before = vision.open_stage(code, cancel_paths=(folder / 'cancel', *cancel_paths))
     verify_stage(before, code, difficulty)
     _verify_bound_stage(settings, before, context)
-    if before.get('sanity') is None or before.get('ap_cost') is None or before['sanity'] < before['ap_cost']:
+    if before.get('sanity') is None or before.get('ap_cost') is None or (
+            before['sanity'] < before['ap_cost'] and not allow_expiring_potion):
         raise ValueError('low_or_unknown_sanity_before_real: inspect the current stage')
     return before
 
@@ -398,13 +428,18 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
                   vision=None, owns_lock=False, activity=None, stage_id=None, reuse_practice_formation=False,
                   frame_interval: float = 0, navigation=None, startup=False, event=None, *, borrow_missing=False,
                   borrow_operator=None, account=None, sandbox=False, sandbox_lv1='auto', sandbox_lv2='auto',
-                  sandbox_skip_scored=True, save_auto_deploy=False,
+                  sandbox_skip_scored=True, stall_timeout: float | None = None,
+                  potion_max_expiry_days: int | None = None, allow_avoid=False, save_auto_deploy=False,
                   document=None, progress=None, folder=None):
     from ..device.vision import Vision
+    from .potions import consume_expiring_potions_and_start
     from .sandbox import prepare_sandbox_stage, validate_sandbox_options
 
     if type(borrow_missing) is not bool or type(save_auto_deploy) is not bool:
         raise ValueError('Support and proxy-save permissions require explicit booleans')
+    enforce_auto_deploy_save(save_auto_deploy)
+    checked_potion_days = enforce_potion_expiry(potion_max_expiry_days)
+    checked_stall = validate_stall_timeout(stall_timeout)
     validate_sandbox_options(sandbox, sandbox_lv1, sandbox_lv2, sandbox_skip_scored,
                              save_auto_deploy=save_auto_deploy)
     if borrow_operator is not None:
@@ -428,13 +463,14 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
                                  activity, stage_id, reuse_practice_formation, frame_interval, navigation, startup, event,
                                  borrow_missing=borrow_missing, borrow_operator=borrow_operator, account=account,
                                  sandbox=sandbox, sandbox_lv1=sandbox_lv1, sandbox_lv2=sandbox_lv2,
-                                 sandbox_skip_scored=sandbox_skip_scored, save_auto_deploy=save_auto_deploy,
-                                 document=document, progress=progress, folder=folder)
+                                 sandbox_skip_scored=sandbox_skip_scored, stall_timeout=checked_stall,
+                                 potion_max_expiry_days=checked_potion_days, allow_avoid=allow_avoid,
+                                 save_auto_deploy=save_auto_deploy, document=document, progress=progress, folder=folder)
     if vision is None:
         raise ValueError('A locked stage advance requires an active observer')
     task, internal = copilot_request(
         path, formation=formation, borrow_missing=borrow_missing, borrow_operator=borrow_operator,
-        account=account, sandbox=sandbox, document=document,
+        account=account, sandbox=sandbox, allow_avoid=allow_avoid, document=document,
     )
     folder = folder or RUNS / uuid4().hex
     run_id = folder.name
@@ -447,16 +483,24 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
         context['borrow_operator'] = borrow_operator
     if account:
         context['account'] = account
+    if checked_stall is not None:
+        context['stall_timeout'] = checked_stall
+    if checked_potion_days is not None:
+        context['potion_max_expiry_days'] = checked_potion_days
+    if allow_avoid:
+        context['allow_avoid'] = True
     if sandbox:
         context.update(sandbox=True, sandbox_lv1=sandbox_lv1, sandbox_lv2=sandbox_lv2,
                        sandbox_skip_scored=sandbox_skip_scored)
     parent_paths = progress.cancel_paths if progress else ()
     if progress:
         context['parent'] = progress.run_id
+    limits_meta: dict = ({'medicine': 'expiring_only', 'max_expiry_days': checked_potion_days, 'stone': 0}
+                         if checked_potion_days is not None else {'medicine': 0, 'stone': 0})
     write_json(folder / 'request.json', {'context': context, 'timeout': timeout, 'task': task, 'owner': process_owner()})
     result = {'run_id': run_id, 'context': context, 'executor': 'running', 'game_result': 'unknown',
-              'evidence_dir': str(folder), 'resource_limits': {'medicine': 0, 'stone': 0}}
-    write_json(folder / 'result.json', result)
+              'evidence_dir': str(folder), 'resource_limits': limits_meta}
+    write_compact_result(folder, result)
     cancellations = (folder / 'cancel', *parent_paths)
     try:
         if progress:
@@ -479,8 +523,14 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
                 if not vision.story_step(cancel_paths=cancellations):
                     break
                 time.sleep(1)
-        before = vision.open_stage(code, cancel_paths=cancellations)
+        try:
+            before = vision.open_stage(code, cancel_paths=cancellations,
+                                       difficulty=None if sandbox else difficulty)
+        except TypeError:
+            before = vision.open_stage(code, cancel_paths=cancellations)
         phase_options: PhaseOptions = {'frame_interval': frame_interval} if frame_interval else {}
+        if checked_stall is not None:
+            phase_options['stall_timeout'] = checked_stall
         if progress:
             phase_options['progress'] = progress
         if borrow_missing:
@@ -489,6 +539,8 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
             phase_options['borrow_operator'] = borrow_operator
         if account:
             phase_options['account'] = account
+        if allow_avoid:
+            phase_options['allow_avoid'] = True
         if sandbox:
             if before['state'] != 'stage_ready' or not stage_matches(code, before.get('stage_text', [])):
                 raise InterventionRequired(f'stage_not_verified: expected {code}')
@@ -503,7 +555,7 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
                 skip_scored=sandbox_skip_scored, cancel_paths=cancellations,
             )
             result['sandbox'] = sb_info
-            write_json(folder / 'result.json', result)
+            write_compact_result(folder, result)
             if sb_info['status'] == 'already_scored':
                 result.update(executor='completed', after=retain_observation(before, folder, 'after'),
                               game_result='full_clear')
@@ -525,7 +577,10 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
         if internal not in stage_ids(settings, code, activity=activity, stage_id=stage_id, observation=before, difficulty=difficulty):
             raise ValueError(f'Copilot stage {internal} differs from the selected activity/stage ID for {code}')
         result['before'] = retain_observation(before, folder, 'before')
-        before, zero_ap = _check_stage_cost(settings, before, result)
+        allow_potion = checked_potion_days is not None
+        # Practice uses drill plans (0 sanity), so check sanity strictly only when entering real directly without potion permission.
+        before, zero_ap = _check_stage_cost(settings, before, result,
+                                            allow_expiring_potion=allow_potion or bool(practice_first))
         if practice_first and not zero_ap:
             if progress:
                 progress.phase('practice')
@@ -538,24 +593,44 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
             result['practice'] = practice
             if progress:
                 progress.phase(practice_result=practice.get('game_result', 'unknown'))
-            write_json(folder / 'result.json', result)
-            if practice.get('error'):
-                result.update(executor=practice['executor'], error=practice['error'],
-                              after=practice.get('after'), game_result=practice.get('game_result', 'unknown'),
-                              next=practice.get('next', 'inspect_practice'))
-                if practice.get('failure_frame_summary') is not None:
-                    result['failure_frame_summary'] = practice['failure_frame_summary']
-                return result
-            before = _reopen_after_practice(settings, vision, folder, context, skip_story, practice, cancel_paths=parent_paths)
+            write_compact_result(folder, result)
+            if practice.get('error') or practice.get('game_result') != 'full_clear':
+                summary = practice.get('failure_frame_summary')
+                if summary is not None:
+                    result['failure_frame_summary'] = summary
+                    result['practice_diagnosis'] = {
+                        key: summary[key] for key in ('first_life_drop', 'pitfalls', 'timeline_file') if key in summary
+                    }
+                if practice.get('error'):
+                    result.update(executor=practice['executor'], error=practice['error'],
+                                  after=practice.get('after'), game_result=practice.get('game_result', 'unknown'),
+                                  next=practice.get('next', 'inspect_practice'))
+                    return result
+            before = _reopen_after_practice(settings, vision, folder, context, skip_story, practice,
+                                            allow_expiring_potion=allow_potion, cancel_paths=parent_paths)
         if progress:
             progress.phase('real')
         check_cancel(cancellations)
         before = confirm_stage_button(settings, vision, folder, before, context, '开始行动', cancellations)
-        _check_stage_cost(settings, before, result)
+        before, _ = _check_stage_cost(settings, before, result, allow_expiring_potion=allow_potion)
         check_cancel(cancellations)
-        tap_text(vision, before, '开始行动', min_x=900)
-        prepared = prepared_page(vision, folder, skip_story, allow_battle=bool(zero_ap and not formation),
-                                 detail='full' if reuse_practice_formation and formation else 'state', cancel_paths=parent_paths)
+        if not zero_ap and allow_potion and checked_potion_days is not None and before['sanity'] < before['ap_cost']:
+            after_start, potions_used = consume_expiring_potions_and_start(
+                vision, folder, code, before, max_expiry_days=checked_potion_days, cancel_paths=cancellations
+            )
+            result['potions_used'] = len(potions_used)
+            result['potion_details'] = potions_used
+            if after_start['state'] == 'formation' and not (reuse_practice_formation and formation):
+                prepared = after_start
+            else:
+                prepared = prepared_page(vision, folder, skip_story, allow_battle=bool(zero_ap and not formation),
+                                         detail='full' if reuse_practice_formation and formation else 'state',
+                                         cancel_paths=parent_paths)
+        else:
+            tap_text(vision, before, '开始行动', min_x=900)
+            prepared = prepared_page(vision, folder, skip_story, allow_battle=bool(zero_ap and not formation),
+                                     detail='full' if reuse_practice_formation and formation else 'state',
+                                     cancel_paths=parent_paths)
         real_formation = formation
         if reuse_practice_formation and result.get('practice', {}).get('game_result') == 'full_clear' and formation and not borrow_missing:
             result['formation_reuse'] = formation_reusable(task.document, prepared)
@@ -580,7 +655,7 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
         from ..artifacts.diagnostics import failure_evidence, now
         result['evidence'] = failure_evidence(settings, folder, now(), vision.capture)
     finally:
-        write_json(folder / 'result.json', result)
+        write_compact_result(folder, result)
     return result
 
 
@@ -593,7 +668,7 @@ def advance_story(settings, code, vision, skip_story=True, timeout=120, *, progr
         result['context']['parent'] = progress.run_id
     cancellations = (folder / 'cancel', *parent_paths)
     write_json(folder / 'request.json', {'context': result['context'], 'owner': process_owner()})
-    write_json(folder / 'result.json', result)
+    write_compact_result(folder, result)
     from ..artifacts.diagnostics import failure_evidence, now
     started = now()
     try:
@@ -613,7 +688,7 @@ def advance_story(settings, code, vision, skip_story=True, timeout=120, *, progr
     except Exception as error:
         result.update(executor='timed_out' if isinstance(error, TimeoutError) else 'error', **task_error(error))
         result['evidence'] = failure_evidence(settings, folder, started, vision.capture)
-    write_json(folder / 'result.json', result)
+    write_compact_result(folder, result)
     return result
 
 
@@ -653,7 +728,7 @@ def _leave_chain_stage(vision, result, options, cancel_paths):
                       **task_error(error), next='inspect_return_page')
     else:
         return True
-    write_json(Path(result['evidence_dir']) / 'result.json', result)
+    write_compact_result(Path(result['evidence_dir']), result)
     return False
 
 

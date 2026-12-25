@@ -15,7 +15,7 @@ maa-agent copilot match 4-3 --account current
 maa-agent copilot match 4-3 --file plan.json --account current --top 3
 ```
 
-- 第一条搜索 PRTS，第二条只读本地输入。两者都不会开打。看 `status`、`inspection_needed`、`candidates[].file` 和 `report_file`。
+- 第一条搜索 PRTS，第二条只读本地输入。支持 `--avoid 遥,望,W`（自动合并 `policy` 避坑名单）、`--allow-borrow`（纳入单借人方案并给出 `recommended_borrow`）和 `--pin-groups`（将 `groups` 展开锁定到 `opers`），同时标注 `low_training_warnings` 与 `group_expansions`。两者都不会开打。看 `status`、`inspection_needed`、`candidates[].file` 和 `report_file`。
 - 原人和原组优先。未知练度先用 `inspect-missing --plan plan.json --dry-run` 列出。确认游戏账号和翻页许可后才可用 `--inspect`。核对 `replacements`、`warnings` 和 `practice_blockers`。`manual_review` 不自动采用。
 - 只有用户明确要求演习，才在核实关卡准备页后加 `--practice`。默认一局，用户允许失败后再试时可加 `--attempts 2`，总计最多三局。读 `practice.attempts` 和 `game_result`。无论结果如何都不能把只演习的请求升级成实战。不会带备用干员或在战斗中补位。
 
@@ -37,13 +37,13 @@ maa-agent copilot adapt plan.json --output revised.json --replace "甲=乙:2" --
 
 ## 导航和单关
 
-在目标地图才用 `stage 4-3`。要切换页面时，下面是 `navigate 4-3 --route route.json` 的单步结构。必须按实际画面补齐通往目标地图的步骤。
+在目标地图可用 `stage 4-3`；跨主线章节、切换磨难/险地环境或刚经历重登热更时，直接用 `navigate --stage H13-4 --difficulty adverse`。要走自定义旧活动路线时，下面是 `navigate 4-3 --route route.json` 的单步结构。必须按实际画面补齐通往目标地图的步骤。
 
 ```json
 [{"action":"clickword","text":"终端","expect_state":"home","timeout":15}]
 ```
 
-确认用户要实战并允许消耗理智后，`advance-stage 4-3 plan.json --record-frames 5` 会先演习再尝试实战。看 `practice.game_result` 和 `real.game_result`，实战 `full_clear` 才报告三星。理智药、临期药、源石始终为零。助战、跳过演习和覆盖代理记录需用户明确授权。`--borrow-missing` 会自动补齐二、三技能解锁所需的精英阶段门槛；若账号持有同名但低练干员，加 `--borrow-operator 干员名`（或配合 `--account current`）强制改借助战。助战不能录制代理。编队识别同时统计 `formation_own_count` 与 `formation_support_occupied`，复用编队须核实四号队伍、无残留助战、人数和完整姓名。
+确认用户要实战并允许消耗理智后，`advance-stage 4-3 plan.json --record-frames 5 --stall-timeout 90` 会先演习再尝试实战（演习未满三星立即停止并输出 `practice_diagnosis` 对齐掉血帧与静默坑；无进展超阈值自动判 `stalled`；中断并一步弃战用 `cancel RUN_ID --exit-battle`）。看 `practice.game_result` 和 `real.game_result`，实战 `full_clear` 才报告三星。源石永久硬锁为零；理智药默认禁用，仅用户显式授权 `--potion-max-expiry-days N`（且未超 `policy` 上限、OCR 核实剩余 `<= N` 天）才喝临期药。可在 `policy set --auto-deploy-save deny --avoid 遥,望` 中固化玩家硬约束。`--borrow-missing` 会自动补齐二、三技能解锁所需的精英阶段门槛；若账号持有同名但低练干员，加 `--borrow-operator 干员名`（或配合 `--account current`）强制改借助战。助战不能录制代理。编队识别同时统计 `formation_own_count` 与 `formation_support_occupied`，复用编队须核实四号队伍、无残留助战、人数和完整姓名。
 
 终端有时间限制时给 `advance-stage` 或 `advance-chain` 加 `--background`。保留 `run_id`，用 `poll RUN_ID --wait 30` 查询，`cancel RUN_ID` 停止。`queued` 只代表提交成功。
 

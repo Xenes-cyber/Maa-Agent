@@ -10,6 +10,10 @@ def _add_borrow_and_sandbox_options(parser):
                         help='Force native support selection for this strategy operator (implies --borrow-missing)')
     parser.add_argument('--account', metavar='KEY',
                         help='Local account roster to consult when preparing support requirements')
+    parser.add_argument('--allow-avoid', action='store_true',
+                        help='Override policy avoid_operators check for this explicit execution')
+    parser.add_argument('--stall-timeout', type=float, default=None, metavar='SECONDS',
+                        help='Stop as stalled when both kills and CopilotAction make no progress for SECONDS')
     parser.add_argument('--sandbox', action='store_true',
                         help='Prepare and evaluate EP 15/16/17 Sandbox Simulation (沙盘推演)')
     parser.add_argument('--sandbox-lv1', choices=['auto', 'left', 'right'], default='auto',
@@ -62,6 +66,12 @@ def add_strategies(sub):
     match.add_argument('--inspect-limit', type=int, default=5, help='Maximum operators to inspect per match')
     match.add_argument('--top', type=int, default=3, help='Save up to 1..5 different candidate squads')
     match.add_argument('--output-dir', type=Path, help='Create a fresh subdirectory here for the report and copies')
+    match.add_argument('--avoid', action='append', default=[], metavar='NAMES',
+                       help='Comma-separated operators to exclude (merged with policy avoid_operators)')
+    match.add_argument('--allow-borrow', action='store_true',
+                       help='Also save 1-borrow candidate squads with recommended_borrow')
+    match.add_argument('--pin-groups', action='store_true',
+                       help='Flatten groups into fixed opers and rewrite action group targets in saved candidates')
     fetch = operations.add_parser('fetch')
     fetch.add_argument('id', type=int)
     fetch.add_argument('--output', type=Path)
@@ -108,6 +118,8 @@ def add_strategies(sub):
         parser.add_argument('--borrow-missing', action='store_true', help='Explicitly permit native support selection for one missing operator')
         parser.add_argument('--save-auto-deploy', action='store_true', help='Explicitly approve the visible proxy-save confirmation')
         _add_borrow_and_sandbox_options(parser)
+        parser.add_argument('--potion-max-expiry-days', type=int, default=None, metavar='DAYS',
+                            help='Use only expiring sanity potions with <= DAYS remaining (Originite Prime stays 0)')
         parser.add_argument('--skip-story', action=argparse.BooleanOptionalAction, default=True)
         parser.add_argument('--timeout', type=int, default=2400)
         parser.add_argument('--activity')
@@ -133,8 +145,11 @@ def add_navigation(sub):
     stage_intel.add_argument('--stage-id')
     stage_intel.add_argument('--game-data', type=Path)
     stage_intel.add_argument('--refresh', action='store_true')
-    navigation = sub.add_parser('navigate', help='Separate startup and inspected old-activity navigation from Copilot')
-    navigation.add_argument('stage')
+    navigation = sub.add_parser('navigate', help='Cross-chapter, difficulty-aware and inspected old-activity navigation')
+    navigation.add_argument('stage', nargs='?', help='Target stage code such as 16-16 or H13-4')
+    navigation.add_argument('--stage', dest='stage_flag', metavar='CODE', help='Target stage code (alias for positional stage)')
+    navigation.add_argument('--difficulty', choices=['standard', 'adverse'],
+                            help='Switch chapter environment / stage drawer to standard or adverse')
     navigation.add_argument('--route', type=Path)
     navigation.add_argument('--startup', action='store_true')
     navigation.add_argument('--event')
@@ -208,7 +223,11 @@ def add_exit(sub):
 def dispatch(args):
     if args.command == 'save-auto-deploy':
         from ..battle.workflow import save_auto_deploy
-        return True, save_auto_deploy(Settings.load(), cancel=getattr(args, 'cancel', False))
+        from ..operations.policy import enforce_auto_deploy_save
+        cancel = getattr(args, 'cancel', False)
+        if not cancel:
+            enforce_auto_deploy_save(True)
+        return True, save_auto_deploy(Settings.load(), cancel=cancel)
     if args.command == 'sss':
         from ..battle.sss import run_sss
         return True, run_sss(Settings.load(), args.file, args.loop_times, args.timeout)
@@ -224,7 +243,8 @@ def dispatch(args):
                            inspect=args.inspect, inspect_limit=args.inspect_limit, practice=args.practice,
                            attempts=args.attempts, timeout=args.timeout, skip_story=args.skip_story,
                            map_file=args.intel, top=args.top, page=args.page, limit=args.limit, keyword=args.keyword,
-                           activity=args.activity, stage_id=args.stage_id, difficulty=args.difficulty)
+                           activity=args.activity, stage_id=args.stage_id, difficulty=args.difficulty,
+                           avoid=args.avoid, allow_borrow=args.allow_borrow, pin_groups=args.pin_groups)
         elif args.operation == 'fetch':
             result = copilot.fetch(args.id, args.output)
         elif args.operation == 'lint':
@@ -243,6 +263,11 @@ def dispatch(args):
     if args.command in ('advance-stage', 'advance-chain'):
         from ..battle.manifest import OPT_IN_OPTIONS, STAGE_OPTIONS
         from ..battle.workflow import advance_chain, advance_stage
+        from ..execution.runner import validate_stall_timeout
+        from ..operations.policy import enforce_auto_deploy_save, enforce_potion_expiry
+        enforce_auto_deploy_save(bool(getattr(args, 'save_auto_deploy', False)))
+        enforce_potion_expiry(getattr(args, 'potion_max_expiry_days', None))
+        validate_stall_timeout(getattr(args, 'stall_timeout', None))
         options = {key: getattr(args, key) for key in STAGE_OPTIONS}
         options.update({key: True for key in OPT_IN_OPTIONS if getattr(args, key, False)})
         if args.background:
@@ -265,7 +290,14 @@ def dispatch(args):
                                   directory=args.game_data, refresh=args.refresh))
     if args.command == 'navigate':
         from ..battle.navigation import navigate
-        return True, navigate(Settings.load(), args.stage, args.route, args.startup, event=args.event)
+        if args.stage and args.stage_flag and args.stage.strip().upper() != args.stage_flag.strip().upper():
+            raise ValueError('Conflicting positional stage and --stage values')
+        target_stage = args.stage_flag or args.stage
+        if not target_stage or not target_stage.strip():
+            raise ValueError('navigate requires STAGE or --stage CODE')
+        nav_kwargs = {'difficulty': args.difficulty} if args.difficulty else {}
+        return True, navigate(Settings.load(), target_stage.strip(), args.route, args.startup,
+                              event=args.event, **nav_kwargs)
     if args.command in ('fight', 'farm'):
         from ..battle.farming import fight
         options = {'from_current_stage': True} if getattr(args, 'from_current_stage', False) else {}

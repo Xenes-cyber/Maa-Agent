@@ -98,6 +98,8 @@ def _exit_battle(args):
 
 def _run_copilot(args):
     from .battle.sandbox import validate_sandbox_options
+    from .execution.runner import validate_stall_timeout
+    from .operations.policy import enforce_auto_deploy_save
 
     borrow_operator = getattr(args, 'borrow_operator', None)
     if borrow_operator is not None:
@@ -109,6 +111,9 @@ def _run_copilot(args):
         if not account.strip():
             raise ValueError('account requires a non-empty account key')
         account = account.strip()
+    allow_avoid = bool(getattr(args, 'allow_avoid', False))
+    stall_timeout = validate_stall_timeout(getattr(args, 'stall_timeout', None))
+    enforce_auto_deploy_save(bool(args.save_auto_deploy))
     borrow_missing = bool(args.borrow_missing or borrow_operator)
     sandbox = bool(getattr(args, 'sandbox', False))
     sandbox_lv1 = getattr(args, 'sandbox_lv1', 'auto')
@@ -125,6 +130,8 @@ def _run_copilot(args):
         borrow_kwargs['account'] = account
     if sandbox:
         borrow_kwargs['sandbox'] = True
+    if allow_avoid:
+        borrow_kwargs['allow_avoid'] = True
     task, stage_id = copilot_request(args.file, formation=args.formation,
                                      borrow_missing=borrow_missing, **borrow_kwargs)
     context = {
@@ -138,6 +145,10 @@ def _run_copilot(args):
         context['borrow_operator'] = borrow_operator
     if account is not None:
         context['account'] = account
+    if allow_avoid:
+        context['allow_avoid'] = True
+    if stall_timeout is not None:
+        context['stall_timeout'] = stall_timeout
     if sandbox:
         context.update(sandbox=True, sandbox_lv1=sandbox_lv1, sandbox_lv2=sandbox_lv2,
                        sandbox_skip_scored=sandbox_skip_scored)
@@ -201,7 +212,8 @@ def _entry_command(args):
         from .operations.doctor import diagnose
         return diagnose(observe=args.observe, activity=args.activity)
     if args.command == 'poll':
-        result = poll(args.run_id, wait=args.wait)
+        poll_kwargs = {'full': True} if getattr(args, 'full', False) else {}
+        result = poll(args.run_id, wait=args.wait, **poll_kwargs)
         if args.observe:
             from .device.vision import Vision
             vision = Vision(Settings.load(), readonly=True)
@@ -210,6 +222,12 @@ def _entry_command(args):
             result['current_observation'] = public_frame(vision, current)[0]
         return result
     if args.command == 'cancel':
+        if getattr(args, 'expected_stage', None) and not getattr(args, 'exit_battle', False):
+            raise ValueError('--expected-stage requires --exit-battle')
+        if getattr(args, 'exit_battle', False):
+            result = _exit_battle(args)
+            result['cancelled_run_id'] = args.run_id
+            return result
         return request_cancel(run_folder(args.run_id))
     if args.command == 'exit-battle':
         return _exit_battle(args)

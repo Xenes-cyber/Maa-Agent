@@ -1,12 +1,20 @@
 """Store full observations and prepare their public, compact form."""
 from collections.abc import Mapping, Sequence
+from contextlib import suppress
+from pathlib import Path
 from typing import Any, NamedTuple, cast, overload
 from uuid import uuid4
 
-from ..config import write_json
+from ..config import option, read_json, write_json
 from ..contracts import Object, Observation
 from ..device.recognition import uid
 from . import retention
+
+RAW_OCR_KEYS = ('words', 'matches', 'recognized_text')
+
+
+def full_disk_output() -> bool:
+    return str(option('MAA_AGENT_FULL_OUTPUT', '')).strip().lower() in ('1', 'true')
 
 
 @overload
@@ -70,21 +78,81 @@ def protect_home(
     return public, masked_frame(image, tuple(dict.fromkeys((*boxes, *extra_masks))))
 
 
+def record_ocr_raw(folder: Path, name: str, observation: Mapping[str, Any]) -> Path | None:
+    """Persist raw OCR words/matches separately in ocr_raw.json to keep result/milestone JSON compact."""
+    raw = {k: observation[k] for k in RAW_OCR_KEYS if k in observation}
+    if not raw:
+        return None
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / 'ocr_raw.json'
+    existing: dict[str, Any] = {}
+    if target.is_file():
+        with suppress(OSError, ValueError):
+            loaded = read_json(target)
+            if isinstance(loaded, dict):
+                existing = loaded
+    existing[name] = raw
+    write_json(target, existing)
+    return target
+
+
+def write_compact_result(folder: Path, result: Mapping[str, Any]) -> None:
+    """Write structured task state to result.json while splitting nested before/after OCR to ocr_raw.json."""
+    folder = Path(folder)
+    redacted = uid.redact_diagnostics(dict(result))
+    for phase_key in ('before', 'after'):
+        frame = redacted.get(phase_key)
+        if isinstance(frame, Mapping):
+            record_ocr_raw(folder, phase_key, frame)
+    payload = redacted if full_disk_output() else compact(redacted)
+    write_json(folder / 'result.json', payload)
+
+
+def restore_ocr_raw(folder: Path, payload: dict[str, Any]) -> dict[str, Any]:
+    """Re-attach raw OCR fields from ocr_raw.json when --full inspection is requested."""
+    folder = Path(folder)
+    raw_file = folder / 'ocr_raw.json'
+    if raw_file.is_file():
+        with suppress(OSError, ValueError):
+            saved = read_json(raw_file)
+            if isinstance(saved, dict):
+                for key in ('before', 'after'):
+                    if isinstance(payload.get(key), dict) and isinstance(saved.get(key), dict):
+                        payload[key] = {**payload[key], **saved[key]}
+    for sub in ('practice', 'real'):
+        sub_dir = folder / sub
+        if isinstance(payload.get(sub), dict) and (sub_dir / 'ocr_raw.json').is_file():
+            restore_ocr_raw(sub_dir, payload[sub])
+    return payload
+
+
 def save_observation(image, result, folder, debug_dir, *, name=None):
     public, image = protect_home(result, image)
-    save_public_observation(image, public, folder, debug_dir, name=name)
+    save_public_observation(image, public, folder, debug_dir, name=name, split_raw=False)
     result['screenshot'] = public['screenshot']
     return result
 
 
-def save_public_observation(image, public, folder, debug_dir, *, name=None):
+def save_public_observation(image, public, folder, debug_dir, *, name=None, split_raw=True):
     """Write already protected pixels and their matching public OCR."""
     from PIL import Image
 
+    folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f'{name or uuid4().hex}.png'
+    stem = name or uuid4().hex
+    path = folder / f'{stem}.png'
     Image.fromarray(image[:, :, ::-1]).save(path)
     public['screenshot'] = str(path)
-    write_json(path.with_suffix('.json'), public)
+    if not split_raw or full_disk_output():
+        write_json(path.with_suffix('.json'), public)
+    else:
+        if name is not None:
+            record_ocr_raw(folder, name, public)
+        else:
+            raw = {k: public[k] for k in RAW_OCR_KEYS if k in public}
+            if raw:
+                write_json(path.with_suffix('.ocr.json'), raw)
+        write_json(path.with_suffix('.json'), compact(public))
     retention.retention_checkpoint(protected=(path,), maa_debug_dir=debug_dir)
     return public

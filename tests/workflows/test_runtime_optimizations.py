@@ -297,10 +297,12 @@ class RuntimeOptimizationTests(unittest.TestCase):
             full = vision.observe(evidence_dir=folder, name='after')
             self.assertEqual(checkpoint.call_count, 2)
             self.assertEqual(vision.recognize.call_count, 1)
+            from maa_agent.artifacts.observations import compact
             for result, call in zip((pixels, full), checkpoint.call_args_list, strict=True):
                 path = Path(result['screenshot'])
                 self.assertEqual(call.kwargs['protected'], (path,))
-                self.assertEqual(json.loads(path.with_suffix('.json').read_text(encoding='utf-8')), result)
+                self.assertEqual(json.loads(path.with_suffix('.json').read_text(encoding='utf-8')), compact(result))
+            self.assertTrue((folder / 'ocr_raw.json').is_file())
             self.assertEqual(Path(full['screenshot']), folder / 'after.png')
             self.assertEqual(pixels['observation_detail'], 'pixels')
 

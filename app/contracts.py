@@ -72,6 +72,7 @@ class PageFacts(FormationEvidence, total=False):
     sandbox_settlement: bool
     sandbox_score: int | None
     sandbox_direct_map_return: bool
+    policy_reminders: list[Object]
     currency_observations: Object
     currencies: Object
 
@@ -353,6 +354,9 @@ class StageEntry(TypedDict, total=False):
     sandbox_lv1: Literal['auto', 'left', 'right']
     sandbox_lv2: Literal['auto', 'left', 'right']
     sandbox_skip_scored: bool
+    allow_avoid: bool
+    stall_timeout: Annotated[float, ('exclusiveMinimum', 0)] | None
+    potion_max_expiry_days: Annotated[int, ('minimum', 1), ('maximum', 30)] | None
     save_auto_deploy: bool
     startup: bool
     timeout: Positive
@@ -414,10 +418,14 @@ class MatchCandidate(TypedDict):
     operators: list[Name]
     replacements: list[Object]
     practice_blockers: list[str]
-    band: NotRequired[Literal['ready', 'unchecked']]
+    band: NotRequired[Literal['ready', 'unchecked', 'borrow_candidate', 'train', 'missing']]
     map_checked: NotRequired[bool]
     checks: NotRequired[Object]
     account: NotRequired[Object]
+    recommended_borrow: NotRequired[str | None]
+    low_training_warnings: NotRequired[list[Object]]
+    group_expansions: NotRequired[list[Object]]
+    training_score: NotRequired[int]
 
 
 class StrategyMatch(TypedDict):
@@ -428,6 +436,8 @@ class StrategyMatch(TypedDict):
     status: Literal['matched', 'inspection_needed', 'no_match']
     inspection_needed: list[NeededFacts]
     candidates: Annotated[list[MatchCandidate], ('maxItems', 5)]
+    avoid_operators: NotRequired[list[Name]]
+    borrow_recommendations: NotRequired[list[Object]]
     source_count: NotRequired[int]
     rejected_count: NotRequired[int]
     truncated: NotRequired[bool]
