@@ -17,9 +17,9 @@ _COUNTS = ('steps', 'tried', 'ocr', 'waits', 'screencap_failures', 'errors', 'ta
 _EXECUTORS = ('queued', 'starting', 'running', 'completed', 'failed', 'error', 'timed_out', 'cancelled', 'stalled')
 _OUTCOMES = ('full_clear', 'partial_clear', 'failed', 'unknown', 'unverified', 'cleared', 'success', 'not_applicable')
 _KINDS = ('account-sync', 'advance-chain', 'advance-stage', 'copilot', 'copilot-practice', 'daily', 'fight',
-          'inspect-missing', 'inspect-operator',
+          'guarded-swipe', 'guarded-tap', 'inspect-missing', 'inspect-operator',
           'level-operator', 'navigation', 'reclamation', 'recovery', 'resume', 'roguelike', 'save-auto-deploy',
-          'story', 'training', 'training-batch', 'ui', 'ui-batch', 'ui-session')
+          'sss', 'story', 'training', 'training-batch', 'ui', 'ui-batch', 'ui-session')
 _ERRORS = ('bad_arguments', 'chain_preflight', 'currency_guard_stopped', 'device_busy', 'environment',
            'execution_failed', 'intervention_required', 'invalid_copilot', 'no_progress', 'not_found',
            'setup_incomplete', 'timeout', 'upstream_format')

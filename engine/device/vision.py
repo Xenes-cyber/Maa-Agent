@@ -560,6 +560,8 @@ class Vision(ReadOnlyCapture):
 
     def recover_non_battle_interrupt(self, observation, dismissals: ModalDismissals, *, cancel_paths=()) -> bool:
         """Auto-recover login expiry, title START, data sync, and daily popups outside combat."""
+        if getattr(self, 'readonly', False):
+            return False
         state = observation.get('state')
         dismissals.observe(state)
         if 'login_expired' in dismissals.actions and state in ('unknown', 'navigable_page'):
