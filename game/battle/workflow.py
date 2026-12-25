@@ -25,6 +25,9 @@ class PhaseOptions(TypedDict, total=False):
     frame_interval: float
     progress: ChainProgress
     borrow_missing: bool
+    borrow_operator: str | None
+    account: str | None
+    sandbox: bool
     save_auto_deploy: bool
 
 
@@ -192,6 +195,7 @@ def formation_reusable(document, observation):
                       and all(len(labels) == 1 for labels in cards.values()))
     selected = set(required).union(*(group & names for group in groups))
     verified = (observation['state'] == 'formation' and observation.get('formation_index') == 4
+                and not observation.get('formation_support_occupied')
                 and count_verified and cards_verified and set(required) <= names
                 and all(len(group & names) == 1 for group in groups) and len(selected) == count)
     return {'verified': verified, 'formation_index': observation.get('formation_index'),
@@ -254,18 +258,29 @@ def _with_failure_summary(folder, outcome):
 
 
 def run_phase(settings, vision, document, folder, timeout, formation, skip_story, frame_interval: float = 0, *,
-              borrow_missing=False, save_auto_deploy=False, progress=None):
+              borrow_missing=False, borrow_operator=None, account=None, sandbox=False,
+              save_auto_deploy=False, progress=None):
+    from .sandbox import apply_sandbox_after
+
+    if borrow_operator is not None:
+        borrow_missing = True
     if borrow_missing and save_auto_deploy:
         raise ValueError('Support-assisted clearing and proxy recording use separate phases')
+    if sandbox and save_auto_deploy:
+        raise ValueError('Sandbox simulation does not record Auto Deploy')
     folder.mkdir(parents=True, exist_ok=True)
-    write_json(folder / 'copilot.json', document)
-    task, _ = copilot_request(folder / 'copilot.json', formation=formation, document=document, borrow_missing=borrow_missing)
+    task, internal = copilot_request(
+        folder / 'copilot.json', formation=formation, document=document,
+        borrow_missing=borrow_missing, borrow_operator=borrow_operator, account=account, sandbox=sandbox,
+    )
+    write_json(folder / 'copilot.json', task.document)
     parents = (folder.parent / 'cancel', *(progress.cancel_paths if progress else ()))
     def tick():
         cancellations = (folder / 'cancel', *parents)
         check_cancel(cancellations)
         if skip_story:
-            vision.story_step(cancel_paths=cancellations)
+            return vision.story_step(cancel_paths=cancellations)
+        return False
     capture = vision.capture_battle if frame_interval else vision.capture
     result = execute(settings, task, folder, timeout, on_tick=tick, capture=capture, frame_interval=frame_interval,
                      cancel_paths=parents)
@@ -280,6 +295,10 @@ def run_phase(settings, vision, document, folder, timeout, formation, skip_story
     except ProxySaveWaiting as pending:
         return _with_failure_summary(folder, {**result, 'executor': 'error', 'native_executor': result['executor'], 'after': pending.observation,
                 'game_result': verdict(pending.observation), 'error': str(pending), 'next': 'save-auto-deploy'})
+    updated = apply_sandbox_after(after, executor=result['executor'],
+                                  sandbox=sandbox or str(internal).endswith('#s'))
+    if updated is not after:
+        after = retain_observation(updated, folder, 'after')
     return _with_failure_summary(folder, {**result, 'after': after, 'game_result': verdict(after)})
 
 
@@ -302,7 +321,9 @@ def verify_stage_button(page, code, difficulty, text='演习'):
 
 def _verify_bound_stage(settings, page, context):
     code, internal = context['expected_stage'], context['stage_id']
-    if internal not in stage_ids(settings, code, observation=page, stage_id=internal, difficulty=context['difficulty']):
+    sandbox = bool(context.get('sandbox')) or str(internal).endswith('#s')
+    if internal not in stage_ids(settings, code, observation=page, stage_id=internal,
+                                 difficulty=context['difficulty'], sandbox=sandbox):
         raise InterventionRequired(f'stage_id_not_verified: expected {internal} for {code}')
 
 
@@ -375,11 +396,26 @@ def _record_battle_result(result, real):
 def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
                   difficulty='standard', formation=True, skip_story=True, timeout=2400,
                   vision=None, owns_lock=False, activity=None, stage_id=None, reuse_practice_formation=False,
-                  frame_interval: float = 0, navigation=None, startup=False, event=None, *, borrow_missing=False, save_auto_deploy=False,
+                  frame_interval: float = 0, navigation=None, startup=False, event=None, *, borrow_missing=False,
+                  borrow_operator=None, account=None, sandbox=False, sandbox_lv1='auto', sandbox_lv2='auto',
+                  sandbox_skip_scored=True, save_auto_deploy=False,
                   document=None, progress=None, folder=None):
     from ..device.vision import Vision
+    from .sandbox import prepare_sandbox_stage, validate_sandbox_options
+
     if type(borrow_missing) is not bool or type(save_auto_deploy) is not bool:
         raise ValueError('Support and proxy-save permissions require explicit booleans')
+    validate_sandbox_options(sandbox, sandbox_lv1, sandbox_lv2, sandbox_skip_scored,
+                             save_auto_deploy=save_auto_deploy)
+    if borrow_operator is not None:
+        if not isinstance(borrow_operator, str) or not borrow_operator.strip():
+            raise ValueError('borrow_operator requires a non-empty operator name')
+        borrow_operator = borrow_operator.strip()
+        borrow_missing = True
+    if account is not None:
+        if not isinstance(account, str) or not account.strip():
+            raise ValueError('account requires a non-empty account key')
+        account = account.strip()
     if borrow_missing and save_auto_deploy:
         raise ValueError('Choose support-assisted clearing or auto-deploy recording as separate goals')
     if borrow_missing and not formation:
@@ -390,16 +426,30 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
             return advance_stage(settings, code, path, practice_first, zero_ap, difficulty,
                                  formation, skip_story, timeout, vision or Vision(settings), True,
                                  activity, stage_id, reuse_practice_formation, frame_interval, navigation, startup, event,
-                                 borrow_missing=borrow_missing, save_auto_deploy=save_auto_deploy, document=document,
-                                 progress=progress, folder=folder)
+                                 borrow_missing=borrow_missing, borrow_operator=borrow_operator, account=account,
+                                 sandbox=sandbox, sandbox_lv1=sandbox_lv1, sandbox_lv2=sandbox_lv2,
+                                 sandbox_skip_scored=sandbox_skip_scored, save_auto_deploy=save_auto_deploy,
+                                 document=document, progress=progress, folder=folder)
     if vision is None:
         raise ValueError('A locked stage advance requires an active observer')
-    task, internal = copilot_request(path, formation=formation, borrow_missing=borrow_missing, document=document)
+    task, internal = copilot_request(
+        path, formation=formation, borrow_missing=borrow_missing, borrow_operator=borrow_operator,
+        account=account, sandbox=sandbox, document=document,
+    )
     folder = folder or RUNS / uuid4().hex
     run_id = folder.name
+    effective_difficulty = 'adverse' if sandbox else difficulty
     context = {'kind': 'advance-stage', 'expected_stage': code, 'stage_id': internal,
-               'difficulty': difficulty, 'practice_first': practice_first, 'zero_ap': zero_ap,
+               'difficulty': effective_difficulty, 'practice_first': False if sandbox else practice_first,
+               'zero_ap': True if sandbox else zero_ap,
                'borrow_missing': borrow_missing, 'save_auto_deploy': save_auto_deploy}
+    if borrow_operator:
+        context['borrow_operator'] = borrow_operator
+    if account:
+        context['account'] = account
+    if sandbox:
+        context.update(sandbox=True, sandbox_lv1=sandbox_lv1, sandbox_lv2=sandbox_lv2,
+                       sandbox_skip_scored=sandbox_skip_scored)
     parent_paths = progress.cancel_paths if progress else ()
     if progress:
         context['parent'] = progress.run_id
@@ -430,16 +480,52 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
                     break
                 time.sleep(1)
         before = vision.open_stage(code, cancel_paths=cancellations)
-        verify_stage(before, code, difficulty)
-        if internal not in stage_ids(settings, code, activity=activity, stage_id=stage_id, observation=before, difficulty=difficulty):
-            raise ValueError(f'Copilot stage {internal} differs from the selected activity/stage ID for {code}')
-        result['before'] = retain_observation(before, folder, 'before')
-        before, zero_ap = _check_stage_cost(settings, before, result)
         phase_options: PhaseOptions = {'frame_interval': frame_interval} if frame_interval else {}
         if progress:
             phase_options['progress'] = progress
         if borrow_missing:
             phase_options['borrow_missing'] = True
+        if borrow_operator:
+            phase_options['borrow_operator'] = borrow_operator
+        if account:
+            phase_options['account'] = account
+        if sandbox:
+            if before['state'] != 'stage_ready' or not stage_matches(code, before.get('stage_text', [])):
+                raise InterventionRequired(f'stage_not_verified: expected {code}')
+            if before.get('difficulty') == 'conflict':
+                raise InterventionRequired('difficulty_not_verified: the stage header readings disagree')
+            if internal not in stage_ids(settings, code, activity=activity, stage_id=stage_id,
+                                         observation=before, difficulty='adverse', sandbox=True):
+                raise ValueError(f'Copilot stage {internal} differs from the selected activity/stage ID for {code}')
+            result['before'] = retain_observation(before, folder, 'before')
+            before, sb_info = prepare_sandbox_stage(
+                vision, folder, code, before, lv1=sandbox_lv1, lv2=sandbox_lv2,
+                skip_scored=sandbox_skip_scored, cancel_paths=cancellations,
+            )
+            result['sandbox'] = sb_info
+            write_json(folder / 'result.json', result)
+            if sb_info['status'] == 'already_scored':
+                result.update(executor='completed', after=retain_observation(before, folder, 'after'),
+                              game_result='full_clear')
+                return result
+            phase_options['sandbox'] = True
+            if progress:
+                progress.phase('real')
+            check_cancel(cancellations)
+            before = confirm_stage_button(settings, vision, folder, before, context, '开始推演', cancellations)
+            check_cancel(cancellations)
+            tap_text(vision, before, '开始推演', min_x=900)
+            prepared_page(vision, folder, skip_story, allow_battle=not formation,
+                          detail='state', cancel_paths=parent_paths)
+            real = run_phase(settings, vision, task.document, folder / 'real', timeout, formation, skip_story,
+                             **phase_options)
+            _record_battle_result(result, real)
+            return result
+        verify_stage(before, code, difficulty)
+        if internal not in stage_ids(settings, code, activity=activity, stage_id=stage_id, observation=before, difficulty=difficulty):
+            raise ValueError(f'Copilot stage {internal} differs from the selected activity/stage ID for {code}')
+        result['before'] = retain_observation(before, folder, 'before')
+        before, zero_ap = _check_stage_cost(settings, before, result)
         if practice_first and not zero_ap:
             if progress:
                 progress.phase('practice')
@@ -551,6 +637,8 @@ def _stage_cleared(result):
 
 
 def _leave_chain_stage(vision, result, options, cancel_paths):
+    if (result.get('sandbox') or {}).get('status') == 'already_scored':
+        return True
     try:
         proxy_options = {'save_auto_deploy': True} if options.get('save_auto_deploy') else {}
         dismiss_settlement(vision, Path(result['evidence_dir']), options.get('skip_story', True),

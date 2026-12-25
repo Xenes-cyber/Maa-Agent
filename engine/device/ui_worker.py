@@ -80,17 +80,19 @@ def single(settings, action, values, delay=0, timeout=60, *, recovery=False, the
         write_json(folder / 'request.json', request)
         path = folder / 'result.json'
         _clear_result(path)
-        with ProcessLog(folder / 'worker.log') as log:
+        with ExitStack() as claims, ProcessLog(folder / 'worker.log') as log:
             process = subprocess.Popen([sys.executable, '-m', 'maa_agent', '_ui-worker', str(folder)], cwd=worker_directory(),
                                        env=settings.cli_environment(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            claims.enter_context(leases.kill_on_close_job(process))
             try:
                 log.attach(process.stdout)
                 deadline = request.get('started', time.monotonic()) + timeout
                 finished, cancelled = None, False
                 result = {}
+                caller = leases.foreground_caller()
                 while process.poll() is None:
-                    cancelled = (folder / 'cancel').exists()
+                    cancelled = (folder / 'cancel').exists() or not leases.caller_alive(caller)
                     if cancelled:
                         break
                     result = _read_result(path, result)

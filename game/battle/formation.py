@@ -77,8 +77,12 @@ def slot_names(words):
 
 def empty_card(image, number):
     """Recognize a white add-cross on a neutral empty-card background."""
-    height, width = image.shape[:2]
     left, top = 110 + number % 6 * 155, (78, 368)[number // 6]
+    return _empty_card_at(image, left, top)
+
+
+def _empty_card_at(image, left, top):
+    height, width = image.shape[:2]
 
     def pixel(x, y):
         return tuple(map(int, image[round(y * height / 720), round(x * width / 1280)][:3]))
@@ -104,3 +108,28 @@ def empty_card(image, number):
             if all(max(c) - min(c) < 45 and max(c) <= min(center) - contrast for c in corners):
                 return True
     return False
+
+
+def support_occupied(image) -> bool:
+    """Detect a recruited support operator in the rightmost 13th card slot."""
+    if _empty_card_at(image, 1040, 78):
+        return False
+    height, width = image.shape[:2]
+
+    def pixel(x, y):
+        return tuple(map(int, image[round(y * height / 720), round(x * width / 1280)][:3]))
+
+    def orange(color):
+        blue, green, red = color
+        return red >= 175 and 70 <= green <= 185 and blue <= 85 and red - blue >= 110
+
+    dismiss_orange = dismiss_dark = 0
+    for x in range(1148, 1178, 2):
+        for y in range(78, 108, 2):
+            color = pixel(x, y)
+            dismiss_orange += orange(color)
+            dismiss_dark += max(color) <= 85
+    if dismiss_orange < 10 or dismiss_dark < 50:
+        return False
+    border_orange = sum(orange(pixel(x, y)) for x in (1029, 1030, 1031) for y in range(90, 270, 6))
+    return border_orange >= 10

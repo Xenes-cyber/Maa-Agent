@@ -108,7 +108,9 @@ python -m maa_agent advance-stage 17-3 data/copilots/17-3-adapted.json
 - `--no-formation`：沿用当前编队；默认自动编队使用第 4 编队。
 - `--no-skip-story`：由你处理剧情。
 - `--activity act56side` / `--stage-id act56side_01`：绑定本次活动或精确内部 ID。画面标题能唯一定位到另一关时停止；标题缺失时沿用指定的选择。
-- `--reuse-practice-formation`：同一关演习三星后，核对第 4 编队、人数与完整干员名单，再省去实战重复编队；证据待确认时重新编队，并在结果中说明原因。
+- `--reuse-practice-formation`：同一关演习三星后，核对第 4 编队、人数与完整干员名单（且无残留助战），再省去实战重复编队；证据待确认时重新编队，并在结果中说明原因。
+- `--borrow-missing` / `--borrow-operator NAME [--account KEY]`：显式允许借助战。`--borrow-missing` 会自动为二、三技能干员补齐解锁所需的精一/精二门槛（避免账号内尚未解锁该技能的低练同名干员抢位，同时保留桃金娘等一技能精一干员）；若该干员已解锁对应技能但等级或专精仍偏低，可用 `--borrow-operator 凛御银灰` 指定强制借入助战（或配合 `--account current` 自动识别唯一欠练干员）。
+- `--sandbox [--sandbox-lv1 auto|left|right] [--sandbox-lv2 auto|left|right] [--no-sandbox-skip-scored]`：原生支持 EP 15/16/17「沙盘推演」（同样适用于 `advance-chain` 清单项与 `run-copilot`）。流程会自动切入险地与沙盘推演、点开 `(1225, 200)` 假设栏检查 `已得分`（若 LV.1 与 LV.2 均已得分则默认以 `sandbox.status: already_scored` 直接跳过）、优先避开封禁部署位词条、核对 `累计推演得分` 结算为 `full_clear`，并将失败后直接退回章节地图（`after.state == navigable_page`）准确判定为 `failed`（非零退出码）。
 
 H 关没有“险地作战”切换。先核对完整 H 编号，再区分“演习”和“开始行动”。H15 至 H17 各章的第 1 至 4 关要看对应章节的沙盘推演累计计分。遇到 `sandbox_score_required` 时先核实该章解锁要求。作业匹配与连推预检中的 `field_notes` 仅提供实测经验，不代表当前账号已解锁或已通关。
 
@@ -117,10 +119,10 @@ H 关没有“险地作战”切换。先核对完整 H 编号，再区分“演
 演习结算与关间衔接使用公共返回流程：等待加载结束，处理剧情和已识别的奖励弹窗，再进入已确认的地图或关卡页。
 本版继续按场次启动 maa-cli；编队复用减少自动搜索和选人开销，长期 Core 会话留待后续单独优化。
 
-编队页支持自定义队名：通过底部选中页签的位置确认编号，结合官方 LV 卡片标记和灰底加号空位统计人数，并对卡片姓名区域补充 OCR。
-12 个卡槽中仍有待确认位置时，`formation_count` 保持未知，结果列出 `formation_unknown_slots`，继续重新编队。
-视频资源热更新提示作为独立的 `video_resource_prompt` 识别；启用剧情处理时选择延后下载，资源下载仍由用户在设置中控制。
-该处理针对已有日志确认的战前阻断点，原生等待开战的超时规则保持原样。
+编队页支持自定义队名：通过底部选中页签的位置确认编号，结合官方 LV 卡片标记和灰底加号空位统计 12 个自备位（`formation_own_count`），并同时检测最右侧第 13 张助战卡槽（`formation_support_occupied`），`formation_count` 计入自备与助战总人数（例如 7 自备 + 1 助战报告 `formation_count: 8`，且不会与顶栏 `7/12` 发生伪冲突）。
+12 个自备卡槽中仍有待确认位置时，`formation_count` 保持未知，结果列出 `formation_unknown_slots`，继续重新编队。
+视频资源热更新提示作为独立的 `video_resource_prompt` 识别；启用剧情处理时选择延后下载，资源下载仍由用户在设置中控制。无 `跳过` 与 `LOG` 按钮的战前场内台词（如 `16-17` 开场对话）也会识别为 `story_dialogue` 并自动加速点击推进。
+该处理针对已有日志确认的战前阻断点，原生等待开战的超时规则保持原样；前台子进程通过 Windows Job Object 绑定生命周期，外层包装脚本中断时底层 `maa.exe` 会一并退出。
 
 关卡导航限当前章节。返回 `game_result: full_clear` 表示结算证据确认通关；执行器结束和战斗通关分别报告。
 
@@ -249,6 +251,7 @@ python -m maa_agent sync-resources --from "E:\Game\Auto\Maa\resource"
 ## 观察与缓存
 
 ```powershell
+python -m maa_agent observe --no-save --compact
 python -m maa_agent observe --full
 python -m maa_agent observe --no-save --full
 python -m maa_agent gc

@@ -39,8 +39,6 @@ def _parser():
     parser = JSONParser(description='Evidence-based MAA tools. Outputs JSON; never uses computer-use.')
     sub = parser.add_subparsers(dest='command', required=True)
     add_entry_commands(sub)
-    sub.choices['verify'].add_argument('--no-save', action='store_true')
-    sub.choices['verify'].add_argument('--full', action='store_true')
     sub.add_parser('_worker', help=argparse.SUPPRESS).add_argument('run_id')
     for name in _FOLDER_WORKERS:
         sub.add_parser(name, help=argparse.SUPPRESS).add_argument('folder')
@@ -50,6 +48,9 @@ def _parser():
 
 def _run_worker(args):
     # Workers own their output channels. Never append the normal CLI JSON envelope.
+    if args.command in ('_worker', '_daemon-worker'):
+        from .execution import leases
+        leases.set_detached_worker(True)
     if args.command == '_worker':
         from .artifacts.retention import retention_scope
         from .execution.logio import worker_log
@@ -96,16 +97,50 @@ def _exit_battle(args):
 
 
 def _run_copilot(args):
-    if args.borrow_missing and args.save_auto_deploy:
+    from .battle.sandbox import validate_sandbox_options
+
+    borrow_operator = getattr(args, 'borrow_operator', None)
+    if borrow_operator is not None:
+        if not borrow_operator.strip():
+            raise ValueError('borrow_operator requires a non-empty operator name')
+        borrow_operator = borrow_operator.strip()
+    account = getattr(args, 'account', None)
+    if account is not None:
+        if not account.strip():
+            raise ValueError('account requires a non-empty account key')
+        account = account.strip()
+    borrow_missing = bool(args.borrow_missing or borrow_operator)
+    sandbox = bool(getattr(args, 'sandbox', False))
+    sandbox_lv1 = getattr(args, 'sandbox_lv1', 'auto')
+    sandbox_lv2 = getattr(args, 'sandbox_lv2', 'auto')
+    sandbox_skip_scored = getattr(args, 'sandbox_skip_scored', True)
+    validate_sandbox_options(sandbox, sandbox_lv1, sandbox_lv2, sandbox_skip_scored,
+                             save_auto_deploy=args.save_auto_deploy)
+    if borrow_missing and args.save_auto_deploy:
         raise ValueError('Support-assisted clearing and auto-deploy recording are separate goals')
-    task, stage_id = copilot_request(args.file, formation=args.formation, borrow_missing=args.borrow_missing)
+    borrow_kwargs = {}
+    if borrow_operator is not None:
+        borrow_kwargs['borrow_operator'] = borrow_operator
+    if account is not None:
+        borrow_kwargs['account'] = account
+    if sandbox:
+        borrow_kwargs['sandbox'] = True
+    task, stage_id = copilot_request(args.file, formation=args.formation,
+                                     borrow_missing=borrow_missing, **borrow_kwargs)
     context = {
         'kind': 'copilot', 'expected_stage': args.expected_stage, 'stage_id': stage_id,
         'from_formation': args.from_formation, 'skip_story': args.skip_story,
         'activity': args.activity, 'selected_stage_id': args.selected_stage_id, 'difficulty': args.difficulty,
-        'frame_interval': args.frame_interval, 'borrow_missing': args.borrow_missing,
+        'frame_interval': args.frame_interval, 'borrow_missing': borrow_missing,
         'save_auto_deploy': args.save_auto_deploy,
     }
+    if borrow_operator is not None:
+        context['borrow_operator'] = borrow_operator
+    if account is not None:
+        context['account'] = account
+    if sandbox:
+        context.update(sandbox=True, sandbox_lv1=sandbox_lv1, sandbox_lv2=sandbox_lv2,
+                       sandbox_skip_scored=sandbox_skip_scored)
     if args.expected_kills is not None:
         context['expected_kills'] = args.expected_kills
     return start_job(task, context, args.timeout, sync=args.sync)

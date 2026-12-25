@@ -57,15 +57,16 @@ def stage_button(observation, text):
     words = observation.get('words', [])
     # A weak or duplicate reading can reveal an overlap even when it cannot authorize a tap.
     practice = list(button_candidates(words, '演习', threshold=0))
-    start = list(button_candidates(words, '开始行动', threshold=0))
-    starts = button_matches(start, '开始行动')
+    start_label = '开始推演' if text == '开始推演' else '开始行动'
+    start = list(button_candidates(words, start_label, threshold=0))
+    starts = button_matches(start, start_label)
     error = 'practice_button_not_verified' if text == '演习' else 'start_button_not_verified'
     if len(starts) != 1 or any('演习' in ''.join(w['text'].split()) for w in start):
         raise InterventionRequired(f'{error}: show a separate Start button')
     start_x = min(w['box'][0] for w in start)
     if any(x + width >= start_x or x + width / 2 > 1080 for x, _, width, _ in (w['box'] for w in practice)):
         raise InterventionRequired(f'{error}: practice and Start controls overlap')
-    if text == '开始行动':
+    if text in ('开始行动', '开始推演'):
         return starts[0]
     targets = button_matches(practice, '演习')
     if len(targets) != 1 or ''.join(targets[0]['text'].split()) != '演习' or targets[0]['score'] < .85:
@@ -75,7 +76,7 @@ def stage_button(observation, text):
 
 def tap_text(vision, observation, text, min_x=0):
     roi = None
-    if text in ('开始行动', '演习'):
+    if text in ('开始行动', '开始推演', '演习'):
         words = [stage_button(observation, text)]
     elif text == '开始剧情':
         words = button_matches(observation.get('words', []), text)

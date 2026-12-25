@@ -5,7 +5,7 @@ import os
 import re
 import subprocess
 import sys
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from ctypes import wintypes
 from pathlib import Path
 from uuid import uuid4
@@ -31,6 +31,199 @@ def creation_time(pid):
         return values[0].dwHighDateTime * 2**32 + values[0].dwLowDateTime
     finally:
         kernel.CloseHandle(handle)
+
+
+_STILL_ACTIVE = 259
+_JOB_OBJECT_EXTENDED_LIMIT_INFO = 9
+_JOB_OBJECT_LIMIT_BREAKAWAY_OK = 0x00000800
+_JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
+_TH32CS_SNAPPROCESS = 0x00000002
+_DETACHED_WORKER = False
+_WATCHED_CALLER: tuple[tuple[int, int], ...] | None = None
+_CALLER_INITIALIZED = False
+
+
+def set_detached_worker(detached: bool = True) -> None:
+    global _DETACHED_WORKER, _WATCHED_CALLER, _CALLER_INITIALIZED
+    _DETACHED_WORKER = detached
+    _WATCHED_CALLER = None
+    _CALLER_INITIALIZED = detached
+
+
+def process_active(pid: int, expected_created: int | None = None) -> bool:
+    """Fast Win32 check that PID is still running (STILL_ACTIVE) with the same birth time."""
+    if os.name != 'nt' or not pid or pid <= 0:
+        return False
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+    kernel.GetExitCodeProcess.restype = wintypes.BOOL
+    kernel.GetProcessTimes.argtypes = (wintypes.HANDLE, *([ctypes.POINTER(wintypes.FILETIME)] * 4))
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    handle = kernel.OpenProcess(0x1000, False, pid)
+    if not handle:
+        return False
+    try:
+        code = wintypes.DWORD()
+        if not kernel.GetExitCodeProcess(handle, ctypes.byref(code)) or code.value != _STILL_ACTIVE:
+            return False
+        if expected_created is not None:
+            values = [wintypes.FILETIME() for _ in range(4)]
+            if not kernel.GetProcessTimes(handle, *(ctypes.byref(value) for value in values)):
+                return False
+            actual = values[0].dwHighDateTime * 2**32 + values[0].dwLowDateTime
+            if actual != expected_created:
+                return False
+        return True
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def _snapshot_parent(pid: int) -> tuple[int, str] | None:
+    if os.name != 'nt' or pid <= 0:
+        return None
+
+    class PROCESSENTRY32W(ctypes.Structure):
+        _fields_ = [
+            ('dwSize', wintypes.DWORD),
+            ('cntUsage', wintypes.DWORD),
+            ('th32ProcessID', wintypes.DWORD),
+            ('th32DefaultHeapID', ctypes.c_size_t),
+            ('th32ModuleID', wintypes.DWORD),
+            ('cntThreads', wintypes.DWORD),
+            ('th32ParentProcessID', wintypes.DWORD),
+            ('pcPriClassBase', wintypes.LONG),
+            ('dwFlags', wintypes.DWORD),
+            ('szExeFile', wintypes.WCHAR * 260),
+        ]
+
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.CreateToolhelp32Snapshot.argtypes = (wintypes.DWORD, wintypes.DWORD)
+    kernel.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel.Process32FirstW.argtypes = (wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W))
+    kernel.Process32FirstW.restype = wintypes.BOOL
+    kernel.Process32NextW.argtypes = (wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W))
+    kernel.Process32NextW.restype = wintypes.BOOL
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    invalid = wintypes.HANDLE(-1).value
+    snap = kernel.CreateToolhelp32Snapshot(_TH32CS_SNAPPROCESS, 0)
+    if not snap or snap == invalid:
+        return None
+    try:
+        entry = PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+        if not kernel.Process32FirstW(snap, ctypes.byref(entry)):
+            return None
+        while True:
+            if entry.th32ProcessID == pid:
+                return int(entry.th32ParentProcessID), entry.szExeFile
+            if not kernel.Process32NextW(snap, ctypes.byref(entry)):
+                return None
+    finally:
+        kernel.CloseHandle(snap)
+
+
+def foreground_caller() -> tuple[tuple[int, int], ...] | None:
+    """Record live parent chain (including venv stub's caller) for synchronous foreground commands."""
+    global _WATCHED_CALLER, _CALLER_INITIALIZED
+    if os.name != 'nt' or _DETACHED_WORKER:
+        return None
+    if _CALLER_INITIALIZED:
+        return _WATCHED_CALLER
+    _CALLER_INITIALIZED = True
+    ppid = os.getppid()
+    born = creation_time(ppid) if ppid else None
+    if not ppid or not born or not process_active(ppid, born):
+        _WATCHED_CALLER = None
+        return None
+    watched = [(ppid, born)]
+    if sys.prefix != sys.base_prefix:
+        info = _snapshot_parent(ppid)
+        if info is not None:
+            grand_pid, exe_name = info
+            if exe_name.lower() in ('python.exe', 'pythonw.exe') and grand_pid > 0:
+                grand_born = creation_time(grand_pid)
+                if grand_born and grand_born <= born and process_active(grand_pid, grand_born):
+                    watched.append((grand_pid, grand_born))
+    _WATCHED_CALLER = tuple(watched)
+    return _WATCHED_CALLER
+
+
+def caller_alive(watched: tuple[tuple[int, int], ...] | None) -> bool:
+    if not watched:
+        return True
+    return all(process_active(pid, born) for pid, born in watched)
+
+
+@contextmanager
+def kill_on_close_job(process):
+    """Bind a foreground child process to a Windows Job Object so TerminateProcess never orphans it."""
+    handle = getattr(process, '_handle', None)
+    if os.name != 'nt' or not isinstance(handle, int) or isinstance(handle, bool) or int(handle) <= 0:
+        yield
+        return
+    raw_handle = int(handle)
+
+    class JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ('PerProcessUserTimeLimit', ctypes.c_int64),
+            ('PerJobUserTimeLimit', ctypes.c_int64),
+            ('LimitFlags', wintypes.DWORD),
+            ('MinimumWorkingSetSize', ctypes.c_size_t),
+            ('MaximumWorkingSetSize', ctypes.c_size_t),
+            ('ActiveProcessLimit', wintypes.DWORD),
+            ('Affinity', ctypes.c_size_t),
+            ('PriorityClass', wintypes.DWORD),
+            ('SchedulingClass', wintypes.DWORD),
+        ]
+
+    class IO_COUNTERS(ctypes.Structure):
+        _fields_ = [
+            ('ReadOperationCount', ctypes.c_uint64),
+            ('WriteOperationCount', ctypes.c_uint64),
+            ('OtherOperationCount', ctypes.c_uint64),
+            ('ReadTransferCount', ctypes.c_uint64),
+            ('WriteTransferCount', ctypes.c_uint64),
+            ('OtherTransferCount', ctypes.c_uint64),
+        ]
+
+    class JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ('BasicLimitInformation', JOBOBJECT_BASIC_LIMIT_INFORMATION),
+            ('IoInfo', IO_COUNTERS),
+            ('ProcessMemoryLimit', ctypes.c_size_t),
+            ('JobMemoryLimit', ctypes.c_size_t),
+            ('PeakProcessMemoryUsed', ctypes.c_size_t),
+            ('PeakJobMemoryUsed', ctypes.c_size_t),
+        ]
+
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.CreateJobObjectW.argtypes = (ctypes.c_void_p, wintypes.LPCWSTR)
+    kernel.CreateJobObjectW.restype = wintypes.HANDLE
+    kernel.SetInformationJobObject.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
+    kernel.SetInformationJobObject.restype = wintypes.BOOL
+    kernel.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+    kernel.AssignProcessToJobObject.restype = wintypes.BOOL
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+
+    job = kernel.CreateJobObjectW(None, None)
+    if not job:
+        yield
+        return
+    try:
+        info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+        info.BasicLimitInformation.LimitFlags = (
+            _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | _JOB_OBJECT_LIMIT_BREAKAWAY_OK
+        )
+        if kernel.SetInformationJobObject(
+            job, _JOB_OBJECT_EXTENDED_LIMIT_INFO, ctypes.byref(info), ctypes.sizeof(info)
+        ):
+            with suppress(OSError):
+                kernel.AssignProcessToJobObject(job, wintypes.HANDLE(raw_handle))
+        yield
+    finally:
+        kernel.CloseHandle(job)
 
 
 def _directory():

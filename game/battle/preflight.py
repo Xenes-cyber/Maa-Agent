@@ -5,9 +5,10 @@ from pathlib import Path
 from ..config import read_json
 from ..execution.runner import validate_frame_interval
 from ..operations.resources import metadata
-from .copilot import AmbiguousStage, decode_content, stage_ids, validate
+from .copilot import AmbiguousStage, decode_content, operator_specs, stage_ids, validate
 from .hard_stages import field_notes
 from .manifest import entry_options, load_entries, manifest_path, validate_entry
+from .sandbox import validate_sandbox_options
 
 
 @dataclass
@@ -62,9 +63,16 @@ def _check_options(stage):
         if type(interval) not in (int, float):
             raise ValueError('frame_interval must be numeric')
         validate_frame_interval(interval)
-        for key in ('activity', 'stage_id', 'event'):
-            if options.get(key) is not None and not isinstance(options[key], str):
+        for key in ('activity', 'stage_id', 'event', 'borrow_operator', 'account'):
+            if options.get(key) is not None and (not isinstance(options[key], str) or (key in ('borrow_operator', 'account') and not options[key].strip())):
                 raise ValueError(f'{key} requires text')
+        validate_sandbox_options(
+            bool(options.get('sandbox', False)),
+            options.get('sandbox_lv1', 'auto'),
+            options.get('sandbox_lv2', 'auto'),
+            options.get('sandbox_skip_scored', True),
+            save_auto_deploy=bool(options.get('save_auto_deploy', False)),
+        )
     except (ValueError, TypeError, OverflowError) as error:
         stage.issue('invalid_options', error, 'check_manifest_options')
     if options.get('navigation'):
@@ -84,14 +92,20 @@ def _check_battle(stage, maps, resource_error):
         stage.issue('missing_copilot', error, 'check_manifest_file')
     except (OSError, ValueError, TypeError) as error:
         stage.issue('invalid_copilot', error, 'check_copilot')
+    if stage.document and (borrow_op := stage.options.get('borrow_operator')):
+        target = borrow_op.strip()
+        if not any(spec.get('name') == target for spec in operator_specs(stage.document)):
+            stage.issue('invalid_options', f'Borrowed operator {target} is not declared in this strategy',
+                        'check_manifest_options')
     if not maps:
         stage.issue('map_index_unavailable', resource_error or 'Map index is missing or empty', 'check_or_sync_resources')
         return
     if any(item['code'] == 'invalid_options' for item in stage.issues):
         return
     selection = {key: stage.options.get(key) for key in ('activity', 'stage_id', 'difficulty')}
+    sandbox = bool(stage.options.get('sandbox')) or bool(stage.document and str(stage.document.get('stage_name', '')).endswith('#s'))
     try:
-        candidates = stage_ids(None, stage.code, maps=maps, **selection)
+        candidates = stage_ids(None, stage.code, maps=maps, sandbox=sandbox, **selection)
     except AmbiguousStage as error:
         candidates = error.candidates
         stage.issue('ambiguous_stage', error, 'select_activity_or_stage_id')

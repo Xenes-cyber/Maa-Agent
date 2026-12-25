@@ -37,6 +37,8 @@ class ImageInfo(TypedDict):
 class FormationEvidence(TypedDict, total=False):
     formation_index: int | None
     formation_count: int | None
+    formation_own_count: int | None
+    formation_support_occupied: bool
     formation_index_source: str
     formation_count_source: str
     formation_tab_scores: list[float]
@@ -64,6 +66,12 @@ class PageFacts(FormationEvidence, total=False):
     sanity_extended_roi: Rectangle
     ap_cost: int | None
     difficulty: str | None
+    sandbox_mode: bool
+    sandbox_assumptions_unselected: bool
+    sandbox_assumptions: Object
+    sandbox_settlement: bool
+    sandbox_score: int | None
+    sandbox_direct_map_return: bool
     currency_observations: Object
     currencies: Object
 
@@ -329,13 +337,22 @@ class StageEntry(TypedDict, total=False):
     type: Literal['battle', 'story']
     file: Name
     navigation: str | None
-    event: str
+    event: str | None
+    activity: str | None
+    stage_id: str | None
+    difficulty: Literal['standard', 'adverse']
     practice_first: bool
     zero_ap: bool | None
     formation: bool
     skip_story: bool
     reuse_practice_formation: bool
     borrow_missing: bool
+    borrow_operator: Name | None
+    account: Name | None
+    sandbox: bool
+    sandbox_lv1: Literal['auto', 'left', 'right']
+    sandbox_lv2: Literal['auto', 'left', 'right']
+    sandbox_skip_scored: bool
     save_auto_deploy: bool
     startup: bool
     timeout: Positive

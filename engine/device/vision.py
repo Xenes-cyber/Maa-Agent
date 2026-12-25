@@ -11,7 +11,13 @@ from ..artifacts.observations import (
     public_frame,
     save_public_observation,
 )
-from ..battle.formation import card_name, cells, empty_card, tab_evidence
+from ..battle.formation import (
+    card_name,
+    cells,
+    empty_card,
+    support_occupied,
+    tab_evidence,
+)
 from ..battle.hard_stages import check_sandbox_gate
 from ..config import RUNTIME, file_lock, option
 from ..contracts import Observation, PageFacts
@@ -22,6 +28,7 @@ from .recognition.battle import unlit_star_match
 from .recognition.prompts import (
     ModalDismissals,
     defer_video_download,
+    in_battle_dialogue_target,
     story_skip_matches,
 )
 from .recognition.roguelike import FORMATION_PAGES, possible_formation
@@ -255,9 +262,12 @@ class Vision(ReadOnlyCapture):
             if evidence.get('formation_index') is None and (index := result.get('formation_index')) is not None:
                 evidence.update(formation_index=index, formation_index_source='ocr')
             count = result.get('formation_count')
+            support_matches_12 = (evidence.get('formation_support_occupied')
+                                  and count is not None and count == evidence.get('formation_own_count')
+                                  and any('/12' in w.get('text', '').replace(' ', '') for w in words if w.get('score', 0) >= .75))
             if result.get('formation_count_source') == 'conflicting_ocr_counts':
                 evidence.update(formation_count=None, formation_count_source='conflicting_ocr_counts')
-            elif count is not None and (slots := evidence.get('formation_count')) not in (None, count):
+            elif count is not None and (slots := evidence.get('formation_count')) not in (None, count) and not support_matches_12:
                 evidence = {**evidence, 'formation_count': None, 'formation_count_source': 'conflicting_slot_and_ocr_count',
                             'formation_ocr_count': count, 'formation_slot_count': slots}
             result = cast(PageFacts, {**result, **evidence})
@@ -406,7 +416,12 @@ class Vision(ReadOnlyCapture):
                 occupied.append(number)
             else:
                 unknown.append(number)
-        evidence.update(formation_count=len(occupied) if not unknown else None,
+        support = support_occupied(image)
+        own_count = len(occupied) if not unknown else None
+        total_count = own_count + int(support) if own_count is not None else None
+        evidence.update(formation_count=total_count,
+                        formation_own_count=own_count,
+                        formation_support_occupied=support,
                         formation_count_source='card_markers_and_empty_slots' if not unknown else 'unconfirmed_slots',
                         formation_occupied_slots=occupied, formation_empty_slots=empty,
                         formation_unknown_slots=unknown)
@@ -500,8 +515,10 @@ class Vision(ReadOnlyCapture):
         elif observation['state'] == 'story_dialogue':
             dialogue = [w for w in words if w.get('score', 0) >= .7
                         and w['box'][1] >= 380 and w['box'][2] >= 150]
-            if dialogue:
-                self.click_match(max(dialogue, key=lambda w: w['box'][2]))
+            target = (max(dialogue, key=lambda w: w['box'][2]) if dialogue else
+                      in_battle_dialogue_target(words, {k: bool(v) for k, v in matches.items()}))
+            if target is not None:
+                self.click_match(target)
                 return True
         return False
 
@@ -534,6 +551,10 @@ class Vision(ReadOnlyCapture):
                     raise ValueError('different_stage_open: close the stage drawer and inspect the map')
                 wait(self.controller.post_click(200, 200))
                 closed_drawer = True
+                time.sleep(1)
+                continue
+            if observation['state'] == 'sandbox_assumptions':
+                wait(self.controller.post_click(58, 45))
                 time.sleep(1)
                 continue
             if observation['state'] in ('in_battle','formation','failure','settlement','battle_report',

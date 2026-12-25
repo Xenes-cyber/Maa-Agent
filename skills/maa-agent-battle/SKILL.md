@@ -43,13 +43,17 @@ maa-agent copilot adapt plan.json --output revised.json --replace "甲=乙:2" --
 [{"action":"clickword","text":"终端","expect_state":"home","timeout":15}]
 ```
 
-确认用户要实战并允许消耗理智后，`advance-stage 4-3 plan.json --record-frames 5` 会先演习再尝试实战。看 `practice.game_result` 和 `real.game_result`，实战 `full_clear` 才报告三星。理智药、临期药、源石始终为零。助战、跳过演习和覆盖代理记录需用户明确授权。助战不能录制代理。复用编队须核实四号队伍、人数和完整姓名。
+确认用户要实战并允许消耗理智后，`advance-stage 4-3 plan.json --record-frames 5` 会先演习再尝试实战。看 `practice.game_result` 和 `real.game_result`，实战 `full_clear` 才报告三星。理智药、临期药、源石始终为零。助战、跳过演习和覆盖代理记录需用户明确授权。`--borrow-missing` 会自动补齐二、三技能解锁所需的精英阶段门槛；若账号持有同名但低练干员，加 `--borrow-operator 干员名`（或配合 `--account current`）强制改借助战。助战不能录制代理。编队识别同时统计 `formation_own_count` 与 `formation_support_occupied`，复用编队须核实四号队伍、无残留助战、人数和完整姓名。
 
 终端有时间限制时给 `advance-stage` 或 `advance-chain` 加 `--background`。保留 `run_id`，用 `poll RUN_ID --wait 30` 查询，`cancel RUN_ID` 停止。`queued` 只代表提交成功。
 
 ## 主线绝境关卡（H13 至 H17）
 
-先核对目标章节和解锁提示。可优先处理已开放的 H13、H14。H15、H16、H17 各章的第 1 至 4 关需要在**对应章节**参加「沙盘推演」累计推演计分。遇到 `sandbox_score_required` 时先查看本章分数和门槛，按用户授权安排推演，解锁后再进 H 关。不要把历史分数当成当前账号状态。
+先核对目标章节和解锁提示。可优先处理已开放的 H13、H14。H15、H16、H17 各章的第 1 至 4 关需要在**对应章节**参加「沙盘推演」累计推演计分。遇到 `sandbox_score_required` 时先查看本章分数和门槛，按用户授权用原生 `--sandbox` 安排推演（支持 `--sandbox-lv1 auto|left|right`、`--sandbox-lv2 auto|left|right`，会自动检查 `已得分` 并识别直退地图的失败结局），解锁后再进 H 关。不要把历史分数当成当前账号状态。
+
+```powershell
+maa-agent advance-stage 16-15 plan.json --sandbox --borrow-operator 凛御银灰
+```
 
 H 关不用切换「险地作战」。核对完整 H 编号、独立的「演习」和「开始行动」按钮。「首次通关」只辅助识别。长图演习可以指定每局 720 秒并跳过剧情。下例仅演习，要求关卡已打开、用户已授权且本地作业与地图匹配。
 
