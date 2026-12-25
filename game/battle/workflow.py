@@ -155,6 +155,8 @@ def dismiss_settlement(vision, folder, skip_story, timeout=60, require_transitio
     transitioned = not require_transition
     cancellations = (folder / 'cancel', folder.parent / 'cancel', *cancel_paths)
     dismissals = ModalDismissals([])
+    relogin_seen = False
+    home_confirmations = 0
     while time.monotonic() < deadline:
         check_cancel(cancellations)
         observation = vision.observe(save=False, detail='state')
@@ -163,7 +165,12 @@ def dismiss_settlement(vision, folder, skip_story, timeout=60, require_transitio
         trace.append(state)
         if try_recover_non_battle(vision, observation, dismissals, cancel_paths=cancellations):
             transitioned = True
+            if any(act in dismissals.actions for act in ('login_expired', 'login_title', 'data_sync_prompt')):
+                relogin_seen = True
+            home_confirmations = 0
             continue
+        if state != 'home':
+            home_confirmations = 0
         if state == 'auto_deploy_save_prompt':
             choice = confirm_proxy_save(vision, observation, save_auto_deploy, cancellations)
             proxy_confirmed = choice.get('auto_deploy_save') == 'confirmed'
@@ -176,6 +183,14 @@ def dismiss_settlement(vision, folder, skip_story, timeout=60, require_transitio
                 observation = {**observation, 'auto_deploy_save': 'confirmed'}
             write_json(folder / 'return.json', {'after': observation, 'states': trace})
             return observation
+        if state == 'home' and relogin_seen and transitioned:
+            home_confirmations += 1
+            if home_confirmations >= 2:
+                if proxy_confirmed:
+                    observation = {**observation, 'auto_deploy_save': 'confirmed'}
+                observation = {**observation, 'relogin_recovered': True}
+                write_json(folder / 'return.json', {'after': observation, 'states': trace})
+                return observation
         if state in ('story', 'story_confirm', 'story_dialogue', 'video_resource_prompt'):
             if not skip_story:
                 raise InterventionRequired('story_waiting_for_user: finish the story before continuing the chain')
@@ -391,8 +406,44 @@ def _check_stage_cost(settings, before, result, *, allow_expiring_potion=False):
     return before, zero_ap
 
 
+def _call_open_stage(vision, code, *, cancel_paths=(), difficulty=None):
+    if difficulty is None:
+        return vision.open_stage(code, cancel_paths=cancel_paths)
+    try:
+        return vision.open_stage(code, cancel_paths=cancel_paths, difficulty=difficulty)
+    except TypeError:
+        return vision.open_stage(code, cancel_paths=cancel_paths)
+
+
+def _open_stage_with_recovery(settings, vision, folder, code, *, cancel_paths=(),
+                              difficulty=None, navigation=None, event=None):
+    """Open stage on the current map, or re-enter its chapter/event if relogin dropped to home."""
+    try:
+        return _call_open_stage(vision, code, cancel_paths=cancel_paths, difficulty=difficulty)
+    except InterventionRequired as error:
+        if not str(error).startswith('chapter_map_not_verified:'):
+            raise
+        if navigation or event:
+            from .navigation import navigate
+            recovered = navigate(settings, code, navigation, False, event=event, difficulty=difficulty,
+                                 vision=vision, owns_lock=True, cancel_paths=cancel_paths)
+            if recovered['executor'] == 'cancelled':
+                raise InterruptedError('cancelled') from None
+            if recovered['executor'] == 'timed_out':
+                raise TimeoutError('navigation_timeout: inspect post-relogin navigation') from None
+            if recovered['executor'] != 'completed':
+                raise ValueError(recovered.get('error') or 'navigation_failed: inspect post-relogin navigation') from None
+            return recovered['after']
+        from .navigation import _select_main_chapter, parse_main_chapter
+        chapter = parse_main_chapter(code)
+        if chapter is None:
+            raise
+        _select_main_chapter(settings, vision, chapter, folder / 'chapter-recovery', cancel_paths)
+        return _call_open_stage(vision, code, cancel_paths=cancel_paths, difficulty=difficulty)
+
+
 def _reopen_after_practice(settings, vision, folder, context, skip_story, practice, *,
-                           allow_expiring_potion=False, cancel_paths=()):
+                           allow_expiring_potion=False, navigation=None, event=None, cancel_paths=()):
     if practice.get('game_result') != 'full_clear':
         raise ValueError('practice_not_three_stars: inspect or adapt the strategy before spending sanity')
     after = practice['after']
@@ -400,10 +451,11 @@ def _reopen_after_practice(settings, vision, folder, context, skip_story, practi
         raise InterventionRequired('practice_settlement_not_verified')
     dismiss_settlement(vision, folder / 'practice', skip_story, cancel_paths=cancel_paths)
     code, difficulty = context['expected_stage'], context['difficulty']
-    try:
-        before = vision.open_stage(code, cancel_paths=(folder / 'cancel', *cancel_paths), difficulty=difficulty)
-    except TypeError:
-        before = vision.open_stage(code, cancel_paths=(folder / 'cancel', *cancel_paths))
+    before = _open_stage_with_recovery(
+        settings, vision, folder, code,
+        cancel_paths=(folder / 'cancel', *cancel_paths),
+        difficulty=difficulty, navigation=navigation, event=event,
+    )
     verify_stage(before, code, difficulty)
     _verify_bound_stage(settings, before, context)
     if before.get('sanity') is None or before.get('ap_cost') is None or (
@@ -523,11 +575,11 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
                 if not vision.story_step(cancel_paths=cancellations):
                     break
                 time.sleep(1)
-        try:
-            before = vision.open_stage(code, cancel_paths=cancellations,
-                                       difficulty=None if sandbox else difficulty)
-        except TypeError:
-            before = vision.open_stage(code, cancel_paths=cancellations)
+        before = _open_stage_with_recovery(
+            settings, vision, folder, code,
+            cancel_paths=cancellations,
+            difficulty=None if sandbox else difficulty,
+        )
         phase_options: PhaseOptions = {'frame_interval': frame_interval} if frame_interval else {}
         if checked_stall is not None:
             phase_options['stall_timeout'] = checked_stall
@@ -607,7 +659,9 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
                                   next=practice.get('next', 'inspect_practice'))
                     return result
             before = _reopen_after_practice(settings, vision, folder, context, skip_story, practice,
-                                            allow_expiring_potion=allow_potion, cancel_paths=parent_paths)
+                                            allow_expiring_potion=allow_potion,
+                                            navigation=navigation, event=event,
+                                            cancel_paths=parent_paths)
         if progress:
             progress.phase('real')
         check_cancel(cancellations)
@@ -675,7 +729,7 @@ def advance_story(settings, code, vision, skip_story=True, timeout=120, *, progr
         if progress:
             progress.phase('story', run_id=folder.name)
         check_cancel(cancellations)
-        before = vision.open_stage(code, cancel_paths=cancellations)
+        before = _open_stage_with_recovery(settings, vision, folder, code, cancel_paths=cancellations)
         if before['state'] != 'story_ready' or not stage_matches(code, before.get('stage_text', [])):
             raise InterventionRequired('story_stage_not_verified')
         check_cancel(cancellations)
