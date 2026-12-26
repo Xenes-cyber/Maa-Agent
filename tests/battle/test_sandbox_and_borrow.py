@@ -7,6 +7,7 @@ from maa_agent.accounts import account as account_mod
 from maa_agent.artifacts import retention
 from maa_agent.battle import copilot, intel, workflow
 from maa_agent.battle.formation import support_occupied
+from maa_agent.battle.preflight import prepare_chain
 from maa_agent.battle.sandbox import (
     apply_sandbox_after,
     choose_assumption_side,
@@ -17,6 +18,7 @@ from maa_agent.config import read_json
 from maa_agent.device.state import interpret, verdict
 from maa_agent.device.vision import Vision
 from maa_agent.execution import runner
+from maa_agent.operations import policy
 
 from tests.regression_helpers import CliTest, chain_settings, word
 
@@ -85,6 +87,82 @@ class BorrowAndFormationSupportTests(CliTest):
         super().setUp()
         self.replace(account_mod, 'DATA', self.root / 'data')
         self.stack.enter_context(patch.object(intel, 'character_index', return_value=_CHARS))
+
+    def test_avoid_policy_applies_to_support_and_entire_chain_roster(self):
+        self.replace(policy, 'load_policy', Mock(return_value={**policy.DEFAULT_POLICY, 'avoid_operators': ['德克萨斯']}))
+        settings = chain_settings(self.root, {'main_01-07': '1-7'})
+        self.replace(workflow, 'device_lock', Mock(side_effect=AssertionError('device touched')))
+        self.stack.enter_context(patch('maa_agent.operations.resources.overview_path',
+                                      return_value=settings.resource_root() / 'Arknights-Tile-Pos/overview.json'))
+        avoided, permitted = {'name': '德克萨斯'}, {'name': '桃金娘'}
+        for fixed, members, support in [([avoided], [], '德克萨斯'), ([], [avoided, permitted], '德克萨斯'),
+                                        ([avoided, permitted], [], '桃金娘'), ([], [avoided], None)]:
+            with self.subTest(fixed=fixed, members=members, support=support):
+                plan = self.save(self.root / 'plan.json', {
+                    'stage_name': 'main_01-07', 'opers': fixed, 'actions': [{'type': 'SkillDaemon'}],
+                    'groups': [{'name': '先锋', 'opers': members}] if members else [],
+                })
+                with self.assertRaisesRegex(ValueError, 'policy_blocked'):
+                    copilot.copilot_request(plan, borrow_operator=support)
+                entry = {'stage': '1-7', 'file': plan.name}
+                if support:
+                    entry['borrow_operator'] = support
+                chain = self.save(self.root / 'chain.json', [entry])
+                status, report = self.invoke('advance-chain', chain, '--check-only')
+                self.assertNotEqual(status, 0, report)
+                self.assertIn('policy_avoid_operator', [i['code'] for i in report['stages'][0]['issues']])
+                status, report = self.invoke('advance-chain', chain, '--check-only', '--allow-avoid')
+                self.assertEqual(status, 0, report)
+
+    def test_avoid_filters_execution_copy_before_borrow_and_respects_override_in_worker(self):
+        self.replace(policy, 'load_policy', Mock(return_value={**policy.DEFAULT_POLICY, 'avoid_operators': ['德克萨斯']}))
+        members = [{'name': '德克萨斯', 'skill': 2}, {'name': '桃金娘', 'skill': 1}]
+        document = {'stage_name': 'main_01-07', 'actions': [{'type': 'SkillDaemon'}],
+                    'groups': [{'name': '先锋', 'opers': members}]}
+        plan = self.save(self.root / 'plan.json', document)
+        task, _ = copilot.copilot_request(plan, document=document, borrow_missing=True)
+        self.assertEqual(task.document['groups'][0]['opers'], [members[1]])
+        self.assertEqual(read_json(plan), document)
+        self.assertEqual(len(document['groups'][0]['opers']), 2)
+        manifest = self.save(self.root / 'manifest.json', [{'stage': '1-7', 'file': plan.name}])
+        plan_snapshot = prepare_chain(chain_settings(self.root, {'main_01-07': '1-7'}), manifest, None, {})
+        self.assertEqual(plan_snapshot.stages[0].status, 'ready')
+        self.assertEqual(plan_snapshot.stages[0].document['groups'][0]['opers'], [members[1]])
+        self.assertEqual(read_json(plan), document)
+        task, _ = copilot.copilot_request(plan, borrow_operator='德克萨斯', allow_avoid=True)
+        self.assertEqual(len(task.document['groups'][0]['opers']), 2)
+        context = {'kind': 'copilot', 'expected_stage': '1-7', 'allow_avoid': True, 'borrow_operator': '德克萨斯'}
+        before = {'state': 'stage_ready', 'stage_text': ['1-7']}
+        with patch.object(copilot, 'verify_stage_id', return_value={}):
+            runner._preflight(self.settings, {'task': task, 'context': context}, {'before': before})
+            context['allow_avoid'] = False
+            with self.assertRaisesRegex(ValueError, 'policy_blocked'):
+                runner._preflight(self.settings, {'task': task, 'context': context}, {'before': before})
+
+    def test_foreground_stage_rejects_avoided_support_before_device_claim(self):
+        policy_file = self.root / 'policy.toml'
+        policy_file.write_text('avoid_operators = ["德克萨斯"]\n', encoding='utf8')
+        self.replace(policy, 'policy_path', lambda: policy_file)
+        plan = self.save(self.root / 'one.json', {'stage_name': 'main_01-07', 'actions': [{'type': 'SkillDaemon'}],
+                                                   'opers': [{'name': '德克萨斯'}]})
+        with patch.object(workflow, 'device_lock', side_effect=AssertionError('device touched')) as lock, \
+                patch('maa_agent.config.Settings.load', return_value=self.settings):
+            status, result = self.invoke('advance-stage', '1-7', plan, '--borrow-operator', '德克萨斯')
+        lock.assert_not_called()
+        self.assertEqual(status, 2, result)
+        self.assertIn('policy_blocked', result['error'])
+
+    def test_malformed_group_member_cannot_bypass_filter_or_crash_execution(self):
+        self.replace(policy, 'load_policy', Mock(return_value={**policy.DEFAULT_POLICY, 'avoid_operators': ['德克萨斯']}))
+        members = [{'name': '德克萨斯'}, {'name': '桃金娘'}, {}]
+        document = {'stage_name': 'main_01-07', 'actions': [{'type': 'SkillDaemon'}],
+                    'groups': [{'name': '先锋', 'opers': members}]}
+        with self.assertRaisesRegex(ValueError, 'operator names'):
+            copilot.execution_document(document)
+        self.assertEqual(len(document['groups'][0]['opers']), 3)
+        report = policy.check_strategy_avoid(document, borrow_operator=' 德克萨斯 ')
+        self.assertEqual(report['blocked_borrow_operator'], '德克萨斯')
+        self.assertFalse(report['allowed'])
 
     def test_borrow_missing_adds_skill_unlock_elite_floor_without_mutating_source(self):
         plan = {

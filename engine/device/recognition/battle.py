@@ -1,6 +1,18 @@
 """Battle HUD and settlement evidence from one normalized frame. No device input."""
 import re
 
+_KILL_COUNTER = re.compile(r'(?<!\d)(\d{1,4})\s*/\s*(\d{1,4})(?!\d)')
+
+
+def kill_counter(text: str) -> tuple[int, int] | None:
+    """Find an intact current/total pair even when OCR merges an adjacent label."""
+    match = _KILL_COUNTER.search(text.replace('O', '0'))
+    if match:
+        current, total = int(match[1]), int(match[2])
+        if 0 <= current <= total and 0 < total <= 2000:
+            return current, total
+    return None
+
 
 def _has_bgr_pixels(image):
     return getattr(image, 'shape', None) == (720, 1280, 3) and hasattr(image, 'dtype')

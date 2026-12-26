@@ -19,9 +19,13 @@ from ..errors import InterventionRequired, task_error
 from ..execution.cancellation import check_cancel
 from ..execution.ownership import device_lock
 
+_ACT_TITLE = re.compile(r'(?:序幕|第?[一二三123ⅠⅡⅢ]幕|(?:ACT)?(?:I{1,3}|[ⅠⅡⅢ0-3]))?[·:：]?(觉醒|幻灭|残阳|尘世|裂变)')
+_EPISODE = re.compile(r'EP(?:ISODE)?[.:-]?(\d{1,2})')
+_ACTS = ((3, ('觉醒',)), (8, ('幻灭',)), (14, ('残阳',)), (25, ('尘世', '裂变')))
+
 
 def parse_main_chapter(code: str) -> int | None:
-    """Return main-story chapter number (0..20) for codes like 1-7, 16-16, H13-4, S3-1, TR-1."""
+    """Return main-story chapter number (0..25) for codes like 1-7, 16-16, H13-4, S3-1, TR-1."""
     cleaned = code.strip().upper()
     if re.fullmatch(r'TR-\d+', cleaned):
         return 0
@@ -34,12 +38,31 @@ def parse_main_chapter(code: str) -> int | None:
 
 def _chapter_visible_on_map(observation: Mapping[str, Any], chapter: int) -> bool:
     for w in observation.get('words', []):
-        if w.get('score', 0) < .8:
+        if w.get('score', 0) < .8 or any(label in w.get('text', '') for label in ('解锁', '通关')):
             continue
         for found in extract_stage_codes(w.get('text', '')):
             if parse_main_chapter(found) == chapter:
                 return True
     return False
+
+
+def _chapter_targets(words, chapter):
+    """Prefer an explicit EP label. A number alone is not evidence of a selector."""
+    titles = next(names for last, names in _ACTS if chapter <= last)
+    labels = [(''.join(w['text'].split()).upper(), w) for w in words if w.get('score', 0) >= .8]
+    explicit = [(int(match[1]), w) for label, w in labels if (match := _EPISODE.fullmatch(label))]
+    episodes = [w for number, w in explicit if number == chapter]
+    acts = [w for label, w in labels if (act := _ACT_TITLE.fullmatch(label)) and act[1] in titles]
+    enter = [w for label, w in labels if label == '前往章节']
+    if explicit and len(episodes) != 1:
+        # A stale or conflicting chapter label also vetoes a previous selection.
+        enter = []
+    if not explicit and (enter or any(label in ('EPISODE', 'EP', '章节选择') for label, _ in labels)):
+        episodes = [w for label, w in labels
+                    if label in (str(chapter), f'{chapter:02d}') and 120 <= w['box'][1] <= 640]
+    return (episodes[0] if len(episodes) == 1 else None,
+            acts[0] if len(acts) == 1 else None,
+            enter[0] if len(enter) == 1 else None)
 
 
 def _select_main_chapter(settings, vision, chapter: int, folder: Path, cancellations):
@@ -59,46 +82,39 @@ def _select_main_chapter(settings, vision, chapter: int, folder: Path, cancellat
     _label(vision, '主题曲', folder, cancel_paths=cancellations)
     time.sleep(.8)
 
-    ep_patterns = (f'EPISODE{chapter:02d}', f'EPISODE{chapter}', f'EP{chapter:02d}', f'{chapter:02d}')
     dismissals = ModalDismissals([])
+    switched_act = selected_episode = False
     for attempt in range(18):
         check_cancel(cancellations)
         obs = vision.observe(save=False, detail='state')
         check_cancel(cancellations)
         if try_recover_non_battle(vision, obs, dismissals, cancel_paths=cancellations):
+            switched_act = selected_episode = False
             continue
         if _chapter_visible_on_map(obs, chapter):
             return
-        words = [w for w in obs.get('words', []) if w.get('score', 0) >= .78]
-        enter = next((w for w in words if w.get('text', '').replace(' ', '') == '前往章节'), None)
-        ep_hit = None
-        for w in words:
-            norm = re.sub(r'[^A-Z0-9]', '', (w.get('text') or '').upper())
-            if norm in ep_patterns[:3] or (norm == f'{chapter:02d}' and 120 <= w['box'][1] <= 640):
-                ep_hit = w
-                break
-        if ep_hit is not None:
-            check_cancel(cancellations)
-            vision.click_match(ep_hit)
-            time.sleep(1.0)
-            after_ep = vision.observe(save=False, detail='state')
-            if _chapter_visible_on_map(after_ep, chapter):
-                return
-            go_btn = next((w for w in after_ep.get('words', [])
-                           if w.get('score', 0) >= .8 and '前往章节' in (w.get('text') or '').replace(' ', '')), None)
-            if go_btn is not None:
-                check_cancel(cancellations)
-                vision.click_match(go_btn)
-                time.sleep(1.0)
-                return
-        elif enter is not None and attempt > 0:
-            check_cancel(cancellations)
+        if obs.get('state') not in ('terminal', 'navigable_page'):
+            time.sleep(.5)
+            continue
+        episode, act, enter = _chapter_targets(obs.get('words', []), chapter)
+        check_cancel(cancellations)
+        if selected_episode and enter is not None:
             vision.click_match(enter)
             time.sleep(1.0)
             return
+        if selected_episode:
+            # Wait for the map or its entry control without repeating an uncertain tap.
+            time.sleep(.5)
+        elif episode is not None:
+            vision.click_match(episode)
+            selected_episode = True
+            time.sleep(1.0)
+        elif act is not None and not switched_act:
+            vision.click_match(act)
+            switched_act = True
+            time.sleep(.8)
         else:
             # Scroll episode list / act selector to expose earlier or later episodes.
-            check_cancel(cancellations)
             sx, ex = (980, 340) if attempt < 9 else (340, 980)
             wait(vision.controller.post_swipe(sx, 360, ex, 360, 500))
             time.sleep(.7)
@@ -221,6 +237,7 @@ def _follow_route(vision, route, folder, result, cancellations):
 
 def navigate(settings, code, route=None, startup=False, *, event=None, difficulty=None, vision=None, owns_lock=False,
              cancel_paths=(), progress=None):
+    from ..artifacts.diagnostics import failure_evidence, now
     from ..device.vision import Vision
     if difficulty is not None and difficulty not in ('standard', 'adverse'):
         raise ValueError('difficulty must be standard or adverse')
@@ -230,6 +247,7 @@ def navigate(settings, code, route=None, startup=False, *, event=None, difficult
         with device_lock(settings), retention_scope(settings.data / 'debug'):
             return navigate(settings, code, route, startup, event=event, difficulty=difficulty,
                             vision=vision or Vision(settings), owns_lock=True, cancel_paths=cancel_paths, progress=progress)
+    started = now()
     folder = RUNS / uuid4().hex
     cancellations = (folder / 'cancel', *(Path(path) for path in cancel_paths))
     phases = []
@@ -303,7 +321,6 @@ def navigate(settings, code, route=None, startup=False, *, event=None, difficult
         result.update(executor='timed_out' if isinstance(error, TimeoutError) else 'error',
                       **task_error(error), next='inspect_route_and_current_page')
         if vision is not None:
-            from ..artifacts.diagnostics import failure_evidence, now
-            result['evidence'] = failure_evidence(settings, folder, now(), vision.capture)
+            result['evidence'] = failure_evidence(settings, folder, started, vision.capture)
     write_compact_result(folder, result)
     return result

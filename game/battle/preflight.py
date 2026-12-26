@@ -10,7 +10,14 @@ from ..operations.policy import (
     enforce_potion_expiry,
 )
 from ..operations.resources import metadata
-from .copilot import AmbiguousStage, decode_content, operator_specs, stage_ids, validate
+from .copilot import (
+    AmbiguousStage,
+    decode_content,
+    filter_avoided_groups,
+    operator_specs,
+    stage_ids,
+    validate,
+)
 from .hard_stages import field_notes
 from .manifest import entry_options, load_entries, manifest_path, validate_entry
 from .sandbox import validate_sandbox_options
@@ -100,24 +107,22 @@ def _check_battle(stage, maps, resource_error):
         stage.issue('missing_copilot', error, 'check_manifest_file')
     except (OSError, ValueError, TypeError) as error:
         stage.issue('invalid_copilot', error, 'check_copilot')
-    if stage.document and (borrow_op := stage.options.get('borrow_operator')):
-        target = borrow_op.strip()
-        if not any(spec.get('name') == target for spec in operator_specs(stage.document)):
-            stage.issue('invalid_options', f'Borrowed operator {target} is not declared in this strategy',
-                        'check_manifest_options')
-    if stage.document and not stage.options.get('allow_avoid'):
-        borrow_target = (stage.options.get('borrow_operator') or '').strip() or None
-        check_doc = stage.document
-        if borrow_target:
-            check_doc = {
-                **stage.document,
-                'opers': [op for op in (stage.document.get('opers') or []) if op.get('name') != borrow_target],
-            }
-        avoid_report = check_strategy_avoid(check_doc)
+    borrow_op = stage.options.get('borrow_operator')
+    borrow_target = borrow_op.strip() if isinstance(borrow_op, str) else None
+    if stage.document and borrow_target and not any(
+            spec.get('name') == borrow_target for spec in operator_specs(stage.document)):
+        stage.issue('invalid_options', f'Borrowed operator {borrow_target} is not declared in this strategy',
+                    'check_manifest_options')
+    if stage.document and stage.options.get('allow_avoid') is not True:
+        avoid_report = check_strategy_avoid(stage.document, borrow_operator=borrow_target or None)
         if not avoid_report['allowed']:
+            violations = (avoid_report['blocked_borrow_operator'] or avoid_report['blocked_fixed_operators']
+                          or avoid_report['blocked_groups'])
             stage.issue('policy_avoid_operator',
-                        f"Strategy uses policy-avoided operators: {avoid_report['blocked_fixed_operators'] or avoid_report['blocked_groups']}",
+                        f"Strategy uses policy-avoided operators: {violations}",
                         'adapt_strategy_or_allow_avoid')
+        else:
+            filter_avoided_groups(stage.document, avoid_report)
     if not maps:
         stage.issue('map_index_unavailable', resource_error or 'Map index is missing or empty', 'check_or_sync_resources')
         return

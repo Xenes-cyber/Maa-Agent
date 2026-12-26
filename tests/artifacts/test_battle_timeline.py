@@ -42,6 +42,28 @@ class TimelineTests(CliTest):
     def review(self, *options):
         return self.invoke('review-battle-frames', self.run_id, *options)
 
+    def test_enemy_totals_12_and_13_require_top_center_ocr_rectangles(self):
+        folder = self.capture('practice', [3, 2])
+        stamp = self.start.astimezone().strftime('%Y-%m-%d %H:%M:%S.%f')
+        with (self.root / 'debug/asst.log').open('a', encoding='utf-8') as out:
+            for total in (12, 13):
+                for rect in ('[425, 18, 77, 22]', '[1050, 20, 81, 25]', '[420, 365, 80, 30]', '?'):
+                    out.write(f'[{stamp}] text: 3/{total}, rect: {rect}\n')
+        points, _, _ = timeline._scan_log_timeline_facts(folder)
+        self.assertEqual(points, [(0, 3, 12), (0, 3, 13)])
+
+    def test_capture_searches_inside_kill_label_without_matching_partial_digits(self):
+        from maa_agent.device.vision import Vision
+        vision = Mock()
+        vision.capture.side_effect = lambda path, inspect_frame: inspect_frame(object())
+        with patch('maa_agent.device.recognition.battle.battle_hud', return_value={'life_points': 3}):
+            for label, expected in [('敌人 O3 / 12 击杀', 3), ('【5/13】', 5), ('12345/40', None),
+                                    ('3/12000', None), ('15/12', None), ('0/0', None)]:
+                with self.subTest(label=label):
+                    vision.read_words.return_value = [{'text': label, 'score': .96}]
+                    hud = Vision.capture_battle(vision, self.root / 'frame.png')
+                    self.assertEqual(hud.get('kills'), expected)
+
     def test_failure_summary_prioritizes_leak_edges_and_last_frame_of_one_phase(self):
         folder = self.capture('practice', [None, 3, 3, 3, 2, 2, 2, 2, 2],
                               actions=[(3, 'Deploy', '甲'), (7.5, 'Skill', '乙'), (15, 'Retreat', '甲')])

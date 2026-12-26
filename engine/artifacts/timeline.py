@@ -10,12 +10,16 @@ from pathlib import Path
 from typing import Literal, NotRequired, TypedDict
 
 from ..config import read_json, write_json
+from ..device.recognition.battle import kill_counter
 from ..device.recognition.uid import redact_diagnostics, redact_uid_text
 from .log_reader import decode_callback, read_records, required_timestamp, timestamp
 
 _TIME_BASES = {'executor': 'executor_wall_seconds', 'battle': 'battle_seconds', 'leak': 'leak_seconds'}
 _MAX_ACTIONS = 512
-_KILL_COUNTER_RE = re.compile(r'text:\s*(\d{1,4})\s*/\s*(\d{1,4})\s*,\s*rect')
+_KILL_COUNTER_RE = re.compile(
+    r'text:\s*(\d{1,4}\s*/\s*\d{1,4})\s*,\s*rect'
+    r'(?:\s*[:=]?\s*[\[(]\s*(-?\d{1,5})\s*,\s*(-?\d{1,5})\s*,\s*(\d{1,5})\s*,\s*(\d{1,5})\s*[\])])?'
+)
 _FIX_SWIPE_RE = re.compile(
     r'fix_swipe_out_of_limit.*?start:\s*\((-?\d+),\s*(-?\d+)\)\s*,\s*end:\s*\((-?\d+),\s*(-?\d+)\)\s*,\s*adjust:\s*\((-?\d+),\s*(-?\d+)\)'
 )
@@ -274,6 +278,22 @@ def _static_kills_auto_skill_pitfalls(folder: Path) -> list[dict]:
     return []
 
 
+def log_kill_counts(line: str):
+    """Use the same OCR evidence for live stall detection and offline replay."""
+    for match in _KILL_COUNTER_RE.finditer(line):
+        counter = kill_counter(match[1])
+        if counter is None:
+            continue
+        if match[2] is not None:
+            x, y, width, height = map(int, match.groups()[1:])
+            if not (width > 0 and height > 0 and 320 <= x + width / 2 <= 800 and 0 <= y + height / 2 <= 100):
+                continue
+        elif counter[1] in (12, 13):
+            # Without a rectangle these totals are indistinguishable from squad size.
+            continue
+        yield counter
+
+
 def _scan_log_timeline_facts(folder: Path) -> tuple[list[tuple[float, int, int]], list[dict], float | None]:
     """Scan scoped execution logs once for kill-counter readings and MaaCore silent pitfalls."""
     kill_points: list[tuple[float, int, int]] = []
@@ -307,10 +327,8 @@ def _scan_log_timeline_facts(folder: Path) -> tuple[list[tuple[float, int, int]]
         act = _action(at, start, decode_callback(line, parsed))
         if act is not None:
             last_action = act
-        for km in _KILL_COUNTER_RE.finditer(line):
-            kills_val, total_val = int(km[1]), int(km[2])
-            if 0 < total_val <= 2000 and 0 <= kills_val <= total_val and total_val not in (12, 13):
-                kill_points.append((elapsed, kills_val, total_val))
+        for kills_val, total_val in log_kill_counts(line):
+            kill_points.append((elapsed, kills_val, total_val))
         if 'oper_role_analyze unknown role' in line:
             unknown_role_times.append(elapsed)
         if 'skill_ready_analyze' in line:

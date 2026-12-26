@@ -2,7 +2,11 @@
 import re
 import time
 
+from ..device.state import STAGE_CODE
 from ..device.vision import wait
+
+_QUIT_QUESTION = re.compile(r'(?:是否(?:确认)?|确定)要?放弃(?:本次|此次|当前)?(?:行动|演习|沙盘推演|推演|作战)')
+_QUIT_BUTTONS = {'放弃行动', '放弃演习', '放弃沙盘推演', '放弃推演', '放弃作战'}
 
 
 def exit_action(observation):
@@ -10,11 +14,13 @@ def exit_action(observation):
     words = [w for w in observation.get('words', []) if w.get('score', 0) >= .8]
     text = re.sub(r'\s+', '', ''.join(w['text'] for w in words))
     state = observation['state']
-    if '是否放弃行动' in text and ('返还' in text or '恢复' in text):
-        button = next((w for w in words if w['text'].replace(' ', '') == '放弃行动'
-                       and w['box'][0] > 640 and w['box'][1] > 500), None)
-        if button:
-            x, y, width, height = button['box']
+    # Practice and sandbox dialogs may omit the sanity refund explanation.
+    question = ''.join(''.join(w['text'].split()) for w in words if w['box'][1] <= 500)
+    if _QUIT_QUESTION.search(question):
+        buttons = [w for w in words if ''.join(w['text'].split()) in _QUIT_BUTTONS
+                   and w['box'][0] > 640 and w['box'][1] > 500]
+        if len(buttons) == 1:
+            x, y, width, height = buttons[0]['box']
             return 'confirm_quit', (x + width // 2, y + height // 2)
         return 'unknown', None
     paused = ('PAUSE' in text.upper() or '暂停中' in text) and any(
@@ -29,7 +35,7 @@ def exit_action(observation):
     if state in ('stage_ready', 'paradox_ready', 'home', 'terminal'):
         return 'done', None
     if state == 'navigable_page' and any(
-        re.fullmatch(r'(?:[A-Z]+\d*|\d+)-\d+', w['text']) for w in words):
+        re.fullmatch(STAGE_CODE, ''.join(w['text'].split()).upper()) for w in words):
         return 'done', None
     return 'unknown', None
 

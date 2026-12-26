@@ -16,12 +16,12 @@ COMMANDS = {
         ('schema',), ('observe',), ('verify',), ('verify-uid',), ('poll',), ('runs',), ('why',), ('review-battle-frames',),
         ('cancel',), ('daemon', 'stop'), ('daemon', 'list'), ('daemon', 'status'), ('support-bundle',),
         ('doctor',), ('copilot', 'search'), ('copilot', 'lint'), ('copilot', 'fetch'),
-        ('copilot', 'adapt'), ('copilot', 'strip'), ('guard', 'status'), ('ui', 'shot'),
+        ('copilot', 'adapt'), ('copilot', 'strip'), ('guard', 'status'), ('ui', 'shot'), ('ui', 'wait-state'),
         ('intel', 'stage'), ('intel', 'sync'), ('plan-training',), ('policy', 'show'), ('policy', 'check'),
     ],
     'prompt': [
         ('mcp',), ('setup',), ('install-skills',), ('daily',), ('fight',), ('farm',), ('sync-account',), ('home',), ('stage',),
-        ('reclamation',), ('sss',), ('save-auto-deploy',), ('runs', 'archive'), ('ui', 'click'), ('ui', 'tap'), ('ui', 'clickword'),
+        ('reclamation',), ('sss',), ('save-auto-deploy',), ('runs', 'archive'), ('ui', 'click'), ('ui', 'clickword'),
         ('ui', 'swipe'), ('ui', 'batch'), ('ui', 'session'), ('raise-operator',), ('record-operator',),
         ('inspect-missing',), ('copilot', 'match'), ('policy', 'export'), ('policy', 'set'),
         ('inspect-operator',), ('navigate',), ('resume',), ('exit-battle',), ('gc',), ('sync-resources',),
@@ -206,19 +206,22 @@ def enforce_potion_expiry(requested_days: int | None) -> int | None:
     return requested_days
 
 
-def check_strategy_avoid(document: dict[str, Any], extra_avoid: list[str] | tuple[str, ...] = ()) -> dict[str, Any]:
+def check_strategy_avoid(document: dict[str, Any], extra_avoid: list[str] | tuple[str, ...] = (), *,
+                         borrow_operator: str | None = None) -> dict[str, Any]:
     policy = load_policy()
     avoid_set = set(policy['avoid_operators']) | set(parse_operator_names(list(extra_avoid)))
-    fixed_hits = [
-        op['name'] for op in (document.get('opers') or [])
-        if isinstance(op, dict) and op.get('name') in avoid_set
-    ]
+    if borrow_operator is not None:
+        if not isinstance(borrow_operator, str) or not borrow_operator.strip():
+            raise ValueError('borrow_operator requires a non-empty operator name')
+        borrow_operator = borrow_operator.strip()
+    blocked_borrow = borrow_operator if borrow_operator in avoid_set else None
+    fixed_hits = [name for name in _operator_names(document) if name in avoid_set]
     blocked_groups = []
     filtered_groups = []
     for group in document.get('groups') or []:
         if not isinstance(group, dict):
             continue
-        members = [op.get('name') for op in (group.get('opers') or []) if isinstance(op, dict) and op.get('name')]
+        members = _operator_names(group)
         avoided_members = [m for m in members if m in avoid_set]
         if avoided_members:
             if len(avoided_members) == len(members):
@@ -229,19 +232,28 @@ def check_strategy_avoid(document: dict[str, Any], extra_avoid: list[str] | tupl
     return {
         'avoid_operators': sorted(avoid_set),
         'blocked_fixed_operators': fixed_hits,
+        'blocked_borrow_operator': blocked_borrow,
         'blocked_groups': blocked_groups,
         'filtered_groups': filtered_groups,
-        'allowed': not fixed_hits and not blocked_groups,
+        'allowed': not fixed_hits and not blocked_groups and not blocked_borrow,
     }
 
 
+def _operator_names(container: dict[str, Any]) -> list[str]:
+    return [op['name'].strip() for op in container.get('opers') or []
+            if isinstance(op, dict) and isinstance(op.get('name'), str) and op['name'].strip()]
+
+
 def enforce_strategy_policy(document: dict[str, Any], *, allow_avoid: bool = False,
+                            borrow_operator: str | None = None,
                             extra_avoid: list[str] | tuple[str, ...] = ()) -> dict[str, Any]:
-    report = check_strategy_avoid(document, extra_avoid=extra_avoid)
+    report = check_strategy_avoid(document, extra_avoid=extra_avoid, borrow_operator=borrow_operator)
     if not allow_avoid and not report['allowed']:
         reasons = []
         if report['blocked_fixed_operators']:
             reasons.append(f"fixed operators {report['blocked_fixed_operators']}")
+        if report['blocked_borrow_operator']:
+            reasons.append(f"borrowed operator {report['blocked_borrow_operator']}")
         if report['blocked_groups']:
             reasons.append(f"groups with only avoided operators {[g['group'] for g in report['blocked_groups']]}")
         raise ValueError(f"policy_blocked: strategy uses avoided {', '.join(reasons)}; "

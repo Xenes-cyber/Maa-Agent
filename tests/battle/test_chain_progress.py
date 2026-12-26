@@ -1,6 +1,9 @@
+import os
+from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock, patch
 
-from maa_agent.battle import workflow
+from maa_agent.artifacts import diagnostics
+from maa_agent.battle import navigation, workflow
 from maa_agent.execution import runner, runs
 
 from tests.regression_helpers import CliTest, chain_settings, word
@@ -87,6 +90,53 @@ class ChainProgressTests(CliTest):
         self.assertEqual(final['stages'][0]['practice_result'], 'full_clear')
         self.assertEqual([s['phase'] for s in final['stages'][0]['phases']],
                          ['opening', 'practice', 'practice_settlement', 'real', 'settlement', 'return'])
+
+    def test_failure_evidence_includes_mid_run_shots_and_excludes_earlier_ones(self):
+        self.replace(navigation, 'RUNS', self.root / 'runs')
+        self.battle()
+        start = datetime(2026, 12, 1, tzinfo=UTC)
+        debug = self.settings.data / 'debug'
+        debug.mkdir(parents=True)
+        for name, delta in [('old', -5), ('current', 5)]:
+            path = debug / f'{name}_raw.png'
+            path.touch()
+            os.utime(path, (start.timestamp() + delta,) * 2)
+        self.vision.capture.return_value = {'path': 'failure.png'}
+        self.vision.observe.return_value = {'state': 'navigable_page', 'words': [word('1-1')]}
+        with patch.object(diagnostics, 'now') as clock:
+            def failed_open(*args, **kwargs):
+                clock.return_value = (start + timedelta(seconds=10)).isoformat()
+                raise RuntimeError('failed after navigating')
+            self.vision.open_stage.side_effect = failed_open
+            for operation, args in [(navigation.navigate, ()), (workflow.advance_stage, (self.root / 'one.json',))]:
+                with self.subTest(operation=operation.__name__):
+                    self.vision.story_step.return_value = False
+                    clock.return_value = start.isoformat()
+                    result = operation(self.settings, '1-1', *args, vision=self.vision, owns_lock=True)
+                    self.assertEqual(result['executor'], 'error')
+                    self.assertEqual([s['path'] for s in result['evidence']['maa_shots']],
+                                     [str(debug / 'current_raw.png')])
+
+    def test_failed_practice_without_frames_keeps_result_and_actions_on_child_and_chain(self):
+        manifest = self.battle()
+        actions = [{'action': 'Deploy', 'target': '甲', 'elapsed_seconds': 3}]
+        for summary in [None, {'frames_total': 0, 'recent_actions': actions}]:
+            with self.subTest(summary=summary):
+                self.vision.observe.side_effect = [self.vision.open_stage.return_value, {'state': 'formation'}]
+                practice = {'executor': 'completed', 'game_result': 'partial_clear',
+                            'after': {'state': 'settlement', 'stars': 2}}
+                if summary:
+                    practice['failure_frame_summary'] = summary
+                with patch.object(workflow, 'run_phase', return_value=practice) as phase:
+                    result = workflow.advance_chain(self.settings, manifest, skip_story=False)
+                phase.assert_called_once()
+                self.assertFalse(result['completed'])
+                self.assertIn('practice_not_three_stars', result['error'])
+                child = result['stages'][0]
+                for row in (child, result, runner.poll(child['run_id']), runner.poll(result['run_id'])):
+                    self.assertEqual(row['practice_diagnosis']['practice_result'], 'partial_clear')
+                    self.assertEqual(row['practice_diagnosis']['recent_actions'], actions if summary else [])
+                    self.assertNotIn('first_life_drop', row['practice_diagnosis'])
 
     def test_cancelling_running_practice_never_starts_real_battle(self):
         manifest = self.battle()

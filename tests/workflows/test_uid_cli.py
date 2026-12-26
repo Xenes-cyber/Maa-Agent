@@ -180,6 +180,37 @@ class HomePrivacyTests(UidFixture):
                      'stage_text': ['UID: ' + OTHER], 'evidence': {'capture_error': 'OCR ' + DIGITS}}
         self.vision.observe.return_value = self.home
 
+    def test_retention_redacts_before_splitting_raw_ocr_even_without_an_image(self):
+        self.home['matches'] = {'label': {'text': 'UID: ' + DIGITS}}
+        for full in (False, True):
+            folder = self.root / str(full) / 'new' / 'nested'
+            with self.subTest(full=full), patch.object(observations, 'full_disk_output', return_value=full):
+                retained = retention.retain_observation(self.home, folder, 'before')
+                self.assert_private(json.dumps(retained))
+                self.assertIn('words', retained)
+                saved = config.read_json(folder / 'before.json')
+                self.assertEqual('words' in saved, full)
+                self.assert_private(json.dumps(saved))
+                if not full:
+                    raw = config.read_json(folder / 'ocr_raw.json')['before']
+                    self.assert_private(json.dumps(raw))
+                    self.assertEqual(raw['words'], retained['words'])
+                self.assertEqual(self.home['words'][0]['text'], DIGITS)
+
+    def test_retention_keeps_non_home_diagnostics_private_and_milestones_local(self):
+        folder = self.root / 'job'
+        obs = {'state': 'stage_ready', 'stage_text': ['PR-D-1'], 'capture_error': 'UID: ' + OTHER,
+               'matches': {'label': {'text': 'UID: ' + DIGITS}}}
+        retained = retention.retain_observation(obs, folder, 'after')
+        self.assert_private(json.dumps(retained))
+        self.assert_private((folder / 'after.json').read_text(encoding='utf-8'))
+        self.assert_private((folder / 'ocr_raw.json').read_text(encoding='utf-8'))
+        self.assertEqual(retained['stage_text'], ['PR-D-1'])
+        for name in ('../escape', '..\\escape', 'subdir/step', 'ocr_raw'):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                retention.retain_observation(obs, folder, name)
+        self.assertFalse((self.root / 'escape.json').exists())
+
     def test_observe_and_verify_protect_all_public_ocr_including_unsaved_frames(self):
         for args in (('observe', '--no-save', '--full'), ('observe',), ('verify',), ('verify', '--no-save', '--full')):
             with self.subTest(args=args):

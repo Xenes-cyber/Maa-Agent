@@ -7,7 +7,7 @@ from uuid import uuid4
 from ..artifacts.observations import write_compact_result
 from ..artifacts.retention import retain_observation, retention_scope
 from ..artifacts.timeline import failure_frame_summary
-from ..config import RUNS, write_json
+from ..config import RUNS, read_json, write_json
 from ..device.actions import stage_button, tap_text
 from ..device.recognition.prompts import (
     ModalDismissals,
@@ -25,7 +25,7 @@ from ..execution.runner import (
     validate_stall_timeout,
 )
 from ..operations.policy import enforce_auto_deploy_save, enforce_potion_expiry
-from .copilot import copilot_request, metadata, stage_ids
+from .copilot import copilot_request, execution_document, metadata, stage_ids
 from .formation import slot_names
 from .hard_stages import fixed_difficulty
 from .preflight import prepare_chain
@@ -483,6 +483,7 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
                   sandbox_skip_scored=True, stall_timeout: float | None = None,
                   potion_max_expiry_days: int | None = None, allow_avoid=False, save_auto_deploy=False,
                   document=None, progress=None, folder=None):
+    from ..artifacts.diagnostics import failure_evidence, now
     from ..device.vision import Vision
     from .potions import consume_expiring_potions_and_start
     from .sandbox import prepare_sandbox_stage, validate_sandbox_options
@@ -509,6 +510,9 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
         raise ValueError('Borrowing missing operators requires native automatic formation')
     validate_frame_interval(frame_interval)
     if not owns_lock:
+        # Freeze the checked document before connecting, as for a background stage.
+        document = execution_document(document if document is not None else read_json(Path(path)),
+                                      borrow_operator=borrow_operator, allow_avoid=allow_avoid)
         with device_lock(settings), retention_scope(settings.data / 'debug'):
             return advance_stage(settings, code, path, practice_first, zero_ap, difficulty,
                                  formation, skip_story, timeout, vision or Vision(settings), True,
@@ -520,6 +524,7 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
                                  save_auto_deploy=save_auto_deploy, document=document, progress=progress, folder=folder)
     if vision is None:
         raise ValueError('A locked stage advance requires an active observer')
+    started = now()
     task, internal = copilot_request(
         path, formation=formation, borrow_missing=borrow_missing, borrow_operator=borrow_operator,
         account=account, sandbox=sandbox, allow_avoid=allow_avoid, document=document,
@@ -647,12 +652,14 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
                 progress.phase(practice_result=practice.get('game_result', 'unknown'))
             write_compact_result(folder, result)
             if practice.get('error') or practice.get('game_result') != 'full_clear':
-                summary = practice.get('failure_frame_summary')
-                if summary is not None:
+                summary = practice.get('failure_frame_summary') or {}
+                if summary:
                     result['failure_frame_summary'] = summary
-                    result['practice_diagnosis'] = {
-                        key: summary[key] for key in ('first_life_drop', 'pitfalls', 'timeline_file') if key in summary
-                    }
+                result['practice_diagnosis'] = {
+                    'practice_result': practice.get('game_result', 'unknown'),
+                    'recent_actions': summary.get('recent_actions', []),
+                    **{key: summary[key] for key in ('first_life_drop', 'pitfalls', 'timeline_file') if key in summary},
+                }
                 if practice.get('error'):
                     result.update(executor=practice['executor'], error=practice['error'],
                                   after=practice.get('after'), game_result=practice.get('game_result', 'unknown'),
@@ -706,8 +713,7 @@ def advance_stage(settings, code, path, practice_first=True, zero_ap=None,
             result['failure_frame_summary'] = result['practice']['failure_frame_summary']
         if isinstance(error, ProxySaveWaiting):
             result.update(after=error.observation, game_result=verdict(error.observation), next='save-auto-deploy')
-        from ..artifacts.diagnostics import failure_evidence, now
-        result['evidence'] = failure_evidence(settings, folder, now(), vision.capture)
+        result['evidence'] = failure_evidence(settings, folder, started, vision.capture)
     finally:
         write_compact_result(folder, result)
     return result

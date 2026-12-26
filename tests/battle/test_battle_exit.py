@@ -94,6 +94,23 @@ class ExitTests(unittest.TestCase):
         self.assertEqual(exit_action(observation(words=prompt + [word('放弃行动', 900, 560)]))[0], 'confirm_quit')
         self.assertEqual(exit_action(observation(words=[word('放弃行动', 900, 560)]))[0], 'unknown')
 
+    def test_practice_and_sandbox_need_one_quit_button_but_no_refund_text(self):
+        for question, label in [('是否放弃行动？', '放弃行动'), ('是否放弃本次演习？', '放弃演习'),
+                                ('是否放弃沙盘推演？', '放弃行动'), ('是否放弃本次推演？', '放弃推演')]:
+            with self.subTest(question=question):
+                prompt = [word(question), word(label, 900, 560)]
+                self.assertEqual(exit_action(observation(words=prompt)), ('confirm_quit', (950, 572)))
+                for invalid in [prompt[:1], prompt[1:], [*prompt, word(label, 1100, 550)],
+                                [word('是否放弃本次探索？'), prompt[1]]]:
+                    self.assertEqual(exit_action(observation(words=invalid)), ('unknown', None))
+
+    def test_exit_recognizes_complete_multi_segment_stage_labels_only_on_maps(self):
+        for code in ('PR-D-1', 'UR-EX-8', 'A-B-C-1', 'H13-4'):
+            self.assertEqual(exit_action(observation('navigable_page', [word(code)])), ('done', None))
+            self.assertEqual(exit_action(observation(words=[word(code)])), ('unknown', None))
+        for label in ('通关PR-D-1后解锁', 'PR-D-', '123', 'PR-D-1-2'):
+            self.assertEqual(exit_action(observation('navigable_page', [word(label)])), ('unknown', None))
+
     def test_full_exit_with_loading_and_duplicate_frame(self):
         battle = observation('in_battle')
         confirm = observation(words=[word('是否放弃行动？'), word('全部返还'), word('放弃行动', 900, 560)])

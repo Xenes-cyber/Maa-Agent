@@ -33,6 +33,8 @@ CLI 检测到错误日志时先留图，再进行后续识别。原生 Core 在�
 
 原生缓存帧和未知页面的截图都会遮盖默认 UID 区域与 `MAA_AGENT_VERIFIED_UID_ROI` 指定的区域。缓存图解码失败或尺寸偏离 1280×720 时，工具会跳过保存并记录 `capture_error`。MAA 自行生成的原始图片由 MAA 管理，分享前请单独检查。
 
+`advance-stage` 和 `navigate` 按各自的开始时间筛选失败证据，包含本次执行期间较早生成的 MAA 截图，排除之前任务的图片。
+
 子任务错误可能由 Core 自行重试，错误图表示当时发生的事件，最终结果仍看 `executor` 与结算。成功退出后出现的战斗失败也结合结算图判断。图片继续使用独立 1 GiB 限额，旧图可能已经清理。
 
 ## 演习结算显示 0 星
@@ -43,7 +45,13 @@ CLI 检测到错误日志时先留图，再进行后续识别。原生 Core 在�
 
 ## 失败时自动汇总战斗帧和动作
 
+启用 `--stall-timeout` 后，看门狗从当前任务开始跟踪 `cli.log` 和 `asst.log`，包括稍后创建、截断或轮转的新日志。分块读取时会拼接跨块的行。作业动作、击杀增长以及实际执行的剧情操作会刷新计时，空轮询不会刷新。
+
+实时监控与时间线都按日志里的 `rect` 区分顶部居中的击杀计数和右上角的编队人数。总数为 12 或 13 时必须有位置证据。录帧会在战斗 HUD 区域提取完整的数字对，忽略越界或击杀数大于总数的读数。
+
 执行器未正常完成，或结算结果未确认为 `full_clear` 或 `cleared` 时，先查 `poll RUN_ID`。`run-copilot` 的摘要在 `failure_frame_summary`，`advance-stage` 按阶段查看 `practice.failure_frame_summary` 或 `real.failure_frame_summary`。没有录制帧也没有动作回调时，结果省略该字段。
+
+演习没有三星或执行出错时，单关和连推的 `practice_diagnosis` 都保留 `practice_result` 与 `recent_actions`。未录帧也能查看已有动作。没有回调时动作列表为空，缺少掉点证据时省略 `first_life_drop`。
 
 - `frames_total` 是本阶段的帧数。`frames` 默认取最后 4 帧。检测到防御点下降时，优先取 `leak_window` 两端附近的画面并保留末帧。用 `screenshot_available` 核对图片是否还在。
 - `battle_start`、`leak_time` 和各条记录的 `elapsed_seconds` 都从本阶段执行器启动算起，单位为秒。没有可靠的开战或掉点依据时，对应时间为 `null`。
