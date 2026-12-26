@@ -242,6 +242,33 @@ def check_uid_frames(observer):
     assert digits not in json.dumps(result) and 'uid_sha256' not in result
 
 
+def check_retained_uid(root):
+    from unittest.mock import patch
+
+    from maa_agent.artifacts import retention
+    from PIL import Image
+
+    source = root / 'synthetic-home.png'
+    Image.new('RGB', (1280, 720), 'white').save(source)
+    frame = {'state': 'home', 'screenshot': str(source),
+             'words': [{'text': 'UID: 12345678', 'box': [402, 306, 150, 24], 'score': .99}]}
+    with patch.object(retention, 'retention_checkpoint'):
+        saved = retention.retain_observation(frame, root / 'milestones', 'before')
+    with Image.open(saved['screenshot']) as image:
+        assert image.getpixel((50, 620)) == image.getpixel((415, 310)) == (0, 0, 0)
+        assert image.getpixel((950, 310)) == (255, 255, 255)
+    with Image.open(source) as image:
+        assert image.getpixel((415, 310)) == (255, 255, 255)
+    assert '12345678' not in json.dumps(saved)
+    # Missing OCR is not proof that a file at the final path is safe.
+    with patch.object(retention, 'retention_checkpoint'):
+        current = retention.retain_observation({'state': 'home', 'screenshot': str(source)},
+                                               root, 'synthetic-home')
+    with Image.open(current['screenshot']) as image:
+        assert image.getpixel((50, 620)) == (0, 0, 0)
+        assert image.getpixel((950, 310)) == (255, 255, 255)
+
+
 def run(root):
     from types import SimpleNamespace
     from unittest.mock import patch
@@ -307,6 +334,7 @@ def run(root):
     observer.settings = SimpleNamespace(data=root)
     observer.controller = controller
     check_uid_frames(observer)
+    check_retained_uid(root)
     check_formation_frames(observer, frame, controls)
     check_settlement_frames(observer, frame)
     observer.templates = {'battle': 'sdk-template.png'}

@@ -35,7 +35,7 @@ _DATE_OR_UID_RE = re.compile(
 _DIAGNOSTIC_FIELDS = {
     'error', 'errors', 'detail', 'message', 'reason', 'warnings', 'diagnostics', 'recent_events',
     'events', 'completion_events', 'facts', 'evidence', 'diagnostic_evidence', 'logs',
-    'ocr', 'steps', 'tried', 'taskchains', 'last_match', 'waits', 'screencap_failures', 'uid', 'UID',
+    'ocr', 'matches', 'steps', 'tried', 'taskchains', 'last_match', 'waits', 'screencap_failures', 'uid', 'UID',
 }
 _LOG_METADATA = re.compile(
     r'''(?ix)\b(?:(?:parent_)?run_id["']?(?:\s*[:=]\s*["']?|\s+)[a-f0-9]{1,64}'''

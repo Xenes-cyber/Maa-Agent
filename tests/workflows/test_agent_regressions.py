@@ -436,6 +436,15 @@ class AgentWorkflowRegressions(IsolatedTest):
         rows = (self.root / 'policy/.codex/rules/maa-agent.rules').read_text()
         self.assertIn(('runs',), policy.COMMANDS['allow'])
         self.assertIn(('daemon', 'list'), policy.COMMANDS['allow'])
+        self.assertIn(('ui', 'wait-state'), policy.COMMANDS['allow'])
+        self.assertNotIn(('ui', 'tap'), policy.COMMANDS['prompt'])
+        self.assertIn(('tap',), policy.COMMANDS['prompt'])
+        self.assertIn('["maa-agent", "ui", "wait-state"], decision="allow"', rows)
+        self.assertNotIn('"ui", "tap"', rows)
+        permissions = json.loads((self.root / 'policy/.claude/settings.json').read_text(encoding='utf-8'))['permissions']
+        self.assertIn('PowerShell(maa-agent ui wait-state *)', permissions['allow'])
+        self.assertIn('Bash(maa-agent tap *)', permissions['ask'])
+        self.assertFalse(any(' ui tap' in row for group in permissions.values() for row in group))
         self.assertTrue(any('scripts/maa-agent.cmd' in line and 'annihilation' in line and 'prompt' in line for line in rows.splitlines()))
 
     def test_http_sources_share_the_package_version(self):

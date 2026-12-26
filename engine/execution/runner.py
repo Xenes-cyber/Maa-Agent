@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from ..artifacts import timeline
 from ..artifacts.evidence import attach_evidence, restore_evidence
-from ..artifacts.observations import protect_home, restore_ocr_raw, write_compact_result
+from ..artifacts.observations import restore_ocr_raw, write_compact_result
 from ..artifacts.retention import retain_observation, retention_scope
 from ..config import (
     RUNS,
@@ -78,7 +78,60 @@ def validate_stall_timeout(stall_timeout: float | int | None) -> float | None:
     return float(stall_timeout)
 
 
-_LOG_KILL_RE = re.compile(r'text:\s*(\d{1,4})\s*/\s*(\d{1,4})\s*,\s*rect')
+_PROGRESS_CHUNK = 512 * 1024
+_LOG_ANCHOR = 64
+_ACTION_RE = re.compile(r'"what"\s*:\s*"CopilotAction"|BattleFormation|MissionStart|BattleOfficiallyBegin')
+
+
+class _ProgressLog:
+    """Follow one pathname without keeping a handle open across rotations."""
+
+    def __init__(self, path: Path, *, skip_existing: bool = False):
+        self.path = path
+        self.identity: tuple[int, int] | None = None
+        self.offset = 0
+        self.pending = b''
+        self.anchor = b''
+        if skip_existing:
+            with suppress(OSError), path.open('rb') as stream:
+                stat = os.fstat(stream.fileno())
+                self.identity = stat.st_dev, stat.st_ino
+                self.offset = stat.st_size
+                stream.seek(max(0, self.offset - _LOG_ANCHOR))
+                self.anchor = stream.read(min(self.offset, _LOG_ANCHOR))
+
+    def lines(self):
+        try:
+            with self.path.open('rb') as stream:
+                stat = os.fstat(stream.fileno())
+                identity = stat.st_dev, stat.st_ino
+                reset = identity != self.identity or stat.st_size < self.offset
+                if not reset and self.anchor:
+                    # Copy-truncate can regrow past the previous offset between two polls.
+                    stream.seek(self.offset - len(self.anchor))
+                    reset = stream.read(len(self.anchor)) != self.anchor
+                if reset:
+                    self.identity = identity
+                    self.offset = 0
+                    self.pending = b''
+                    self.anchor = b''
+                stream.seek(self.offset)
+                # Stop at this snapshot even when a producer is continuously writing.
+                while self.offset < stat.st_size:
+                    chunk = stream.read(min(stat.st_size - self.offset, _PROGRESS_CHUNK))
+                    if not chunk:
+                        break
+                    self.offset += len(chunk)
+                    self.anchor = (self.anchor + chunk[-_LOG_ANCHOR:])[-_LOG_ANCHOR:]
+                    lines = (self.pending + chunk).split(b'\n')
+                    self.pending = lines.pop()[-65536:]
+                    for line in lines:
+                        yield line.decode('utf-8-sig', errors='replace')
+        except FileNotFoundError:
+            self.identity = None
+        except OSError:
+            # A writer may temporarily deny access. Retry at the same offset.
+            return
 
 
 class _StallTracker:
@@ -89,63 +142,34 @@ class _StallTracker:
         self.last_progress = time.monotonic()
         self.max_kills = -1
         self.action_count = 0
-        self.sources: list[tuple[Path, int]] = []
-        cli_log = folder / 'cli.log'
-        self.sources.append((cli_log, 0))
-        asst_log = debug_dir / 'asst.log'
-        if asst_log.is_file():
-            with suppress(OSError):
-                self.sources.append((asst_log, asst_log.stat().st_size))
+        self.sources = (_ProgressLog(folder / 'cli.log'), _ProgressLog(debug_dir / 'asst.log', skip_existing=True))
+
+    def mark_progress(self) -> None:
+        self.last_progress = time.monotonic()
 
     def observe_hud(self, hud: dict | None) -> None:
         if isinstance(hud, dict) and type(hud.get('kills')) is int and hud['kills'] > self.max_kills:
             self.max_kills = hud['kills']
-            self.last_progress = time.monotonic()
+            self.mark_progress()
 
     def poll_logs(self) -> bool:
         progressed = False
-        updated_sources: list[tuple[Path, int]] = []
-        for path, offset in self.sources:
-            if not path.is_file():
-                updated_sources.append((path, offset))
-                continue
-            try:
-                size = path.stat().st_size
-                if size < offset:
-                    offset = 0
-                if size > offset:
-                    with path.open('rb') as handle:
-                        handle.seek(offset)
-                        chunk = handle.read(min(size - offset, 512 * 1024))
-                        offset = handle.tell()
-                    text = chunk.decode('utf-8-sig', errors='replace')
-                    for line in text.splitlines():
-                        if ('"what":"CopilotAction"' in line or '"what": "CopilotAction"' in line
-                                or 'BattleFormation' in line or 'MissionStart' in line
-                                or 'BattleOfficiallyBegin' in line):
-                            self.action_count += 1
-                            progressed = True
-                        for km in _LOG_KILL_RE.finditer(line):
-                            kills_val, total_val = int(km[1]), int(km[2])
-                            if 0 < total_val <= 2000 and total_val not in (12, 13) and kills_val > self.max_kills:
-                                self.max_kills = kills_val
-                                progressed = True
-            except OSError:
-                pass
-            updated_sources.append((path, offset))
-        self.sources = updated_sources
+        for source in self.sources:
+            for line in source.lines():
+                if _ACTION_RE.search(line):
+                    self.action_count += 1
+                    progressed = True
+                for kills, _ in timeline.log_kill_counts(line):
+                    if kills > self.max_kills:
+                        self.max_kills = kills
+                        progressed = True
         if progressed:
-            self.last_progress = time.monotonic()
+            self.mark_progress()
         return (time.monotonic() - self.last_progress) >= self.timeout_seconds
 
 
 def _write_result(folder, result):
     write_compact_result(folder, result)
-
-
-def _retain_frame(observation, folder, name):
-    public, _ = protect_home(observation)
-    return retain_observation(public, folder, name)
 
 
 def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, capture=None, frame_interval: float = 0, cancel_paths=(), stall_timeout: float | None = None):
@@ -196,6 +220,9 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
         try:
             env = settings.cli_environment()
             check_cancel(cancellations)
+            # Establish the native log baseline before the child can append its first callback.
+            stall_tracker = (_StallTracker(folder, settings.data / 'debug', checked_stall)
+                             if checked_stall is not None else None)
             process = subprocess.Popen([str(settings.cli), 'run', str(folder / 'task.json'), '--batch',
                                         '-' + 'v' * verbosity, '-p', settings.profile, '-a', settings.device],
                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
@@ -208,8 +235,6 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
             reason = None
             next_tick = 0
             caller = leases.foreground_caller()
-            stall_tracker = (_StallTracker(folder, settings.data / 'debug', checked_stall)
-                             if checked_stall is not None else None)
             next_stall_check = time.monotonic() + 1.0
             while process.poll() is None:
                 from ..accounts.guard import assert_clear
@@ -232,15 +257,17 @@ def execute(settings, task, folder, timeout=180, on_tick=None, verbosity=1, *, c
                                        'capture_error': redact_uid_text(str(error))})
                     write_json(folder / 'frames.json', {'time_base': 'executor_wall_seconds', 'frames': frames})
                     next_frame = time.monotonic() + frame_interval
+                if on_tick is not None and time.monotonic() >= next_tick:
+                    acted = on_tick() is True
+                    if acted and stall_tracker is not None:
+                        stall_tracker.mark_progress()
+                    next_tick = time.monotonic() + (.35 if acted else 3)
                 if stall_tracker is not None and time.monotonic() >= next_stall_check:
                     if stall_tracker.poll_logs():
                         reason = 'stalled'
                         evidence = record_failure(capture)
                         break
                     next_stall_check = time.monotonic() + 1.0
-                if on_tick is not None and time.monotonic() >= next_tick:
-                    acted = bool(on_tick())
-                    next_tick = time.monotonic() + (.35 if acted else 3)
                 time.sleep(.25)
         finally:
             if process is not None:
@@ -287,11 +314,13 @@ def start_job(task, context, timeout, sync=False):
     run_id = uuid4().hex
     folder = run_folder(run_id)
     if context['kind'] == 'copilot':
-        from ..battle.copilot import copilot_request
-        original = Path(task['tasks'][0]['params']['filename'])
+        from ..battle.copilot import execution_document
+        params = task['tasks'][0]['params']
         document = getattr(task, 'document', None)
         if document is None:
-            document = copilot_request(original)[0].document
+            document = execution_document(read_json(Path(params['filename'])),
+                                          borrow_operator=params.get('support_unit_name') or context.get('borrow_operator'),
+                                          allow_avoid=context.get('allow_avoid', False))
         write_json(folder / 'copilot.json', document)
         task['tasks'][0]['params']['filename'] = str(folder / 'copilot.json')
     request = {'task': task, 'context': context, 'timeout': timeout}
@@ -333,8 +362,15 @@ def _preflight(settings, request, result):
                                and bool(context.get('expected_stage', '').strip()))
         if not confirmed_formation and (before['state'] != 'stage_ready' or not stage_matches(context['expected_stage'], before['stage_text'])):
             raise InterventionRequired('precondition_failed: expected stage must be visible on stage-ready page')
-        from ..battle.copilot import copilot_request, verify_stage_id
-        _, internal = copilot_request(request['task']['tasks'][0]['params']['filename'])
+        from ..battle.copilot import execution_document, verify_stage_id
+        params = request['task']['tasks'][0]['params']
+        document = read_json(Path(params['filename']))
+        checked = execution_document(document,
+                                     borrow_operator=params.get('support_unit_name') or context.get('borrow_operator'),
+                                     allow_avoid=context.get('allow_avoid', False))
+        if (checked.get('groups') or []) != (document.get('groups') or []):
+            raise InterventionRequired('policy_blocked: queued group choices changed, resubmit the strategy')
+        internal = checked['stage_name']
         if context.get('stage_id') and context['stage_id'] != internal:
             raise InterventionRequired('precondition_failed: stored stage ID differs from the executable Copilot')
         sandbox = bool(context.get('sandbox')) or str(internal).endswith('#s')
@@ -373,7 +409,7 @@ def _observe_after_execution(vision, folder, result, context):
             proxy_options = {'save_auto_deploy': True} if context.get('save_auto_deploy') is True else {}
             after = settle(vision, folder, True, **proxy_options)
         else:
-            after = _retain_frame(vision.observe(evidence_dir=folder, name='after'), folder, 'after')
+            after = retain_observation(vision.observe(evidence_dir=folder, name='after'), folder, 'after')
         result['after'] = after
         _write_result(folder, {**result, 'executor': 'running'})
         if (result['executor'] != 'completed' or after.get('failure_observed')
@@ -387,7 +423,7 @@ def _observe_after_execution(vision, folder, result, context):
             check_cancel((folder / 'cancel',))
             time.sleep(.6 if after.get('stars') == 0 else .3)
             check_cancel((folder / 'cancel',))
-            after = _retain_frame(vision.observe(evidence_dir=folder, name='after'), folder, 'after')
+            after = retain_observation(vision.observe(evidence_dir=folder, name='after'), folder, 'after')
             result['after'] = after
             _write_result(folder, {**result, 'executor': 'running'})
             if after['state'] == 'failure' or after['state'] != 'settlement':
@@ -405,10 +441,10 @@ def _finish_battle(vision, folder, result, context):
     if after['state'] == 'auto_deploy_save_prompt' and not (
             after.get('failure_observed') or after.get('settlement_conflict')):
         after = confirm_proxy_save(vision, after, context.get('save_auto_deploy') is True, (folder / 'cancel',))
-        result['after'] = _retain_frame(after, folder, 'after')
+        result['after'] = retain_observation(after, folder, 'after')
     updated = apply_sandbox_after(after, executor=result['executor'], sandbox=is_sandbox_context(context))
     if updated is not after:
-        after = _retain_frame(updated, folder, 'after')
+        after = retain_observation(updated, folder, 'after')
         result['after'] = after
     result['game_result'] = verdict(after, context.get('expected_kills') or 400)
     if context.get('save_auto_deploy') is True and result['executor'] == 'completed' and result['game_result'] == 'full_clear':
@@ -437,7 +473,7 @@ def worker(run_id):
                 result.update(executor='cancelled', game_stopped=False)
                 return
             vision = Vision(settings)
-            before = _retain_frame(vision.observe(evidence_dir=folder, name='before'), folder, 'before')
+            before = retain_observation(vision.observe(evidence_dir=folder, name='before'), folder, 'before')
             context = request['context']
             result.update(before=before, context=context, preflight_passed=False)
             _write_result(folder, result)
@@ -461,7 +497,7 @@ def worker(run_id):
                 result['sandbox'] = sandbox_info
                 _write_result(folder, result)
                 if sandbox_info['status'] == 'already_scored':
-                    result.update(executor='completed', exit_code=0, after=_retain_frame(ready, folder, 'after'),
+                    result.update(executor='completed', exit_code=0, after=retain_observation(ready, folder, 'after'),
                                   game_result='full_clear', next='review_result')
                     return
                 check_cancel(cancellations)

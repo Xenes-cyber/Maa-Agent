@@ -215,7 +215,7 @@ class Vision(ReadOnlyCapture):
     def capture_battle(self, path):
         from contextlib import suppress
 
-        from .recognition.battle import battle_hud
+        from .recognition.battle import battle_hud, kill_counter
 
         def inspect(image):
             hud = battle_hud(self, image)
@@ -224,10 +224,8 @@ class Vision(ReadOnlyCapture):
                     for item in self.read_words((360, 12, 340, 62), image=image):
                         if item.get('score', 0) < .7:
                             continue
-                        match = re.fullmatch(r'(\d{1,4})\s*/\s*(\d{1,4})',
-                                             (item.get('text') or '').strip().replace('O', '0'))
-                        if match:
-                            hud = {**hud, 'kills': int(match[1]), 'total_kills': int(match[2])}
+                        if counter := kill_counter(item.get('text') or ''):
+                            hud = {**hud, 'kills': counter[0], 'total_kills': counter[1]}
                             break
             return hud
 

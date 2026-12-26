@@ -32,6 +32,8 @@ maa-agent why RUN_ID
 
 ## 有战斗录制时
 
+演习未满三星时也可直接查看单关或连推的 `practice_diagnosis.practice_result` 与 `recent_actions`。即使未录帧也会保留已有动作，不能据此推断具体掉点时刻。
+
 ```powershell
 maa-agent review-battle-frames RUN_ID --phase practice --time-base leak --since -6 --until 4
 ```

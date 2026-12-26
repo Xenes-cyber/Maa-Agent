@@ -277,19 +277,56 @@ def retention_scope(maa_debug_dir=None, interval=2):
             _LAST_CHECKPOINT = time.monotonic()
 
 
-def retain_observation(observation, folder, name):
-    """Retain task facts even after the corresponding picture ages out."""
-    from .observations import compact, full_disk_output, record_ocr_raw
+def _copy_masked_screenshot(source, target, boxes):
+    """A retained copy must not expose pixels hidden by its OCR record."""
+    from io import BytesIO
 
+    from PIL.Image import open as open_image
+
+    from ..config import write_bytes
+
+    with open_image(source) as image:
+        if image.size != (1280, 720):
+            raise ValueError('Cannot apply UID masks outside a normalized capture')
+        masked = image.convert('RGB')
+    masked.info.clear()
+    regions = [(x, y, x + width, y + height) for x, y, width, height in boxes]
+    if source == target and not any(masked.crop(region).getbbox() for region in regions):
+        return
+    for region in regions:
+        masked.paste((0, 0, 0), region)
+    buffer = BytesIO()
+    masked.save(buffer, format='PNG')
+    write_bytes(target, buffer.getvalue())
+
+
+def retain_observation(observation, folder, name):
+    """Keep a protected milestone and its OCR in the supplied evidence directory."""
+    from ..device.recognition.uid import redact_diagnostics
+    from .observations import compact, full_disk_output, prepare_frame, record_ocr_raw
+
+    if not re.fullmatch(r'[\w-]+', name) or name.casefold() in ('ocr_raw', 'request', 'result'):
+        raise ValueError('Expected a local observation name')
     folder = Path(folder)
-    result = dict(observation)
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / f'{name}.png'
+    if any(path.is_symlink() for path in (target, target.with_suffix('.json'), folder / 'ocr_raw.json')):
+        raise ValueError('Observation files must stay in the evidence directory')
+    public, boxes = prepare_frame(observation)
+    result = redact_diagnostics(public)
     source = result.get('screenshot')
     if source and Path(source).is_file():
-        target = folder / f'{name}.png'
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if Path(source).resolve() != target.resolve():
-            shutil.copy2(source, target)
-        result['screenshot'] = str(target)
+        source = Path(source)
+        try:
+            if boxes:
+                _copy_masked_screenshot(source, target, boxes)
+            elif source.resolve() != target.resolve():
+                shutil.copy2(source, target)
+            result['screenshot'] = str(target)
+        except (ImportError, OSError, ValueError):
+            # A missing or unreadable image must not lose the record or trigger an unmasked copy.
+            result['screenshot'] = None
+            result['screenshot_available'] = False
     if full_disk_output():
         write_json(folder / f'{name}.json', result)
     else:

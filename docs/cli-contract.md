@@ -84,6 +84,7 @@ Draft202012Validator(schema).validate(result)
 | `advance-chain FILE --check-only` | `valid`、`stages[].status`、`stages[].issues` | `blocked` 先修正，`needs_confirmation` 先消除关卡歧义 |
 | `advance-stage CODE FILE` | `practice.game_result`、`real.game_result`、`game_result`、`sandbox` | 实战三星以实战结算 `full_clear` 为依据；`--sandbox` 支持沙盘推演选词条、`已得分` 跳过与直退地图失败判定；`--borrow-operator NAME` 强制助战替换已有低练干员 |
 | `advance-chain FILE` | `progress.current`、`progress.stages`、`completed` | 从中途开始时仅指选中后缀。复盘要使用关卡子任务号 |
+| 单关或连推在演习阶段未满三星 | `practice_diagnosis.practice_result`、`practice_diagnosis.recent_actions` | 即使未录帧也返回演习结果。缺少回调时动作列表为 `[]`，不会进入实战 |
 | `fight CODE --times N` | `progress.goal_status`、`progress.completed_times`、`progress.drops` | `reached` 代表达到次数或任一掉落目标，逐项检查实际掉落 |
 | `daemon status RUN_ID` | `process_alive`、`progress`、`settlements.completed_runs` | 分开看进程、推进和结算次数。肉鸽通关还要查结算的 `game_pass` |
 | `plan-training PLAN --account KEY` | `status`、`shortages`、`crafts`、`experience`、`lmd` | [离线估算](./training.md#先在本地算材料)可用顶层 `modules`。`unresolved` 有待核对项，`precision_limited` 提示精度限制 |
@@ -92,12 +93,15 @@ Draft202012Validator(schema).validate(result)
 | `cancel RUN_ID [--exit-battle] [--expected-stage CODE]` | `executor`、`exit_verified`、`stage.stage_verified` | 加 `--exit-battle` 可一步完成停任务、放弃当前战斗并可选重开目标关卡 |
 | `policy [show\|set\|check\|export]` | `allow_originite_prime`、`auto_deploy_save`、`avoid_operators`、`max_potion_expiry_days` | 固化 0 源石硬锁、自动点 `×` 拒绝代理保存、全局避坑干员与临期药上限 |
 | `tap X Y` / `swipe X1 Y1 X2 Y2 [MS]` | `before_state`、`state`、`input_status` | 受控底层坐标操作，支持 `--expect-state`，硬拦截桌面、理智恢复与代理保存弹窗 |
+| `ui wait-state STATE [STATE ...]` | `matched`、`state`、`observation` | 只读等待任一指定状态，`--save-last` 可保留命中帧 |
 | `why RUN_ID`、`review-battle-frames RUN_ID` | `aligned_timeline.first_life_drop`、`aligned_timeline.pitfalls`、`totals` | 自动输出 `timeline.json`，对齐首次掉血帧、前 10 秒动作及 MaaCore 四类静默坑 |
 | `support-bundle RUN_ID` | `file`、`members`、`uploaded` | 本地诊断摘要，解压检查后再自行分享 |
 
 ### 首页观察与 UID 核验
 
 `observe` 和 `verify` 的首页截图会遮住默认与配置的 UID 区域。CLI 的 `--no-save --full` 和 MCP 的 `full=true` 同样返回脱敏后的首页文字。
+
+任务留存先对观察记录、匹配结果和错误信息脱敏，再写入阶段 JSON 和 `ocr_raw.json`。开启完整输出也会脱敏。即使没有截图，仍会建立证据目录并保留可用的文字记录。首页图片即使已在留存路径，也会核对 UID 遮挡区域。
 
 `verify-uid` 返回 `matched` 时，`binding_source` 为 `roster` 或 `verified_isolation`，`frames_checked` 至少为 2，`page_states` 至少包含两项且全部为 `home`。识别器或框架报错时，命令返回 `error` 契约，`error_code=intervention_required`，`error` 固定为 `identity_not_verified: uid recognition failed`。同步期间发生同类异常时，对应阶段记录 `status=error`、`reason=uid_recognition_failed` 和 `can_write=false`。两条命令均退出 `3`。命令行区域参数格式有误时退出 `2`。
 

@@ -71,7 +71,7 @@ class ChainProgress:
             state = stopped['executor']
             self.result.update(executor='failed' if state == 'completed' else state,
                                error=stopped.get('error') or 'Chain stopped at the last reported stage; inspect or adapt that strategy')
-            for field in ('error_code', 'next'):
+            for field in ('error_code', 'next', 'practice_diagnosis'):
                 if field in stopped:
                     self.result[field] = stopped[field]
             if state == 'cancelled':

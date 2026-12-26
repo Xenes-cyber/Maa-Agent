@@ -170,6 +170,28 @@ def _prepare_borrow_document(content: dict, *, borrow_operator: str | None = Non
     return prepared, target
 
 
+def filter_avoided_groups(content, report):
+    """Prune the private execution snapshot, keeping group names and order."""
+    if not report['filtered_groups']:
+        return
+    avoided = set(report['avoid_operators'])
+    for group in content['groups']:
+        if members := group.get('opers'):
+            group['opers'] = [op for op in members if op['name'].strip() not in avoided]
+
+
+def execution_document(document, *, borrow_operator=None, allow_avoid=False):
+    """Apply player constraints to a private copy before choosing any support."""
+    from ..operations.policy import enforce_strategy_policy
+    if type(allow_avoid) is not bool:
+        raise ValueError('allow_avoid requires an explicit boolean')
+    content = deepcopy(decode_content({'content': validate(document)}))
+    if not allow_avoid:
+        report = enforce_strategy_policy(content, borrow_operator=borrow_operator)
+        filter_avoided_groups(content, report)
+    return content
+
+
 def copilot_request(path, formation=True, formation_index=4, document=None, *,
                     borrow_missing=False, borrow_operator=None, account=None, sandbox=False,
                     allow_avoid=False):
@@ -183,16 +205,8 @@ def copilot_request(path, formation=True, formation_index=4, document=None, *,
     if borrow_missing and not formation:
         raise ValueError('Borrowing missing operators uses native automatic formation')
     path = Path(path).resolve()
-    content = deepcopy(validate(document if document is not None else read_json(path)))
-    if not allow_avoid:
-        from ..operations.policy import enforce_strategy_policy
-        filtered_doc = content
-        if borrow_operator:
-            filtered_doc = {
-                **content,
-                'opers': [op for op in (content.get('opers') or []) if op.get('name') != borrow_operator],
-            }
-        enforce_strategy_policy(filtered_doc, allow_avoid=False)
+    content = execution_document(document if document is not None else read_json(path),
+                                 borrow_operator=borrow_operator, allow_avoid=allow_avoid)
     specific_support = None
     if borrow_missing:
         content, specific_support = _prepare_borrow_document(

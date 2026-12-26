@@ -47,6 +47,8 @@ maa-agent copilot adapt plan.json --output revised.json --replace "甲=乙:2" --
 
 终端有时间限制时给 `advance-stage` 或 `advance-chain` 加 `--background`。保留 `run_id`，用 `poll RUN_ID --wait 30` 查询，`cancel RUN_ID` 停止。`queued` 只代表提交成功。
 
+借人也受避坑名单约束，执行副本会过滤组内的避坑候选。仅玩家授权本次例外时才能加 `--allow-avoid`。核对临期药时只认最左默认槽位，弹窗正文含「源石」或「至纯」、首瓶期限不明或确认按钮不唯一时停止，禁止按坐标补点。
+
 ## 主线绝境关卡（H13 至 H17）
 
 先核对目标章节和解锁提示。可优先处理已开放的 H13、H14。H15、H16、H17 各章的第 1 至 4 关需要在**对应章节**参加「沙盘推演」累计推演计分。遇到 `sandbox_score_required` 时先查看本章分数和门槛，按用户授权用原生 `--sandbox` 安排推演（支持 `--sandbox-lv1 auto|left|right`、`--sandbox-lv2 auto|left|right`，会自动检查 `已得分` 并识别直退地图的失败结局），解锁后再进 H 关。不要把历史分数当成当前账号状态。
