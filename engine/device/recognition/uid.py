@@ -9,6 +9,8 @@ from itertools import combinations
 from typing import Any, Literal
 
 DEFAULT_HOME_UID_ROI: tuple[int, int, int, int] = (20, 610, 280, 52)
+# Current CN home layout puts the ID under the doctor's name, above the news carousel.
+PROFILE_UID_ROI: tuple[int, int, int, int] = (46, 414, 214, 36)
 MIN_UID_CONFIDENCE: float = 0.9
 UID_DIGITS_RE = re.compile(r'^[1-9][0-9]{5,15}$')
 UID_MASKED_RE = re.compile(r'^[1-9][0-9]\*{4}[0-9]{2}$')
@@ -86,12 +88,34 @@ def home_uid_rois(explicit_roi=None, *, allow_invalid_config=False) -> tuple[tup
         if not allow_invalid_config:
             raise
         configured = None
-    regions = [DEFAULT_HOME_UID_ROI]
+    regions = [DEFAULT_HOME_UID_ROI, PROFILE_UID_ROI]
     if configured:
         regions.append(configured)
     if explicit_roi is not None:
         regions.append(validate_uid_roi(explicit_roi))
     return tuple(dict.fromkeys(regions))
+
+
+def _confident(score, minimum):
+    return type(score) in (int, float) and minimum <= score <= 1
+
+
+def home_label_roi(frame) -> tuple[int, int, int, int] | None:
+    """Use the public, masked label only to locate the crop. Identity still requires two raw reads."""
+    if frame.get('state') != 'home':
+        return None
+    locations = set()
+    for word in frame.get('words', []):
+        if (not isinstance(word, Mapping) or not _confident(word.get('score'), MIN_UID_CONFIDENCE)
+                or not _UID_ROI_PREFIX_RE.match(str(word.get('text', '')).strip())):
+            continue
+        for roi in (DEFAULT_HOME_UID_ROI, PROFILE_UID_ROI):
+            if _box_overlaps(word.get('box'), [roi]):
+                locations.add(roi)
+    if len(locations) > 1:
+        from ...errors import InterventionRequired
+        raise InterventionRequired('identity_not_verified: competing home UID locations')
+    return next(iter(locations), None)
 
 
 def normalize_uid(raw: str) -> str | None:
@@ -450,7 +474,11 @@ def has_uid_in_value(value: Any) -> bool:
 
 
 def _mask_token(raw: str) -> str:
-    prefix = _UID_ROI_PREFIX_RE.match(raw.strip())
+    stripped = raw.strip()
+    prefix = _UID_ROI_PREFIX_RE.match(stripped)
+    # Retain only the public anchor when OCR separates ID from its digits or drops the colon.
+    if not prefix and (_UID_PREFIX_RE.fullmatch(stripped) or _UID_LABEL.fullmatch(stripped)):
+        return 'ID:****'
     return f'{prefix[0]}****' if prefix else '****'
 
 
@@ -588,7 +616,7 @@ def _home_label(
         if not (x <= bx and bx + bw <= x + w and y <= by and by + bh <= y + h):
             return 'occluded', 'uid_box_outside_roi', None
         score = word.get('score')
-        if not (isinstance(score, (int, float)) and not isinstance(score, bool) and score >= min_score):
+        if not _confident(score, min_score):
             return 'occluded', 'uid_low_confidence', None
         text = word.get('text')
         if not isinstance(text, str) or not text.strip():
@@ -688,6 +716,7 @@ def observe_uid_frames(
     roi: tuple[int, int, int, int] = DEFAULT_HOME_UID_ROI,
     count: int = 2,
     first_state: str | None = None,
+    check_location: bool = False,
 ) -> list[tuple[str, list[dict[str, Any]]]]:
     """With first_state, include the current full observation's image as frame one."""
     roi = validate_uid_roi(roi)
@@ -697,7 +726,12 @@ def observe_uid_frames(
     for index in range(count):
         state = first_state if index == 0 else None
         if state is None:
-            state = vision.observe(save=False, detail='state', maintain_cache=False)['state']
+            frame = vision.observe(save=False, detail='state', maintain_cache=False)
+            state = frame['state']
+            # A missing full-frame hint is inconclusive. A competing hint vetoes the crop.
+            if check_location and (location := home_label_roi(frame)) and location != roi:
+                from ...errors import InterventionRequired
+                raise InterventionRequired('identity_not_verified: home UID location changed between frames')
         words = vision.read_words(roi, image=vision.last_image) if state == 'home' else []
         frames.append((state, words))
     return frames

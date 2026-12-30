@@ -238,6 +238,18 @@ class ResumeAndOcrTests(IsolatedTest):
         words = [word('08', (895, 27, 21, 8)), word('95658', (891, 48, 86, 34))]
         self.assertEqual(currency.observations(words, 'fixture')['orundum']['value'], 95658)
 
+    def test_tiny_contrast_fragment_does_not_veto_a_full_sized_orundum_reading(self):
+        good = word('123456', (876, 39, 101, 48), .99999, source='home_currency_ocr', read_pass='normal')
+        plus = word('123456+', (868, 35, 145, 52), .93)
+        tiny = word('1', (891, 77, 11, 7), .9877, source='home_currency_ocr', read_pass='contrast')
+        row = currency.observations([plus, good, tiny], 'fixture')['orundum']
+        self.assertEqual(row['value'], 123456)
+        self.assertEqual(row['excluded_readings'][-1]['reason'], 'undersized_digits')
+        self.assertIsNone(currency.observations([tiny], 'fixture')['orundum']['value'])
+        other = word('1', (940, 44, 16, 34), .99, source='home_currency_ocr', read_pass='contrast')
+        self.assertIsNone(currency.observations([plus, good, other], 'fixture')['orundum']['value'])
+        self.assertEqual(currency.observations([other], 'fixture')['orundum']['value'], 1)
+
     def test_conflicting_local_sanity_reads_trigger_complete_region(self):
         words = [word('理智/210', (778, 230, 103, 33)), word('90', (791, 132, 88, 86)),
                  word('0', source='home_sanity_value_ocr'), word('90', source='home_sanity_value_ocr')]

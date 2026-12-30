@@ -78,9 +78,20 @@ def condition_met(vision, observation, condition):
 
 
 def wait_seconds(value):
-    if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+    if type(value) not in (int, float) or not 0 <= value <= 2**31 - 1 or not math.isfinite(value):
         raise ValueError('wait uses nonnegative seconds')
     return value
+
+
+def wait_with_cancel(seconds, folder):
+    """Keep the device owner responsive to cancellation during explicit UI delays."""
+    paths = (folder / 'cancel',)
+    check_cancel(paths)
+    while seconds > 0:
+        interval = min(.2, seconds)
+        time.sleep(interval)
+        check_cancel(paths)
+        seconds -= interval
 
 
 _INPUT_ACTIONS = ('click', 'swipe', 'clickword')
@@ -108,7 +119,7 @@ def _capture_request(vision, request, folder):
     detail = request.get('detail', 'full' if request.get('full') else 'state')
     if detail not in ('full', 'state', 'pixels'):
         raise ValueError('Session detail uses full, state or pixels')
-    if action in _INPUT_ACTIONS and detail == 'pixels':
+    if (action in _INPUT_ACTIONS or 'expect_state' in request) and detail == 'pixels':
         detail = 'state'
     if action == 'targets' and 'color' in request and not any(
             request.get(key) for key in ('before', 'when', 'expect_state', 'full', 'detail')):
@@ -124,14 +135,20 @@ def _text_targets(before, request, labels):
     return matching(before, labels, request['roi'], request.get('min_score', .85), request.get('match', 'exact'))
 
 
+def expected_states(request):
+    """An omitted assertion is allowed. An empty or malformed assertion is not."""
+    if 'expect_state' not in request:
+        return ()
+    expected = request['expect_state']
+    states = expected if isinstance(expected, list) else [expected]
+    if not states or any(not isinstance(state, str) or not state.strip() for state in states):
+        raise ValueError('expect_state requires a state name or a nonempty list of names')
+    return tuple(states)
+
+
 def _apply_request(vision, request, before, folder):
     """Validate visual evidence before any input. Only a target query returns matches."""
     action = request['action']
-    if action in _INPUT_ACTIONS:
-        from .ui import enforce_ui_input_guard
-        enforce_ui_input_guard(before, action)
-    if request.get('expect_state') and before['state'] != request['expect_state']:
-        raise InterventionRequired('session_state_not_verified: inspect the current observation')
     checked = assertions(before, request.get('before', []))
     if action in _INPUT_ACTIONS and not any(request.get(key) for key in ('before', 'expect_state', 'when')):
         raise ValueError('Session input requires before, expect_state or when visual evidence')
@@ -152,11 +169,12 @@ def _apply_request(vision, request, before, folder):
             index = request.get('index', 0)
             if type(index) is not int or not 0 <= index < len(found):
                 raise InterventionRequired('word_target_not_verified: select an existing text target in the ROI')
+            check_cancel((folder / 'cancel',))
             vision.click_match(found[index])
     elif action in ('click', 'swipe'):
         screen_action(vision, coordinate_action(action, request.get('values', [])))
     if delay:
-        time.sleep(delay)
+        wait_with_cancel(delay, folder)
     return checked, targets
 
 
@@ -177,6 +195,15 @@ def _request_error(request, error, latest, halt_on_error, result):
 
 
 def _serve_requests(vision, folder, source, emit, stop_on_error, result):
+    from .ui import enforce_ui_input_guard
+
+    def skipped(request, frame, **extra):
+        summary = compact(frame)
+        result['last_observation'] = summary
+        write_json(folder / 'result.json', result)
+        emit({'request_id': request.get('request_id'), 'executor': 'completed', 'skipped': True,
+              'observation': frame if request.get('full') else summary, **extra})
+
     for raw_line in source:
         line = raw_line.lstrip('\ufeff')
         if not line.strip():
@@ -187,15 +214,25 @@ def _serve_requests(vision, folder, source, emit, stop_on_error, result):
             request = json.loads(line)
             if not isinstance(request, dict):
                 raise ValueError('Session requests require a JSON object')
-            halt_on_error = _stop_policy(request.get('stop_on_error', stop_on_error))
+            halt_on_error = _stop_policy(request.get('stop_on_error', False)) or stop_on_error
             if request.get('action') == 'close':
                 emit({'request_id': request.get('request_id'), 'executor': 'completed', 'closed': True})
                 break
+            states = expected_states(request)
             latest, pixel_mode = _capture_request(vision, request, folder)
             check_cancel((folder / 'cancel',))
             if request.get('when') is not None and not condition_met(vision, latest, request['when']):
-                emit({'request_id': request.get('request_id'), 'executor': 'completed', 'skipped': True,
-                      'observation': compact(latest)})
+                skipped(request, latest)
+                continue
+            # A transient unknown page may have resolved between two requests. Never replay
+            # the input on the new page. Explicit stop-on-error sessions retain strict checks.
+            if request['action'] in _INPUT_ACTIONS:
+                enforce_ui_input_guard(latest, request['action'])
+            if states and latest['state'] not in states:
+                if halt_on_error or states != ('unknown',):
+                    raise InterventionRequired(
+                        f"session_state_not_verified: observed {latest['state']}, inspect the current observation")
+                skipped(request, latest, reason='state_mismatch', expect_state=request['expect_state'])
                 continue
             checked, targets = _apply_request(vision, request, latest, folder)
             if request['action'] in _INPUT_ACTIONS:

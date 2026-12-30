@@ -146,18 +146,28 @@ def verify_account_uid(settings: Any, key: str = 'current', *, roi: UidRoi | Non
     return _verify(settings, key, expected_binding, roi, vision, observer, evaluator, writing=False)
 
 
-def _verify(settings, key, expected_binding, roi, vision, observer, evaluator, *, writing):
+def _verify(settings, key, expected_binding, roi, vision, observer, evaluator, *, writing, first_frame=None):
     from ..device.recognition.uid import observe_uid_frames, verify_uid_frames
     binding = _check_binding(settings, key, expected_binding, roi)
     if writing and binding is None:
         return None
     target_roi = resolve_uid_roi(roi, binding)
+    requested_roi = target_roi
     try:
         if observer is None:
             if vision is None:
                 from ..device.vision import Vision
                 vision = Vision(settings, readonly=True)
-            frames = observe_uid_frames(vision, roi=target_roi)
+            auto_roi = roi is None and not (binding and binding.roi) and configured_uid_roi() is None
+            if auto_roi:
+                if first_frame is None:
+                    first_frame = vision.observe(save=False, detail='state', maintain_cache=False)
+                target_roi = recognition.home_label_roi(first_frame) or requested_roi
+            if first_frame is None:
+                frames = observe_uid_frames(vision, roi=target_roi)
+            else:
+                frames = observe_uid_frames(vision, roi=target_roi, first_state=first_frame['state'],
+                                            check_location=auto_roi and first_frame['state'] == 'home')
         else:
             frames = observer(settings, roi=target_roi)
         evaluate = evaluator if evaluator is not None else verify_uid_frames
@@ -173,7 +183,7 @@ def _verify(settings, key, expected_binding, roi, vision, observer, evaluator, *
     except Exception:
         raise UidVerificationFailed() from None
     if expected_binding is not None:
-        _check_binding(settings, key, expected_binding, target_roi)
+        _check_binding(settings, key, expected_binding, requested_roi)
     if result.get('status') == 'matched':
         if binding is None or not uid_verified(result):
             raise InterventionRequired('identity_not_verified: inconsistent uid verification result')
@@ -192,7 +202,8 @@ def _verify(settings, key, expected_binding, roi, vision, observer, evaluator, *
 
 def guard_account_write(settings: Any, key: str = 'current', *, roi: UidRoi | None = None,
                         expected_binding: AccountBinding | None = None,
-                        vision: Any = None,
+                        vision: Any = None, first_frame: Mapping[str, Any] | None = None,
                         observer: Callable[..., Any] | None = None,
                         evaluator: Callable[..., Any] | None = None) -> dict[str, Any] | None:
-    return _verify(settings, key, expected_binding, roi, vision, observer, evaluator, writing=True)
+    return _verify(settings, key, expected_binding, roi, vision, observer, evaluator, writing=True,
+                   first_frame=first_frame)

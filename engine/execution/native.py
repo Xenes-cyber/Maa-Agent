@@ -40,6 +40,10 @@ class NativeSession:
         self.last_combat_end = None
         self.at_settlement = False
         self.deep_exploration = None
+        self.deep_stop_after = None
+        self.investment, self.prior_invested = None, 0
+        self.investment_limit = None
+        self.investment_invalid = threading.Event()
         self.roguelike_mode, self.max_runs, self.mode_completion = 0, None, None
         self.roguelike_settlements = []
         self.progress = None
@@ -144,9 +148,32 @@ class NativeSession:
             self.roguelike_settlements.append(event)
             self.settlements_dirty.set()
         self.at_settlement = True
-        if ((self.boundary_marker is not None and self.boundary_marker.is_file())
+        if ((self.deep_exploration and self.deep_stop_after and self.deep_exploration.attempts >= self.deep_stop_after)
+                or (self.boundary_marker is not None and self.boundary_marker.is_file())
                 or (enforce_limit and self.max_runs and len(self.roguelike_settlements) >= self.max_runs)):
             self.boundary_stop.set()
+
+    def _observe_investment(self, event):
+        """Core's total and limit are per worker. Publish the total across all workers."""
+        what = event['body'].get('what')
+        if self.investment_invalid.is_set():
+            return
+        if what == 'RoguelikeInvestment':
+            details = event['body'].get('details', {})
+            count, total, deposit = (details.get(k) for k in ('count', 'total', 'deposit'))
+            if (type(total) is not int or type(count) is not int or not 0 <= count <= total
+                    or (self.investment_limit is not None and total > self.investment_limit)
+                    or self.prior_invested + total < (self.investment or {}).get('total', 0)
+                    or (deposit is not None and (type(deposit) is not int or not -1 <= deposit <= 999))):
+                # A falling OCR balance can make the native count negative. Do not let the
+                # worker keep spending against an inflated budget, or retry with stale totals.
+                self.investment_invalid.set()
+                return
+            self.investment = {'count': count, 'total': self.prior_invested + total,
+                               'deposit': None if deposit == -1 else deposit}
+            self.settlements_dirty.set()
+        elif what in ('RoguelikeInvestmentReachLimit', 'RoguelikeInvestmentReachFull'):
+            self.mode_completion = event
 
     def _observe_boundaries(self, event):
         """Called under the callback lock. Only the main loop publishes settlements."""
@@ -161,23 +188,31 @@ class NativeSession:
         elif what in ('StageInfo', 'RoguelikeBattleStart') or (message == 20001 and task == 'StartAction'):
             self.at_battle_boundary = False
 
+        if self.roguelike_mode == 1 and message == 20003:
+            self._observe_investment(event)
+
         deep = self.deep_exploration
+        if deep is not None and what in ('StageInfo', 'RoguelikeStageInfo'):
+            stage = body.get('details', {}).get('name') or body.get('details', {}).get('stage_name')
+            deep.stage = stage if isinstance(stage, str) else None
         if deep is not None and message == 20001 and deep.selection(task):
             self.settlements_dirty.set()
 
-        # Modes 6/7 can reach the terminal page without a normal settlement callback.
-        if (self.roguelike_mode in (6, 7) and message == 20001
+        # Investment and special modes do not emit standard settlement callbacks in Core 6.23.3.
+        special_mode = self.roguelike_mode in (1, 6, 7)
+        if (special_mode and message == 20001
                 and task in ('GamePass', 'MissionFailedFlag2') and not self.at_settlement):
             if deep is not None and not self.mode_completion:
                 deep.finish(task == 'GamePass')
             boundary = {'game_pass': task == 'GamePass', 'mode': self.roguelike_mode}
             self._reach_settlement({**event, 'source': 'native_process_boundary', 'boundary': boundary},
                                    enforce_limit=True)
-        if what == 'RoguelikeSettlement':
-            if deep is not None and not self.at_settlement and body.get('details', {}).get('game_pass') is False:
-                deep.finish(False)
-            self._reach_settlement(event)
-        elif message == 20002 and body.get('subtask') == 'RoguelikeSettlementTask':
+        if what == 'RoguelikeSettlement' and not (special_mode and self.at_settlement):
+            passed = body.get('details', {}).get('game_pass')
+            if deep is not None and not self.mode_completion and type(passed) is bool:
+                deep.finish(passed)
+            self._reach_settlement(event, enforce_limit=special_mode)
+        elif not special_mode and message == 20002 and body.get('subtask') == 'RoguelikeSettlementTask':
             self._reach_settlement()
         elif message == 20001 and task == 'StartExplore':
             self.at_settlement = False
@@ -197,6 +232,8 @@ class NativeSession:
                        'last_settlement': self.roguelike_settlements[-1] if self.roguelike_settlements else None}
             if self.deep_exploration is not None:
                 pending['deep_exploration'] = self.deep_exploration.state()
+            if self.investment is not None:
+                pending['investment'] = self.investment
             self.settlements_dirty.clear()
         try:
             write_json(folder / 'settlements.json', pending)
@@ -223,7 +260,13 @@ class NativeSession:
         self.at_battle_boundary, self.last_combat_end = False, None
         self.boundary_stop.clear()
         self.at_settlement = bool(control.get('at_exploration_boundary'))
-        self.roguelike_mode = next((task.get('params', {}).get('mode', 0) for task in tasks if task['type'] == 'Roguelike'), 0)
+        rogue = next((task.get('params', {}) for task in tasks if task['type'] == 'Roguelike'), {})
+        self.roguelike_mode = rogue.get('mode', 0)
+        self.investment_invalid.clear()
+        self.investment_limit = rogue.get('investments_count')
+        self.investment = control.get('investment') if self.roguelike_mode == 1 else None
+        self.prior_invested = (self.investment or {}).get('total', 0)
+        self.deep_stop_after = control.get('deep_stop_after')
         self.deep_exploration = None
         if self.roguelike_mode == 7:
             self.deep_exploration = DeepExplorationProgress(control.get('deep_warn_after', 3), control.get('deep_exploration'))
@@ -260,6 +303,9 @@ class NativeSession:
         while self.lib.AsstRunning(self.handle) or (bool(tasks) and not self.terminal.is_set()):
             from ..accounts.guard import assert_clear
             assert_clear()
+            if self.investment_invalid.is_set():
+                self._stop_tasks()
+                return 'error'
             if self.battle_marker is not None and self.at_battle_boundary and self.battle_marker.is_file():
                 self.battle_stop.set()
             if self.battle_stop.is_set():
@@ -368,7 +414,12 @@ class NativeSession:
             result['at_exploration_boundary'] = self.at_settlement
         if self.deep_exploration is not None:
             result['deep_exploration'] = self.deep_exploration.state()
-        if self.mode_completion:
+        if self.investment is not None:
+            result['investment'] = self.investment
+        if self.investment_invalid.is_set() and executor != 'cancelled':
+            result.update(executor='error', error_code='intervention_required',
+                          error='investment_budget_unverified: inconsistent native investment receipt')
+        elif self.mode_completion:
             result['mode_completion'] = self.mode_completion
         return result
 

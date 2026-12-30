@@ -500,6 +500,79 @@ class FastClickTests(CliTest):
         self.vision.observe.assert_called_with(save=False)
         self.assertNotIn('last_observation', result)
 
+    def test_sleep_has_no_input_or_extra_capture_and_can_save_the_final_frame(self):
+        source = self.save(self.root / 'sleep.json', [
+            {'action': 'sleep', 'seconds': .5}, {'action': 'sleep', 'values': [.1]}])
+        with patch('time.sleep') as pause:
+            result = ui.batch(self.settings, source, save_last=True)
+        self.assertEqual(result['executor'], 'completed')
+        self.assertAlmostEqual(sum(c.args[0] for c in pause.call_args_list), .6)
+        self.assertEqual(result['last_observation'], self.before)
+        self.vision.observe.assert_called_once()
+        self.assertTrue(self.vision.observe.call_args.kwargs['save'])
+        self.vision.controller.post_click.assert_not_called()
+
+    def test_sleep_only_is_local_and_does_not_open_a_controller_or_device_lock(self):
+        source = self.save(self.root / 'sleep.json', [{'action': 'sleep', 'seconds': .1}])
+        with patch.object(cli.Settings, 'load') as settings, patch.object(ui, 'device_lock') as lock, \
+                patch('maa_agent.device.vision.Vision') as connect:
+            status, result = self.invoke('ui', 'batch', source, '--compact')
+        self.assertEqual(status, 0, result)
+        self.assertEqual(result['steps'], [{'index': 0, 'action': 'sleep', 'seconds': .1}])
+        self.assertNotIn('last_observation', result)
+        settings.assert_not_called()
+        lock.assert_not_called()
+        connect.assert_not_called()
+
+    def test_sleep_with_capture_and_shot_only_batches_use_read_only_connection(self):
+        for action in ({'action': 'sleep', 'seconds': .1}, {'action': 'shot'}):
+            source = self.save(self.root / 'batch.json', [action])
+            with self.subTest(action=action), patch.object(ui, 'device_lock') as lock, \
+                    patch('maa_agent.device.vision.Vision', return_value=self.vision) as connect:
+                result = ui.batch(self.settings, source, save_last=True)
+                self.assertEqual(result['executor'], 'completed')
+                connect.assert_called_once_with(self.settings, readonly=True)
+                lock.assert_not_called()
+
+    def test_long_post_input_wait_can_be_cancelled_before_a_new_capture(self):
+        source = self.save(self.root / 'waiting.json', [{'action': 'click', 'values': [10, 20], 'wait': 8}])
+        def stop(_interval):
+            (next(ui.RUNS.iterdir()) / 'cancel').touch()
+        with patch('time.sleep', side_effect=stop) as pause, patch.object(ui, 'screen_action') as click:
+            result = ui.batch(self.settings, source)
+        self.assertEqual(result['executor'], 'cancelled')
+        self.assertLessEqual(pause.call_args.args[0], .25)
+        click.assert_called_once()
+        self.vision.observe.assert_called_once()
+
+    def test_invalid_state_guard_rejected_before_other_batch_inputs(self):
+        for bad in (False, [], '', {'state': 'home'}, ['home', None]):
+            source = self.save(self.root / 'guard.json', [
+                {'action': 'click', 'values': [10, 20]},
+                {'action': 'click', 'values': [100, 200], 'expect_state': bad}])
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                ui.batch(self.settings, source)
+        self.vision.observe.assert_not_called()
+
+    def test_sleep_cancel_stops_before_next_input(self):
+        source = self.save(self.root / 'sleep.json', [
+            {'action': 'sleep', 'wait': 8}, {'action': 'click', 'values': [10, 20]}])
+        def stop(seconds):
+            self.assertLessEqual(seconds, .25)
+            (next(ui.RUNS.iterdir()) / 'cancel').touch()
+        with patch('time.sleep', side_effect=stop):
+            self.assertEqual(ui.batch(self.settings, source)['executor'], 'cancelled')
+        self.vision.controller.post_click.assert_not_called()
+
+    def test_invalid_sleep_rejects_entire_batch_before_input(self):
+        for args in ({}, {'seconds': True}, {'seconds': -1}, {'seconds': float('inf')},
+                     {'values': [1, 2]}, {'seconds': 1, 'wait': 1}, {'seconds': 1, 'when': {'state': 'home'}}):
+            source = self.save(self.root / 'sleep.json', [
+                {'action': 'click', 'values': [10, 20]}, {'action': 'sleep', **args}])
+            with self.assertRaises(ValueError):
+                ui.batch(self.settings, source)
+        self.vision.observe.assert_not_called()
+
     def test_compact_save_last_saves_only_the_final_post_input_observation(self):
         def observe(*, save, evidence_dir=None, name=None):
             return {**self.after, 'screenshot': str(evidence_dir / f'{name}.png') if save else None}

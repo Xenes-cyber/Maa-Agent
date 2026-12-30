@@ -61,7 +61,8 @@ class StateTests(unittest.TestCase):
                         self.assertFalse(page['currency_observations']['orundum']['has_numeric_hint'])
                         self.assertEqual(page['currencies']['originite'], 42)
             image, saved = save.call_args.args[:2]
-            expected_masks = {(20, 610, 300, 662, 0), (930, 38, 978, 88, 0), (880, 45, 940, 70, 0)}
+            expected_masks = {(20, 610, 300, 662, 0), (46, 414, 260, 450, 0),
+                              (930, 38, 978, 88, 0), (880, 45, 940, 70, 0)}
             self.assertEqual(image.masked, expected_masks)
             self.assertEqual(saved, page)
             self.assertIs(vision.last_image, frame)

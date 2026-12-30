@@ -88,7 +88,7 @@ class ManagedModeTests(IsolatedTest):
         self.assertEqual(roguelike.task_plan(source, mode=6)['params'], {**params, 'mode': 6})
 
     def test_unsupported_modes_and_boolean_values_remain_parameter_errors(self):
-        for mode in (True, -1, 1, 2, 3, 4, 5, 8, '6'):
+        for mode in (True, -1, 2, 3, 4, 5, 8, '6'):
             with self.subTest(mode=mode), self.assertRaises(ValueError):
                 roguelike.task_plan(mode=mode)
 

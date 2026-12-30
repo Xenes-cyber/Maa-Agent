@@ -69,6 +69,61 @@ class UidFixture(CliTest):
 
 
 class UidCliTests(UidFixture):
+    def test_auto_roi_rejects_competing_or_moved_labels_on_either_frame(self):
+        self.binding.pop('uid_roi')
+        self.seed()
+        profile = word('ID:****', (54, 418, 104, 24))
+        legacy = word('UID:****', (44, 620, 175, 24))
+        for first, second in (([profile, legacy], [profile]), ([profile], [legacy, profile]),
+                              ([legacy], [profile]), ([profile], [legacy])):
+            with self.subTest(first=first, second=second):
+                self.vision.observe.side_effect = [{'state': 'home', 'words': first},
+                                                   {'state': 'home', 'words': second}]
+                # Even a stale regional OCR reading matching the binding cannot settle a layout conflict.
+                self.vision.read_words.side_effect = lambda roi, image: [word('ID:' + DIGITS, roi)]
+                status, result = self.invoke('verify-uid')
+                self.assertEqual(status, 3)
+                self.assertEqual(result['error_code'], 'intervention_required')
+                self.assertFalse(result.get('can_write'))
+                self.assert_private(json.dumps(result))
+
+    def test_split_id_label_above_news_survives_redaction_as_a_location_hint(self):
+        self.binding.pop('uid_roi')
+        self.seed()
+        for label in ('ID', 'UID'):
+            words = [word(label, (54, 418, 22, 24)), word(DIGITS, (82, 418, 110, 24))]
+            frame, _ = uid.prepare_observation({'state': 'home', 'words': words})
+            self.assert_private(json.dumps(frame))
+            self.vision.observe.side_effect = [frame, frame]
+            self.vision.read_words.side_effect = [words, words]
+            status, result = self.invoke('verify-uid')
+            self.assertEqual(status, 0, result)
+            self.assertEqual(tuple(result['roi']), uid.PROFILE_UID_ROI)
+            self.assert_private(json.dumps(result))
+
+    def test_profile_id_above_news_uses_same_two_original_frames_without_relaxing_scores(self):
+        self.binding.pop('uid_roi')
+        self.seed()
+        box = (54, 418, 104, 24)
+        for digits, score, expected in ((DIGITS, .99, 'matched'), (OTHER, .99, 'mismatch'), (DIGITS, .7, 'occluded')):
+            self.vision.observe.side_effect = None
+            self.vision.observe.return_value = {'state': 'home', 'words': [
+                word('ID:****', box), word('Breaking News', (36, 620, 170, 25), .7)]}
+            self.vision.read_words.side_effect = lambda roi, image, digits=digits, score=score: [
+                word('ID:' + digits, box, score)] if roi != uid.DEFAULT_HOME_UID_ROI else [
+                word('Breaking News', (36, 620, 170, 25), .7)]
+            self.vision.reset_mock()
+            code, result = self.invoke('verify-uid')
+            self.assertEqual((code, result['status']), (0 if expected == 'matched' else 3, expected))
+            self.assertEqual(result['frames_checked'], 2)
+            self.assertEqual(self.vision.observe.call_count, 2)
+            self.assertEqual(result['can_write'], expected == 'matched')
+            self.assertIn(tuple(result['roi']), uid.home_uid_rois())
+            self.assert_private(json.dumps(result))
+        self.vision.reset_mock()
+        self.invoke('verify-uid', '--uid-roi', '20,610,280,52')
+        self.assertEqual([c.args[0] for c in self.vision.read_words.call_args_list], [uid.DEFAULT_HOME_UID_ROI] * 2)
+
     def check_schema(self, data, name='verify-uid'):
         self.assert_private(json.dumps(data))
         code, schema = self.invoke('schema', name)
@@ -350,7 +405,7 @@ class HomePrivacyTests(UidFixture):
         with patch.dict('sys.modules', {'PIL': pil}):
             vision.pixels(save=True, evidence_dir=self.root)
         saved_pixels = pil.Image.fromarray.call_args.args[0]
-        self.assertEqual(saved_pixels.masked, {(20, 610, 300, 662, 0), (400, 300, 600, 350, 0)})
+        self.assertEqual(saved_pixels.masked, {(20, 610, 300, 662, 0), (46, 414, 260, 450, 0), (400, 300, 600, 350, 0)})
         self.assertIs(vision.last_image, frame)
         self.assertFalse(frame.masked)
 
@@ -362,7 +417,7 @@ class HomePrivacyTests(UidFixture):
         with patch.dict('sys.modules', {'PIL': pil}):
             reader.capture(self.root / 'raw.png', inspect_frame=lambda img: inspected.append(img) or {'ok': True})
         saved_raw = pil.Image.fromarray.call_args.args[0]
-        self.assertEqual(saved_raw.masked, {(20, 610, 300, 662, 0), (400, 300, 600, 350, 0)})
+        self.assertEqual(saved_raw.masked, {(20, 610, 300, 662, 0), (46, 414, 260, 450, 0), (400, 300, 600, 350, 0)})
         self.assertIs(inspected[0], frame)
         self.assertFalse(frame.masked)
 
@@ -475,6 +530,35 @@ class SyncUidTests(UidFixture):
                         self.assertEqual(result['uid_verification']['before']['status'], 'matched')
                     self.assertEqual({p: p.read_bytes() for p in self.folder.glob('*.json')}, original)
                     self.device.assert_called_once_with(self.settings)
+
+    def test_competing_label_in_closing_pair_stops_account_publication(self):
+        self.binding.pop('uid_roi')
+        self.seed()
+        original = {p: p.read_bytes() for p in self.folder.glob('*.json')}
+        profile = word('ID:****', (54, 418, 104, 24))
+        legacy = word('ID:****', (44, 620, 175, 24))
+        self.vision.home.side_effect = [{'state': 'home', 'words': [profile]}] * 2
+        self.vision.observe.side_effect = [{'state': 'home', 'words': [profile]},
+                                           {'state': 'home', 'words': [profile, legacy]}]
+        self.vision.read_words.side_effect = lambda roi, image: [word('ID:' + DIGITS, roi)]
+        result = self.sync(3)
+        self.assertTrue(result['uid_verification']['before']['can_write'])
+        self.assertFalse(result['uid_verification']['after']['can_write'])
+        self.assertEqual({p: p.read_bytes() for p in self.folder.glob('*.json')}, original)
+
+    def test_auto_roi_cannot_switch_from_profile_to_carousel_between_scan_phases(self):
+        self.binding.pop('uid_roi')
+        self.seed()
+        original = {p: p.read_bytes() for p in self.folder.glob('*.json')}
+        profile = {'state': 'home', 'words': [word('ID:****', (54, 418, 104, 24))]}
+        legacy = {'state': 'home', 'words': [word('ID:****', (44, 620, 175, 24))]}
+        self.vision.home.side_effect = [profile, legacy]
+        self.vision.observe.side_effect = [profile, legacy]
+        self.vision.read_words.side_effect = lambda roi, image: [word('ID:' + DIGITS, roi)]
+        result = self.sync(3)
+        self.assertEqual(result['uid_verification']['after']['reason'], 'uid_location_changed_during_sync')
+        self.assertFalse(result['uid_verification']['after']['can_write'])
+        self.assertEqual({p: p.read_bytes() for p in self.folder.glob('*.json')}, original)
 
     def test_matching_both_times_reuses_vision_and_publishes_once_verified(self):
         self.seed()

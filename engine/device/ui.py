@@ -1,5 +1,6 @@
 """Read-only page waits and batches of screen operations on one connection."""
 import time
+from contextlib import nullcontext
 from uuid import uuid4
 
 from ..artifacts.observations import (
@@ -9,7 +10,7 @@ from ..artifacts.observations import (
     write_compact_result,
 )
 from ..artifacts.retention import retention_scope
-from ..config import RUNS, read_json, write_json
+from ..config import RUNS, Settings, read_json, write_json
 from ..errors import InterventionRequired, task_error
 from ..execution.cancellation import check_cancel
 from ..execution.ownership import device_lock
@@ -22,6 +23,7 @@ from .actions import (
     validate_screen_action,
 )
 from .labels import assertions
+from .ui_session import condition_met, expected_states, wait_seconds, wait_with_cancel
 
 
 def wait_state_timeout(request, result):
@@ -88,7 +90,7 @@ def fast_click_group(vision, steps, folder, result):
     check_cancel(paths)
     if before['state'] in _GUARDED_BLOCKED_STATES:
         raise InterventionRequired('fast_click_page_not_verified: resolve this modal through its explicit workflow')
-    if steps[0].get('expect_state') and before['state'] != steps[0]['expect_state']:
+    if (states := expected_states(steps[0])) and before['state'] not in states:
         raise InterventionRequired('fast_click_page_not_verified: inspect the group starting page')
     result['before_assertions'] = assertions(before, steps[0].get('before', []))
     for index, step in enumerate(steps):
@@ -97,7 +99,7 @@ def fast_click_group(vision, steps, folder, result):
         x, y, width, height = action['rect']
         wait(vision.controller.post_click(x + width // 2, y + height // 2))
         result['steps'].append({'index': index, 'action': 'click', 'values': step['values']})
-        time.sleep(step.get('wait', .1))
+        wait_with_cancel(step.get('wait', .1), folder)
     check_cancel(paths)
     after = vision.observe(evidence_dir=folder, name='after')
     result['last_observation'] = after
@@ -119,6 +121,17 @@ def _validate_batch_coordinates(step):
     coordinate_action(action, values)
 
 
+def _sleep_seconds(step):
+    fields = set(step) - {'action'}
+    if fields == {'values'} and isinstance(step['values'], list) and len(step['values']) == 1:
+        value = step['values'][0]
+    elif fields in ({'wait'}, {'seconds'}):
+        value = step.get('seconds', step.get('wait'))
+    else:
+        raise ValueError('Use {"action":"sleep","seconds":1} without extra fields')
+    return wait_seconds(value)
+
+
 def batch(settings, source, *, fast_clicks=False, save_last=False):
     from .vision import Vision
     if type(fast_clicks) is not bool:
@@ -129,18 +142,21 @@ def batch(settings, source, *, fast_clicks=False, save_last=False):
     if not isinstance(steps, list) or not steps:
         raise ValueError('ui batch requires a JSON array of screen operations')
     for step in steps:
-        if not isinstance(step, dict) or step.get('action') not in ('shot', 'click', 'swipe', 'clickword'):
+        if not isinstance(step, dict) or step.get('action') not in ('shot', 'click', 'swipe', 'clickword', 'sleep'):
             raise ValueError(
-                'Batch actions support shot, click, swipe and clickword; '
+                'Batch actions support shot, click, swipe, clickword and sleep; '
                 'for coordinates use {"action": "click", "values": [640, 360]}'
             )
+        if step['action'] == 'sleep':
+            _sleep_seconds(step)
+            continue
         if step['action'] in ('click', 'swipe'):
             _validate_batch_coordinates(step)
         elif step['action'] == 'clickword' and (not isinstance(step.get('text'), str) or not step['text'].strip()):
             raise ValueError('clickword requires one exact text label')
         for label in step.get('before', []) + step.get('after', []):
             validate_screen_action({'type': 'Click', 'rect': label.get('roi', [0, 0, 1280, 720])})
-        from .ui_session import wait_seconds
+        expected_states(step)
         wait_seconds(step.get('wait', 0))
     if fast_clicks:
         if not (steps[0].get('before') or steps[0].get('expect_state')):
@@ -150,9 +166,14 @@ def batch(settings, source, *, fast_clicks=False, save_last=False):
                 raise ValueError('Fast clicks support one same-page coordinate group')
             if index > 0 and (step.get('before') or step.get('expect_state')) or index < len(steps) - 1 and step.get('after'):
                 raise ValueError('Per-step checks use normal ui batch; fast mode keeps group-start and group-end checks')
+    needs_input = any(step['action'] not in ('shot', 'sleep') for step in steps)
+    needs_capture = save_last or any(step['action'] != 'sleep' for step in steps)
+    if needs_capture and settings is None:
+        settings = Settings.load()
     folder = RUNS / uuid4().hex
     result = {'run_id': folder.name, 'executor': 'running', 'steps': [], 'evidence_dir': str(folder)}
-    with device_lock(settings), retention_scope(settings.data / 'debug'):
+    with (device_lock(settings) if needs_input else nullcontext(),
+          retention_scope(settings.data / 'debug') if needs_capture else nullcontext()):
         request = {'context': {'kind': 'ui-batch'}, 'steps': steps, 'fast_clicks': fast_clicks, 'owner': process_owner()}
         if save_last:
             request['save_last'] = True
@@ -160,30 +181,42 @@ def batch(settings, source, *, fast_clicks=False, save_last=False):
         write_json(folder / 'result.json', result)
         latest = None
         try:
-            vision = Vision(settings)
             if fast_clicks:
-                fast_click_group(vision, steps, folder, result)
+                fast_click_group(Vision(settings), steps, folder, result)
                 return result
+            vision = None
             for index, step in enumerate(steps):
                 check_cancel((folder / 'cancel',))
                 action = step['action']
                 save_after = save_last and index == len(steps) - 1 and action != 'shot'
+                if action == 'sleep':
+                    duration = _sleep_seconds(step)
+                    wait_with_cancel(duration, folder)
+                    record = {'index': index, 'action': 'sleep', 'seconds': duration}
+                    if save_after:
+                        vision = vision or Vision(settings, readonly=True)
+                        latest = vision.observe(save=True, evidence_dir=folder, name=f'step-{index}-after')
+                        check_cancel((folder / 'cancel',))
+                        record['observation'] = latest
+                    result['steps'].append(record)
+                    write_json(folder / 'result.json', result)
+                    continue
+                if vision is None:
+                    vision = Vision(settings) if needs_input else Vision(settings, readonly=True)
                 before = vision.observe(save=action == 'shot', evidence_dir=folder, name=f'step-{index}')
                 latest = before
                 check_cancel((folder / 'cancel',))
-                if step.get('when') is not None:
-                    from .ui_session import condition_met
-                    if not condition_met(vision, before, step['when']):
-                        if save_after:
-                            # Keep the exact frame that failed the condition, including its UID masks.
-                            before, image = public_frame(vision, before, include_image=True)
-                            save_public_observation(image, before, folder, settings.data / 'debug', name=f'step-{index}-after')
-                            latest = before
-                        result['steps'].append({'index': index, 'action': action, 'skipped': True, 'observation': before})
-                        continue
+                if step.get('when') is not None and not condition_met(vision, before, step['when']):
+                    if save_after:
+                        # Keep the exact frame that failed the condition, including its UID masks.
+                        before, image = public_frame(vision, before, include_image=True)
+                        save_public_observation(image, before, folder, settings.data / 'debug', name=f'step-{index}-after')
+                        latest = before
+                    result['steps'].append({'index': index, 'action': action, 'skipped': True, 'observation': before})
+                    continue
                 if action != 'shot':
                     enforce_ui_input_guard(before, action)
-                if step.get('expect_state') and before['state'] != step['expect_state']:
+                if (states := expected_states(step)) and before['state'] not in states:
                     raise ValueError(f'Step {index}: expected {step["expect_state"]}, observed {before["state"]}')
                 before_assertions = assertions(before, step.get('before', []))
                 check_cancel((folder / 'cancel',))
@@ -192,7 +225,7 @@ def batch(settings, source, *, fast_clicks=False, save_last=False):
                 elif action in ('click', 'swipe'):
                     screen_action(vision, coordinate_action(action, step['values']))
                 if step.get('wait'):
-                    time.sleep(step['wait'])
+                    wait_with_cancel(step['wait'], folder)
                 if action == 'shot':
                     after = before
                 elif save_after:
@@ -221,7 +254,6 @@ def batch(settings, source, *, fast_clicks=False, save_last=False):
 
 def guarded_input(settings, action: str, values: list[int], *, expect_state: str | None = None, delay: float = 0):
     """Guarded low-level tap/swipe for ad-hoc popups; blocks desktop, sanity refills, and proxy-save prompts."""
-    from .ui_session import wait_seconds
     from .vision import Vision
 
     wait_seconds(delay)
@@ -252,11 +284,13 @@ def guarded_input(settings, action: str, values: list[int], *, expect_state: str
                 )
             result['input_status'] = 'uncertain'
             write_compact_result(folder, result)
+            check_cancel((folder / 'cancel',))
             screen_action(vision, checked)
             result['input_status'] = 'completed'
             if delay:
-                time.sleep(delay)
+                wait_with_cancel(delay, folder)
             after = vision.observe(evidence_dir=folder, name='after')
+            check_cancel((folder / 'cancel',))
             result.update(executor='completed', after=after, before_state=before['state'], state=after['state'])
         except InterruptedError:
             result.update(executor='cancelled', game_stopped=False)
@@ -274,7 +308,8 @@ def compact_batch(result: dict) -> dict:
             continue
         observation = step.get('observation', {})
         step['observation'] = {key: observation.get(key) for key in ('state', 'observed_at', 'screenshot')}
-    latest = result.get('last_observation') or (result['steps'][-1]['observation'] if result.get('steps') else None)
+    latest = result.get('last_observation') or next(
+        (step['observation'] for step in reversed(result.get('steps', [])) if 'observation' in step), None)
     if latest is not None:
         value['last_observation'] = latest
     return value

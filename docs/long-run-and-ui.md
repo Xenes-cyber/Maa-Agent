@@ -11,7 +11,9 @@ python -m maa_agent daemon list --active
 
 `runs --active` 按保存的执行状态和归档标记筛选，覆盖 `data/runs/` 和旧目录 `.runtime/runs/`。同步执行中的刷本、扫号和养成任务也能从这里取得 ID。
 
-加 `--alive-only` 仅列出 PID 与创建时间均匹配的存活进程（`process_alive: true`）。查看缺少进程信息的旧记录时，用 `runs --active`。进程已退出或 PID 已被复用时，活动记录显示 `process_alive: false` 和 `stale: true`。
+`runs --active` 和 `daemon list --active` 在分页前隐藏确认已退出或 PID 已复用的记录。`hidden_stale` 表示隐藏数量。进程信息缺失或权限不足时仍显示。加 `--include-stale` 查看遗留条目，或用 `runs --active --alive-only` 只看 PID 和创建时间均匹配的任务。查询不会改写历史。
+
+只查活动任务时，会跳过已结束记录的请求和归档文件。若原控制器确认退出，`poll --wait` 和 `daemon status --wait` 立即返回 `stale=true`。控制器身份缺失时，`daemon status` 返回 `process_alive=null`，应先核实现场。`scheduler.state=unavailable` 表示计划任务查询失败，不能据此推断托管已结束。
 
 若普通任务停在 `queued`、`starting` 或 `running`，且已确认执行进程退出，`cancel RUN_ID` 会将结果记为 `cancelled`。若执行进程在发出取消请求后、写回结果前退出，`poll` 也会显示 `cancelled`，磁盘记录保持原样。两种情况都要重新观察游戏画面；`game_stopped: false` 表示游戏可能仍在运行。
 
@@ -83,6 +85,20 @@ python -m maa_agent daily --infrast-file config/infrast/243.json --plan-index 1
 
 结果的 `context.infrastructure` 记录选用的模式、文件和班次；实际完成情况读取 `completed_taskchains` 与原生结果。延迟送达的换班请求先核对已有完成记录，再决定是否执行该班次。
 
+## 刷源石锭投资
+
+确认可以新开投资局后，把以下内容保存为 `config/tasks/phantom-invest.json`，使用 `maa-agent daemon start config/tasks/phantom-invest.json` 托管。前台可用 `maa-agent roguelike --theme Phantom --mode 1 --times 3`。
+
+```json
+{"tasks":[{"type":"Roguelike","params":{"theme":"Phantom","mode":1,"starts_count":3,"investment_enabled":true,"investments_count":20,"stop_when_investment_full":true}}]}
+```
+
+模式 1 使用 MaaCore 投资路线，默认在首层投资后结束本局。这里只投资探索中的源石锭。`starts_count` 限制探索次数，`investments_count` 限制本任务累计存入量。默认开启投资和满额停止。若文件显式关闭投资，请先检查目标。需要额外刷分时可设置 `investment_with_more_score: true`。
+
+在 MaaCore 6.23.3 下，黑流树海托管仅支持模式 0 和 1。傀影主题无法区分三层和五层的 Boss 图标，禁止配置 `stop_at_final_boss: true`。这些组合会在连接设备前被拒绝。
+
+`poll` 和 `daemon status` 的 `investment.count` 是本次存入量，`total` 是任务累计存入量，`deposit` 是最近一次回调的余额，读不清时为 `null`。进入商店、探索结算和成功存入分别核对。设置了投资上限且进程异常中断时，先确认余额再决定剩余预算。已有对局只能按原目标 `--resume`，续局保护会阻止原生放弃，可能在投资后需要核对现场。
+
 ## 托管月度小队与深入调查
 
 将现有原生任务文件交给同一个托管入口即可，例如领奖优先的萨米计划：
@@ -109,7 +125,9 @@ python -m maa_agent daemon start config/tasks/jiegarden-deep.json --mode 7 --dee
 python -m maa_agent daemon status RUN_ID --wait 30
 ```
 
-单局通关后，先看 `deep_exploration.warning`。连续 3 次 `GamePass` 还没有看到条目推进证据时，`poll` 和 `daemon status` 会返回 `deep_exploration_progress_unconfirmed`。这时核对条目原文和特殊条件，例如累计消耗骰子的数量。任务继续运行，由用户决定是否停止。
+默认连续 3 次结算仍未看到条目推进证据时，`deep_exploration.warning` 返回 `deep_exploration_progress_unconfirmed`，失败也计入尝试。加 `--deep-stop-after 3` 可在第三次未确认进展的结算处停下，和提醒阈值独立。累计型目标即使尚未领奖也可能有进度，请核对游戏内计数。
+
+`last_failed_stage` 记录失败结算前最后收到的关卡名，`same_stage_failures` 统计连续出现次数。界园反复停在「破岁阵祀」时，可在下一次任务的 `params` 中设置 `stop_at_final_boss: true`。收到第五层 Boss 停止信号后，`goal_status` 为 `stopped_before_final_boss`，核对地图和队伍后再决定如何接管。萨卡兹入口显示「机械降门」或「自闭」时，先看 `actionable_hint`，再核实条目特殊条件。
 
 仅模式 7 接受 `--deep-warn-after N`，可在 `roguelike` 或 `daemon start` 启动时传入正整数。默认值可通过 `agent.toml` 的 `deep_exploration_warn_after` 或环境变量 `MAA_AGENT_DEEP_EXPLORATION_WARN_AFTER` 设置。重新接管同一任务的恢复阶段沿用计数。
 
@@ -117,17 +135,21 @@ python -m maa_agent daemon status RUN_ID --wait 30
 
 这些模式共同使用设备锁、独立计划任务、`runs` / `poll`、看门狗和已识别弹窗恢复。`mode` 与游戏难度分别保留。
 
-模式 0 沿用原生 `RoguelikeSettlement` 回调。模式 6/7 保留去重后的 `GamePass` / `MissionFailedFlag2` 原生终局识别，`source:native_process_boundary`、`boundary.mode` 和 `boundary.game_pass` 说明来源；结算即停可停在终局首屏，领奖由后续归位流程或操作者确认。正常单场战斗结算继续留给原生处理。
+模式 0 沿用原生 `RoguelikeSettlement` 回调。模式 1/6/7 保留去重后的 `GamePass` / `MissionFailedFlag2` 原生终局识别，`source:native_process_boundary`、`boundary.mode` 和 `boundary.game_pass` 说明来源。结算即停可停在终局首屏，领奖由后续归位流程或操作者确认。正常单场战斗结算继续留给原生处理。
 
 `MonthlySquadCompleted` / `DeepExplorationCompleted` 单独保留为 `mode_completion`，对应 `goal_status:native_objectives_completed`，表示原生已核对全部条目。内部导航的 `RoguelikeControlTaskPlugin-Stop` 仍作为内部流程；单个终局、全部条目完成、委托领奖和访谈收录分别核对。
+
+界园模式 6 自动迭代时，只有奖励任务完整匹配 6.23.3 已知定义，才会按[上游修复 #19567](https://github.com/MaaAssistantArknights/MaaAssistantArknights/pull/19567)缩小翻页点击范围。原生领奖判定保持不变，6.23.5 已修复的资源和不同定义不会被覆盖。`monthly_arrow_adjusted` 表示本次应用了兼容处理。若仍进入干员预览页，`monthly_operator_preview` 提示核实游览者列表。不能仅凭退出或一次预览推断全部完成。
 
 ## 新开局先确认现场，已有探索明确续接
 
 `roguelike` 与 `daemon start` 在原生目标执行前观察当前画面。地图、战后奖励、战报或“继续探索”大厅会返回 `resume_required`，提示用同一模式与目标文件加 `--resume`；战中画面要求先由当前控制者完成战后交接。模式、难度与小队目标沿用用户参数。
 
-从首页或终端启动时，先用独立的零新开局导航进入目标大厅。导航阶段的开始、继续、放弃和难度入口均保留识别条件并转为停止，再由画面确认新开局按钮。发现已有探索时保持现场。此导航阶段的内部模式 0 仅用于到达大厅，实际目标仍使用请求的模式 0/6/7。
+从首页或终端启动时，先用独立的零新开局导航进入目标大厅。导航阶段的开始、继续、放弃和难度入口均保留识别条件并转为停止，再由画面确认新开局按钮。发现已有探索时保持现场。此导航阶段的内部模式 0 仅用于到达大厅，实际目标仍使用请求的模式 0/1/6/7。
 
-接续探索时，地图工具栏（`roguelike_map`）、原主题大厅的“继续探索”（`roguelike_hall_active`）、战后奖励/招募页（`roguelike_rewards`）和单场战报（`roguelike_battle_report`）默认直接交由受 `resume_overlay` 保护的原生 MAA 自动领取并续跑（禁止放弃与新开局）。选择分队、初始招募和“开始讲述”属于 `roguelike_setup`；“已领取所有奖励”确认层归入 `roguelike_rewards`。若原生 MAA 未能自动处理而停下，结果返回 `observed_state` 与 `actionable_hint`，交由 Agent 观察画面后自主判断处理（不要求人工介入），核实回到地图后再用原任务加 `--resume`。
+接续探索时，地图工具栏（`roguelike_map`）、原主题大厅的“继续探索”（`roguelike_hall_active`）、战后奖励/招募页（`roguelike_rewards`）和单场战报（`roguelike_battle_report`）默认直接交由受 `resume_overlay` 保护的原生 MAA 自动领取并续跑（禁止放弃与新开局）。选择分队、初始招募和“开始讲述”属于 `roguelike_setup`。“已领取所有奖励”确认层归入 `roguelike_rewards`。若原生 MAA 未能自动处理而停下，结果返回 `observed_state` 与 `actionable_hint`，交由 Agent 观察画面后自主判断处理（不要求人工介入），核实回到地图后再用原任务加 `--resume`。
+
+`--resume` 可直接接管已核实的「选择分队」「选择招募组合」和「初始招募」。页面顶部标题和肉鸽界面特征必须同时命中。只有“开始讲述”、模糊文字或其他招募页面时仍会保留现场。`squad_locked` 表示目标卡片下方有明确的解锁条件，`squad_not_found` 表示多次查找未果。核实可用分队后再用原主题和原模式续跑。 月度小队沿用原生固定编队。续接时若入口已经到达本局结算，`--stop-after-current` 会在确认结算后停止，即使目标局数尚未用完。
 
 画面显示模拟器桌面时，`observed_state` 为 `android_desktop`，`status` 为 `game_not_in_foreground`。恢复和接续会停止并保留画面，不会点桌面图标。请将游戏切回前台，必要时重新启动，核对账号和现有探索后再接续。
 
@@ -191,7 +213,7 @@ python -m maa_agent why RUN_ID --since 2026-12-05T03:55:00+08:00 --until 2026-12
 
 `status` 分别给出 `process_alive`、`executor` 与 `progress`，包含最后推进距今时间、连续目标、次数和匹配分数。灰显循环停止后，由操作者检查当前节点，再选择已有保局恢复入口。
 
-`repeated_seconds` 仅统计当前连续目标区间；`repeated_step: null` 时为零。`settlements.completed_runs` 在模式 0 汇总各阶段的原生结算回调，在模式 6/7 汇总去重后的原生终局识别；续接已结束探索时，提交完成的现场结算还会标记 `source:observed_final_page` 并计入本次预算，保留原始画面。`last_settlement` 给出最近一次事实及其来源。统计范围为该任务，游戏胜负读取原生详情的 `game_pass` 或模式边界的 `boundary.game_pass`。
+`repeated_seconds` 仅统计当前连续目标区间。`repeated_step: null` 时为零。`settlements.completed_runs` 在模式 0 汇总各阶段的原生结算回调，在模式 1/6/7 汇总去重后的原生终局识别；续接已结束探索时，提交完成的现场结算还会标记 `source:observed_final_page` 并计入本次预算，保留原始画面。`last_settlement` 给出最近一次事实及其来源。统计范围为该任务，游戏胜负读取原生详情的 `game_pass` 或模式边界的 `boundary.game_pass`。
 
 恢复阶段通过 `active_phase_dir` 和各阶段的 `directory` 区分。原生回调先保留内存结算事实，再由主循环最多每两秒发布实时计数，结束时补齐；写盘占用时重试该诊断发布，原生回调继续工作。持续写入错误记入 `settlement_progress_error`，最终结算事实仍保留在执行结果中。
 
@@ -283,7 +305,13 @@ maa-agent ui wait-state stage_ready navigable_page --timeout 15
 
 超时返回退出码 1、`matched=false` 和 `error_code=timeout`。`last_state` 是最后读到的状态，`seen_states` 按首次出现顺序列出各状态；`attempts` 和 `elapsed_seconds` 分别记录识别次数与耗时。先用 `observe --no-save` 核对现场，再决定下一步。`ui batch` 步骤里的 `wait` 仅表示固定延时。
 
+普通 `ui batch` 支持独立等待步骤。`[{"action":"sleep","seconds":1.5},{"action":"shot"}]` 会等待 1.5 秒再截图。可用 `wait` 或单元素 `values` 代替 `seconds`，只能选一种。等待期间检查取消标记。等待本身不输入、不识图，末步加 `--save-last` 会在等待结束后截图。`--fast-clicks` 仍只接受同页点击。
+
+仅有 `sleep` 且不要求留图的批次无需设备配置。只有截图和等待时使用只读连接，免设备控制锁。普通批量支持单个 `expect_state` 或非空状态列表，实际页面必须命中其中之一。格式错误会在批次开始前拒绝。
+
 ## 动态 UI 使用 JSONL 会话
+
+`expect_state` 可传单个状态或多个允许状态，如 `{"action":"observe","detail":"state","expect_state":["home","navigable_page"]}`。`unknown` 表示页面尚未识别。单独要求 `"unknown"` 而页面已识别时，常规会话返回 `skipped: true`、`reason: "state_mismatch"` 和实际观察，跳过该次输入。`--stop-on-error` 仍严格检查。只想读当前状态时省略 `expect_state`。
 
 单次 `ui click` 每次都要启动 SDK 和连接设备。固定多步操作选 `ui batch FILE --compact`。需要边看边决定下一步时选 `ui session --stop-on-error`，复用同一连接，首个请求出错就结束会话。每个输入仍需核对当前页面。只想看一眼可用 `observe` 或[只读 MCP](./agent-integration.md#可选的只读-mcp)。
 
@@ -302,7 +330,7 @@ maa-agent ui wait-state stage_ready navigable_page --timeout 15
 
 坐标点击使用 `{"action":"click","values":[640,360],"expect_state":"navigable_page"}`，坐标放在 `values` 数组内。输入动作提供 `before`、`expect_state` 或 `when` 视觉条件。`when` 条件为假时返回 `skipped`；格式错误单独报告。错误响应携带最近观察。未加 `--stop-on-error` 时，客户端可在原会话里重新观察再决定动作。`close` 或标准输入结束时释放设备锁。
 
-一次预先输入多行操作时，使用 `ui session --stop-on-error`，首个请求失败后即关闭会话并释放设备锁，后续行保持未执行。交互客户端沿用默认的逐行错误恢复；单个请求也可显式设置 `"stop_on_error":true`。失败响应的 `assertion.candidates` 提供同一帧相关文字的 `text`、`box` 和 `score`，包括目标 ROI 外的候选，便于直接调整区域。
+一次预先输入多行操作时，使用 `ui session --stop-on-error`，首个请求失败后即关闭会话并释放设备锁，后续行保持未执行。交互客户端沿用默认的逐行错误恢复。单个请求也可显式设置 `"stop_on_error":true`。失败响应的 `assertion.candidates` 提供同一帧相关文字的 `text`、`box` 和 `score`，包括目标 ROI 外的候选，便于直接调整区域。 会话级 `--stop-on-error` 生效后，单条请求不能用 `false` 关闭它。
 
 文字断言默认保持 `exact`。控件标签可显式选用 `"match":"label"`，容纳尾部问号、叹号、冒号和句号；例如 `执行更改?` 匹配 `执行更改`。同行相邻框继续支持 `产` + `品` 拼接为 `产品`；低置信度片段由调用者明确选择 `min_score`。ROI 文字查询及点击也支持该匹配模式：
 

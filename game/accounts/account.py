@@ -251,21 +251,21 @@ def sync_account(settings, key='current', refresh=False, timeout=1800):
                     raise failure from None
                 if binding is not None:
                     # Frame one is the full home image that supplied the currency readings.
-                    def observe_pair(_settings, *, roi):
-                        return uid.observe_uid_frames(vision, roi=roi, first_state=observation['state'])
-
                     checks = result.setdefault('uid_verification', {})
                     try:
                         verdict = identity.guard_account_write(settings, key, expected_binding=binding,
-                                                               roi=uid_roi, observer=observe_pair)
+                                                               vision=vision, first_frame=observation)
+                        if verdict is None:
+                            raise InterventionRequired('identity_not_verified: account binding removed during sync')
+                        if phase == 'after' and verdict['roi'] != checks['before']['roi']:
+                            raise identity.UidVerificationFailed(
+                                {'status': 'wrong_page', 'reason': 'uid_location_changed_during_sync'})
                     except identity.UidVerificationFailed as error:
                         checks[phase] = error.verdict
                         raise
                     except InterventionRequired:
                         checks[phase] = {'status': 'error', 'reason': 'identity_not_verified', 'can_write': False}
                         raise
-                    if verdict is None:
-                        raise InterventionRequired('identity_not_verified: account binding removed during sync')
                     checks[phase] = verdict
                 return retain_observation(uid.redact_home_observation(observation, uid_roi), folder, phase)
 

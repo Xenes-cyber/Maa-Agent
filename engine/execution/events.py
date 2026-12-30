@@ -21,7 +21,8 @@ def completion_event(event):
     task = str(body.get('details', {}).get('task', '')).rsplit('@', 1)[-1]
     return ((body.get('what') in ('OperBoxInfo', 'DepotInfo') and body.get('details', {}).get('done') is True)
             or body.get('what') in ('OperProgressDetail', 'StageDrops', 'FightTimes', 'SanityBeforeStage', 'RoguelikeSettlement',
-                                   'RoguelikeCombatEnd', 'MonthlySquadCompleted', 'DeepExplorationCompleted')
+                                   'RoguelikeCombatEnd', 'MonthlySquadCompleted', 'DeepExplorationCompleted',
+                                   'RoguelikeInvestment', 'RoguelikeInvestmentReachLimit', 'RoguelikeInvestmentReachFull')
             or event.get('message') == 20002 and task == 'RA1-FinishConstruction'
             or event.get('message') == 20001 and task in ('GamePass', 'MissionFailedFlag2')
             or event.get('message') in (0, 1, 10000, 10002))

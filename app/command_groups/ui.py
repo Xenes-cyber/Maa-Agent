@@ -6,7 +6,8 @@ from ..config import Settings
 
 def add_commands(sub):
     ui = sub.add_parser('ui', help='Read-only screen checks and shared-lock interaction in normalized game coordinates',
-                        epilog='Check the current state with maa-agent observe --no-save or view the screen with maa-agent ui shot.')
+                        epilog='Check the current state with maa-agent observe --no-save or view the screen with maa-agent ui shot. '
+                               'Batch supports {"action":"sleep","seconds":1}. Session expect_state accepts a name or list.')
     ui.add_argument('action', choices=['shot', 'wait-state', 'clickword', 'click', 'swipe', 'batch', 'session'])
     ui.add_argument('values', nargs='*', help='For wait-state, list one or more targets, e.g. stage_ready navigable_page')
     ui.add_argument('--timeout', type=int, metavar='SECONDS',
@@ -89,7 +90,8 @@ def dispatch(args):
             options = {'fast_clicks': True} if getattr(args, 'fast_clicks', False) else {}
             if save_last:
                 options['save_last'] = True
-            return True, batch(Settings.load(), args.values[0], **options)
+            # Validate the whole plan before loading device settings. Sleep-only plans need none.
+            return True, batch(None, args.values[0], **options)
         from ..device.ui_worker import single
         if args.action == 'wait-state':
             if delay:

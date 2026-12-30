@@ -5,8 +5,12 @@ from ..config import Settings, read_json
 
 
 def _stop_options(parser):
+    parser.add_argument('--mode', type=int, choices=[0, 1, 6, 7],
+                        help='Native mode: regular, investment, monthly squad or deep exploration')
     parser.add_argument('--deep-warn-after', type=int, metavar='N',
-                        help='Mode 7 only: advise after N consecutive clears without new objective evidence (default: 3)')
+                        help='Mode 7 only: advise after N attempts without new objective evidence (default: 3)')
+    parser.add_argument('--deep-stop-after', type=int, metavar='N',
+                        help='Mode 7 only: pause at settlement after N attempts without new objective evidence')
     stopping = parser.add_mutually_exclusive_group()
     stopping.add_argument('--stop-after-current', action='store_true')
     stopping.add_argument('--stop-after-battle', action='store_true')
@@ -16,7 +20,6 @@ def add_commands(sub):
     rogue = sub.add_parser('roguelike', help='Native roguelike with safe resume and settlement-boundary stopping')
     rogue.add_argument('file', nargs='?', type=Path)
     rogue.add_argument('--theme', default='JieGarden')
-    rogue.add_argument('--mode', type=int, choices=[0, 6, 7], help='Override the native mode; task-file options otherwise stay intact')
     rogue.add_argument('--times', type=int)
     rogue.add_argument('--resume', action='store_true')
     rogue.add_argument('--startup', action='store_true')
@@ -35,7 +38,6 @@ def add_commands(sub):
     daemon_ops = daemon.add_subparsers(dest='operation', required=True)
     daemon_start = daemon_ops.add_parser('start')
     daemon_start.add_argument('file', type=Path)
-    daemon_start.add_argument('--mode', type=int, choices=[0, 6, 7])
     daemon_start.add_argument('--resume', action='store_true')
     daemon_start.add_argument('--startup', action='store_true')
     daemon_start.add_argument('--client-type', help='Override the Roguelike startup client')
@@ -66,6 +68,7 @@ def add_commands(sub):
             child.add_argument('--timeout', type=int, default=30)
     daemon_list = daemon_ops.add_parser('list', help='List saved managed task IDs without scheduler changes')
     daemon_list.add_argument('--active', action='store_true')
+    daemon_list.add_argument('--include-stale', action='store_true', help='Keep stale entries in --active results')
     daemon_list.add_argument('--limit', type=int, default=20)
 
 
@@ -76,6 +79,8 @@ def _start_roguelike(args, source, start):
         options['client_type'] = args.client_type
     if getattr(args, 'deep_warn_after', None) is not None:
         options['deep_warn_after'] = args.deep_warn_after
+    if getattr(args, 'deep_stop_after', None) is not None:
+        options['deep_stop_after'] = args.deep_stop_after
     plan = task_plan(source, times=args.times, startup=args.startup, resume=args.resume,
                      mode=getattr(args, 'mode', None), **options)
     if args.boss_override:
@@ -86,11 +91,13 @@ def _start_roguelike(args, source, start):
 
 
 def dispatch(args):
+    if args.command in ('roguelike', 'reclamation', 'daemon') and getattr(args, 'timeout', 1) <= 0:
+        raise ValueError('--timeout requires positive seconds')
     if args.command == 'roguelike':
         from ..managed.roguelike import run, stop_after_battle, stop_after_current
         if args.run_id:
-            if getattr(args, 'deep_warn_after', None) is not None:
-                raise ValueError('--deep-warn-after is set when starting a mode 7 run')
+            if args.deep_warn_after is not None or args.deep_stop_after is not None:
+                raise ValueError('--deep-warn-after and --deep-stop-after are set when starting a mode 7 run')
             if not args.stop_after_current and not getattr(args, 'stop_after_battle', False):
                 raise ValueError('--run-id requires --stop-after-current or --stop-after-battle')
             return True, stop_after_battle(args.run_id) if getattr(args, 'stop_after_battle', False) else stop_after_current(args.run_id)
@@ -103,7 +110,9 @@ def dispatch(args):
         from ..managed import daemon
         if args.operation == 'list':
             from ..execution.runs import list_runs
-            return True, list_runs(active=args.active, limit=args.limit, managed=True)
+            if args.include_stale and not args.active:
+                raise ValueError('--include-stale requires daemon list --active')
+            return True, list_runs(active=args.active, limit=args.limit, managed=True, include_stale=args.include_stale)
         if args.operation == 'start':
             document = read_json(args.file)
             if not isinstance(document, dict) or not isinstance(document.get('tasks'), list):
@@ -112,7 +121,7 @@ def dispatch(args):
                 from ..managed import reclamation
                 if (args.mode is not None or args.startup or args.resume or args.client_type is not None or args.stop_after_current
                         or args.stop_after_battle or args.boss_override or args.experimental_boss
-                        or args.deep_warn_after is not None):
+                        or args.deep_warn_after is not None or args.deep_stop_after is not None):
                     raise ValueError('Reclamation uses the RA-1 task file, --times and --timeout')
                 plan = reclamation.task_plan(document, args.times)
                 return True, daemon.start(Settings.load(), plan, timeout=args.timeout)

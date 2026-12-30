@@ -223,7 +223,27 @@ def possible_formation(frame):
         re.sub(r'\s', '', frame.get('recognized_text', '')), frame.get('matches', {}))
 
 
+def setup_step(words, flags):
+    """A precise top-center heading distinguishes initial recruitment from a mid-run ticket."""
+    steps = {'选择分队': 'squad', '选择招募组合': 'roles', '初始招募': 'recruit'}
+    found, labels = set(), set()
+    for word in words:
+        if word.get('score', 0) < .8 or len(word.get('box', [])) != 4:
+            continue
+        text = normalized(word['text'])
+        x, y, w, h = word['box']
+        if text in steps and 570 <= x + w / 2 <= 730 and 0 <= y < y + h <= 80:
+            found.add(steps[text])
+        if text in ('收藏品', '目标生命值', '指挥等级', '干员', '希望'):
+            labels.add(text)
+    if len(found) == 1 and (flags.get('roguelike_back') or flags.get('menu') or len(labels) >= 2):
+        return found.pop()
+    return None
+
+
 def _exploration_page(words, compact, flags):
+    if setup_step(words, flags):
+        return 'roguelike_setup'
     if not (flags.get('roguelike_back') or flags.get('menu')):
         return None
     if any(label in compact for label in ('探索条目', '探索条件', '深入探索')):

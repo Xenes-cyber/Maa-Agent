@@ -2,7 +2,11 @@
 import math
 import time
 
-from ..device.recognition.roguelike import formation_return_target, possible_formation
+from ..device.recognition.roguelike import (
+    formation_return_target,
+    possible_formation,
+    setup_step,
+)
 from ..errors import InterventionRequired
 from ..execution.cancellation import check_cancel
 from ..execution.core import execute_core
@@ -31,6 +35,29 @@ def capture(settings, folder, theme, timeout):
         reason = result.get('result_read_error') or result.get('error') or 'missing page state'
         raise InterventionRequired(f'observation_not_verified: {reason}; inspect {result.get("evidence_dir")} before further input')
     return result
+
+
+def effective_squad(params):
+    """Core's monthly squad plugin ignores a squad inherited from another mode."""
+    return '指挥分队' if params.get('mode') == 6 else params.get('squad')
+
+
+def squad_locked(frame, squad):
+    """Only associate a lock condition with the squad card directly above it."""
+    if not squad or frame.get('state') != 'roguelike_setup':
+        return False
+    words = [w for w in frame.get('words', []) if w.get('score', 0) >= .8 and len(w.get('box', [])) == 4]
+    for name in words:
+        if name.get('text', '').strip() != squad:
+            continue
+        x, y, width, height = name['box']
+        for label in words:
+            if label.get('text', '').strip() not in ('解锁条件', '未解锁'):
+                continue
+            left, top, w, _ = label['box']
+            if x <= left + w / 2 <= x + width and y + height <= top <= y + height + 60:
+                return True
+    return False
 
 
 def prepare_entry(settings, plan, folder, *, finished_exploration=False, automatic=False, cancel_paths=(), timeout: float = 120):
@@ -130,6 +157,11 @@ def prepare_entry(settings, plan, folder, *, finished_exploration=False, automat
         if not finished_exploration:
             result['previous_completion'] = completion
     if plan['resume'] and 'previous_completion' not in result:
+        if frame['state'] == 'roguelike_setup' and not finished_exploration:
+            if squad_locked(frame, effective_squad(plan['params'])):
+                raise ResumeBoundaryUnverified({**result, 'after': frame, 'reason': 'squad_locked'})
+            if step := setup_step(frame.get('words', []), frame.get('matches', {})):
+                return {**result, 'verified': True, 'route': 'preserved_setup', 'setup': step, 'after': frame}
         if frame['state'] == 'roguelike_hall_fresh' and not finished_exploration:
             raise InterventionRequired('resume_not_verified: the theme hall has no current exploration')
         if frame['state'] not in ('roguelike_map', 'roguelike_hall_active', 'roguelike_rewards', 'roguelike_battle_report'):

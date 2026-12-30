@@ -52,6 +52,53 @@ class UiProtocolRegressions(IsolatedTest):
         self.assertEqual(self.vision.observations, 1)
         self.assertTrue(replies[-1]['closed'])
 
+    def test_unknown_mismatch_skips_input_and_keeps_the_actual_observation(self):
+        request = self.click(detail='state', expect_state='unknown')
+        _, replies = self.run_session(json.dumps(request))
+        self.assertTrue(replies[-1]['skipped'])
+        self.assertEqual(replies[-1]['observation']['state'], 'navigable_page')
+        self.assertEqual(replies[-1]['reason'], 'state_mismatch')
+        self.assertFalse(self.vision.clicked)
+        _, replies = self.run_session(json.dumps(request), stop=True)
+        self.assertIn('session_state_not_verified', replies[-1]['error'])
+        self.assertFalse(self.vision.clicked)
+
+    def test_per_request_false_cannot_downgrade_session_strict_mode(self):
+        first = self.click(expect_state='unknown', stop_on_error=False)
+        result, replies = self.run_session(json.dumps(first) + '\n' + json.dumps(self.click()), stop=True)
+        self.assertEqual(result['executor'], 'error')
+        self.assertIn('session_state_not_verified', replies[-1]['error'])
+        self.assertFalse(self.vision.clicked)
+
+    def test_single_unknown_alternative_skips_and_publishes_last_observation(self):
+        result, replies = self.run_session(json.dumps(self.click(detail='state', expect_state=['unknown'])))
+        self.assertTrue(replies[-1]['skipped'])
+        self.assertEqual(result['last_observation']['state'], 'navigable_page')
+        self.assertFalse(self.vision.clicked)
+
+    def test_cancellation_during_session_wait_precedes_follow_up_capture_and_input(self):
+        def stop(_interval):
+            (next(ui_session.RUNS.iterdir()) / 'cancel').touch()
+        with patch('time.sleep', side_effect=stop) as pause:
+            result, replies = self.run_session(json.dumps(self.click(wait=15)) + '\n' + json.dumps(self.click()))
+        self.assertEqual(result['executor'], 'cancelled')
+        self.assertEqual(replies[-1]['executor'], 'cancelled')
+        self.assertLessEqual(pause.call_args.args[0], .25)
+        self.assertEqual(len(self.vision.clicked), 1)
+        self.assertEqual(self.vision.observations, 1)
+
+    def test_state_alternatives_must_match_and_guards_still_apply(self):
+        _, replies = self.run_session(json.dumps(self.click(expect_state=['home', 'navigable_page'])))
+        self.assertEqual(replies[-1]['executor'], 'completed')
+        self.assertEqual(len(self.vision.clicked), 1)
+        for invalid in ([], ['unknown', False], '*', 'home'):
+            _, replies = self.run_session(json.dumps(self.click(expect_state=invalid)))
+            self.assertIn('error', replies[-1])
+        with patch.object(self.vision, 'observe', return_value={'state': 'sanity_prompt'}):
+            _, replies = self.run_session(json.dumps(self.click(expect_state=['sanity_prompt', 'unknown'])))
+            self.assertIn('guarded_input_blocked', replies[-1]['error'])
+        self.assertEqual(len(self.vision.clicked), 1)
+
     def test_clickword_missing_text_is_a_parameter_error(self):
         result, replies = self.run_session('{"action":"clickword"}\n', stop=True)
         self.assertEqual(result['exit_code'], 2)

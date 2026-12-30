@@ -14,15 +14,17 @@ maa-agent daemon list --active
 maa-agent daemon status RUN_ID --wait 30
 ```
 
-- 列表按已保存状态筛选。对照 `process_alive`、`executor` 和 `progress`。有活跃控制器时只查进度或按用户要求停下。
+- `runs --active` 和 `daemon list --active` 默认隐藏确认已退出的任务，`--include-stale` 可查历史残留。进程状态未知时先核对 `process_alive`、`executor` 和 `progress`，避免重复启动。
 - `settlements.completed_runs` 是已结算次数。通关要看到 `game_pass`。委托、领奖、访谈收录各查对应证据。
+- 前台查询用 `poll` 的 `settlement_summary` 核对实时局数。`process_alive=null` 表示无法确认进程状态。`stale=true` 时先重新观察，禁止把残留的 `running` 状态当作控制器仍存活的证据。
 - 深入调查模式 7 默认连续尝试 3 局仍未确认条目推进时，`deep_exploration.warning` 为 `deep_exploration_progress_unconfirmed`。报告 `consecutive_attempts`（含第五层失败）和 `consecutive_passes`（连续通关）。提醒不会停止任务，可用 `--deep-warn-after N` 调整次数。
+- 模式 7 若要求限制重复尝试，可加 `--deep-stop-after 3`，在连续三局未确认推进的结算处暂停。结合 `last_failed_stage` 与 `same_stage_failures` 查同图反复失败。界园「破岁阵祀」可在任务 `params` 设 `stop_at_final_boss: true`，看到 `stopped_before_final_boss` 后确认地图再接手。
 - 萨卡兹的特殊目标要核对条目原文。例如 `#1-2 机械降门` 要用「巫术」思绪击败 5 次「门」。原生 MAA 不会自动执行这个特殊操作。收到提醒时核对目标计数；无人值守期间若可由 AI 自主操作推进，先停下控制器观察后再处理，不要卡在原地等待人工介入。
 - 长期无推进、遇到未知页面或登录异常时保留对局，先看 `why RUN_ID`，核实原控制器已退出。
 
 ## 启动前选择一种情形
 
-将 `rogue.json` 的主题、模式和次数换成用户指定目标。模式 0 为常规，6 和 7 为特殊玩法，难度单独核对。示例只跑一局。
+将 `rogue.json` 的主题、模式和次数换成用户指定目标。模式 0 为常规，1 为投资，6 为月度小队，7 为深入调查。难度单独核对。示例只跑一局。
 
 ```json
 {"tasks":[{"type":"Roguelike","params":{"theme":"JieGarden","mode":0,"starts_count":1,"investment_enabled":false}}]}
@@ -36,6 +38,18 @@ maa-agent daemon status RUN_ID --wait 30
 | 用户要生息演算 RA-1 | 用 `project.json` 的 `tasks_root` 定位 `reclamation-ra1.json`，执行 `daemon start FILE --times 1` |
 
 托管使用 Windows 计划任务，保持登录。记录 `run_id`。已有对局禁止重新开局、放弃或加 `--startup`。理智药、临期药和源石均为零。特殊模式先确认所需技能、希望和奖励目标。Boss 覆盖默认关闭。
+
+### 投资与特殊模式
+
+用户指定刷投资时，使用原生模式 1。以下示例只对已确认可新开的傀影投资局使用。该模式默认在首层投资后结束本局，源石锭只来自本局探索。
+
+```json
+{"tasks":[{"type":"Roguelike","params":{"theme":"Phantom","mode":1,"investment_enabled":true,"starts_count":3,"investments_count":20,"stop_when_investment_full":true}}]}
+```
+
+核对 `investment.total`、`investment.deposit` 和 `goal_status`。投资局正常退出可能显示战斗失败，进商店也不能证明投资成功。`investment_budget_unverified` 时先核对余额。`--resume` 保留禁止新开和放弃的保护。 黑流树海只接受模式 0 和 1。傀影主题不支持 `stop_at_final_boss: true`。
+
+`roguelike_setup` 停在明确的选分队、招募组合或初始招募页时，优先用原任务 `--resume`。`squad_locked` 表示当前分队有锁定证据，`squad_not_found` 表示未找到，核实可用分队后再接续。界园 `monthly_operator_preview` 要先核查游览者列表，单独确认奖励与访谈，禁止重复盲点。
 
 ## 前台运行
 
@@ -53,7 +67,7 @@ maa-agent roguelike rogue.json --resume
 
 战利品、收藏品、零件、招募券选择页（`roguelike_rewards`）和单场战报（`roguelike_battle_report`）在 `--resume` 时**默认先交给原生 MAA 自动领取并续跑**（受 `resume_overlay` 保护，禁止放弃与新开局）。
 
-仅当原生 MAA 仍未能处理并返回 `resume_boundary_unverified` 和 `next=inspect_then_resume`（或停在选分队/初始招募 `roguelike_setup`、奖励确认页、未知弹窗、模拟器桌面）时，**由 AI 全程自主判断并推进，不要停下等待玩家手动介入**：
+若原生 MAA 仍未能处理并返回 `resume_boundary_unverified` 和 `next=inspect_then_resume`，先核实停留页面。标题不清、奖励确认页、未知弹窗和模拟器桌面都需要按当前画面判断。
 
 1. 记录 `run_id`，查看 `observed_state`、`actionable_hint` 和 `entry_checks`。确认原控制器已退出，用 `observe --full` 或 `ui shot` 核对最新画面。单场战斗结算不代表整局探索已结束。
 2. 若停在已核实的弹窗或单场战报，优先执行下方恢复命令（将 `JieGarden` 换成原主题）。若 MAA 仍无法自动推进，AI 对照最新截图按当前挂机目标自主决策，通过 `ui click` / `ui batch` 完成战利品领取、收藏品/零件/招募券选择、选分队或确认弹窗，每步操作后先观察确认画面变化。

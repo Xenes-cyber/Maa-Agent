@@ -103,12 +103,15 @@ def _read_execution(folder, reason: Executor | None = None, returncode=None,
             progress = read_json(folder / 'progress.json')
             if isinstance(progress, dict) and progress.get('stalled'):
                 result['progress'] = progress
-    if 'deep_exploration' not in result and result.get('executor') != 'completed':
-        # A terminated worker can have published a warning before writing its final receipt.
+    if result.get('executor') != 'completed':
+        # The last publication may survive an interrupted worker. Never infer a completion.
         with suppress(OSError, ValueError):
             saved = read_json(folder / 'settlements.json')
-            if isinstance(saved, dict) and isinstance(saved.get('deep_exploration'), dict):
-                result['deep_exploration'] = saved['deep_exploration']
+            if isinstance(saved, dict):
+                if isinstance(saved.get('deep_exploration'), dict):
+                    result.setdefault('deep_exploration', saved['deep_exploration'])
+                if isinstance(saved.get('investment'), dict):
+                    result.setdefault('investment', saved['investment'])
     result['log_capture_complete'] = log_capture_complete
     restore_evidence(result, folder)
     restore_events(result, folder, partial=not result_path.is_file())

@@ -14,7 +14,7 @@ Tell your AI assistant what to do in Arknights on your Windows PC.
 
 [简体中文](../README.md) | **English**
 
-[Getting Started](#getting-started) · [Main Features](#main-features) · [Source Map](#source-map) · [Docs](#docs) · [Agent Guide](../AGENTS.md) · [v0.5.1 changes](./CHANGELOG.md)
+[Getting Started](#getting-started) · [Main Features](#main-features) · [Source Map](#source-map) · [Docs](#docs) · [Agent Guide](../AGENTS.md) · [v0.5.3 changes](./CHANGELOG.md)
 
 </div>
 
@@ -66,6 +66,7 @@ Try asking, “What screen is the game on? Just look, don't tap anything.” Whe
 | Collect dailies | Handle recruitment, the base, the credit store and rewards. Skip farming and leave the Training Room alone. |
 | Farm materials | Run PR-D-1 with Auto Deploy up to four times. Stop if I run out of Sanity. |
 | Continue a roguelike run | Resume my current JieGarden exploration in the background. Stop at settlement before starting another one. |
+| Invest Originium Ingots | Check that no Phantom run is in progress. Start up to three investment runs and stop after depositing 20 Ingots or filling the balance. |
 | Train an operator | Raise Shamare to Elite 1, level 60 and skill level 7. Check materials first, tell me what's missing and update my records when done. |
 
 **Before spending materials**, have the agent run `--dry-run` and show you the account, targets and estimated costs. Training, leveling and high-risk custom recruitment require your approval. Only then may the agent repeat the command with `--confirm TOKEN`. The token is valid once for five minutes. Preview again if you change plans or accounts. [Ordinary daily tasks keep their existing behavior.](./cli-contract.md#消耗预览与旧脚本迁移)
