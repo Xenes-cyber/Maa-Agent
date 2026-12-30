@@ -127,6 +127,7 @@ async def check_server(root, *, synthetic):
                 assert '1' * 10 not in json.dumps(response.structuredContent)
                 with Image.open(io.BytesIO(base64.b64decode(response.content[1].data))) as decoded:
                     assert decoded.getpixel((20, 610)) == decoded.getpixel((599, 349)) == (0, 0, 0)
+                    assert decoded.getpixel((54, 418)) == (0, 0, 0)
                     assert decoded.getpixel((399, 300)) == (92, 52, 12)
             for name, roi in (('observe', [20, 610, 280, 52]), ('verify', [400, 300, 200, 50])):
                 response = await client.call_tool(name, {'image': True, 'full': True, 'roi': roi, 'max_width': roi[2] // 2})
@@ -158,7 +159,7 @@ def check_home_evidence(root):
             assert (digits in (root / f'{state}.json').read_text(encoding='utf-8')) == (state == 'settlement')
             expected = pixels[:, :, ::-1].copy()
             if state == 'home':
-                expected[610:662, 20:300] = expected[300:350, 400:600] = 0
+                expected[610:662, 20:300] = expected[300:350, 400:600] = expected[414:450, 46:260] = 0
             with Image.open(root / f'{state}.png') as decoded:
                 assert np.array_equal(decoded, expected)
 
@@ -212,7 +213,7 @@ def check_home_evidence(root):
         observed = vision.observe(evidence_dir=root, name='empty-ocr', maintain_cache=False)
         assert observed['state'] == 'unknown' and observed['words'] == []
         expected = pixels[:, :, ::-1].copy()
-        expected[610:662, 20:300] = expected[300:350, 400:600] = 0
+        expected[610:662, 20:300] = expected[300:350, 400:600] = expected[414:450, 46:260] = 0
         with Image.open(observed['screenshot']) as decoded:
             assert np.array_equal(decoded, expected)
         _, frame = public_frame(vision, observed, include_image=True)
@@ -249,7 +250,7 @@ def check_native_capture(root):
         result, path = capture('native', encoded.getvalue())
     assert result['shot_now']['path'] == str(path.resolve()) and 'capture_error' not in result
     expected = rgb.copy()
-    expected[610:662, 20:300] = expected[300:350, 400:600] = 0
+    expected[610:662, 20:300] = expected[300:350, 400:600] = expected[414:450, 46:260] = 0
     with Image.open(path) as decoded:
         assert np.array_equal(decoded, expected)
     small = io.BytesIO()
@@ -340,6 +341,13 @@ def check_schemas(root):
         validators[key].validate({**data, 'deep_exploration': advisory})
         for invalid in ({'threshold': 0}, {'consecutive_passes': -1}, {'warning': 'stalled'}):
             assert not validators[key].is_valid({**data, 'deep_exploration': {**advisory, **invalid}})
+        invested = {'count': 2, 'total': 9, 'deposit': None}
+        validators[key].validate({**data, 'investment': invested})
+        for invalid in ({'count': -1}, {'total': False}, {'deposit': -1}, {'deposit': 1000}):
+            assert not validators[key].is_valid({**data, 'investment': {**invested, **invalid}})
+    validators['daemon-status'].validate({**status, 'process_alive': None})
+    validators['poll'].validate({**result, 'settlement_summary': {'completed_runs': 2, 'last_settlement': None}})
+    assert not validators['poll'].is_valid({**result, 'settlement_summary': {'completed_runs': -1}})
     assert not validators['poll'].is_valid({**result, 'executor': 'made_up'})
     assert not validators['poll'].is_valid({**result, 'handoff': {'next': 'poll'}})
 

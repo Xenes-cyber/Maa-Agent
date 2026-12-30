@@ -71,6 +71,8 @@ maa-agent daily --dry-run
 
 ## 货币异常就停
 
+未指定 UID 区域时，工具会根据首页 ID 标签判断是否读取博士名下方。配置的区域优先。遇到 `occluded` 先核对遮挡和区域，禁止降低置信度或跳过双帧核验。顶栏合成玉读数冲突时查看 `excluded_readings`，不得把未知值当作零。 自动定位支持分框 ID。两帧或同步前后的区域冲突均会阻止写入。核对取整库存时，只有同一区间内的旧首页读数可用来补充精度。
+
 新鲜且完整的库存扫描后，首次用 `guard record --account current` 建基线。后续完整同步会复核。`guard status` 报 `stopped` 时，核对顶栏精确数字与库存取整差异，报告证据。只有用户确认原因后才可 `guard acknowledge --reason "已确认原因"`，禁止自行增加额度或解除熔断。
 
 已配置 `control_scope = "verified"` 时，从首页开始，把 `current` 换成绑定的账号名。隔离熔断只接受原绑定和显式 `--account`，身份不清先停下。

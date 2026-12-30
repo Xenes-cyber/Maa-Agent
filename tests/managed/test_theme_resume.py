@@ -88,6 +88,28 @@ class ThemeResumeTests(IsolatedTest):
         self.overlay()
         self.assertEqual(before, {p: p.read_bytes() for p in before})
 
+    def test_hall_resume_uses_one_resource_snapshot_and_skips_non_recognizing_nodes(self):
+        self.save(self.resource / 'tasks/Roguelike/JieGarden.json', {
+            'Roguelike@Squad-EnterPoint': {'algorithm': 'OcrDetect', 'text': ['分队']},
+            'Roguelike@RolesDefault': {'template': 'empty.png'},
+            'JieGarden@Roguelike@RolesDefault': {},
+            'Roguelike@RecruitMain': {'template': 'usable.png'},
+            'JieGarden@Roguelike@RecruitMain': {'baseTask': 'UnconditionalClick'},
+            'UnconditionalClick': {'algorithm': 'JustReturn', 'action': 'ClickRect'},
+            'JieGarden@StartExplore@Roguelike@RecruitOther': {'algorithm': 'JustReturn'},
+            'JieGarden@Roguelike@EnterAfterRecruit': {'template': 'empty.png'},
+        })
+        with patch.object(overlays, 'task_definitions', wraps=overlays.task_definitions) as definitions:
+            overlay = overlays.resume_overlay(self.settings, self.root, 'JieGarden', from_hall=True)
+        tasks = json.loads((overlay / 'resource/tasks.json').read_text())
+        continuing = tasks['JieGarden@Roguelike@Continue']['next']
+        self.assertIn('JieGarden@Roguelike@Squad-EnterPoint', continuing)
+        self.assertIn('JieGarden@Roguelike@RolesDefault', continuing)
+        self.assertFalse(any('Recruit' in task for task in continuing))
+        definitions.assert_called_once()
+        with self.assertRaisesRegex(ValueError, 'upstream_format'):
+            overlays.resume_overlay(self.settings, self.root, 'JieGarden', setup='recruit')
+
 
 class ResumeBoundaryTests(IsolatedTest):
     def setUp(self):

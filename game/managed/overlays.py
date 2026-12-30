@@ -8,8 +8,10 @@ from ..operations.resources import task_definitions
 
 def resume_routes(resource, theme):
     """Read the installed native Begin order, including explicit theme inheritance."""
-    definitions = task_definitions(resource)
+    return _begin_routes(task_definitions(resource), theme)
 
+
+def _begin_routes(definitions, theme):
     def routes(name, visited):
         if name in visited:
             raise UpstreamFormat('upstream_format: cyclic native Begin inheritance')
@@ -30,17 +32,72 @@ def resume_routes(resource, theme):
     return routes(theme + '@Roguelike@Begin', set())
 
 
-def resume_overlay(settings, folder, theme):
+_SETUP_ROUTES = {
+    'squad': ('Roguelike@Squad-EnterPoint',),
+    'roles': ('Roguelike@RolesDefault',),
+    'recruit': ('Roguelike@RecruitMain', 'StartExplore@Roguelike@RecruitOther',
+                'Roguelike@EnterAfterRecruit'),
+}
+
+
+def _setup_routes(definitions, theme, step):
+    # The full StartExplore#next also includes difficulty and a fresh entry click.
+    # Only use installed recognition nodes, never the unconditional recruitment fallback.
+    names = _SETUP_ROUTES[step] if step else sum(_SETUP_ROUTES.values(), ())
+    routes = []
+    for name in names:
+        themed = theme + '@' + name
+        base, override = definitions.get(name, {}), definitions.get(themed, {})
+        if not isinstance(base, dict) or not isinstance(override, dict):
+            continue
+        # A foreign alias can replace a recognizer with a JustReturn click. Only
+        # allow the native unprefixed task and its matching theme specialization.
+        if base.get('baseTask') or override.get('baseTask', name) != name:
+            continue
+        node = {**base, **override}
+        algorithm = node.get('algorithm', 'MatchTemplate')
+        if algorithm == 'OcrDetect' and node.get('text'):
+            routes.append(themed)
+        elif algorithm == 'MatchTemplate':
+            # A themed {} uses its own filename even if the abstract base uses empty.png.
+            template = override.get('template', themed + '.png') if themed in definitions else node.get('template')
+            templates = template if isinstance(template, list) else [template]
+            if not templates or any(not isinstance(t, str) or not t or t == 'empty.png' for t in templates):
+                continue
+            routes.append(themed)
+    if step and not routes:
+        raise UpstreamFormat('upstream_format: no recognized setup route for this theme')
+    return routes
+
+
+def monthly_overlay(settings, folder):
+    """Backport MaaAssistantArknights #19567 only for the unmodified 6.23.3 task."""
+    name = 'JieGarden@Roguelike@MonthlySquadRewardCompleted'
+    node = task_definitions(settings.resource_root()).get(name, {})
+    if node != {'specificRect': [490, 530, 45, 55], 'template': 'Roguelike@RewardCompleted.png'}:
+        return None
+    overlay = Path(folder) / 'monthly-resources'
+    write_json(overlay / 'resource/tasks.json', {name: {'specificRect': [500, 536, 25, 45]}})
+    return overlay
+
+
+def resume_overlay(settings, folder, theme, *, setup=None, from_hall=False):
     """Preserve theme routing while blocking abandonment and fresh starts."""
     prefix = theme + '@'
+    definitions = task_definitions(settings.resource_root())
     excluded_names = (
-        'ExitThenAbandon', 'Abandon', 'StartExplore', 'StartExploreCD', 'ChooseDifficulty')
+        'ExitThenAbandon', 'ExitThenAbandon_ToHardest', 'Abandon', 'AbandonConfirm',
+        'StartExplore', 'StartExploreCD', 'StartExplore-EnterCheck', 'ChooseDifficulty')
     excluded = {scope + 'Roguelike@' + name for scope in ('', prefix) for name in excluded_names}
     order = [prefix + 'Roguelike@' + name for name in ('GamePass', 'MissionFailedFlag2', 'Continue')]
-    order += [node for node in resume_routes(settings.resource_root(), theme) if node not in excluded and node not in order]
-    tasks = {prefix + 'Roguelike@Begin': {'algorithm': 'JustReturn', 'next': order}}
-    tasks[prefix + 'Roguelike@Continue'] = {'next': [node for node in order if node != prefix + 'Roguelike@Continue']}
-    for name in ('Roguelike@ExitThenAbandon', 'Roguelike@ExitThenAbandon_ToHardest', 'Roguelike@Abandon'):
+    order += [node for node in _begin_routes(definitions, theme) if node not in excluded and node not in order]
+    routes = _setup_routes(definitions, theme, setup) if setup or from_hall else []
+    tasks = {prefix + 'Roguelike@Begin': {'algorithm': 'JustReturn', 'next': routes if setup else order}}
+    continuing = [node for node in order if node != prefix + 'Roguelike@Continue']
+    tasks[prefix + 'Roguelike@Continue'] = {'next': continuing[:2] + routes + continuing[2:]}
+    for name in ('Roguelike@ExitThenAbandon', 'Roguelike@ExitThenAbandon_ToHardest', 'Roguelike@Abandon',
+                 'Roguelike@AbandonConfirm', 'Roguelike@StartExplore', 'Roguelike@StartExplore-EnterCheck',
+                 'Roguelike@ChooseDifficulty'):
         tasks[prefix + name] = {'action': 'DoNothing',
                                 'next': [prefix + 'RoguelikeControlTaskPlugin-Stop']}
         tasks[name] = {'action': 'DoNothing', 'next': ['RoguelikeControlTaskPlugin-Stop']}

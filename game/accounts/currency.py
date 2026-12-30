@@ -35,7 +35,9 @@ def inventory_reading(name, count, observations, *, depot_at=None, checked_at=No
             after = scan.get(name) if isinstance(scan, dict) else None
             if isinstance(after, dict) and after.get('observed_at') and stamp < required_timestamp(after['observed_at']):
                 continue
-        elif source == 'before' and depot_at and stamp < depot_at and type(count) is int and not rounded:
+        # The opening frame can refine a rounded Depot value only inside that same interval.
+        elif (source == 'before' and depot_at and stamp <= depot_at and type(count) is int
+              and (not rounded or not count <= row['value'] <= count + 999)):
             continue
         if checked_at and stamp <= checked_at:
             continue
@@ -63,22 +65,29 @@ def observations(words, observed_at):
             box = word.get('box', [0, 0, 0, 0])
             if x <= box[0] + box[2] / 2 < x + width and y <= box[1] + box[3] / 2 < y + height:
                 hints = True
-                if name == 'orundum' and not (x <= box[0] and y <= box[1]
-                        and box[0] + box[2] <= x + width and box[1] + box[3] <= y + height):
+                score = word.get('score')
+                if type(score) not in (int, float) or not 0 <= score <= 1:
+                    continue
+                inside = (x <= box[0] and y <= box[1] and box[0] + box[2] <= x + width
+                          and box[1] + box[3] <= y + height)
+                # Contrast OCR can report a tiny fragment of a digit as a high-confidence "1".
+                # Judge glyph height in normalized pixels, never the number of digits or balance.
+                if box[3] < 16 or (name == 'orundum' and not inside):
                     excluded.append({'text': word['text'], 'value': value, 'box': box,
                                      'score': word.get('score'), 'source': word.get('source', 'full_frame'),
-                                     'read_pass': word.get('read_pass'), 'reason': 'outside_digits_roi'})
+                                     'read_pass': word.get('read_pass'),
+                                     'reason': 'undersized_digits' if box[3] < 16 else 'outside_digits_roi'})
                     continue
-                if word.get('score', 0) >= spec['threshold']:
+                if score >= spec['threshold']:
                     candidates.append((word, value))
-                if word.get('source') == 'home_currency_ocr' and word.get('score', 0) >= .9 and word.get('read_pass'):
+                if (word.get('source') == 'home_currency_ocr' and score >= .9
+                        and word.get('read_pass') in ('normal', 'contrast')):
                     corroborated.setdefault(value, set()).add(word['read_pass'])
-                    regional.append((word, value))
+                    if score < spec['threshold']:
+                        regional.append((word, value))
+        # Both passes agreeing is independent evidence, including when it contradicts a stronger box.
+        candidates.extend((word, value) for word, value in regional if len(corroborated[value]) == 2)
         values = {value for _, value in candidates}
-        agreed = {value for value, passes in corroborated.items() if len(passes) >= 2}
-        if len(agreed) == 1 and (not values or values == agreed):
-            values = agreed
-            candidates += [(word, value) for word, value in regional if value in agreed]
         verified = len(values) == 1
         result[name] = {'item': spec['item'], 'value': next(iter(values)) if verified else None,
                         'precision': 'exact_home_ocr' if verified else 'unknown', 'observed_at': observed_at,

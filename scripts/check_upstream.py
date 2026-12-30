@@ -118,7 +118,11 @@ def validate(args):
             raise RuntimeError('Offline Core validation must remain idle')
         feature_tasks = []
         if getattr(args, 'field_features', False):
-            from maa_agent.managed.overlays import entry_overlay, resume_overlay
+            from maa_agent.managed.overlays import (
+                entry_overlay,
+                monthly_overlay,
+                resume_overlay,
+            )
             from maa_agent.managed.reclamation import loop_overlay
             from maa_agent.managed.reclamation import task_plan as ra_plan
             source = Path(__file__).resolve().parents[1] / 'tasks/reclamation-ra1.json'
@@ -131,6 +135,13 @@ def validate(args):
                 overlay = resume_overlay(settings, root / theme, theme)
                 if not native.lib.AsstLoadResource(str(overlay).encode()):
                     raise RuntimeError(f'Core rejected the {theme} preserved-run resource overlay')
+            for theme, step in [('BlackFlow', 'recruit'), ('Sarkaz', 'squad'), ('JieGarden', 'roles')]:
+                overlay = resume_overlay(settings, root / ('setup-' + theme), theme, setup=step)
+                if not native.lib.AsstLoadResource(str(overlay).encode()):
+                    raise RuntimeError(f'Core rejected the {theme} {step} resume overlay')
+            monthly = monthly_overlay(settings, root / 'monthly')
+            if monthly and not native.lib.AsstLoadResource(str(monthly).encode()):
+                raise RuntimeError('Core rejected the JieGarden monthly reward overlay')
             entry_themes = ['Phantom', 'Mizuki', 'Sami', 'Sarkaz', 'JieGarden', 'BlackFlow']
             for theme in entry_themes:
                 overlay = entry_overlay(settings, root / ('entry-' + theme), theme)
@@ -145,6 +156,10 @@ def validate(args):
             managed_modes = [{'type': 'Roguelike', 'params': {'theme': theme, 'mode': mode, 'starts_count': 0,
                                                             'investment_enabled': False}}
                              for theme in ('JieGarden', 'Sarkaz', 'Sami', 'Mizuki') for mode in (0, 6, 7)]
+            managed_modes.extend({'type': 'Roguelike', 'params': {'theme': theme, 'mode': 1, 'starts_count': 1,
+                                                                  'investment_enabled': True, 'investments_count': 5,
+                                                                  'stop_when_investment_full': True}}
+                                 for theme in entry_themes)
             extra.extend(managed_modes)
             extra.append({'type': 'Reclamation', 'params': ra['params']})
             for task in extra:
@@ -203,7 +218,7 @@ def validate(args):
                       'cli_dry_run': True, 'device_connected': False, 'tasks_started': False,
                       **({'field_tasks_accepted': feature_tasks, 'resume_overlay_loaded': True,
                           'resume_themes_loaded': resume_themes, 'entry_themes_loaded': entry_themes,
-                          'boss_overlay_loaded': True,
+                          'boss_overlay_loaded': True, 'monthly_overlay_loaded': monthly is not None,
                           'managed_modes_accepted': [task['params'] for task in managed_modes]}
                          if getattr(args, 'field_features', False) else {})}))
 

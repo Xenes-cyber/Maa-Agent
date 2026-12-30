@@ -11,13 +11,15 @@ from ..execution.cancellation import check_cancel
 from ..execution.core import execute_core
 from ..execution.ownership import device_lock
 from ..execution.runner import process_owner, run_folder
-from .overlays import resume_overlay
+from .overlays import monthly_overlay, resume_overlay
 from .progress import phase_files
 from .recovery import desktop_handoff
 from .roguelike_safety import (
     RESUME_BOUNDARY_ERROR,
     ResumeBoundaryUnverified,
+    effective_squad,
     prepare_entry,
+    squad_locked,
     verify_battle_pause,
 )
 
@@ -46,8 +48,21 @@ def theme_entry_limit(execution):
     return None
 
 
+def _special_objective_hint(frame):
+    if frame.get('state') not in ('roguelike_hall_active', 'roguelike_hall_fresh'):
+        return None
+    labels = {''.join(w.get('text', '').split()) for w in frame.get('words', []) if w.get('score', 0) >= .85}
+    if not labels.intersection({'探索条件', '探索条目', '深入探索'}):
+        return None
+    if '机械降门' in labels:
+        return '入口显示「机械降门」。请核对用「巫术」思绪击败「门」的条目计数，通关不能证明该目标完成。'
+    if '自闭' in labels:
+        return '入口显示「自闭」。请核对当前条目的特殊限制和目标计数，原生路线无法保证完成。'
+    return None
+
+
 def task_plan(source=None, theme='JieGarden', times=None, startup=False, resume=False, *, mode=None, client_type=None,
-              deep_warn_after=None):
+              deep_warn_after=None, deep_stop_after=None):
     if client_type is not None and (not startup or resume):
         raise ValueError('--client-type requires --startup without --resume')
     if source is not None:
@@ -64,18 +79,36 @@ def task_plan(source=None, theme='JieGarden', times=None, startup=False, resume=
         params = deepcopy(rogues[0].get('params', {}))
         starts = [deepcopy(t) for t in tasks if t['type'] == 'StartUp']
     else:
-        params = {'theme': theme, 'mode': 0, 'investment_enabled': False}
+        params = {'theme': theme, 'mode': 0, 'investment_enabled': mode == 1}
         starts = []
     params.setdefault('theme', theme)
     params.setdefault('mode', 0)
     if mode is not None:
         params['mode'] = mode
-    if type(params['mode']) is not int or params['mode'] not in (0, 6, 7):
-        raise ValueError('Managed Roguelike supports native modes 0, 6 and 7')
-    if params['theme'] not in THEMES:
+    if type(params['mode']) is not int or params['mode'] not in (0, 1, 6, 7):
+        raise ValueError('Managed Roguelike supports native modes 0, 1, 6 and 7')
+    if params['mode'] == 1:
+        if params.setdefault('investment_enabled', True) is not True:
+            raise ValueError('Investment mode requires investment_enabled=true')
+        params.setdefault('stop_when_investment_full', True)
+        for key in ('stop_when_investment_full', 'investment_with_more_score'):
+            if key in params and type(params[key]) is not bool:
+                raise ValueError(f'{key} requires a boolean')
+        limit = params.get('investments_count', 1)
+        if type(limit) is not int or not 1 <= limit <= 2147483647:
+            raise ValueError('investments_count requires a positive 32-bit integer')
+    if not isinstance(params['theme'], str) or params['theme'] not in THEMES:
         raise ValueError('Select a supported roguelike theme')
+    # RoguelikeConfig::is_valid_mode and RoguelikeTask::set_params in Core 6.23.3.
+    # Reject invalid goals before startup, navigation or scheduling can change the game.
+    if params['theme'] == 'BlackFlow' and params['mode'] not in (0, 1):
+        raise ValueError('Managed BlackFlow supports only native modes 0 and 1')
+    if type(params.get('stop_at_final_boss', False)) is not bool:
+        raise ValueError('stop_at_final_boss requires a boolean')
+    if params['theme'] == 'Phantom' and params.get('stop_at_final_boss'):
+        raise ValueError('Phantom cannot distinguish floor 3 and 5 bosses for stop_at_final_boss')
     count = times if times is not None else params.get('starts_count', 1)
-    if type(count) is not int or count < 1:
+    if type(count) is not int or not 1 <= count <= 2147483647:
         raise ValueError('times requires a positive integer')
     params['starts_count'] = count
     if startup and not resume:
@@ -102,6 +135,10 @@ def task_plan(source=None, theme='JieGarden', times=None, startup=False, resume=
         plan['deep_warn_after'] = deep_warn_after
     elif deep_warn_after is not None:
         raise ValueError('--deep-warn-after requires mode 7')
+    if deep_stop_after is not None:
+        if params['mode'] != 7 or type(deep_stop_after) is not int or deep_stop_after < 1:
+            raise ValueError('--deep-stop-after requires mode 7 and a positive integer')
+        plan['deep_stop_after'] = deep_stop_after
     return plan
 
 
@@ -179,23 +216,48 @@ class _Explorations:
 
     def execute_phase(self, phase, directory, control, remaining):
         preserving = phase == 'resume'
+        params = {**self.plan['params'], 'starts_count': 0 if preserving else remaining}
         if preserving:
-            control['resource_overlay'] = str(resume_overlay(self.settings, directory, self.theme))
+            entry = self.result['entry_checks'][-1]
+            options = {}
+            if step := entry.get('setup'):
+                options['setup'] = step
+            elif entry.get('after', {}).get('state') == 'roguelike_hall_active':
+                options['from_hall'] = True
+            control['resource_overlay'] = str(resume_overlay(self.settings, directory, self.theme, **options))
+        if params.get('mode') == 1 and (prior := self.result.get('investment')):
+            control['investment'] = prior
+            if 'investments_count' in params:
+                params['investments_count'] -= prior['total']
+                if params['investments_count'] <= 0:
+                    raise ValueError('investment_limit_reached: no remaining investment budget')
+        if (self.theme == 'JieGarden' and params.get('mode') == 6 and params.get('monthly_squad_auto_iterate') is True
+                and (overlay := monthly_overlay(self.settings, directory))):
+            control.setdefault('resource_overlays', []).append(str(overlay))
+            self.result['monthly_arrow_adjusted'] = True
         if self.plan.get('boss_override'):
-            control['resource_overlays'] = [self.plan['boss_override']]
+            control.setdefault('resource_overlays', []).append(self.plan['boss_override'])
             control['capture_settlement'] = True
             self.result['experimental_boss_override'] = self.plan['boss_override']
         self.result.update(executor='running', active_phase=phase, **phase_files(directory))
         write_json(self.folder / 'result.json', self.result)
-        params = {**self.plan['params'], 'starts_count': 0 if preserving else remaining}
         execution = execute_core(self.settings, [{'type': 'Roguelike', 'params': params}], directory, self.remaining_time(),
                                  cancel_paths=self.cancellations, control=control)
         self.result['phases'].append({'phase': phase, 'directory': str(directory), 'execution': execution})
         self.result.update(executor=execution['executor'], stopped_after_current=execution.get('stopped_after_current', False))
         if deep := execution.get('deep_exploration'):
             self.result['deep_exploration'] = deep
+            if (execution.get('stopped_after_current') and self.plan.get('deep_stop_after')
+                    and deep.get('consecutive_attempts', 0) >= self.plan['deep_stop_after']):
+                self.result.update(goal_status='deep_progress_unconfirmed',
+                                   next=deep.get('next', 'check_objective_counter_and_special_mechanics'))
+        if investment := execution.get('investment'):
+            self.result['investment'] = investment
         if completion := execution.get('mode_completion'):
-            self.result.update(mode_completion=completion, goal_status='native_objectives_completed')
+            status = {'RoguelikeInvestmentReachLimit': 'investment_limit_reached',
+                      'RoguelikeInvestmentReachFull': 'investment_full'}.get(
+                          completion.get('body', {}).get('what'), 'native_objectives_completed')
+            self.result.update(mode_completion=completion, goal_status=status)
         facts = execution.get('roguelike_settlements', [])
         self.result.setdefault('settlements', []).extend(facts)
         self.result.setdefault('settlement_images', []).extend(execution.get('settlement_images', []))
@@ -211,8 +273,28 @@ class _Explorations:
             elif not pause['verified']:
                 self.result.update(executor='error', error=pause['error'])
             return True
-        return (execution.get('mode_completion') or execution.get('stopped_after_current')
-                or (remaining == 0 and not settlement_loop) or execution['executor'] == 'cancelled')
+        if execution.get('mode_completion') or execution['executor'] == 'cancelled':
+            return True
+        if self.plan['params'].get('mode') == 1:
+            limit = self.plan['params'].get('investments_count')
+            if (str(execution.get('error', '')).startswith('investment_budget_unverified:')
+                    or (execution['executor'] != 'completed' and limit)):
+                # A lost worker may have invested before publishing its last callback.
+                self.result.update(goal_status='investment_budget_unverified', next='check_deposit',
+                                   error_code=execution.get('error_code') or 'intervention_required',
+                                   error=execution.get('error') or 'investment_budget_unverified')
+                return True
+            if limit and (execution.get('investment') or {}).get('total', 0) >= limit:
+                self.result.update(goal_status='investment_limit_reached', next='check_deposit')
+                return True
+        if (self.plan['params'].get('stop_at_final_boss') is True and execution['executor'] == 'completed'
+                and not execution.get('error')
+                and any(event.get('body', {}).get('what') == 'ExceededLimit'
+                        and str((event['body'].get('details') or {}).get('task', '')).rsplit('@', 1)[-1]
+                        == 'StageDreadfulFoe-5' for event in execution.get('events', []))):
+            self.result.update(goal_status='stopped_before_final_boss', next='verify_map_and_review_boss_roster')
+            return True
+        return execution.get('stopped_after_current') or (remaining == 0 and not settlement_loop)
 
     def try_recovery(self, attempt, at_boundary, settlement_loop):
         from .recovery import recover
@@ -257,6 +339,28 @@ class _Explorations:
         else:
             self.report_resume_boundary(recovery or {}, execution)
 
+    def blocked_selection(self, execution, recovery):
+        """Use the post-worker frame. A swipe alone cannot prove a locked squad."""
+        frame = recovery.get('after') or {}
+        squad = effective_squad(self.plan['params'])
+        tasks = [str((event.get('body', {}).get('details') or {}).get('task', '')).rsplit('@', 1)[-1]
+                 for event in execution.get('events', []) if event.get('message') == 20001]
+        if squad_locked(frame, squad):
+            reason, action = 'squad_locked', 'choose_unlocked_squad_then_resume'
+        elif (squad and frame.get('state') == 'roguelike_setup'
+              and tasks[-4:] == ['SquadSlowlySwipeToTheRight'] * 4):
+            reason, action = 'squad_not_found', 'verify_squad_unlock_then_resume'
+        elif (self.theme == 'JieGarden' and self.plan['params'].get('mode') == 6
+              and 'MonthlySquadRewardCompleted' in tasks
+              and '此页面展示内容为干员在集成战略玩法内进阶后的状态' in ''.join(frame.get('recognized_text', '').split())):
+            reason, action = 'monthly_operator_preview', 'verify_visitor_list_and_rewards'
+        else:
+            return False
+        self.result.update(executor='error', error_code='intervention_required', goal_status=reason,
+                           error=f'{reason}: inspect the retained selection before retrying', next=action,
+                           observed_state=frame.get('state'))
+        return True
+
     def run(self):
         check_cancel(self.cancellations)
         if self.plan['startup'] and not self.startup():
@@ -276,32 +380,43 @@ class _Explorations:
             if mode == 7:
                 control.update(deep_warn_after=self.plan.get('deep_warn_after', 3),
                                deep_exploration=self.result.get('deep_exploration'))
-            if mode in (6, 7):
+                if self.plan.get('deep_stop_after'):
+                    control['deep_stop_after'] = self.plan['deep_stop_after']
+            if mode in (1, 6, 7):
                 control.update(max_runs=remaining, at_exploration_boundary=at_boundary)
-                if at_boundary and self.marker.is_file():
-                    self.result.update(executor='completed', stopped_after_current=True)
-                    return
+            if at_boundary and self.marker.is_file():
+                self.result.update(executor='completed', stopped_after_current=True)
+                return
             entry = prepare_entry(self.settings, {**self.plan, 'resume': preserving}, directory / 'entry',
                                   finished_exploration=at_boundary, automatic=phase_index > 0, cancel_paths=self.cancellations,
                                   timeout=min(120, self.remaining_time()))
             self.result.setdefault('entry_checks', []).append(entry)
+            if mode == 7 and self.theme == 'Sarkaz' and (hint := _special_objective_hint(entry.get('after', {}))):
+                self.result['actionable_hint'] = hint
             if entry.get('previous_completion') and preserving:
                 self.result.setdefault('settlements', []).append(entry['previous_completion'])
                 remaining -= 1
                 preserving = False
-                if remaining <= 0:
+                stop_current = self.marker.is_file()
+                if remaining <= 0 or stop_current:
                     self.result.update(executor='completed', goal_status='existing_exploration_settled')
+                    if stop_current:
+                        self.result['stopped_after_current'] = True
                     return
                 phase, directory = self.phase_location(preserving, phase_index)
                 control['max_runs'] = remaining
+            # A stop can arrive during the entry check or while closing the previous settlement.
+            if at_boundary and self.marker.is_file():
+                self.result.update(executor='completed', stopped_after_current=True)
+                return
 
             execution, settled = self.execute_phase(phase, directory, control, remaining)
             at_boundary = execution.get('at_exploration_boundary', False)
             settlement_loop = (execution['executor'] == 'stalled'
                                and (execution.get('progress') or {}).get('stall_reason') == 'settlement_exit_loop')
-            # Modes 6/7 count GamePass immediately. In mode 0 the same phase
+            # Modes 1/6/7 count GamePass immediately. In mode 0 the same phase
             # can contain earlier settlements but no receipt for this exit.
-            counted = settled > 0 and (not settlement_loop or at_boundary or mode in (6, 7))
+            counted = settled > 0 and (not settlement_loop or at_boundary or mode in (1, 6, 7))
             if settlement_loop:
                 execution['at_exploration_boundary'] = at_boundary = True
             remaining = max(0, remaining - settled)
@@ -319,6 +434,8 @@ class _Explorations:
                 recovery = self.try_recovery(attempts + 1, at_boundary, settlement_loop)
                 if recovery.get('status') == 'game_not_in_foreground':
                     self.result.update(desktop_handoff())
+                    return
+                if self.blocked_selection(execution, recovery):
                     return
                 if recovery.get('goal_status') == 'theme_entry_blocked':
                     self.result.update(executor='error', goal_status='theme_entry_blocked',
@@ -375,7 +492,8 @@ def run(settings, plan, stop_current=False, timeout=86400, *, folder=None, owns_
     except ResumeBoundaryUnverified as error:
         result.setdefault('entry_checks', []).append(error.entry)
         result.update(executor='error', error_code=error.code)
-        task.report_resume_boundary()
+        if not task.blocked_selection({}, error.entry):
+            task.report_resume_boundary()
     except Exception as error:
         result.update(executor='error', **task_error(error))
     finally:

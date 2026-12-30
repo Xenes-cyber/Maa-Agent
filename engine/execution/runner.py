@@ -23,7 +23,7 @@ from ..config import (
     worker_directory,
     write_json,
 )
-from ..contracts import Handoff, Poll
+from ..contracts import Handoff, Poll, SettlementSummary
 from ..device.recognition.uid import redact_diagnostics, redact_uid_text
 from ..device.state import stage_matches, verdict
 from ..errors import InterventionRequired, saved_error_code, task_error
@@ -31,8 +31,8 @@ from . import TERMINAL_EXECUTORS, isolation, leases
 from .cancellation import check_cancel
 from .logio import ProcessLog, recent_log_lines, worker_log
 from .ownership import device_lock
-from .runs import run_directories, worker_alive
-from .waiting import wait_for_change
+from .runs import daemon_alive, run_directories, worker_alive
+from .waiting import result_reader, wait_for_change
 
 
 def run_folder(run_id, *, allow_prefix=False):
@@ -542,17 +542,50 @@ def active_settlements(result: dict) -> dict:
         if directory and Path(directory).resolve() == active:
             return {}
     try:
-        return read_json(active / 'settlements.json')
+        saved = read_json(active / 'settlements.json')
+        return saved if isinstance(saved, dict) else {}
     except FileNotFoundError:
         return {}
+
+
+def settlement_summary(result: dict, active: dict) -> SettlementSummary:
+    """Merge a live phase with archived phases, keeping the full poll receipts intact."""
+    completed = result.get('settlements', [])
+    last = completed[-1] if completed else None
+    count = len(completed)
+    live_count = active.get('completed_runs')
+    if type(live_count) is int and live_count > 0 and active.get('last_settlement') not in completed:
+        count += live_count
+        last = active.get('last_settlement') or last
+    summary: SettlementSummary = {'completed_runs': count, 'last_settlement': None}
+    if 'requested_runs' in result:
+        summary['requested_runs'] = result['requested_runs']
+    if isinstance(last, dict):
+        summary['last_settlement'] = {
+            'observed_at': last.get('observed_at'), 'details': last.get('body', {}).get('details', {}),
+            **{key: last[key] for key in ('boundary', 'source') if last.get(key)}}
+    return summary
+
+
+def read_daemon_state(folder: Path) -> dict:
+    """A missing or unreadable launch record is insufficient to infer a dead owner."""
+    try:
+        state = read_json(folder / 'daemon-state.json')
+        if isinstance(state, dict):
+            return state
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        pass
+    return {'process_lookup_failed': True}
 
 
 _EXITED_BEFORE_CANCEL = {'executor': 'cancelled', 'game_stopped': False, 'next': 'observe_or_verify',
                          'reason': 'worker_exited_before_acknowledging_cancellation'}
 
 
-def _worker_status(folder):
-    result = read_json(folder / 'result.json')
+def _worker_status(folder, read_result=None):
+    result = read_result() if read_result else read_json(folder / 'result.json')
     if result.get('executor') not in ('queued', 'starting', 'running'):
         return result, None
     alive = worker_alive(folder, result)
@@ -564,22 +597,34 @@ def _worker_status(folder):
     return result, alive
 
 
-def _poll_snapshot(folder):
-    result, alive = _worker_status(folder)
+def _poll_snapshot(folder, read_result=None):
+    result, alive = _worker_status(folder, read_result)
     if alive is not None:
         result.update(process_alive=alive, stale=not alive)
         if not alive and (folder / 'cancel').exists():
             result.update(_EXITED_BEFORE_CANCEL)
+    elif result.get('executor') in ('queued', 'starting', 'running') and (folder / 'host.json').is_file():
+        # Daemon liveness is a read-only signal. Its cancellation must still go through the host.
+        alive = daemon_alive(read_daemon_state(folder))
+        if alive is False:
+            result = read_json(folder / 'result.json')
+        result.update(process_alive=alive, stale=alive is False and result.get('executor') not in TERMINAL_EXECUTORS)
+    if result.get('stale') and result.get('executor') not in TERMINAL_EXECUTORS:
+        result['next'] = 'observe_or_verify'
     context = result.get('context') or {}
-    if (isinstance(context, dict) and context.get('kind') == 'roguelike' and context.get('mode') == 7
-            and result.get('executor') == 'running' and (deep := active_settlements(result).get('deep_exploration'))):
-        result['deep_exploration'] = deep
+    if isinstance(context, dict) and context.get('kind') == 'roguelike':
+        active = active_settlements(result) if result.get('executor') == 'running' else {}
+        result['settlement_summary'] = settlement_summary(result, active)
+        for key in ('investment', 'deep_exploration'):
+            if progress := active.get(key):
+                result[key] = progress
     return result
 
 
 def poll(run_id: str, *, wait: float = 0, full: bool = False) -> Poll:
     folder = run_folder(run_id, allow_prefix=True)
-    result = wait_for_change(lambda: _poll_snapshot(folder), wait)
+    read = result_reader(folder) if wait else None
+    result = wait_for_change(lambda: _poll_snapshot(folder, read), wait)
     if full:
         restore_ocr_raw(folder, result)
     if folder.name != run_id:

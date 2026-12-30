@@ -23,6 +23,17 @@ class ProcessLeaseCleanupTests(IsolatedTest):
         self.assertIsNone(leases.foreground_caller())
         self.assertTrue(leases.caller_alive(None))
 
+    @unittest.skipUnless(os.name == 'nt', 'Windows process handle lifecycle test')
+    def test_strict_identity_distinguishes_exited_process_with_retained_handle(self):
+        base_python = str(Path(sys.base_exec_prefix) / 'python.exe')
+        # Exit code 259 is also STILL_ACTIVE. A held handle keeps the exit record and PID.
+        with subprocess.Popen([base_python, '-c', 'import sys; sys.stdin.read(); sys.exit(259)'],
+                              stdin=subprocess.PIPE, creationflags=subprocess.CREATE_NO_WINDOW) as child:
+            self.assertIsNotNone(leases.creation_time(child.pid, strict=True))
+            child.communicate(timeout=10)
+            self.assertEqual(child.returncode, 259)
+            self.assertIsNone(leases.creation_time(child.pid, strict=True))
+
     def test_execute_cancels_when_watched_foreground_caller_exits(self):
         folder = self.root / 'orphan-run'
         proc = Mock()

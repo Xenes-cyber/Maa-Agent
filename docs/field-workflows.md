@@ -32,7 +32,7 @@ python -m maa_agent roguelike docs/examples/roguelike-jiegarden.json --resume --
 python -m maa_agent roguelike --run-id RUN_ID --stop-after-current
 ```
 
-当前包装支持原生 `mode: 0 / 6 / 7`，对应常规探索、月度小队类目标与深入调查类目标。`--resume` 省略 `StartUp`，使用独立资源覆盖层优先识别继续探索、战斗后奖励和结算；放弃路径改为停止控制器，当前阶段的新开局次数设为零。已有一局处理完毕后，若目标次数尚有剩余且尚未请求结束，再用普通任务接续后续探索。任务文件中的模式、迭代条件和难度继续原样使用；`--mode 6` 或 `--mode 7` 可显式覆盖文件中的模式。各模式的边界事实与目标完成含义见 [长挂与动态巡检](long-run-and-ui.md#托管月度小队与深入调查)。
+`roguelike` 和 `daemon start` 支持常规探索（0）、投资（1）、月度小队（6）和深入调查（7）。`--resume` 省略 `StartUp`，接管已核实的开局阶段、地图、战后奖励或原主题的继续探索入口。当前阶段新开局次数为零，并拦截放弃。已有一局结束后，若目标次数尚有剩余且未请求停止，才开始后续探索。投资回调和特殊模式完成条件见[长挂与动态巡检](long-run-and-ui.md#刷源石锭投资)。
 
 覆盖层保存在任务目录，正式 MAA 资源保持原内容。资源格式与预期有差异时先报告 `upstream_format`，保留当前游戏页面。需要从关闭的游戏开始新任务时显式加 `--startup`。
 
@@ -94,7 +94,7 @@ python -m maa_agent ui batch data/plans/inspect.json --compact
 
 主页观察返回 `currencies` 与带时间、ROI、置信度和来源的 `currency_observations`。源石右侧加号允许作为按钮后缀解析；低置信度的合成玉尾部粘连读数转入局部复读。`sync-account` 将前后主页读数存入 `depot.json.currency_observations`，原生 `items` 数量保留。
 
-对账优先选择精确主页读数。例如 Depot 为 94000、主页为 94208 时，以 94208 作为高精度记录。取整读数通过区间表达；精度较低的后续扫描保留较早的精确值，并报告 `precision_limited`，后续取得精确读数再核对几十或几百玉的变化。
+对账优先选择最新的可信读数。扫描前的首页读数只能补充同一取整区间内的仓库数量。例如仓库显示 94000，扫描前首页读到 94208，可以保留 94208。如果仓库显示 92000，旧的 94208 不再覆盖这次结果。新记录精度不足时会标记 `precision_limited`，后续取得精确读数再核对。
 
 `--home-observation` 按源石和合成玉分别核对时间。外部画面与币种读数都要晚于上次对账，并且至少与本次仓库及对应的扫描后读数一样新。比如仓库扫描后已读到 8 颗源石，旧截图里的 10 颗会被忽略。
 

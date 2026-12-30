@@ -15,19 +15,35 @@ from ..errors import InterventionRequired
 from . import isolation
 
 
-def creation_time(pid):
+def creation_time(pid, *, strict=False):
+    """Return the birth time. Strict callers also require an unsignaled process handle."""
     kernel = ctypes.WinDLL('kernel32', use_last_error=True)
     kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
     kernel.OpenProcess.restype = wintypes.HANDLE
     kernel.GetProcessTimes.argtypes = (wintypes.HANDLE, *([ctypes.POINTER(wintypes.FILETIME)] * 4))
     kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
-    handle = kernel.OpenProcess(0x1000, False, pid)
+    # SYNCHRONIZE lets a strict lookup check liveness on the same handle as the timestamp.
+    handle = kernel.OpenProcess(0x1000 | (0x00100000 if strict else 0), False, pid)
     if not handle:
+        # An absent PID gives ERROR_INVALID_PARAMETER. Access denial is inconclusive.
+        if strict and (code := ctypes.get_last_error()) != 87:
+            raise ctypes.WinError(code)
         return None
     try:
         values = [wintypes.FILETIME() for _ in range(4)]
         if not kernel.GetProcessTimes(handle, *(ctypes.byref(value) for value in values)):
+            if strict:
+                raise ctypes.WinError(ctypes.get_last_error())
             return None
+        if strict:
+            # A parent may keep a handle open after exit, so the birth time can still match.
+            kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+            kernel.WaitForSingleObject.restype = wintypes.DWORD
+            outcome = kernel.WaitForSingleObject(handle, 0)
+            if outcome == 0:  # WAIT_OBJECT_0
+                return None
+            if outcome != 258:  # WAIT_TIMEOUT
+                raise ctypes.WinError(ctypes.get_last_error())
         return values[0].dwHighDateTime * 2**32 + values[0].dwLowDateTime
     finally:
         kernel.CloseHandle(handle)

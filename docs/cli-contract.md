@@ -74,7 +74,7 @@ Draft202012Validator(schema).validate(result)
 | `observe [--no-save] [--compact\|--full]` | `state`、`screenshot`、`observed_at` | 默认与 `--compact` 省略原始 OCR/模板明细，`--full` 取完整识别信息；观察不会移交设备控制权 |
 | `verify-uid [--account KEY] [--uid-roi X,Y,W,H]` | `status`、`can_write`、`reason`、`binding_source` | 只读核对首页 UID。仅 `matched` 且 `can_write=true`、无错误时退出 `0`。`mismatch`、`occluded`、`missing`、`wrong_page`、`unbound` 和识别异常均退出 `3`，请[核对首页和档案绑定](farming-and-inspection.md#核对首页账号) |
 | `sync-account [--account KEY]` | `executor`、`uid_verification.before`、`uid_verification.after` | 已绑定档案在扫描前和发布前核对同一绑定，核验包含读取货币的首页原帧。核验失败或识别异常时保留原档案，退出 `3`。未绑定旧档案省略 `uid_verification` |
-| `runs --active`、`poll RUN_ID` | `runs[].run_id`、`executor`、`handoff.next` | 活跃列表按已保存的执行状态过滤，历史截图先看 `handoff.last_observation.screenshot_available` |
+| `runs --active`、`poll RUN_ID` | `runs[].run_id`、`hidden_stale`、`executor`、`handoff.next` | 活跃列表默认隐藏已确认退出的进程，`--include-stale` 可查遗留记录。历史截图先看 `handoff.last_observation.screenshot_available` |
 | `copilot search CODE`、`intel stage CODE` | `file`、`truncated`、`candidate_count` 或 `wave_count` | 读取摘要后再按需取完整数据，见下方迁移方法 |
 | `inspect-missing --dry-run` | `status`、`pending`、`deferred` | 按字段确认名单。实际执行后用 `run_id` 续跑，`incomplete` 表示仍有缺项 |
 | `copilot match CODE` | `status`、`inspection_needed`、`candidates[].file`、`report_file` | 命令成功可能没有合适队伍。`matched` 只表示已生成独立副本，查看 `replacements` 和 `practice_blockers` |
@@ -99,7 +99,7 @@ Draft202012Validator(schema).validate(result)
 
 ### 首页观察与 UID 核验
 
-`observe` 和 `verify` 的首页截图会遮住默认与配置的 UID 区域。CLI 的 `--no-save --full` 和 MCP 的 `full=true` 同样返回脱敏后的首页文字。
+`observe` 和 `verify` 的首页截图会遮住博士名下方、旧版左下角及自定义 UID 区域。未指定区域时，使用首页脱敏 ID 标签定位，在同一区域读取两帧原图核验。显式区域、账号绑定区域和设备配置优先。CLI 的 `--no-save --full` 和 MCP 的 `full=true` 同样返回脱敏后的首页文字。
 
 任务留存先对观察记录、匹配结果和错误信息脱敏，再写入阶段 JSON 和 `ocr_raw.json`。开启完整输出也会脱敏。即使没有截图，仍会建立证据目录并保留可用的文字记录。首页图片即使已在留存路径，也会核对 UID 遮挡区域。
 
@@ -113,7 +113,14 @@ Draft202012Validator(schema).validate(result)
 
 `poll RUN_ID --wait 30` 和 `daemon status RUN_ID --wait 30` 最多等待约 30 秒的状态变化。执行器进入终态、任务推进或结算变化会提前返回。纯时间计数变化不触发返回。省略 `--wait` 或传 `0` 则立即查询，负数和非有限值被拒绝。等待结束只返回当时的快照，查询成功仍为 `0`，不会取消任务或把它标为超时。设备观察和系统调度器查询各自在等待结束后按需执行一次，时间另计。
 
+`stale=true` 表示记录仍处于活动状态，但已确认原控制进程退出。此时立即返回 `next=observe_or_verify`，磁盘记录保持原样。`daemon status` 的 `process_alive` 现在可为 `null`，表示尚未取得进程身份或无法核实。若系统计划任务查询不可用，`scheduler.state` 返回 `unavailable`，已保存的执行状态、错误类别和下一步仍可读取。
+
+肉鸽 `poll` 的 `settlements` 仍是已保存的原始结算数组。新字段 `settlement_summary` 与 `daemon status` 的 `settlements` 采用相同格式，包含 `completed_runs`、`last_settlement` 和可用时的 `requested_runs`。运行中已公布的结算也计入汇总。单局通关仍以该局的 `game_pass` 为准。
+
 ## 肉鸽战后交接与深入调查
+
+- 模式 1 通过 `investment.count`、`investment.total` 和 `investment.deposit` 分别报告本次投入、任务累计投入和最近一次余额。没有回调时不推断投资成功。原生回调确认达到投资上限或存满时，`goal_status` 分别为 `investment_limit_reached` 和 `investment_full`。 余额无法识别时 `deposit` 为 `null`。预算无法核实时返回 `investment_budget_unverified`，先查实存入量再决定下一步。
+- 模式 7 可加 `--deep-stop-after N`。达到连续未确认条目推进次数时在结算处停下，报告 `deep_progress_unconfirmed`。`last_failed_stage` 和 `same_stage_failures` 来自本局关卡回调与失败边界。
 
 - `stopped_after_battle` 说明停止原因。`battle_pause.verified` 表示画面已核实。若 `battle_pause.requires_map_return=true`，`battle_pause.next` 为 `return_to_map_before_resume`。先核实原控制器已退出，再按[交接步骤](./long-run-and-ui.md#换班前暂停当前战斗后的窗口)显式恢复。
 - 模式 7 的 `poll` 和 `daemon status` 可返回以下字段。计数或提醒变化会唤醒 `--wait`。`max_skipped_rewards` 是单次选择跳过已领奖条目的最高数。`warning` 平时为 `null`。提醒只要求核对调查条件，不会停止任务或改变通关结论。旧记录缺少本字段时无法判断。

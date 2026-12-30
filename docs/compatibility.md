@@ -31,8 +31,10 @@
 | 运行库 | 固定基线 | 本轮单独验证过的稳定版 | 无设备检查能证明什么 |
 | --- | --- | --- | --- |
 | [MaaFramework](https://pypi.org/project/maafw/) | 5.14.3 | 6.0.0 | 合成帧、模板、战斗界面样例和近黑画面判断 |
-| [MaaCore](https://github.com/MaaAssistantArknights/MaaAssistantArknights/releases) | 6.23.3 | 6.23.4 | DLL 与资源可加载，代表性任务参数可提交给解析器 |
-| [maa-cli](https://github.com/MaaAssistantArknights/maa-cli/releases) | 0.7.8 | 0.7.8 | 版本、资源发现和任务文件离线解析 |
+| [MaaCore](https://github.com/MaaAssistantArknights/MaaAssistantArknights/releases) | 6.23.3 | 6.23.5 | DLL 与资源可加载，代表性任务参数可提交给解析器 |
+| [maa-cli](https://github.com/MaaAssistantArknights/maa-cli/releases) | 0.7.8 | 0.7.9 | 版本、资源发现和任务文件离线解析 |
+
+界园月度小队的旧版翻页区域已按[上游修复 #19567](https://github.com/MaaAssistantArknights/MaaAssistantArknights/pull/19567)兼容。核验过的 6.23.5 资源自带修复，使用原生参数。只有奖励任务与 6.23.3 已知定义相同时，才为本次运行加载局部覆盖。
 
 这些检查不连接游戏，不证明实机识别率、触控位置或关卡胜率。常规 CI 使用固定版本。维护者可在 GitHub Actions 的 [Upstream compatibility](../.github/workflows/upstream.yml) 中选择 **Run workflow**，按当时的稳定版单独复查。工作流只在临时环境安装依赖，不会更新项目版本或用户环境。
 

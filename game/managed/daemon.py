@@ -21,14 +21,25 @@ from ..config import (
     worker_fields,
     write_json,
 )
-from ..contracts import DaemonSnapshot, DaemonStatus, Object, SettlementSummary
-from ..errors import task_error
-from ..execution import TERMINAL_EXECUTORS
-from ..execution.leases import creation_time
-from ..execution.runner import active_settlements, run_folder
-from ..execution.waiting import wait_for_change
+from ..contracts import DaemonSnapshot, DaemonStatus, Object
+from ..device.recognition.uid import redact_uid_text
+from ..errors import saved_error_code, task_error
+from ..execution import TERMINAL_EXECUTORS, leases
+from ..execution.runner import (
+    active_settlements,
+    read_daemon_state,
+    run_folder,
+    settlement_summary,
+)
+from ..execution.runs import daemon_alive
+from ..execution.waiting import result_reader, wait_for_change
 
 BATTLE_JOBS = ('fight', 'advance-stage', 'advance-chain')
+
+
+def creation_time(pid):
+    """Keep lookup errors distinct from an exited owner when listing records."""
+    return leases.creation_time(pid, strict=True)
 
 
 def scheduler(action, folder):
@@ -148,15 +159,20 @@ def status(run_id: str, *, wait: float = 0) -> DaemonStatus:
     if not (folder / 'host.json').is_file():
         raise ValueError('Select a managed daemon run: its directory must contain host.json')
     host = read_json(folder / 'host.json')
-    snapshot = wait_for_change(lambda: _snapshot(folder, run_id, host), wait)
-    return {**snapshot, 'scheduler': scheduler('status', folder)}
+    read = result_reader(folder) if wait else None
+    snapshot = wait_for_change(lambda: _snapshot(folder, run_id, host, read), wait)
+    try:
+        registration = scheduler('status', folder)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        # A scheduler query failure must not discard a usable result or imply a missing registration.
+        registration = {'state': 'unavailable', 'error_code': 'environment'}
+    return {**snapshot, 'scheduler': registration}
 
 
-def _snapshot(folder, run_id, host) -> DaemonSnapshot:
-    state_file = folder / 'daemon-state.json'
-    state = read_json(state_file) if state_file.is_file() else {}
-    current = creation_time(state['pid']) if state.get('pid') else None
-    result = read_json(folder / 'result.json')
+def _snapshot(folder, run_id, host, read_result=None) -> DaemonSnapshot:
+    state = read_daemon_state(folder)
+    alive = daemon_alive(state)
+    result = read_result() if read_result else read_json(folder / 'result.json')
     progress_file = Path(result['progress_file']) if result.get('progress_file') else None
     progress = read_json(progress_file) if progress_file and progress_file.is_file() else None
     if result.get('stopped_after_battle') and result.get('phases'):
@@ -174,26 +190,17 @@ def _snapshot(folder, run_id, host) -> DaemonSnapshot:
     if logs.get('native'):
         directory = Path(logs['native']).parent
         logs['native_files'] = [{'path': str(path), 'bytes': path.stat().st_size} for path in sorted(directory.glob('asst*.log')) if path.is_file()]
-    completed = result.get('settlements', [])
-    summary: SettlementSummary = {'completed_runs': len(completed), 'last_settlement': completed[-1] if completed else None}
-    active = active_settlements(result)
-    if active and active.get('last_settlement') not in completed:
-        summary['completed_runs'] += active['completed_runs']
-        if active.get('last_settlement'):
-            summary['last_settlement'] = active['last_settlement']
+    active = active_settlements(result) if result.get('executor') == 'running' else {}
+    summary = settlement_summary(result, active)
     if result.get('context', {}).get('kind') == 'reclamation':
         summary['completed_runs'] = result['completed_runs']
         if progress and result.get('active_phase') == 'native' and result['executor'] == 'running':
             summary['completed_runs'] += progress['completed_runs']
         summary['requested_runs'] = result['requested_runs']
-    last = summary['last_settlement']
-    if last:
-        summary['last_settlement'] = {
-            'observed_at': last.get('observed_at'), 'details': last.get('body', {}).get('details', {}),
-            **{key: last[key] for key in ('boundary', 'source') if last.get(key)}}
     snapshot: DaemonSnapshot = {
         'run_id': run_id, 'task': host['task_name'], 'state': state, 'executor': result.get('executor'),
-        'process_alive': current is not None and current == state.get('process_creation_time'),
+        'process_alive': alive,
+        'stale': alive is False and result.get('executor') in ('queued', 'starting', 'running', 'cancellation_requested'),
         'progress': progress, 'settlements': summary, 'logs': logs,
         'stopped_after_battle': result.get('stopped_after_battle', False),
         'battle_pause': result.get('battle_pause'), 'evidence_dir': str(folder),
@@ -203,6 +210,20 @@ def _snapshot(folder, run_id, host) -> DaemonSnapshot:
         deep = active.get('deep_exploration', deep)
     if deep:
         snapshot['deep_exploration'] = deep
+    investment = result.get('investment')
+    if result.get('executor') == 'running':
+        investment = active.get('investment', investment)
+    if investment:
+        snapshot['investment'] = investment
+    for key in ('goal_status', 'next', 'actionable_hint', 'observed_state'):
+        if result.get(key):
+            snapshot[key] = result[key]
+    if isinstance(result.get('error'), str):
+        snapshot['error'] = redact_uid_text(result['error'])
+    if code := saved_error_code(result):
+        snapshot['error_code'] = code
+    if snapshot.get('stale'):
+        snapshot['next'] = 'observe_or_verify'
     return snapshot
 
 

@@ -19,8 +19,13 @@ class UpstreamValidationTests(unittest.TestCase):
             root = Path(temp)
             resources = root / 'resource'
             resources.mkdir()
-            write_json(resources / 'tasks/Roguelike/base.json', {'Roguelike@Begin': {'next': [
-                'Roguelike@Stages#next', 'Roguelike@NextLevel']}})
+            write_json(resources / 'tasks/Roguelike/base.json', {
+                'Roguelike@Begin': {'next': ['Roguelike@Stages#next', 'Roguelike@NextLevel']},
+                'Roguelike@Squad-EnterPoint': {'algorithm': 'OcrDetect', 'text': ['分队']},
+                'Roguelike@RecruitMain': {'template': 'main.png'},
+                'Roguelike@RolesDefault': {'template': 'roles.png'},
+                'JieGarden@Roguelike@MonthlySquadRewardCompleted': {
+                    'template': 'Roguelike@RewardCompleted.png', 'specificRect': [490, 530, 45, 55]}})
             write_json(resources / 'tasks/Roguelike/BlackFlow.json', {'BlackFlow@Roguelike@Begin': {'next': [
                 'BlackFlow@Roguelike@NextLevel', 'BlackFlow@Roguelike@Stages#next']}})
             args = SimpleNamespace(work_dir=root / 'work', core_dir=root, resource_dir=resources,
@@ -80,7 +85,9 @@ class UpstreamValidationTests(unittest.TestCase):
             self.assertEqual(result['entry_themes_loaded'], ['Phantom', 'Mizuki', 'Sami', 'Sarkaz', 'JieGarden', 'BlackFlow'])
             self.assertEqual(result['resume_themes_loaded'], ['JieGarden', 'BlackFlow', 'Mizuki'])
             self.assertEqual({(item['theme'], item['mode']) for item in result['managed_modes_accepted']},
-                             {(theme, mode) for theme in ('JieGarden', 'Sarkaz', 'Sami', 'Mizuki') for mode in (0, 6, 7)})
+                             {(theme, mode) for theme in ('JieGarden', 'Sarkaz', 'Sami', 'Mizuki') for mode in (0, 6, 7)}
+                             | {(theme, 1) for theme in result['entry_themes_loaded']})
+            self.assertTrue(result['monthly_overlay_loaded'])
             loaded = [Path(call.args[0].decode()).resolve() for call in native.lib.AsstLoadResource.call_args_list]
             self.assertIn((args.work_dir / 'JieGarden/resume-resources').resolve(), loaded)
             self.assertIn((args.work_dir / 'BlackFlow/resume-resources').resolve(), loaded)

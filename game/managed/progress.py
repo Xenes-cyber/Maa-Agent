@@ -28,12 +28,17 @@ class DeepExplorationProgress:
         self.attempts = previous.get('consecutive_attempts', self.passes) if previous else 0
         self.max_skipped = previous['max_skipped_rewards'] if previous else 0
         self.skipped = 0
+        self.stage: str | None = None
+        self.failed_stage = previous.get('last_failed_stage') if previous else None
+        self.failures = previous.get('same_stage_failures', 0) if previous else 0
 
     def selection(self, task: str) -> bool:
         # Core can replay the same completed rewards before each StartExplore.
         # Only a larger number skipped in one selection is new evidence.
         if task == 'DeepExploration':
             self.skipped = 0
+        elif task == 'StartExplore':
+            self.stage = None
         elif task == 'DeepExplorationRewardMiss':
             self.skipped += 1
             if self.skipped > self.max_skipped:
@@ -46,14 +51,30 @@ class DeepExplorationProgress:
         self.skipped = 0
         self.attempts += 1
         self.passes = self.passes + 1 if passed else 0
+        if not passed and self.stage:
+            self.failures = self.failures + 1 if self.failed_stage == self.stage else 1
+            self.failed_stage = self.stage
+        else:
+            self.failed_stage, self.failures = None, 0
+        self.stage = None
 
     def complete(self) -> None:
         self.passes = self.attempts = 0
+        self.stage = self.failed_stage = None
+        self.failures = 0
 
     def state(self) -> DeepExplorationStatus:
-        return {'threshold': self.threshold, 'consecutive_passes': self.passes,
-                'consecutive_attempts': self.attempts, 'max_skipped_rewards': self.max_skipped,
-                'warning': 'deep_exploration_progress_unconfirmed' if self.attempts >= self.threshold else None}
+        status: DeepExplorationStatus = {
+            'threshold': self.threshold, 'consecutive_passes': self.passes,
+            'consecutive_attempts': self.attempts, 'max_skipped_rewards': self.max_skipped,
+            'warning': 'deep_exploration_progress_unconfirmed' if self.attempts >= self.threshold else None}
+        if self.failed_stage:
+            status.update(last_failed_stage=self.failed_stage, same_stage_failures=self.failures)
+        if self.failed_stage == '破岁阵祀' and self.failures >= 2:
+            status['next'] = 'review_boss_roster_or_stop_at_final_boss'
+        elif status['warning']:
+            status['next'] = 'check_objective_counter_and_special_mechanics'
+        return status
 
 
 class ReclamationProgress:
@@ -145,7 +166,8 @@ class Progress:
         what, details = body.get('what'), body.get('details') or {}
         if what in ('RoguelikeStageInfo', 'StageInfo', 'RoguelikeSettlement', 'RoguelikeFloorChange',
                     'RoguelikeBattleStart', 'RoguelikeCombatEnd', 'RoguelikeEvent', 'RoguelikeEventSelected',
-                    'RoguelikeRecruit', 'MonthlySquadCompleted', 'DeepExplorationCompleted'):
+                    'RoguelikeRecruit', 'MonthlySquadCompleted', 'DeepExplorationCompleted',
+                    'RoguelikeInvestment', 'RoguelikeInvestmentReachLimit', 'RoguelikeInvestmentReachFull'):
             stage = details.get('stage_name') or details.get('name') or details.get('stage') or details.get('floor')
             self._reset(now)
             if what in ('StageInfo', 'RoguelikeStageInfo', 'RoguelikeFloorChange'):

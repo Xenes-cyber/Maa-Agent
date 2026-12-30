@@ -128,6 +128,9 @@ class Progress(TypedDict, total=False):
 
 
 class DeepExplorationStatus(TypedDict):
+    last_failed_stage: NotRequired[str]
+    same_stage_failures: NotRequired[Positive]
+    next: NotRequired[str]
     threshold: Positive
     consecutive_passes: Annotated[int, ('minimum', 0)]
     consecutive_attempts: NotRequired[Annotated[int, ('minimum', 0)]]
@@ -135,7 +138,14 @@ class DeepExplorationStatus(TypedDict):
     warning: Literal['deep_exploration_progress_unconfirmed'] | None
 
 
+class InvestmentStatus(TypedDict):
+    count: Annotated[int, ('minimum', 0)]
+    total: Annotated[int, ('minimum', 0)]
+    deposit: Annotated[int, ('minimum', 0), ('maximum', 999)] | None
+
+
 class TaskResult(TypedDict, total=False):
+    investment: InvestmentStatus
     executor: Required[Executor]
     run_id: str
     context: Object
@@ -151,6 +161,7 @@ class TaskResult(TypedDict, total=False):
 
 class CoreExecution(TypedDict, total=False):
     """Worker receipt. A reused session reports log completeness only when it closes."""
+    investment: InvestmentStatus
     executor: Required[Executor]
     evidence_dir: str
     core_version: str
@@ -171,24 +182,35 @@ class CoreExecution(TypedDict, total=False):
     settlement_images: list[Object]
 
 
+class SettlementSummary(TypedDict):
+    completed_runs: Annotated[int, ('minimum', 0)]
+    last_settlement: Object | None
+    requested_runs: NotRequired[int | None]
+
+
 class Poll(TaskResult):
     evidence_dir: str
     handoff: Handoff
     current_observation: NotRequired[Observation]
-
-
-class SettlementSummary(TypedDict):
-    completed_runs: int
-    last_settlement: Object | None
-    requested_runs: NotRequired[int]
+    settlement_summary: NotRequired[SettlementSummary]
+    process_alive: NotRequired[bool | None]
+    stale: NotRequired[bool]
 
 
 class DaemonSnapshot(TypedDict):
+    investment: NotRequired[InvestmentStatus]
+    goal_status: NotRequired[str]
+    next: NotRequired[str]
+    actionable_hint: NotRequired[str]
     run_id: str
     task: str
     state: Object
     executor: Executor | None
-    process_alive: bool
+    process_alive: bool | None
+    stale: NotRequired[bool]
+    error: NotRequired[str]
+    error_code: NotRequired[str]
+    observed_state: NotRequired[str]
     progress: Progress | None
     settlements: SettlementSummary
     deep_exploration: NotRequired[DeepExplorationStatus]

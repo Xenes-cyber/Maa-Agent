@@ -10,8 +10,10 @@ def add_runs(sub):
     runs.add_argument('run_id', nargs='?')
     runs.add_argument('--reason')
     runs.add_argument('--kind')
-    runs.add_argument('--active', action='store_true')
-    runs.add_argument('--alive-only', action='store_true',
+    runs.add_argument('--active', action='store_true', help='Active records, excluding confirmed dead owners')
+    owner = runs.add_mutually_exclusive_group()
+    owner.add_argument('--include-stale', action='store_true', help='Keep stale entries in --active results')
+    owner.add_argument('--alive-only', action='store_true',
                       help='Show only runs with a confirmed live owner (matching PID and creation time)')
     runs.add_argument('--limit', type=int, default=20)
 
@@ -121,13 +123,16 @@ def dispatch(args):
         return True, setup(args)
     if args.command == 'runs':
         from ..execution.runs import archive_run, list_runs
+        if args.include_stale and (args.operation != 'list' or not args.active):
+            raise ValueError('--include-stale requires runs --active')
         if args.operation == 'archive':
             if not args.run_id:
                 raise ValueError('Use runs archive RUN_ID')
             return True, archive_run(args.run_id, args.reason)
         if args.run_id:
             raise ValueError('runs list uses filters; use runs archive RUN_ID for a record change')
-        return True, list_runs(args.kind, args.active, args.limit, alive_only=args.alive_only)
+        return True, list_runs(args.kind, args.active, args.limit, alive_only=args.alive_only,
+                               include_stale=args.include_stale)
     if args.command == 'why':
         from ..artifacts.diagnostics import explain
         return True, explain(args.run_id, args.log_dir, args.since, args.until, args.limit)

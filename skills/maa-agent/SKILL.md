@@ -44,6 +44,8 @@ maa-agent poll RUN_ID --wait 30
 maa-agent cancel RUN_ID
 ```
 
+`runs --active` 隐藏已退出的任务，使用 `--include-stale` 复查历史残留，`hidden_stale` 给出隐藏数量。进程身份未知时仍要先核实。
+
 从 `runs[].run_id` 选目标，替换 `RUN_ID`。普通任务要停时立即取消（若需一步停任务并退出当前战斗回到地图，用 `cancel RUN_ID --exit-battle`），托管任务用 `daemon stop RUN_ID`。可通过 `policy set --auto-deploy-save deny --avoid 遥,望` 固化 0 源石与拒绝代理覆盖等硬约束。偶发未知非敏感弹窗可用受护栏约束的 `tap X Y --expect-state STATE` 或 `swipe X1 Y1 X2 Y2`。
 
 只查当前页面和状态用 `observe --no-save`（支持显式 `--compact` 或 `--full`），需要截图用 `ui shot`。没有 `ui status` 子命令。用户手动操作或中途接管后，恢复自动操作前重新观察，核对当前页面、账号和剩余理智。
@@ -82,5 +84,9 @@ maa-agent ui batch FILE.json --fast-clicks
 ```powershell
 maa-agent ui batch FILE.json --compact --save-last
 ```
+
+普通批量步骤用 `{"action":"sleep","seconds":1.5}` 等待，期间可取消。会话只读状态用 `{"action":"observe","detail":"state"}`。`expect_state` 支持单个状态或允许的状态数组。单独预期 `unknown` 但画面已识别时，默认返回 `skipped` 和当前观察，严格模式仍报错。每次确认执行结果再决定下一步。
+
+纯等待不需要设备配置。只有等待和截图的批次使用只读连接。批量可用非空状态数组做 `expect_state` 断言。`ui session --stop-on-error` 会阻止后续输入，单条请求不能关闭已启用的严格模式。
 
 Windows PowerShell 5.1 传给 `ui clickword` 的中文参数可能乱码。优先把中文标签写进 UTF-8 编码的 `ui batch` JSON 文件，或对照最新截图核实坐标后用 `ui click X Y`。未命中或匹配多处时先看 `label_evidence.candidates`，候选文字不能直接作为点击依据。
