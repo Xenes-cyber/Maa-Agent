@@ -1,5 +1,6 @@
 """Windows Task Scheduler hosts managed runs independently of terminal Job Objects."""
 import json
+import math
 import os
 import subprocess
 import sys
@@ -154,24 +155,56 @@ def start(settings, plan, stop_current=False, timeout=604800, *, stop_battle=Fal
             'task_name': host['task_name'], 'next': ('poll ' if kind in BATTLE_JOBS else 'daemon status ') + run_id}
 
 
-def status(run_id: str, *, wait: float = 0) -> DaemonStatus:
+def _wait_for_exit(folder, seconds, read):
+    """Ignore ordinary callbacks. A terminal publication can precede actual worker exit."""
+    if not math.isfinite(seconds) or seconds < 0:
+        raise ValueError('--wait-exit requires finite nonnegative seconds')
+    deadline = time.monotonic() + seconds
+    while True:
+        state = read_daemon_state(folder)
+        alive = daemon_alive(state, require_process_exit=True)
+        if alive is False:
+            return (state, alive), 'process_exited'
+        if alive is None and read().get('executor') in TERMINAL_EXECUTORS:
+            return (state, alive), 'terminal_unverified'
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return (state, alive), 'timeout'
+        time.sleep(min(.25, remaining))
+
+
+def status(run_id: str, *, wait: float = 0, wait_exit: float | None = None) -> DaemonStatus:
     folder = run_folder(run_id)
     if not (folder / 'host.json').is_file():
         raise ValueError('Select a managed daemon run: its directory must contain host.json')
     host = read_json(folder / 'host.json')
-    read = result_reader(folder) if wait else None
-    snapshot = wait_for_change(lambda: _snapshot(folder, run_id, host, read), wait)
+    reason = None
+    if wait_exit is not None:
+        if wait:
+            raise ValueError('Choose one of --wait and --wait-exit')
+        read = result_reader(folder)
+        owner, reason = _wait_for_exit(folder, wait_exit, read)
+        snapshot = _snapshot(folder, run_id, host, read, owner=owner)
+    else:
+        read = result_reader(folder) if wait else None
+        snapshot = wait_for_change(lambda: _snapshot(folder, run_id, host, read), wait)
     try:
         registration = scheduler('status', folder)
     except (OSError, ValueError, subprocess.SubprocessError):
         # A scheduler query failure must not discard a usable result or imply a missing registration.
         registration = {'state': 'unavailable', 'error_code': 'environment'}
-    return {**snapshot, 'scheduler': registration}
+    result: DaemonStatus = {**snapshot, 'scheduler': registration}
+    if reason:
+        result['wait_reason'] = reason
+    return result
 
 
-def _snapshot(folder, run_id, host, read_result=None) -> DaemonSnapshot:
-    state = read_daemon_state(folder)
-    alive = daemon_alive(state)
+def _snapshot(folder, run_id, host, read_result=None, *, owner=None) -> DaemonSnapshot:
+    if owner is None:
+        state = read_daemon_state(folder)
+        alive = daemon_alive(state)
+    else:
+        state, alive = owner
     result = read_result() if read_result else read_json(folder / 'result.json')
     progress_file = Path(result['progress_file']) if result.get('progress_file') else None
     progress = read_json(progress_file) if progress_file and progress_file.is_file() else None
@@ -215,9 +248,18 @@ def _snapshot(folder, run_id, host, read_result=None) -> DaemonSnapshot:
         investment = active.get('investment', investment)
     if investment:
         snapshot['investment'] = investment
-    for key in ('goal_status', 'next', 'actionable_hint', 'observed_state'):
+    if streak := active.get('investment_progress') or result.get('investment_progress'):
+        snapshot['investment_progress'] = streak
+        if streak.get('warning') and snapshot['progress'] and snapshot['progress'].get('status') == 'progressing':
+            snapshot['progress']['status'] = 'investment_no_progress'
+    for key in ('goal_status', 'next', 'actionable_hint', 'observed_state', 'active_phase'):
         if result.get(key):
             snapshot[key] = result[key]
+    if result.get('executor') == 'running' and result.get('context', {}).get('mode') == 1:
+        if result.get('active_phase') == 'settlement':
+            snapshot['progress'] = {'status': 'returning_to_lobby'}
+        elif result.get('active_phase') == 'sync_recovery':
+            snapshot['progress'] = {'status': 'sync_recovery'}
     if isinstance(result.get('error'), str):
         snapshot['error'] = redact_uid_text(result['error'])
     if code := saved_error_code(result):

@@ -39,6 +39,24 @@ def check_regions():
         raise RuntimeError('Missed a single-stem life counter')
 
 
+def check_phantom_settlement():
+    import numpy as np
+    from maa_agent.device.recognition.roguelike import phantom_check_target
+    from PIL import Image, ImageDraw
+
+    # Check the low-contrast tick when the shared settlement template misses.
+    canvas = Image.new('RGB', (1280, 720), (3, 3, 3))
+    draw = ImageDraw.Draw(canvas)
+    draw.ellipse((610, 621, 670, 681), outline=(80, 80, 80), width=3)
+    assert phantom_check_target({}, np.asarray(canvas)) is None
+    draw.line([(625, 652), (635, 662), (655, 642)], fill=(70, 70, 70), width=7)
+    image = np.asarray(canvas)
+    assert phantom_check_target({}, image)['source'] == 'phantom_settlement_checkmark'
+    assert phantom_check_target({}, image[:, ::-1, :]) is None
+    assert phantom_check_target({}, image[::2, ::2, :]) is None
+    assert phantom_check_target({}, np.full_like(image, 245)) is None
+
+
 def check_leaked_life():
     from unittest.mock import Mock
 
@@ -286,6 +304,7 @@ def run(root):
     from PIL import Image
 
     check_regions()
+    check_phantom_settlement()
     check_leaked_life()
     check_doctor_frames(root)
     template = np.random.default_rng(7).integers(0, 256, (24, 32, 3), dtype=np.uint8)
@@ -347,7 +366,7 @@ def run(root):
                       'template_box': match.raw_detail['best']['box'], 'recovery_variants_checked': True,
                       'formation_frames_checked': True, 'battle_hud_checked': True, 'doctor_frames_checked': True,
                       'uid_verification_checked': True, 'settlement_stars_checked': True,
-                      'leaked_life_checked': True, 'offline': True}))
+                      'leaked_life_checked': True, 'phantom_settlement_checked': True, 'offline': True}))
     tasker.post_stop().wait()
     del observer, tasker, controller, resource
 

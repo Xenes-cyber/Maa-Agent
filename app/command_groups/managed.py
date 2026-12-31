@@ -11,6 +11,10 @@ def _stop_options(parser):
                         help='Mode 7 only: advise after N attempts without new objective evidence (default: 3)')
     parser.add_argument('--deep-stop-after', type=int, metavar='N',
                         help='Mode 7 only: pause at settlement after N attempts without new objective evidence')
+    parser.add_argument('--investment-warn-after', type=int, metavar='N',
+                        help='Mode 1: warn after N consecutive settlements without confirmed deposits (default: 5)')
+    parser.add_argument('--investment-stop-after', type=int, metavar='N',
+                        help='Mode 1: stop after N consecutive settlements without confirmed deposits (default: 10)')
     stopping = parser.add_mutually_exclusive_group()
     stopping.add_argument('--stop-after-current', action='store_true')
     stopping.add_argument('--stop-after-battle', action='store_true')
@@ -60,7 +64,10 @@ def add_commands(sub):
         child = daemon_ops.add_parser(name)
         child.add_argument('run_id')
         if name == 'status':
-            child.add_argument('--wait', type=float, default=0, metavar='SECONDS', help='Wait for a status or progress change')
+            wait = child.add_mutually_exclusive_group()
+            wait.add_argument('--wait', type=float, default=0, metavar='SECONDS', help='Wait for a status or progress change')
+            wait.add_argument('--wait-exit', type=float, metavar='SECONDS',
+                              help='Wait for the daemon process to exit, ignoring ordinary progress events')
         else:
             stop_boundary = child.add_mutually_exclusive_group()
             stop_boundary.add_argument('--after-current', action='store_true')
@@ -77,10 +84,9 @@ def _start_roguelike(args, source, start):
     options = {'theme': args.theme} if args.command == 'roguelike' else {}
     if args.client_type is not None:
         options['client_type'] = args.client_type
-    if getattr(args, 'deep_warn_after', None) is not None:
-        options['deep_warn_after'] = args.deep_warn_after
-    if getattr(args, 'deep_stop_after', None) is not None:
-        options['deep_stop_after'] = args.deep_stop_after
+    for key in ('deep_warn_after', 'deep_stop_after', 'investment_warn_after', 'investment_stop_after'):
+        if getattr(args, key, None) is not None:
+            options[key] = getattr(args, key)
     plan = task_plan(source, times=args.times, startup=args.startup, resume=args.resume,
                      mode=getattr(args, 'mode', None), **options)
     if args.boss_override:
@@ -96,6 +102,8 @@ def dispatch(args):
     if args.command == 'roguelike':
         from ..managed.roguelike import run, stop_after_battle, stop_after_current
         if args.run_id:
+            if args.investment_warn_after is not None or args.investment_stop_after is not None:
+                raise ValueError('Set investment thresholds when starting a mode 1 run')
             if args.deep_warn_after is not None or args.deep_stop_after is not None:
                 raise ValueError('--deep-warn-after and --deep-stop-after are set when starting a mode 7 run')
             if not args.stop_after_current and not getattr(args, 'stop_after_battle', False):
@@ -121,13 +129,16 @@ def dispatch(args):
                 from ..managed import reclamation
                 if (args.mode is not None or args.startup or args.resume or args.client_type is not None or args.stop_after_current
                         or args.stop_after_battle or args.boss_override or args.experimental_boss
-                        or args.deep_warn_after is not None or args.deep_stop_after is not None):
+                        or args.deep_warn_after is not None or args.deep_stop_after is not None
+                        or args.investment_warn_after is not None or args.investment_stop_after is not None):
                     raise ValueError('Reclamation uses the RA-1 task file, --times and --timeout')
                 plan = reclamation.task_plan(document, args.times)
                 return True, daemon.start(Settings.load(), plan, timeout=args.timeout)
             return True, _start_roguelike(args, document, daemon.start)
         stopping = {'after_battle': True} if getattr(args, 'after_battle', False) else {}
         if args.operation == 'status':
+            if args.wait_exit is not None:
+                return True, daemon.status(args.run_id, wait_exit=args.wait_exit)
             return True, daemon.status(args.run_id, wait=args.wait)
         return True, daemon.stop(args.run_id, args.after_current, args.timeout, **stopping)
     if args.command == 'recover':

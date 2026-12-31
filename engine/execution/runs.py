@@ -42,10 +42,10 @@ def _process_alive(owner):
         return None
 
 
-def daemon_alive(state: dict) -> bool | None:
+def daemon_alive(state: dict, *, require_process_exit=False) -> bool | None:
     """Distinguish a finished host from missing or inaccessible process information."""
     ended = state.get('ended_at')
-    if isinstance(ended, str):
+    if not require_process_exit and isinstance(ended, str):
         try:
             if datetime.fromisoformat(ended).tzinfo is not None:
                 return False

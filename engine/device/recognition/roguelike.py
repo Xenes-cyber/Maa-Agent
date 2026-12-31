@@ -139,6 +139,54 @@ def sarkaz_confirmation_page(frame):
     return None
 
 
+def phantom_settlement(words):
+    """Identify Phantom's ending and count-up without relying on the stylized Chinese title."""
+    observation = {'words': words}
+    if not any(w.get('score', 0) >= .8 and '查看谢幕表' in normalized(w.get('text', '')) for w in words):
+        return None
+    if (not matching(observation, ['查看谢幕表'], [0, 0, 310, 90], .8, 'contains')
+            or not matching(observation, ['REVERBERATION', '凋零残响'], [410, 0, 470, 154], .8)):
+        return None
+    if (matching(observation, ['通过层数', '通过步数', '招募干员次数', '普通战斗次数'],
+                 [160, 130, 345, 310], .8)):
+        right = matching(observation, ['获得物品数', '领袖战斗次数', '精英战斗次数', '分数合计'],
+                         [720, 130, 510, 315], .8, 'contains')
+        if right:
+            ready = matching(observation, ['古堡笔记', '得分', 'LEVEL'], [405, 460, 590, 145], .8, 'contains')
+            return 'score' if ready else 'table'
+        return 'tally'
+    if (matching(observation, ['历时'], [175, 120, 955, 145], .8, 'contains')
+            and matching(observation, ['驻足在', '驻足于'], [175, 165, 710, 170], .8, 'contains')):
+        return 'narrative'
+    return None
+
+
+def phantom_check_target(frame, image):
+    """Confirm a bottom-center checkmark on the currently observed, populated totals page."""
+    target = frame.get('matches', {}).get('roguelike_score')
+    if isinstance(target, dict):
+        box = target.get('box')
+        if isinstance(box, (list, tuple)) and len(box) == 4 and all(type(v) is int for v in box):
+            x, y, width, height = box
+            if (580 <= x < x + width <= 710 and 590 <= y < y + height <= 720
+                    and 615 <= x + width / 2 <= 665 and 625 <= y + height / 2 <= 685):
+                return target
+    # The dark variant can miss the common white template. Test both arms and the
+    # surrounding negative space on the same normalized frame, never a saved image.
+    if getattr(image, 'shape', None) != (720, 1280, 3):
+        return None
+    stroke = ((626, 652), (631, 657), (635, 662), (641, 656), (648, 649), (654, 643))
+    background = ((625, 639), (633, 648), (641, 644), (647, 662), (652, 653), (635, 634))
+
+    def brightness(point):
+        x, y = point
+        return float(image[y - 1:y + 2, x - 1:x + 2].mean())
+
+    if min(map(brightness, stroke)) - max(map(brightness, background)) >= 32:
+        return {'box': [620, 632, 40, 40], 'source': 'phantom_settlement_checkmark'}
+    return None
+
+
 def archive_page(words, flags):
     observation = {'words': words}
     header = matching(observation, ['查看数据回溯'], [20, 0, 300, 90], .8, 'contains')
@@ -290,6 +338,8 @@ def classify(state, raw_words, compact, flags):
         return None
     if (page := hall(raw_words, flags)):
         return page
+    if state in ('story_dialogue', 'unknown', 'navigable_page') and (phase := phantom_settlement(raw_words)):
+        return 'roguelike_settlement_overview' if phase == 'narrative' else 'roguelike_settlement'
     if (archive := archive_page(raw_words, flags)):
         return archive
     if ending_confirm_page(raw_words, flags):

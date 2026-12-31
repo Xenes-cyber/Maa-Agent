@@ -34,9 +34,11 @@ _FOLDER_WORKERS = ('_core-worker', '_core-session', '_daemon-worker', '_ui-worke
 
 
 def _parser():
+    from . import __version__
     from .commands import add_commands, add_entry_commands
 
     parser = JSONParser(description='Evidence-based MAA tools. Outputs JSON; never uses computer-use.')
+    parser.add_argument('-V', '--version', action='version', version=f'maa-agent {__version__}')
     sub = parser.add_subparsers(dest='command', required=True)
     add_entry_commands(sub)
     sub.add_parser('_worker', help=argparse.SUPPRESS).add_argument('run_id')

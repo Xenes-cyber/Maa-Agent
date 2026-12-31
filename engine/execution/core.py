@@ -112,6 +112,8 @@ def _read_execution(folder, reason: Executor | None = None, returncode=None,
                     result.setdefault('deep_exploration', saved['deep_exploration'])
                 if isinstance(saved.get('investment'), dict):
                     result.setdefault('investment', saved['investment'])
+                if isinstance(saved.get('investment_progress'), dict):
+                    result.setdefault('investment_progress', saved['investment_progress'])
     result['log_capture_complete'] = log_capture_complete
     restore_evidence(result, folder)
     restore_events(result, folder, partial=not result_path.is_file())

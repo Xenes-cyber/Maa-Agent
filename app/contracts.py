@@ -123,6 +123,7 @@ class Handoff(TypedDict):
 
 
 class Progress(TypedDict, total=False):
+    status: str
     goal_status: str
     completed_runs: int
 
@@ -144,8 +145,17 @@ class InvestmentStatus(TypedDict):
     deposit: Annotated[int, ('minimum', 0), ('maximum', 999)] | None
 
 
+class InvestmentProgress(TypedDict):
+    warn_after: Positive
+    stop_after: Positive
+    consecutive_empty_runs: Annotated[int, ('minimum', 0)]
+    last_run_invested: Annotated[int, ('minimum', 0)] | None
+    warning: Literal['investment_no_progress'] | None
+
+
 class TaskResult(TypedDict, total=False):
     investment: InvestmentStatus
+    investment_progress: InvestmentProgress
     executor: Required[Executor]
     run_id: str
     context: Object
@@ -162,6 +172,7 @@ class TaskResult(TypedDict, total=False):
 class CoreExecution(TypedDict, total=False):
     """Worker receipt. A reused session reports log completeness only when it closes."""
     investment: InvestmentStatus
+    investment_progress: InvestmentProgress
     executor: Required[Executor]
     evidence_dir: str
     core_version: str
@@ -198,7 +209,9 @@ class Poll(TaskResult):
 
 
 class DaemonSnapshot(TypedDict):
+    active_phase: NotRequired[str]
     investment: NotRequired[InvestmentStatus]
+    investment_progress: NotRequired[InvestmentProgress]
     goal_status: NotRequired[str]
     next: NotRequired[str]
     actionable_hint: NotRequired[str]
@@ -222,6 +235,7 @@ class DaemonSnapshot(TypedDict):
 
 class DaemonStatus(DaemonSnapshot):
     scheduler: Object
+    wait_reason: NotRequired[Literal['process_exited', 'timeout', 'terminal_unverified']]
 
 
 class StageSummary(TypedDict):

@@ -12,9 +12,12 @@ license: AGPL-3.0-only
 maa-agent runs --active
 maa-agent daemon list --active
 maa-agent daemon status RUN_ID --wait 30
+maa-agent daemon status RUN_ID --wait-exit 240
 ```
 
 - `runs --active` 和 `daemon list --active` 默认隐藏确认已退出的任务，`--include-stale` 可查历史残留。进程状态未知时先核对 `process_alive`、`executor` 和 `progress`，避免重复启动。
+- `active_phase=sync_recovery` 时等待日切恢复，`progress.status=returning_to_lobby` 时等待傀影结算归位。不要在控制器运行中补点。
+- 只想等托管退出时用 `--wait-exit 240`。`--wait` 会被进度变化唤醒。`wait_reason=process_exited` 表示原进程已退出，`timeout` 或 `terminal_unverified` 时先查进程与现场，禁止直接接管。
 - `settlements.completed_runs` 是已结算次数。通关要看到 `game_pass`。委托、领奖、访谈收录各查对应证据。
 - 前台查询用 `poll` 的 `settlement_summary` 核对实时局数。`process_alive=null` 表示无法确认进程状态。`stale=true` 时先重新观察，禁止把残留的 `running` 状态当作控制器仍存活的证据。
 - 深入调查模式 7 默认连续尝试 3 局仍未确认条目推进时，`deep_exploration.warning` 为 `deep_exploration_progress_unconfirmed`。报告 `consecutive_attempts`（含第五层失败）和 `consecutive_passes`（连续通关）。提醒不会停止任务，可用 `--deep-warn-after N` 调整次数。
@@ -48,6 +51,10 @@ maa-agent daemon status RUN_ID --wait 30
 ```
 
 核对 `investment.total`、`investment.deposit` 和 `goal_status`。投资局正常退出可能显示战斗失败，进商店也不能证明投资成功。`investment_budget_unverified` 时先核对余额。`--resume` 保留禁止新开和放弃的保护。 黑流树海只接受模式 0 和 1。傀影主题不支持 `stop_at_final_boss: true`。
+
+傀影模式 1 自动按每批最多 10 局切换原生进程，保留同一任务号和总额度。最后一批正常结束后也会核对空闲大厅。`settlement_not_verified` 时先查看最新画面，不要按固定次数补点。开局日切可在完整回调和现场核实后恢复，`investment_entry_interrupted` 要查看中断现场。
+
+查看 `investment_progress.consecutive_empty_runs`，别把 `RoguelikeEvent` 或进商店当作投资成功。默认连续 5 局未确认存入时告警，10 局时暂停，参数为 `--investment-warn-after N` 和 `--investment-stop-after N`。收到 `investment_no_progress` 后先核对存款和任务记录，避免原地重试。
 
 `roguelike_setup` 停在明确的选分队、招募组合或初始招募页时，优先用原任务 `--resume`。`squad_locked` 表示当前分队有锁定证据，`squad_not_found` 表示未找到，核实可用分队后再接续。界园 `monthly_operator_preview` 要先核查游览者列表，单独确认奖励与访谈，禁止重复盲点。
 

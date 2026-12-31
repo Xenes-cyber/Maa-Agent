@@ -15,6 +15,14 @@ python -m maa_agent daemon list --active
 
 只查活动任务时，会跳过已结束记录的请求和归档文件。若原控制器确认退出，`poll --wait` 和 `daemon status --wait` 立即返回 `stale=true`。控制器身份缺失时，`daemon status` 返回 `process_alive=null`，应先核实现场。`scheduler.state=unavailable` 表示计划任务查询失败，不能据此推断托管已结束。
 
+普通进度查询用 `--wait`，只等托管进程退出用 `--wait-exit`。下面的命令最多等 240 秒，期间忽略商店、战斗、投资和结算事件。
+
+```powershell
+python -m maa_agent daemon status RUN_ID --wait-exit 240
+```
+
+`wait_reason=process_exited` 表示已核实该托管进程退出。`timeout` 表示查询时间用完，任务不会因此停止。`terminal_unverified` 表示任务已写入终态，但无法核实进程身份。接管前仍要确认当前控制权和画面。查询计划任务的耗时另计。
+
 若普通任务停在 `queued`、`starting` 或 `running`，且已确认执行进程退出，`cancel RUN_ID` 会将结果记为 `cancelled`。若执行进程在发出取消请求后、写回结果前退出，`poll` 也会显示 `cancelled`，磁盘记录保持原样。两种情况都要重新观察游戏画面；`game_stopped: false` 表示游戏可能仍在运行。
 
 `poll`、`why`、`review-battle-frames` 和 `support-bundle` 支持 32 位任务号的唯一前缀，例如 `python -m maa_agent why a1b2c3`。前缀至少为 6 位小写十六进制字符。精确目录名优先；若前缀命中多个任务，请加长前缀或使用完整 ID。`cancel`、`runs archive`、`daemon stop` 和 `resume --parent` 请使用完整 ID。
@@ -98,6 +106,20 @@ python -m maa_agent daily --infrast-file config/infrast/243.json --plan-index 1
 在 MaaCore 6.23.3 下，黑流树海托管仅支持模式 0 和 1。傀影主题无法区分三层和五层的 Boss 图标，禁止配置 `stop_at_final_boss: true`。这些组合会在连接设备前被拒绝。
 
 `poll` 和 `daemon status` 的 `investment.count` 是本次存入量，`total` 是任务累计存入量，`deposit` 是最近一次回调的余额，读不清时为 `null`。进入商店、探索结算和成功存入分别核对。设置了投资上限且进程异常中断时，先确认余额再决定剩余预算。已有对局只能按原目标 `--resume`，续局保护会阻止原生放弃，可能在投资后需要核对现场。
+
+### 傀影分批与零进账保护
+
+傀影模式 1 每个新 MaaCore 进程最多执行 10 局。任务号、总超时、剩余探索次数和剩余投资额度跨批保留。例如请求 23 局，会依次分成 10、10、3 局。存满、达到投资额度或收到停止请求会提前结束。其他主题沿用原生局数上限。
+
+正常跑完每批后，控制器核对「凋零残响」文字页和计分页，按画面推进。只在当前画面上确认底部勾选按钮后提交，在 `roguelike_hall_fresh` 核对傀影大厅后才允许下一批。最后一批也会尝试归位。`settlement_return` 保存归位结果。`settlement_not_verified` 表示未确认归位，请先查看现场。手动要求本局即停、当前战斗结束交接或取消时，优先保留现场。
+
+模式 1 每局结算时按累计投资的增量记账。未收到有效存入证据的局也计入连续零进账次数。`investment_progress.last_run_invested` 是上局确认的增量，`consecutive_empty_runs` 是当前连续未确认存入的局数。达到 5 局时 `warning` 为 `investment_no_progress`。达到 10 局时任务以 `executor=stalled` 停下，`next=check_deposit` 提醒核对余额。新存入得到确认后会清除连续计数。两个阈值都是正整数，可以单独调整，例如以下命令在 4 局时提醒、8 局时停下。
+
+```powershell
+python -m maa_agent daemon start config/tasks/phantom-invest.json --times 23 --investment-warn-after 4 --investment-stop-after 8
+```
+
+若完整回调能证明本次失败只发生在开局，控制器会在原生进程退出后重新观察。只有确实出现日切同步弹窗才尝试恢复。同步后核对大厅，已有探索用零新开局的保护流程接续。未能核实开局或日切恢复失败时查看 `investment_entry_interrupted` 和当前画面。若回调被截断、已进入商店或进账记录异常，带额度上限的任务仍会暂停并返回 `investment_budget_unverified`。
 
 ## 托管月度小队与深入调查
 
