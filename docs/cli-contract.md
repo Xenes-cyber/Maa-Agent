@@ -117,6 +117,8 @@ Draft202012Validator(schema).validate(result)
 
 `daemon status RUN_ID --wait-exit 240` 只等托管进程退出。普通回调、投资和结算变化不提前唤醒。与 `--wait` 互斥，秒数必须为非负有限值。`wait_reason` 可为 `process_exited`、`timeout` 或 `terminal_unverified`。最后一种表示结果已进入终态但无法核实进程身份。查询时间用完时仍返回最新快照，任务不会被取消。
 
+辅助进度记录格式异常时，`progress.status=progress_unavailable`。这不影响已保存的执行器状态和退出等待结果。日志轮转时只列出仍能读取的文件。前台肉鸽的最后一局即使是失败结算，仍按执行器的错误类别返回退出码，`intervention_required` 和 `no_progress` 均为 `3`。
+
 `stale=true` 表示记录仍处于活动状态，但已确认原控制进程退出。此时立即返回 `next=observe_or_verify`，磁盘记录保持原样。`daemon status` 的 `process_alive` 现在可为 `null`，表示尚未取得进程身份或无法核实。若系统计划任务查询不可用，`scheduler.state` 返回 `unavailable`，已保存的执行状态、错误类别和下一步仍可读取。
 
 肉鸽 `poll` 的 `settlements` 仍是已保存的原始结算数组。新字段 `settlement_summary` 与 `daemon status` 的 `settlements` 采用相同格式，包含 `completed_runs`、`last_settlement` 和可用时的 `requested_runs`。运行中已公布的结算也计入汇总。单局通关仍以该局的 `game_pass` 为准。

@@ -21,7 +21,7 @@ python -m maa_agent daemon list --active
 python -m maa_agent daemon status RUN_ID --wait-exit 240
 ```
 
-`wait_reason=process_exited` 表示已核实该托管进程退出。`timeout` 表示查询时间用完，任务不会因此停止。`terminal_unverified` 表示任务已写入终态，但无法核实进程身份。接管前仍要确认当前控制权和画面。查询计划任务的耗时另计。
+`wait_reason=process_exited` 表示已核实该托管进程退出。`timeout` 表示查询时间用完，任务不会因此停止。`terminal_unverified` 表示任务已写入终态，但无法核实进程身份。接管前仍要确认当前控制权和画面。查询计划任务的耗时另计。 如果 `progress.status=progress_unavailable`，进度记录暂时不可读，请按 `executor`、`process_alive` 和已保存的结算证据分别判断。
 
 若普通任务停在 `queued`、`starting` 或 `running`，且已确认执行进程退出，`cancel RUN_ID` 会将结果记为 `cancelled`。若执行进程在发出取消请求后、写回结果前退出，`poll` 也会显示 `cancelled`，磁盘记录保持原样。两种情况都要重新观察游戏画面；`game_stopped: false` 表示游戏可能仍在运行。
 
@@ -111,7 +111,7 @@ python -m maa_agent daily --infrast-file config/infrast/243.json --plan-index 1
 
 傀影模式 1 每个新 MaaCore 进程最多执行 10 局。任务号、总超时、剩余探索次数和剩余投资额度跨批保留。例如请求 23 局，会依次分成 10、10、3 局。存满、达到投资额度或收到停止请求会提前结束。其他主题沿用原生局数上限。
 
-正常跑完每批后，控制器核对「凋零残响」文字页和计分页，按画面推进。只在当前画面上确认底部勾选按钮后提交，在 `roguelike_hall_fresh` 核对傀影大厅后才允许下一批。最后一批也会尝试归位。`settlement_return` 保存归位结果。`settlement_not_verified` 表示未确认归位，请先查看现场。手动要求本局即停、当前战斗结束交接或取消时，优先保留现场。
+正常跑完每批后，控制器核对「凋零残响」文字页和计分页，按画面推进。只在当前画面上确认底部勾选按钮后提交，在 `roguelike_hall_fresh` 核对傀影大厅后才允许下一批。接管已有探索后正常结算，以及最后一批结束时也会尝试归位。`settlement_return` 保存归位结果。`settlement_not_verified` 表示未确认归位，请先查看现场。在批次交接期间收到本局停止或战后交接请求时，不再启动新局。战后交接应核对 `battle_pause.verified`。立即取消会保留现场。
 
 模式 1 每局结算时按累计投资的增量记账。未收到有效存入证据的局也计入连续零进账次数。`investment_progress.last_run_invested` 是上局确认的增量，`consecutive_empty_runs` 是当前连续未确认存入的局数。达到 5 局时 `warning` 为 `investment_no_progress`。达到 10 局时任务以 `executor=stalled` 停下，`next=check_deposit` 提醒核对余额。新存入得到确认后会清除连续计数。两个阈值都是正整数，可以单独调整，例如以下命令在 4 局时提醒、8 局时停下。
 
@@ -119,7 +119,9 @@ python -m maa_agent daily --infrast-file config/infrast/243.json --plan-index 1
 python -m maa_agent daemon start config/tasks/phantom-invest.json --times 23 --investment-warn-after 4 --investment-stop-after 8
 ```
 
-若完整回调能证明本次失败只发生在开局，控制器会在原生进程退出后重新观察。只有确实出现日切同步弹窗才尝试恢复。同步后核对大厅，已有探索用零新开局的保护流程接续。未能核实开局或日切恢复失败时查看 `investment_entry_interrupted` 和当前画面。若回调被截断、已进入商店或进账记录异常，带额度上限的任务仍会暂停并返回 `investment_budget_unverified`。
+首局或后续局开局中断时，控制器先核对本进程的完整回调。前面每局的投资记录和结算必须可核实，最后一次结算后的操作必须只涉及开局。原生进程退出后重新观察，只有同步弹窗仍在才处理。同步后重新核对大厅，已有探索使用零新开局的保护流程接续，已结算局数和已确认投资额从剩余预算扣除。
+
+若开局中断后未看到同步弹窗或恢复失败，查看 `investment_entry_interrupted` 和当前画面。如果回调截断、当前局已进入商店或进账记录异常，带投资上限的任务会保留 `investment_budget_unverified`，继续前请先核实余额。
 
 ## 托管月度小队与深入调查
 

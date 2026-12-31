@@ -52,7 +52,7 @@ maa-agent daemon status RUN_ID --wait-exit 240
 
 核对 `investment.total`、`investment.deposit` 和 `goal_status`。投资局正常退出可能显示战斗失败，进商店也不能证明投资成功。`investment_budget_unverified` 时先核对余额。`--resume` 保留禁止新开和放弃的保护。 黑流树海只接受模式 0 和 1。傀影主题不支持 `stop_at_final_boss: true`。
 
-傀影模式 1 自动按每批最多 10 局切换原生进程，保留同一任务号和总额度。最后一批正常结束后也会核对空闲大厅。`settlement_not_verified` 时先查看最新画面，不要按固定次数补点。开局日切可在完整回调和现场核实后恢复，`investment_entry_interrupted` 要查看中断现场。
+傀影模式 1 自动按每批最多 10 局切换原生进程，保留同一任务号和总额度。最后一批正常结束后也会核对空闲大厅。`settlement_not_verified` 时先查看最新画面，不要按固定次数补点。开局日切可在完整回调和现场核实后恢复，`investment_entry_interrupted` 要查看中断现场。 交接时收到战后停止请求后，先检查 `battle_pause.verified`，不要直接开启下一批。后续局开局遇到日切时，仅在前面各局可对账且当前局未进入商店时自动恢复。
 
 查看 `investment_progress.consecutive_empty_runs`，别把 `RoguelikeEvent` 或进商店当作投资成功。默认连续 5 局未确认存入时告警，10 局时暂停，参数为 `--investment-warn-after N` 和 `--investment-stop-after N`。收到 `investment_no_progress` 后先核对存款和任务记录，避免原地重试。
 
