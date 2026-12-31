@@ -43,6 +43,7 @@ class NativeSession:
         self.deep_stop_after = None
         self.investment, self.prior_invested = None, 0
         self.investment_limit = None
+        self.investment_tracker = None
         self.investment_invalid = threading.Event()
         self.roguelike_mode, self.max_runs, self.mode_completion = 0, None, None
         self.roguelike_settlements = []
@@ -147,6 +148,9 @@ class NativeSession:
         if event is not None:
             self.roguelike_settlements.append(event)
             self.settlements_dirty.set()
+            if (self.investment_tracker and not self.investment_invalid.is_set() and not self.mode_completion
+                    and self.investment_tracker.finish((self.investment or {}).get('total', 0))):
+                self.boundary_stop.set()
         self.at_settlement = True
         if ((self.deep_exploration and self.deep_stop_after and self.deep_exploration.attempts >= self.deep_stop_after)
                 or (self.boundary_marker is not None and self.boundary_marker.is_file())
@@ -171,6 +175,8 @@ class NativeSession:
                 return
             self.investment = {'count': count, 'total': self.prior_invested + total,
                                'deposit': None if deposit == -1 else deposit}
+            if self.investment_tracker:
+                self.investment_tracker.observe_total(self.investment['total'])
             self.settlements_dirty.set()
         elif what in ('RoguelikeInvestmentReachLimit', 'RoguelikeInvestmentReachFull'):
             self.mode_completion = event
@@ -234,6 +240,8 @@ class NativeSession:
                 pending['deep_exploration'] = self.deep_exploration.state()
             if self.investment is not None:
                 pending['investment'] = self.investment
+            if self.investment_tracker:
+                pending['investment_progress'] = self.investment_tracker.state()
             self.settlements_dirty.clear()
         try:
             write_json(folder / 'settlements.json', pending)
@@ -247,6 +255,7 @@ class NativeSession:
         self.failure_capture = None
         from ..managed.progress import (
             DeepExplorationProgress,
+            InvestmentTracker,
             Progress,
             ReclamationProgress,
         )
@@ -266,6 +275,7 @@ class NativeSession:
         self.investment_limit = rogue.get('investments_count')
         self.investment = control.get('investment') if self.roguelike_mode == 1 else None
         self.prior_invested = (self.investment or {}).get('total', 0)
+        self.investment_tracker = InvestmentTracker(control, self.prior_invested) if self.roguelike_mode == 1 else None
         self.deep_stop_after = control.get('deep_stop_after')
         self.deep_exploration = None
         if self.roguelike_mode == 7:
@@ -416,6 +426,8 @@ class NativeSession:
             result['deep_exploration'] = self.deep_exploration.state()
         if self.investment is not None:
             result['investment'] = self.investment
+        if self.investment_tracker:
+            result['investment_progress'] = self.investment_tracker.state()
         if self.investment_invalid.is_set() and executor != 'cancelled':
             result.update(executor='error', error_code='intervention_required',
                           error='investment_budget_unverified: inconsistent native investment receipt')

@@ -3,7 +3,37 @@ import math
 import time
 from datetime import UTC, datetime
 
-from ..contracts import DeepExplorationStatus
+from ..contracts import DeepExplorationStatus, InvestmentProgress
+
+INVESTMENT_WARN_AFTER = 5
+INVESTMENT_STOP_AFTER = 10
+
+
+class InvestmentTracker:
+    """Measure increases of the task-wide total once per exploration, including missing callbacks."""
+
+    def __init__(self, control, prior_total):
+        self.warn_after = control.get('investment_warn_after', INVESTMENT_WARN_AFTER)
+        self.stop_after = control.get('investment_stop_after', INVESTMENT_STOP_AFTER)
+        previous = control.get('investment_progress') or {}
+        self.empty = previous.get('consecutive_empty_runs', 0)
+        self.last = previous.get('last_run_invested')
+        self.baseline = prior_total
+
+    def observe_total(self, total):
+        if total > self.baseline:
+            self.empty = 0
+
+    def finish(self, total):
+        self.last = total - self.baseline
+        self.baseline = total
+        self.empty = 0 if self.last else self.empty + 1
+        return self.empty >= self.stop_after
+
+    def state(self) -> InvestmentProgress:
+        return {'warn_after': self.warn_after, 'stop_after': self.stop_after,
+                'consecutive_empty_runs': self.empty, 'last_run_invested': self.last,
+                'warning': 'investment_no_progress' if self.empty >= min(self.warn_after, self.stop_after) else None}
 
 
 def phase_files(directory):

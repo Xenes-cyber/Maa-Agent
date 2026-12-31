@@ -14,7 +14,7 @@ Tell your AI assistant what to do in Arknights on your Windows PC.
 
 [简体中文](../README.md) | **English**
 
-[Getting Started](#getting-started) · [Main Features](#main-features) · [Source Map](#source-map) · [Docs](#docs) · [Agent Guide](../AGENTS.md) · [v0.5.3 changes](./CHANGELOG.md)
+[Getting Started](#getting-started) · [Main Features](#main-features) · [Source Map](#source-map) · [Docs](#docs) · [Agent Guide](../AGENTS.md) · [v0.5.4 changes](./CHANGELOG.md)
 
 </div>
 
@@ -66,7 +66,7 @@ Try asking, “What screen is the game on? Just look, don't tap anything.” Whe
 | Collect dailies | Handle recruitment, the base, the credit store and rewards. Skip farming and leave the Training Room alone. |
 | Farm materials | Run PR-D-1 with Auto Deploy up to four times. Stop if I run out of Sanity. |
 | Continue a roguelike run | Resume my current JieGarden exploration in the background. Stop at settlement before starting another one. |
-| Invest Originium Ingots | Check that no Phantom run is in progress. Start up to three investment runs and stop after depositing 20 Ingots or filling the balance. |
+| [Invest Originium Ingots](./long-run-and-ui.md#傀影分批与零进账保护) | Check that no Phantom run is in progress. Start up to three investment runs and stop after depositing 20 Ingots or filling the balance. |
 | Train an operator | Raise Shamare to Elite 1, level 60 and skill level 7. Check materials first, tell me what's missing and update my records when done. |
 
 **Before spending materials**, have the agent run `--dry-run` and show you the account, targets and estimated costs. Training, leveling and high-risk custom recruitment require your approval. Only then may the agent repeat the command with `--confirm TOKEN`. The token is valid once for five minutes. Preview again if you change plans or accounts. [Ordinary daily tasks keep their existing behavior.](./cli-contract.md#消耗预览与旧脚本迁移)
@@ -83,7 +83,7 @@ Try asking, “What screen is the game on? Just look, don't tap anything.” Whe
 - **Practice only.** With explicit permission, open the intended stage and add `--practice` to the match command. The default is one attempt. With `--attempts 2` a verified defeat or two-star result permits one different candidate. The hard limit is three practices. This path never starts a real run or deploys reserves.
 - **Stage chains.** [Check the list](./workflows.md#连续推进复用识别实例) for missing maps and strategies before starting. [Inspect mastery and module levels](./farming-and-inspection.md#按作业要求补查干员) as needed. Follow practice and real runs by stage, then resume at the failed stage after fixing the strategy.
 - **Farming and dailies.** On stages with Auto Deploy unlocked, set a run count or drop target for chips and materials. Farming uses no Sanity potions or Originite Prime. Dailies cover recruitment, base management, the credit store and rewards while leaving the Training Room alone.
-- **Background roguelike runs.** Windows Task Scheduler can keep a run going after you close the terminal or switch chats, as long as you stay signed in to Windows. The controller pauses when progress stalls to preserve the exploration. It can try to recover after a daily reset or announcement.
+- **Background roguelike runs.** Windows Task Scheduler can keep a run going after you close the terminal or switch chats, as long as you stay signed in to Windows. The controller pauses when progress stalls to preserve the exploration. It can try to recover after a daily reset or announcement. Use `daemon status RUN_ID --wait-exit 240` to wait up to four minutes for the worker to exit. Phantom investment runs use batches of up to ten explorations and share the original investment limit.
 - **Account records.** Sync operators and depot items while retaining confirmed skills, masteries and modules. [Plan training offline](./training.md#先在本地算材料) to see how far your stock goes and which materials you still need. Refresh operator data, inspect details individually or in batches, set a target level or maximum level, and batch promotions, skills and masteries. An optional check pauses automation if Originite Prime or Orundum drops unexpectedly.
 - **Troubleshooting.** Find task IDs in a new chat, review past runs or [export a sanitized summary](./battle-analysis.md#导出可分享的诊断摘要) for a bug report. On failure, the tool tries to save the current screen and MAA screenshots. Enable [frame capture](./battle-analysis.md#低频战斗帧复盘) to review screenshots around a life loss alongside nearby strategy callbacks. Local copies share a device lock and report when desktop MAA holds the emulator.
 

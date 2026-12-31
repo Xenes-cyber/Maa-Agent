@@ -14,7 +14,7 @@
 
 **简体中文** | [English](./docs/README.en.md)
 
-[怎么用](#怎么用) · [主要功能](#主要功能) · [源码导航](#源码导航) · [更多文档](#更多文档) · [Agent 指南](./AGENTS.md) · [v0.5.3 变更记录](./docs/CHANGELOG.md)
+[怎么用](#怎么用) · [主要功能](#主要功能) · [源码导航](#源码导航) · [更多文档](#更多文档) · [Agent 指南](./AGENTS.md) · [v0.5.4 变更记录](./docs/CHANGELOG.md)
 
 </div>
 
@@ -67,7 +67,7 @@
 | 收日常 | 帮我收下菜，领下奖励。 |
 | 刷材料 | 刷 PR-D-1。 |
 | 挂肉鸽 | 帮我通关XX肉鸽。 |
-| 刷肉鸽投资 | 先确认傀影主题没有进行中的探索，再用投资模式开最多三局，累计投入 20 源石锭或存满就停。 |
+| [刷肉鸽投资](./docs/long-run-and-ui.md#傀影分批与零进账保护) | 先确认傀影主题没有进行中的探索，再用投资模式开最多三局，累计投入 20 源石锭或存满就停。 |
 | 练干员 | 把巫恋练到精一 60 级、技能 7 级，练完更新档案。 |
 
 **准备消耗材料时**，让 AI 先列出账号、目标和预计消耗。养成、单独升级和高风险自定义公招都要等你确认后才能提交。清单五分钟内有效，换账号或改计划要[重新预览](./docs/training.md#执行前确认消耗)。普通日常照常运行。
@@ -131,6 +131,7 @@ python -m venv .venv
 .venv\Scripts\python.exe -m maa_agent install-skills --client codex
 ```
 
+- 运行 `.venv\Scripts\python.exe -m maa_agent --version` 查看当前版本。无需启动模拟器。
 - 查看所有命令可运行 `.venv\Scripts\python.exe -m maa_agent --help`。
 - 要调整路径、缓存额度或长时间无进展时的处理方式，在项目根目录创建 `config/`，把[配置示例](./docs/examples/agent.example.toml)另存为 `config/agent.toml`。已有配置可直接修改，Git 会忽略这份本机配置。
 - 账号和任务记录默认保存在 `data/`，临时缓存放在 `.runtime/`。截图和日志默认分别保留 1 GiB 和 256 MiB。超出额度时从最旧的文件开始清理，保留账号、作业和任务记录。

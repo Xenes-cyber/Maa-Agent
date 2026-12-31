@@ -13,6 +13,8 @@ from ..device.recognition.roguelike import (
     ending_skip_target,
     formation_return_target,
     material_reward,
+    phantom_check_target,
+    phantom_settlement,
     possible_formation,
     sarkaz_confirmation_page,
     sarkaz_final_check,
@@ -88,7 +90,7 @@ class _Recovery:
     """One locked recovery. A retained boundary, a final click and a verified exit are separate facts."""
 
     def __init__(self, settings, vision, theme, result, folder, paths, deadline, finished_exploration,
-                 allow_formation_return, expected_formation):
+                 allow_formation_return, expected_formation, phantom_batch=False, require_sync=False):
         self.settings = settings
         self.vision = vision
         self.theme = theme
@@ -99,6 +101,8 @@ class _Recovery:
         self.paths = paths
         self.deadline = deadline
         self.finished_exploration = finished_exploration
+        self.phantom_batch = phantom_batch
+        self.require_sync = require_sync
         self.allow_formation_return = allow_formation_return and self.goal == 'resume' and not finished_exploration
         self.pending_return = expected_formation
         self.last_return = None
@@ -173,6 +177,8 @@ class _Recovery:
         if state == 'android_desktop':
             self.result.update(desktop_handoff())
             return True
+        if self.require_sync and 'data_sync_prompt' not in self.actions and state != 'data_sync_prompt':
+            raise InterventionRequired('sync_prompt_not_verified: page changed before the recovery input')
         if self.pending_return or self.last_return or possible_formation(frame):
             return self.return_to_map(frame)
         if self.waiting_for_page(frame):
@@ -181,6 +187,18 @@ class _Recovery:
             raise ValueError('sanity_prompt: consumption remains disabled during recovery')
         if self.goal == 'settlement' and state in ('in_battle', 'roguelike_setup', 'roguelike_map', 'roguelike_rewards'):
             raise InterventionRequired('settlement_context_required: the current page is an ongoing exploration; inspect before final recovery')
+        if self.phantom_batch:
+            # An automatic handoff must not open Continue or click through an unrelated page.
+            if state == 'roguelike_hall_fresh':
+                if not (frame.get('matches', {}).get('roguelike_start')
+                        or matching(frame, ['古堡笔记', '猩红珍藏', 'PHANTOM'], [0, 0, 1280, 720], .8, 'contains')):
+                    raise InterventionRequired('settlement_not_verified: Phantom lobby identity not verified')
+            elif state not in (*_SETTLEMENT_PAGES, 'data_sync_prompt', 'login_expired', 'login_title',
+                               'announcement', 'monthly_sign_in', 'daily_supplies', 'reward'):
+                self.unclassified_frames += 1
+                if self.unclassified_frames < 4 and state in ('unknown', 'story_dialogue'):
+                    return False
+                raise InterventionRequired('settlement_not_verified: Phantom settlement or idle lobby required')
 
         if (self.final_confirmed and state in ('roguelike_hall_fresh', 'home')
                 or 'confirm_ending_banner' in self.actions and state == 'roguelike_hall_fresh'):
@@ -347,6 +365,15 @@ class _Recovery:
         _record_collection(frame, self.result)
 
     def advance_settlement(self, frame):
+        phase = phantom_settlement(frame.get('words', []))
+        if phase:
+            if self.theme != 'Phantom':
+                raise InterventionRequired('settlement_not_verified: Phantom ending differs from the selected theme')
+            self.advance_phantom(frame, phase)
+            return
+        if self.phantom_batch:
+            # A partial transition may have only the native failed banner.
+            return
         self.finished_exploration = self.settlement_seen = True
         self.unclassified_frames = 0
         score = frame.get('matches', {}).get('roguelike_score')
@@ -372,6 +399,26 @@ class _Recovery:
             else:
                 self.click(276, 656)
             self.actions.append('advance_settlement_summary')
+
+    def advance_phantom(self, frame, phase):
+        """One action per verified phase. Repeated frames never consume another click."""
+        self.finished_exploration = self.settlement_seen = True
+        self.unclassified_frames = 0
+        if self.final_confirmed:
+            return
+        if phase in ('table', 'score'):
+            target = phantom_check_target(frame, getattr(self.vision, 'last_image', None))
+            if target:
+                self.click_match(target)
+                self.actions.append('confirm_final_settlement')
+                self.final_confirmed = True
+                return
+            if phase == 'score':
+                return
+        action = 'advance_phantom_narrative' if phase == 'narrative' else 'advance_phantom_tally'
+        if action not in self.actions and 'advance_phantom_tally' not in self.actions:
+            self.click(640, 360)
+            self.actions.append(action)
 
     def handle_modal(self, frame):
         state = frame['state']
@@ -433,7 +480,8 @@ class _Recovery:
 
 
 def recover(settings, goal='resume', theme='JieGarden', *, vision=None, owns_lock=False, folder=None, cancel_paths=(), timeout: float = 40,
-            finished_exploration=False, allow_formation_return=False, expected_formation=None):
+            finished_exploration=False, allow_formation_return=False, expected_formation=None, phantom_batch=False,
+            require_sync=False):
     from ..device.vision import Vision
     if goal not in ('resume', 'home', 'settlement'):
         raise ValueError('Recovery goal uses resume, home or settlement')
@@ -441,7 +489,8 @@ def recover(settings, goal='resume', theme='JieGarden', *, vision=None, owns_loc
         with device_lock(settings), retention_scope(settings.data / 'debug'):
             return recover(settings, goal, theme, vision=vision, owns_lock=True, folder=folder,
                            cancel_paths=cancel_paths, timeout=timeout, finished_exploration=finished_exploration,
-                           allow_formation_return=allow_formation_return, expected_formation=expected_formation)
+                           allow_formation_return=allow_formation_return, expected_formation=expected_formation,
+                           phantom_batch=phantom_batch, require_sync=require_sync)
     folder = Path(folder) if folder is not None else RUNS / uuid4().hex
     paths = (folder / 'cancel', *(Path(path) for path in cancel_paths))
     result = {'run_id': folder.name, 'executor': 'running', 'goal': goal, 'actions': [], 'recovered': False,
@@ -451,7 +500,7 @@ def recover(settings, goal='resume', theme='JieGarden', *, vision=None, owns_loc
     try:
         vision = vision or Vision(settings, recovery=True, theme=theme)
         _Recovery(settings, vision, theme, result, folder, paths, deadline, finished_exploration,
-                  allow_formation_return, expected_formation).run()
+                  allow_formation_return, expected_formation, phantom_batch, require_sync).run()
     except InterruptedError:
         result.update(executor='cancelled', game_stopped=False)
     except Exception as error:

@@ -4,11 +4,19 @@ from unittest.mock import patch
 from maa_agent.device.state import interpret, verdict
 from maa_agent.execution import runner
 
-from maa_agent import cli
+from maa_agent import __version__, cli
 from tests.regression_helpers import CliTest, word
 
 
 class CompatibilityTests(CliTest):
+    def test_top_level_version_does_not_require_a_command_or_device(self):
+        with patch.object(cli.Settings, 'load') as load, patch('maa_agent.commands.dispatch') as dispatch:
+            for option in ('--version', '-V'):
+                code, output = self.invoke_raw(option)
+                self.assertEqual((code, output.strip()), (0, f'maa-agent {__version__}'))
+            load.assert_not_called()
+            dispatch.assert_not_called()
+
     def test_zero_star_loss_fails_a_sync_run_but_succeeds_as_a_query(self):
         page = interpret([word('行动结束')], {'stars_0': True})
         with patch.object(cli.Settings, 'load', return_value=self.settings), \

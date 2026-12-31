@@ -36,6 +36,92 @@ class LongPollTests(CliTest):
                     code, result = self.invoke(*command, 'abc', *options)
                     self.assertEqual((code, result.get('executor')), (0, executor), result)
 
+    def test_exit_wait_ignores_progress_and_a_final_receipt_until_the_owner_exits(self):
+        state = {'pid': 432, 'process_creation_time': 19}
+        marker = self.save(self.folder / 'daemon-state.json', state)
+        changes = iter([{'executor': 'running', 'progress': {'last_signal': 'RoguelikeEvent'}},
+                        {'executor': 'running', 'investment': {'count': 4, 'total': 4, 'deposit': 12}},
+                        {'executor': 'completed', 'settlements': [settlement()]}, None])
+        alive = True
+        def step(_):
+            nonlocal alive
+            if record := next(changes):
+                self.save(self.record, record)
+                if record['executor'] == 'completed':
+                    self.save(marker, {**state, 'ended_at': datetime.now(UTC).isoformat()})
+            else:
+                alive = False
+        with patch.object(daemon, 'creation_time', side_effect=lambda pid: 19 if alive else None), \
+                patch('time.sleep', side_effect=step) as sleep:
+            code, result = self.invoke('daemon', 'status', 'abc', '--wait-exit', 240)
+        self.assertEqual(code, 0, result)
+        self.assertEqual(sleep.call_count, 4)
+        self.assertEqual(result['executor'], 'completed')
+        self.assertEqual(result['wait_reason'], 'process_exited')
+        self.assertFalse(result['process_alive'])
+        self.assertEqual(result['settlements']['completed_runs'], 1)
+        self.scheduler.assert_called_once_with('status', self.folder)
+        self.assertFalse((self.folder / 'cancel').exists())
+
+    def test_exit_wait_timeout_returns_latest_observation_and_does_not_signal_stop(self):
+        self.save(self.folder / 'daemon-state.json', {'pid': 42, 'process_creation_time': 7})
+        with patch.object(daemon, 'creation_time', return_value=7):
+            code, result = self.invoke('daemon', 'status', 'abc', '--wait-exit', .01)
+        self.assertEqual((code, result.get('wait_reason')), (0, 'timeout'))
+        self.assertTrue(result['process_alive'])
+        self.assertEqual(result['executor'], 'running')
+        self.assertFalse((self.folder / 'cancel').exists())
+        self.assertFalse((self.folder / 'stop-after-current').exists())
+
+    def test_exit_wait_queued_task_waits_for_worker_and_does_not_assume_exit_from_missing_identity(self):
+        self.save(self.record, {'executor': 'queued'})
+        def finished(_):
+            self.save(self.record, {'executor': 'error', 'error': 'bootstrap failed'})
+        with patch('time.sleep', side_effect=finished) as sleep:
+            code, result = self.invoke('daemon', 'status', 'abc', '--wait-exit', 1)
+        self.assertEqual(code, 0, result)
+        self.assertEqual(sleep.call_count, 1)
+        self.assertEqual(result['executor'], 'error')
+        self.assertIsNone(result['process_alive'])
+        self.assertEqual(result['wait_reason'], 'terminal_unverified')
+
+    def test_exit_wait_rejects_ambiguous_and_non_finite_options(self):
+        for options in (('--wait', 1, '--wait-exit', 1), ('--wait-exit', -1), ('--wait-exit', 'nan'),
+                        ('--wait-exit', 'inf')):
+            self.assertEqual(self.invoke('daemon', 'status', 'abc', *options)[0], 2)
+        self.scheduler.assert_not_called()
+
+    def test_exit_wait_preserves_owner_and_terminal_result_if_auxiliary_progress_unreadable(self):
+        progress = self.folder / 'progress.json'
+        self.save(self.folder / 'daemon-state.json', {'pid': 47, 'process_creation_time': 22})
+        self.save(self.record, {'executor': 'completed', 'progress_file': str(progress),
+                                'settlements': [settlement()], 'investment': {'count': 2, 'total': 8, 'deposit': 71}})
+        for payload in ('{', '[]', '{"observed_at":"bad"}', '{"observed_at":"2026-12-23T10:00:00Z"}'):
+            progress.write_text(payload, encoding='utf8')
+            with self.subTest(record=payload), patch.object(daemon, 'creation_time', return_value=None):
+                code, result = self.invoke('daemon', 'status', 'abc', '--wait-exit', 30)
+                self.assertEqual(code, 0, result)
+                self.assertEqual(result['wait_reason'], 'process_exited')
+                self.assertEqual(result['progress']['status'], 'progress_unavailable')
+                self.assertEqual(result['settlements']['completed_runs'], 1)
+                self.assertEqual(result['investment']['total'], 8)
+                self.assertEqual(progress.read_text(encoding='utf8'), payload)
+
+    def test_rotating_logs_do_not_hide_terminal_status(self):
+        log = self.folder / 'debug/asst.log'
+        log.parent.mkdir()
+        log.write_bytes(b'example')
+        self.save(self.record, {'executor': 'completed', 'logs': {'native': str(log)}})
+        original = Path.stat
+        def rotating(path, *args, **kwargs):
+            if path == log:
+                raise FileNotFoundError('rotated')
+            return original(path, *args, **kwargs)
+        with patch.object(Path, 'stat', rotating), patch.object(Path, 'is_file', return_value=True):
+            status = daemon.status('abc')
+        self.assertEqual(status['executor'], 'completed')
+        self.assertEqual(status['logs']['native_files'], [])
+
     def test_wait_expires_with_current_snapshot_and_validates_the_budget(self):
         for command in (('poll',), ('daemon', 'status')):
             for value in ('nan', 'inf', '-1'):

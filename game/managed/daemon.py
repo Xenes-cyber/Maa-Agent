@@ -1,11 +1,14 @@
 """Windows Task Scheduler hosts managed runs independently of terminal Job Objects."""
 import json
+import math
 import os
+import stat
 import subprocess
 import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import cast
 from uuid import uuid4
 
 from ..artifacts.log_reader import required_timestamp
@@ -21,7 +24,7 @@ from ..config import (
     worker_fields,
     write_json,
 )
-from ..contracts import DaemonSnapshot, DaemonStatus, Object
+from ..contracts import DaemonSnapshot, DaemonStatus, Object, Progress
 from ..device.recognition.uid import redact_uid_text
 from ..errors import saved_error_code, task_error
 from ..execution import TERMINAL_EXECUTORS, leases
@@ -154,48 +157,119 @@ def start(settings, plan, stop_current=False, timeout=604800, *, stop_battle=Fal
             'task_name': host['task_name'], 'next': ('poll ' if kind in BATTLE_JOBS else 'daemon status ') + run_id}
 
 
-def status(run_id: str, *, wait: float = 0) -> DaemonStatus:
+def _wait_for_exit(folder, seconds, read):
+    """Ignore ordinary callbacks. A terminal publication can precede actual worker exit."""
+    if not math.isfinite(seconds) or seconds < 0:
+        raise ValueError('--wait-exit requires finite nonnegative seconds')
+    deadline = time.monotonic() + seconds
+    while True:
+        state = read_daemon_state(folder)
+        alive = daemon_alive(state, require_process_exit=True)
+        if alive is False:
+            return (state, alive), 'process_exited'
+        if alive is None and read().get('executor') in TERMINAL_EXECUTORS:
+            return (state, alive), 'terminal_unverified'
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return (state, alive), 'timeout'
+        time.sleep(min(.25, remaining))
+
+
+def status(run_id: str, *, wait: float = 0, wait_exit: float | None = None) -> DaemonStatus:
     folder = run_folder(run_id)
     if not (folder / 'host.json').is_file():
         raise ValueError('Select a managed daemon run: its directory must contain host.json')
     host = read_json(folder / 'host.json')
-    read = result_reader(folder) if wait else None
-    snapshot = wait_for_change(lambda: _snapshot(folder, run_id, host, read), wait)
+    reason = None
+    if wait_exit is not None:
+        if wait:
+            raise ValueError('Choose one of --wait and --wait-exit')
+        read = result_reader(folder)
+        owner, reason = _wait_for_exit(folder, wait_exit, read)
+        snapshot = _snapshot(folder, run_id, host, read, owner=owner)
+    else:
+        read = result_reader(folder) if wait else None
+        snapshot = wait_for_change(lambda: _snapshot(folder, run_id, host, read), wait)
     try:
         registration = scheduler('status', folder)
     except (OSError, ValueError, subprocess.SubprocessError):
         # A scheduler query failure must not discard a usable result or imply a missing registration.
         registration = {'state': 'unavailable', 'error_code': 'environment'}
-    return {**snapshot, 'scheduler': registration}
+    result: DaemonStatus = {**snapshot, 'scheduler': registration}
+    if reason:
+        result['wait_reason'] = reason
+    return result
 
 
-def _snapshot(folder, run_id, host, read_result=None) -> DaemonSnapshot:
-    state = read_daemon_state(folder)
-    alive = daemon_alive(state)
-    result = read_result() if read_result else read_json(folder / 'result.json')
-    progress_file = Path(result['progress_file']) if result.get('progress_file') else None
-    progress = read_json(progress_file) if progress_file and progress_file.is_file() else None
-    if result.get('stopped_after_battle') and result.get('phases'):
-        progress = result['phases'][-1].get('execution', {}).get('progress', progress)
-    if progress is not None:
+def _progress_snapshot(result) -> Progress | None:
+    """Optional telemetry must not conceal a task receipt or a verified process exit."""
+    if result.get('context', {}).get('kind') in BATTLE_JOBS:
+        return result.get('progress')
+    if result.get('executor') == 'running' and result.get('context', {}).get('mode') == 1:
+        if result.get('active_phase') == 'settlement':
+            return {'status': 'returning_to_lobby'}
+        if result.get('active_phase') == 'sync_recovery':
+            return {'status': 'sync_recovery'}
+    try:
+        progress = None
+        if result.get('stopped_after_battle') and result.get('phases'):
+            progress = result['phases'][-1].get('execution', {}).get('progress')
+        if progress is None:
+            if not result.get('progress_file'):
+                return None
+            progress = read_json(result['progress_file'])
+        if not isinstance(progress, dict) or not isinstance(progress.get('status'), str):
+            raise ValueError('Expected a progress object')
+        if 'completed_runs' in progress and (type(progress['completed_runs']) is not int or progress['completed_runs'] < 0):
+            raise ValueError('Expected a nonnegative run count')
+        progress = progress.copy()
         age = max(0, (datetime.now(UTC) - required_timestamp(progress['observed_at'])).total_seconds())
         progress['report_age_seconds'] = round(age, 2)
         progress['last_event_seconds_ago'] += age
         progress['last_progress_seconds_ago'] += age
         if age > 10 and result.get('executor') in ('starting', 'running'):
             progress['status'] = 'progress_report_stale'
-    if result.get('context', {}).get('kind') in BATTLE_JOBS:
-        progress = result.get('progress')
+        return cast(Progress, progress)
+    except FileNotFoundError:
+        # The worker may not have published its first progress snapshot yet.
+        return None
+    except (OSError, ValueError, TypeError, KeyError, OverflowError):
+        return {'status': 'progress_unavailable'}
+
+
+def _native_logs(directory):
+    files = []
+    try:
+        paths = sorted(directory.glob('asst*.log'))
+    except OSError:
+        return files
+    for path in paths:
+        try:
+            info = path.stat()
+        except OSError:
+            continue  # The segment may rotate between enumeration and stat.
+        if stat.S_ISREG(info.st_mode):
+            files.append({'path': str(path), 'bytes': info.st_size})
+    return files
+
+
+def _snapshot(folder, run_id, host, read_result=None, *, owner=None) -> DaemonSnapshot:
+    if owner is None:
+        state = read_daemon_state(folder)
+        alive = daemon_alive(state)
+    else:
+        state, alive = owner
+    result = read_result() if read_result else read_json(folder / 'result.json')
+    progress = _progress_snapshot(result)
     logs = dict(result.get('logs', {}))
     if logs.get('native'):
-        directory = Path(logs['native']).parent
-        logs['native_files'] = [{'path': str(path), 'bytes': path.stat().st_size} for path in sorted(directory.glob('asst*.log')) if path.is_file()]
+        logs['native_files'] = _native_logs(Path(logs['native']).parent)
     active = active_settlements(result) if result.get('executor') == 'running' else {}
     summary = settlement_summary(result, active)
     if result.get('context', {}).get('kind') == 'reclamation':
         summary['completed_runs'] = result['completed_runs']
         if progress and result.get('active_phase') == 'native' and result['executor'] == 'running':
-            summary['completed_runs'] += progress['completed_runs']
+            summary['completed_runs'] += progress.get('completed_runs', 0)
         summary['requested_runs'] = result['requested_runs']
     snapshot: DaemonSnapshot = {
         'run_id': run_id, 'task': host['task_name'], 'state': state, 'executor': result.get('executor'),
@@ -215,7 +289,11 @@ def _snapshot(folder, run_id, host, read_result=None) -> DaemonSnapshot:
         investment = active.get('investment', investment)
     if investment:
         snapshot['investment'] = investment
-    for key in ('goal_status', 'next', 'actionable_hint', 'observed_state'):
+    if streak := active.get('investment_progress') or result.get('investment_progress'):
+        snapshot['investment_progress'] = streak
+        if streak.get('warning') and snapshot['progress'] and snapshot['progress'].get('status') == 'progressing':
+            snapshot['progress']['status'] = 'investment_no_progress'
+    for key in ('goal_status', 'next', 'actionable_hint', 'observed_state', 'active_phase'):
         if result.get(key):
             snapshot[key] = result[key]
     if isinstance(result.get('error'), str):

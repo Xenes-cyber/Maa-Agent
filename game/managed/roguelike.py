@@ -11,8 +11,9 @@ from ..execution.cancellation import check_cancel
 from ..execution.core import execute_core
 from ..execution.ownership import device_lock
 from ..execution.runner import process_owner, run_folder
+from .investment import PHANTOM_BATCH_SIZE, interrupted_at_entry
 from .overlays import monthly_overlay, resume_overlay
-from .progress import phase_files
+from .progress import INVESTMENT_STOP_AFTER, INVESTMENT_WARN_AFTER, phase_files
 from .recovery import desktop_handoff
 from .roguelike_safety import (
     RESUME_BOUNDARY_ERROR,
@@ -62,7 +63,7 @@ def _special_objective_hint(frame):
 
 
 def task_plan(source=None, theme='JieGarden', times=None, startup=False, resume=False, *, mode=None, client_type=None,
-              deep_warn_after=None, deep_stop_after=None):
+              deep_warn_after=None, deep_stop_after=None, investment_warn_after=None, investment_stop_after=None):
     if client_type is not None and (not startup or resume):
         raise ValueError('--client-type requires --startup without --resume')
     if source is not None:
@@ -139,6 +140,14 @@ def task_plan(source=None, theme='JieGarden', times=None, startup=False, resume=
         if params['mode'] != 7 or type(deep_stop_after) is not int or deep_stop_after < 1:
             raise ValueError('--deep-stop-after requires mode 7 and a positive integer')
         plan['deep_stop_after'] = deep_stop_after
+    if params['mode'] == 1:
+        for field, value, fallback in (('investment_warn_after', investment_warn_after, INVESTMENT_WARN_AFTER),
+                                       ('investment_stop_after', investment_stop_after, INVESTMENT_STOP_AFTER)):
+            if value is not None and (type(value) is not int or value < 1):
+                raise ValueError(f"--{field.replace('_', '-')} requires a positive integer")
+            plan[field] = value if value is not None else fallback
+    elif investment_warn_after is not None or investment_stop_after is not None:
+        raise ValueError('--investment-warn-after and --investment-stop-after require mode 1')
     return plan
 
 
@@ -214,8 +223,15 @@ class _Explorations:
         phase = 'resume' if preserving else 'roguelike'
         return phase, self.folder / (phase if index == 0 else f'{phase}-{index}')
 
-    def execute_phase(self, phase, directory, control, remaining):
+    def execute_phase(self, phase, directory, control, remaining, *, handoff=False):
         preserving = phase == 'resume'
+        if self.plan['params'].get('mode') == 1:
+            control.update(investment_warn_after=self.plan.get('investment_warn_after', INVESTMENT_WARN_AFTER),
+                           investment_stop_after=self.plan.get('investment_stop_after', INVESTMENT_STOP_AFTER),
+                           investment_progress=self.result.get('investment_progress'))
+            if self.theme == 'Phantom':
+                remaining = 1 if preserving else min(remaining, PHANTOM_BATCH_SIZE)
+                control['max_runs'] = remaining
         params = {**self.plan['params'], 'starts_count': 0 if preserving else remaining}
         if preserving:
             entry = self.result['entry_checks'][-1]
@@ -239,8 +255,14 @@ class _Explorations:
             control.setdefault('resource_overlays', []).append(self.plan['boss_override'])
             control['capture_settlement'] = True
             self.result['experimental_boss_override'] = self.plan['boss_override']
+        if self.result.pop('settlement_return', None) is not None:
+            self.result.pop('observed_state', None)
         self.result.update(executor='running', active_phase=phase, **phase_files(directory))
         write_json(self.folder / 'result.json', self.result)
+        # Overlay creation and publishing a large receipt can outlast a stop request.
+        check_cancel(self.cancellations)
+        if handoff and self.stop_at_handoff(directory):
+            return None
         execution = execute_core(self.settings, [{'type': 'Roguelike', 'params': params}], directory, self.remaining_time(),
                                  cancel_paths=self.cancellations, control=control)
         self.result['phases'].append({'phase': phase, 'directory': str(directory), 'execution': execution})
@@ -253,6 +275,8 @@ class _Explorations:
                                    next=deep.get('next', 'check_objective_counter_and_special_mechanics'))
         if investment := execution.get('investment'):
             self.result['investment'] = investment
+        if streak := execution.get('investment_progress'):
+            self.result['investment_progress'] = streak
         if completion := execution.get('mode_completion'):
             status = {'RoguelikeInvestmentReachLimit': 'investment_limit_reached',
                       'RoguelikeInvestmentReachFull': 'investment_full'}.get(
@@ -263,15 +287,31 @@ class _Explorations:
         self.result.setdefault('settlement_images', []).extend(execution.get('settlement_images', []))
         return execution, len(facts)
 
+    def pause_after_battle(self, directory):
+        self.result.update(stopped_after_battle=True, stopped_after_current=False)
+        pause = verify_battle_pause(self.settings, directory, self.theme, cancel_paths=self.cancellations,
+                                    timeout=min(60, self.remaining_time()))
+        self.result['battle_pause'] = pause
+        if pause.get('observation', {}).get('state') == 'android_desktop':
+            self.result.update(desktop_handoff())
+        elif not pause['verified']:
+            self.result.update(executor='error', error=pause['error'], error_code='intervention_required')
+
+    def stop_at_handoff(self, directory):
+        """At a verified exploration boundary, either stop marker prevents a new start."""
+        check_cancel(self.cancellations)
+        if self.battle_marker.is_file():
+            self.result.update(executor='completed', next='observe_or_verify')
+            self.pause_after_battle(directory)
+            return True
+        if self.marker.is_file():
+            self.result.update(executor='completed', stopped_after_current=True, next='observe_or_verify')
+            return True
+        return False
+
     def should_stop(self, execution, directory, remaining, settlement_loop):
         if execution.get('stopped_after_battle'):
-            self.result['stopped_after_battle'] = True
-            pause = verify_battle_pause(self.settings, directory, self.theme, cancel_paths=self.cancellations)
-            self.result['battle_pause'] = pause
-            if pause.get('observation', {}).get('state') == 'android_desktop':
-                self.result.update(desktop_handoff())
-            elif not pause['verified']:
-                self.result.update(executor='error', error=pause['error'])
+            self.pause_after_battle(directory)
             return True
         if execution.get('mode_completion') or execution['executor'] == 'cancelled':
             return True
@@ -287,6 +327,11 @@ class _Explorations:
             if limit and (execution.get('investment') or {}).get('total', 0) >= limit:
                 self.result.update(goal_status='investment_limit_reached', next='check_deposit')
                 return True
+            streak = execution.get('investment_progress') or {}
+            if streak.get('consecutive_empty_runs', 0) >= self.plan.get('investment_stop_after', INVESTMENT_STOP_AFTER):
+                self.result.update(executor='stalled', error_code='no_progress', goal_status='investment_no_progress',
+                                   next='check_deposit', error='investment_no_progress: no confirmed deposit across consecutive runs')
+                return True
         if (self.plan['params'].get('stop_at_final_boss') is True and execution['executor'] == 'completed'
                 and not execution.get('error')
                 and any(event.get('body', {}).get('what') == 'ExceededLimit'
@@ -296,16 +341,76 @@ class _Explorations:
             return True
         return execution.get('stopped_after_current') or (remaining == 0 and not settlement_loop)
 
-    def try_recovery(self, attempt, at_boundary, settlement_loop):
+    def try_recovery(self, attempt, at_boundary, settlement_loop, *, require_sync=False):
         from .recovery import recover
         check_cancel(self.cancellations)
         recovery = recover(self.settings, 'settlement' if settlement_loop else 'resume', self.theme, owns_lock=True,
                            folder=self.folder / f'recovery-{attempt}', cancel_paths=self.cancellations,
-                           finished_exploration=at_boundary, timeout=min(_RECOVERY_CAP_SECONDS, self.remaining_time()))
+                           finished_exploration=at_boundary, timeout=min(_RECOVERY_CAP_SECONDS, self.remaining_time()),
+                           **({'require_sync': True} if require_sync else {}))
         self.result.setdefault('recoveries', []).append(recovery)
         if recovery.get('executor') == 'cancelled':
             raise InterruptedError('cancelled')
         return recovery
+
+    def recover_investment_entry(self, directory, attempt):
+        """The native owner is gone. Reobserve before allowing the existing sync workflow."""
+        from .roguelike_safety import capture
+        check_cancel(self.cancellations)
+        frame = capture(self.settings, directory / 'interruption', self.theme, min(45, self.remaining_time()))
+        check_cancel(self.cancellations)
+        if frame['state'] == 'android_desktop':
+            self.result.update(desktop_handoff())
+            return None
+        failure = 'investment_entry_interrupted: inspect the preserved game before retrying'
+        if frame['state'] == 'data_sync_prompt' and attempt <= self.plan.get('recovery_attempts', 8):
+            self.result.update(executor='running', active_phase='sync_recovery')
+            write_json(self.folder / 'result.json', self.result)
+            recovered = self.try_recovery(attempt, False, False, require_sync=True)
+            check_cancel(self.cancellations)
+            if recovered.get('status') == 'game_not_in_foreground':
+                self.result.update(desktop_handoff())
+                return None
+            frame = recovered.get('after') or frame
+            if (recovered.get('executor') == 'completed' and recovered.get('recovered')
+                    and 'data_sync_prompt' in recovered.get('actions', [])
+                    and frame['state'] in ('home', 'terminal', 'roguelike_hall_fresh', 'roguelike_hall_active',
+                                           'roguelike_map', 'roguelike_setup', 'roguelike_rewards')):
+                return frame['state']
+            failure = recovered.get('error') or failure
+        self.result.update(executor='error', goal_status='investment_entry_interrupted',
+                           error_code='intervention_required', error=failure, observed_state=frame['state'],
+                           next='inspect_then_resume')
+        return None
+
+    def finish_investment_batch(self, directory):
+        """Only a verified idle lobby can authorize another fresh native worker."""
+        from .recovery import recover
+        check_cancel(self.cancellations)
+        self.result.update(executor='running', active_phase='settlement', stopped_after_current=False)
+        write_json(self.folder / 'result.json', self.result)
+        closed = recover(self.settings, 'settlement', self.theme, owns_lock=True, folder=directory / 'return',
+                         finished_exploration=True, cancel_paths=(*self.cancellations, self.marker, self.battle_marker),
+                         phantom_batch=True,
+                         timeout=min(_RECOVERY_CAP_SECONDS, self.remaining_time()))
+        self.result['settlement_return'] = closed
+        self.result['phases'][-1]['settlement_return'] = closed
+        if self.stop_at_handoff(directory):
+            return False
+        if closed.get('executor') == 'cancelled':
+            raise InterruptedError('cancelled')
+        if closed.get('status') == 'game_not_in_foreground':
+            self.result.update(desktop_handoff())
+            return False
+        state = (closed.get('after') or {}).get('state')
+        if closed.get('executor') != 'completed' or not closed.get('settlement_committed') or state != 'roguelike_hall_fresh':
+            self.result.update(executor='error', goal_status='settlement_not_verified', observed_state=state,
+                               error_code=closed.get('error_code') or 'intervention_required',
+                               error=closed.get('error') or 'settlement_not_verified: expected idle Phantom lobby',
+                               next='inspect_settlement')
+            return False
+        self.result.update(executor='completed', observed_state=state)
+        return True
 
     def report_resume_boundary(self, *checks, error=RESUME_BOUNDARY_ERROR):
         state = _observed_state(*checks, *reversed(self.result.get('entry_checks', [])), self.result)
@@ -367,7 +472,7 @@ class _Explorations:
             return
         remaining, preserving = self.plan['requested_runs'], self.plan['resume']
         attempts = phase_index = 0
-        at_boundary = False
+        at_boundary = after_sync = between_batches = False
         while remaining > 0:
             check_cancel(self.cancellations)
             phase, directory = self.phase_location(preserving, phase_index)
@@ -384,34 +489,57 @@ class _Explorations:
                     control['deep_stop_after'] = self.plan['deep_stop_after']
             if mode in (1, 6, 7):
                 control.update(max_runs=remaining, at_exploration_boundary=at_boundary)
-            if at_boundary and self.marker.is_file():
-                self.result.update(executor='completed', stopped_after_current=True)
+            handoff = at_boundary or between_batches
+            if handoff and self.stop_at_handoff(directory):
                 return
-            entry = prepare_entry(self.settings, {**self.plan, 'resume': preserving}, directory / 'entry',
+            entry_plan = {**self.plan, 'resume': preserving}
+            if after_sync and not preserving:
+                entry_plan['recheck_investment_entry'] = True
+            entry = prepare_entry(self.settings, entry_plan, directory / 'entry',
                                   finished_exploration=at_boundary, automatic=phase_index > 0, cancel_paths=self.cancellations,
                                   timeout=min(120, self.remaining_time()))
             self.result.setdefault('entry_checks', []).append(entry)
+            if after_sync:
+                if entry.get('route') in ('preserved_setup', 'preserved_exploration'):
+                    preserving = True
+                    phase, directory = self.phase_location(True, phase_index)
+                elif entry.get('route') != 'fresh_exploration' or preserving:
+                    raise ResumeBoundaryUnverified(entry)
+                else:
+                    handoff = True
+                after_sync = False
             if mode == 7 and self.theme == 'Sarkaz' and (hint := _special_objective_hint(entry.get('after', {}))):
                 self.result['actionable_hint'] = hint
             if entry.get('previous_completion') and preserving:
                 self.result.setdefault('settlements', []).append(entry['previous_completion'])
                 remaining -= 1
                 preserving = False
-                stop_current = self.marker.is_file()
-                if remaining <= 0 or stop_current:
-                    self.result.update(executor='completed', goal_status='existing_exploration_settled')
-                    if stop_current:
-                        self.result['stopped_after_current'] = True
+                handoff = True
+                if self.stop_at_handoff(directory) or remaining <= 0:
+                    if self.result['executor'] != 'error':
+                        self.result.update(executor='completed', goal_status='existing_exploration_settled')
                     return
                 phase, directory = self.phase_location(preserving, phase_index)
                 control['max_runs'] = remaining
             # A stop can arrive during the entry check or while closing the previous settlement.
-            if at_boundary and self.marker.is_file():
-                self.result.update(executor='completed', stopped_after_current=True)
+            if handoff and self.stop_at_handoff(directory):
                 return
-
-            execution, settled = self.execute_phase(phase, directory, control, remaining)
+            between_batches = False
+            outcome = self.execute_phase(phase, directory, control, remaining, handoff=handoff)
+            if outcome is None:
+                return
+            execution, settled = outcome
             at_boundary = execution.get('at_exploration_boundary', False)
+            if (mode == 1 and not preserving and settled < control['max_runs']
+                    and entry.get('route') == 'fresh_exploration'
+                    and interrupted_at_entry(execution, control.get('investment'))):
+                remaining -= settled
+                landing = self.recover_investment_entry(directory, attempts + 1)
+                if not landing:
+                    return
+                preserving = landing not in ('home', 'terminal', 'roguelike_hall_fresh')
+                attempts, phase_index, after_sync = attempts + 1, phase_index + 1, True
+                continue
             settlement_loop = (execution['executor'] == 'stalled'
                                and (execution.get('progress') or {}).get('stall_reason') == 'settlement_exit_loop')
             # Modes 1/6/7 count GamePass immediately. In mode 0 the same phase
@@ -420,7 +548,17 @@ class _Explorations:
             if settlement_loop:
                 execution['at_exploration_boundary'] = at_boundary = True
             remaining = max(0, remaining - settled)
-            if self.should_stop(execution, directory, remaining, settlement_loop):
+            stop = self.should_stop(execution, directory, remaining, settlement_loop)
+            if (mode == 1 and self.theme == 'Phantom'
+                    and settled == control['max_runs'] and at_boundary and self.result['executor'] == 'completed'
+                    and not execution.get('error') and not execution.get('stopped_after_battle')
+                    and not execution.get('mode_completion') and not self.result.get('goal_status')):
+                if self.stop_at_handoff(directory) or not self.finish_investment_batch(directory) or remaining <= 0:
+                    return
+                preserving = False
+                at_boundary, between_batches, phase_index = False, True, phase_index + 1
+                continue
+            if stop:
                 return
             execution_error = execution.get('error')
             if isinstance(execution_error, str) and execution_error.startswith('resume_boundary_unverified:'):

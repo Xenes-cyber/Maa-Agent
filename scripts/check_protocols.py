@@ -345,6 +345,13 @@ def check_schemas(root):
         validators[key].validate({**data, 'investment': invested})
         for invalid in ({'count': -1}, {'total': False}, {'deposit': -1}, {'deposit': 1000}):
             assert not validators[key].is_valid({**data, 'investment': {**invested, **invalid}})
+        progress = {'warn_after': 5, 'stop_after': 10, 'consecutive_empty_runs': 5,
+                    'last_run_invested': 0, 'warning': 'investment_no_progress'}
+        validators[key].validate({**data, 'investment_progress': progress})
+        for invalid in ({'consecutive_empty_runs': -1}, {'warn_after': 0}, {'last_run_invested': -1}, {'warning': 'unknown'}):
+            assert not validators[key].is_valid({**data, 'investment_progress': {**progress, **invalid}})
+    validators['daemon-status'].validate({**status, 'wait_reason': 'process_exited'})
+    assert not validators['daemon-status'].is_valid({**status, 'wait_reason': 'progressing'})
     validators['daemon-status'].validate({**status, 'process_alive': None})
     validators['poll'].validate({**result, 'settlement_summary': {'completed_runs': 2, 'last_settlement': None}})
     assert not validators['poll'].is_valid({**result, 'settlement_summary': {'completed_runs': -1}})

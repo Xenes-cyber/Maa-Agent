@@ -615,7 +615,7 @@ def _poll_snapshot(folder, read_result=None):
     if isinstance(context, dict) and context.get('kind') == 'roguelike':
         active = active_settlements(result) if result.get('executor') == 'running' else {}
         result['settlement_summary'] = settlement_summary(result, active)
-        for key in ('investment', 'deep_exploration'):
+        for key in ('investment', 'investment_progress', 'deep_exploration'):
             if progress := active.get(key):
                 result[key] = progress
     return result
