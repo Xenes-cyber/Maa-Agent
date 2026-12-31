@@ -223,14 +223,14 @@ class _Explorations:
         phase = 'resume' if preserving else 'roguelike'
         return phase, self.folder / (phase if index == 0 else f'{phase}-{index}')
 
-    def execute_phase(self, phase, directory, control, remaining):
+    def execute_phase(self, phase, directory, control, remaining, *, handoff=False):
         preserving = phase == 'resume'
         if self.plan['params'].get('mode') == 1:
             control.update(investment_warn_after=self.plan.get('investment_warn_after', INVESTMENT_WARN_AFTER),
                            investment_stop_after=self.plan.get('investment_stop_after', INVESTMENT_STOP_AFTER),
                            investment_progress=self.result.get('investment_progress'))
-            if self.theme == 'Phantom' and not preserving:
-                remaining = min(remaining, PHANTOM_BATCH_SIZE)
+            if self.theme == 'Phantom':
+                remaining = 1 if preserving else min(remaining, PHANTOM_BATCH_SIZE)
                 control['max_runs'] = remaining
         params = {**self.plan['params'], 'starts_count': 0 if preserving else remaining}
         if preserving:
@@ -259,6 +259,10 @@ class _Explorations:
             self.result.pop('observed_state', None)
         self.result.update(executor='running', active_phase=phase, **phase_files(directory))
         write_json(self.folder / 'result.json', self.result)
+        # Overlay creation and publishing a large receipt can outlast a stop request.
+        check_cancel(self.cancellations)
+        if handoff and self.stop_at_handoff(directory):
+            return None
         execution = execute_core(self.settings, [{'type': 'Roguelike', 'params': params}], directory, self.remaining_time(),
                                  cancel_paths=self.cancellations, control=control)
         self.result['phases'].append({'phase': phase, 'directory': str(directory), 'execution': execution})
@@ -283,15 +287,31 @@ class _Explorations:
         self.result.setdefault('settlement_images', []).extend(execution.get('settlement_images', []))
         return execution, len(facts)
 
+    def pause_after_battle(self, directory):
+        self.result.update(stopped_after_battle=True, stopped_after_current=False)
+        pause = verify_battle_pause(self.settings, directory, self.theme, cancel_paths=self.cancellations,
+                                    timeout=min(60, self.remaining_time()))
+        self.result['battle_pause'] = pause
+        if pause.get('observation', {}).get('state') == 'android_desktop':
+            self.result.update(desktop_handoff())
+        elif not pause['verified']:
+            self.result.update(executor='error', error=pause['error'], error_code='intervention_required')
+
+    def stop_at_handoff(self, directory):
+        """At a verified exploration boundary, either stop marker prevents a new start."""
+        check_cancel(self.cancellations)
+        if self.battle_marker.is_file():
+            self.result.update(executor='completed', next='observe_or_verify')
+            self.pause_after_battle(directory)
+            return True
+        if self.marker.is_file():
+            self.result.update(executor='completed', stopped_after_current=True, next='observe_or_verify')
+            return True
+        return False
+
     def should_stop(self, execution, directory, remaining, settlement_loop):
         if execution.get('stopped_after_battle'):
-            self.result['stopped_after_battle'] = True
-            pause = verify_battle_pause(self.settings, directory, self.theme, cancel_paths=self.cancellations)
-            self.result['battle_pause'] = pause
-            if pause.get('observation', {}).get('state') == 'android_desktop':
-                self.result.update(desktop_handoff())
-            elif not pause['verified']:
-                self.result.update(executor='error', error=pause['error'])
+            self.pause_after_battle(directory)
             return True
         if execution.get('mode_completion') or execution['executor'] == 'cancelled':
             return True
@@ -375,11 +395,9 @@ class _Explorations:
                          timeout=min(_RECOVERY_CAP_SECONDS, self.remaining_time()))
         self.result['settlement_return'] = closed
         self.result['phases'][-1]['settlement_return'] = closed
-        check_cancel(self.cancellations)
+        if self.stop_at_handoff(directory):
+            return False
         if closed.get('executor') == 'cancelled':
-            if self.marker.is_file():
-                self.result.update(executor='completed', stopped_after_current=True, next='observe_or_verify')
-                return False
             raise InterruptedError('cancelled')
         if closed.get('status') == 'game_not_in_foreground':
             self.result.update(desktop_handoff())
@@ -471,8 +489,8 @@ class _Explorations:
                     control['deep_stop_after'] = self.plan['deep_stop_after']
             if mode in (1, 6, 7):
                 control.update(max_runs=remaining, at_exploration_boundary=at_boundary)
-            if (at_boundary or between_batches) and self.marker.is_file():
-                self.result.update(executor='completed', stopped_after_current=True)
+            handoff = at_boundary or between_batches
+            if handoff and self.stop_at_handoff(directory):
                 return
             entry_plan = {**self.plan, 'resume': preserving}
             if after_sync and not preserving:
@@ -487,9 +505,8 @@ class _Explorations:
                     phase, directory = self.phase_location(True, phase_index)
                 elif entry.get('route') != 'fresh_exploration' or preserving:
                     raise ResumeBoundaryUnverified(entry)
-                elif self.marker.is_file():
-                    self.result.update(executor='completed', stopped_after_current=True, next='observe_or_verify')
-                    return
+                else:
+                    handoff = True
                 after_sync = False
             if mode == 7 and self.theme == 'Sarkaz' and (hint := _special_objective_hint(entry.get('after', {}))):
                 self.result['actionable_hint'] = hint
@@ -497,23 +514,26 @@ class _Explorations:
                 self.result.setdefault('settlements', []).append(entry['previous_completion'])
                 remaining -= 1
                 preserving = False
-                stop_current = self.marker.is_file()
-                if remaining <= 0 or stop_current:
-                    self.result.update(executor='completed', goal_status='existing_exploration_settled')
-                    if stop_current:
-                        self.result['stopped_after_current'] = True
+                handoff = True
+                if self.stop_at_handoff(directory) or remaining <= 0:
+                    if self.result['executor'] != 'error':
+                        self.result.update(executor='completed', goal_status='existing_exploration_settled')
                     return
                 phase, directory = self.phase_location(preserving, phase_index)
                 control['max_runs'] = remaining
             # A stop can arrive during the entry check or while closing the previous settlement.
-            if (at_boundary or between_batches) and self.marker.is_file():
-                self.result.update(executor='completed', stopped_after_current=True)
+            if handoff and self.stop_at_handoff(directory):
                 return
             between_batches = False
-            execution, settled = self.execute_phase(phase, directory, control, remaining)
+            outcome = self.execute_phase(phase, directory, control, remaining, handoff=handoff)
+            if outcome is None:
+                return
+            execution, settled = outcome
             at_boundary = execution.get('at_exploration_boundary', False)
-            if (mode == 1 and not preserving and entry.get('route') == 'fresh_exploration'
-                    and execution.get('investment') == control.get('investment') and interrupted_at_entry(execution)):
+            if (mode == 1 and not preserving and settled < control['max_runs']
+                    and entry.get('route') == 'fresh_exploration'
+                    and interrupted_at_entry(execution, control.get('investment'))):
+                remaining -= settled
                 landing = self.recover_investment_entry(directory, attempts + 1)
                 if not landing:
                     return
@@ -529,13 +549,13 @@ class _Explorations:
                 execution['at_exploration_boundary'] = at_boundary = True
             remaining = max(0, remaining - settled)
             stop = self.should_stop(execution, directory, remaining, settlement_loop)
-            if (mode == 1 and self.theme == 'Phantom' and not preserving
+            if (mode == 1 and self.theme == 'Phantom'
                     and settled == control['max_runs'] and at_boundary and self.result['executor'] == 'completed'
                     and not execution.get('error') and not execution.get('stopped_after_battle')
-                    and not execution.get('mode_completion') and not self.marker.is_file()
-                    and not self.battle_marker.is_file() and not self.result.get('goal_status')):
-                if not self.finish_investment_batch(directory) or remaining <= 0:
+                    and not execution.get('mode_completion') and not self.result.get('goal_status')):
+                if self.stop_at_handoff(directory) or not self.finish_investment_batch(directory) or remaining <= 0:
                     return
+                preserving = False
                 at_boundary, between_batches, phase_index = False, True, phase_index + 1
                 continue
             if stop:

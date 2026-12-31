@@ -142,7 +142,8 @@ def sarkaz_confirmation_page(frame):
 def phantom_settlement(words):
     """Identify Phantom's ending and count-up without relying on the stylized Chinese title."""
     observation = {'words': words}
-    if not any(w.get('score', 0) >= .8 and '查看谢幕表' in normalized(w.get('text', '')) for w in words):
+    # The OCR detector can split 查看 and 谢幕表. Let matching() validate their row and spacing.
+    if not any(w.get('score', 0) >= .8 and '谢' in w.get('text', '') for w in words):
         return None
     if (not matching(observation, ['查看谢幕表'], [0, 0, 310, 90], .8, 'contains')
             or not matching(observation, ['REVERBERATION', '凋零残响'], [410, 0, 470, 154], .8)):

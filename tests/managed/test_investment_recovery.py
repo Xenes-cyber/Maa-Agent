@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from unittest.mock import Mock, patch
 
 from maa_agent.config import read_json
+from maa_agent.errors import result_exit
 from maa_agent.execution import native, runner
 from maa_agent.managed import daemon, recovery, roguelike, roguelike_safety
 
@@ -25,6 +26,22 @@ def interrupted():
                {'message': 3, 'body': {'taskchain': 'Roguelike'}}]
     return {'executor': 'failed', 'events': events, 'event_count': len(events),
             'events_truncated': False, 'log_capture_complete': True, 'roguelike_settlements': []}
+
+
+def interrupted_again():
+    """A complete paid first run followed by a day change at the second start."""
+    result = interrupted()
+    receipt = {'count': 3, 'total': 3, 'deposit': 73}
+    payment = {'message': 20003, 'body': {'what': 'RoguelikeInvestment', 'taskchain': 'Roguelike',
+                                        'details': receipt}}
+    final = {**event('MissionFailedFlag2'), 'observed_at': '2026-12-22T19:59:15+00:00'}
+    events = result['events']
+    events[9:9] = [event('StageTraderInvestSystem'), payment, event('StageTraderInvestConfirm'), final,
+                   event('MissionFailedFlag2', 20002), event('ClickToStartPointAfterFailed'),
+                   event('ClickToStartPointAfterFailed', 20002), event('StartExplore'), event('StartExplore', 20002)]
+    result.update(event_count=len(events), investment=receipt.copy(), roguelike_settlements=[
+        {**final, 'source': 'native_process_boundary', 'boundary': {'game_pass': False, 'mode': 1}}])
+    return result
 
 
 def completed(n, total):
@@ -247,6 +264,62 @@ class ManagedInvestment(CliTest):
         self.core.assert_called_once()
         self.recover.assert_not_called()
 
+    def test_stop_after_battle_at_any_handoff_prevents_a_fresh_worker_and_verifies_the_pause(self):
+        for when in ('cleanup', 'closed', 'next_entry'):
+            self.folder = self.root / when
+            self.core.reset_mock()
+            self.core.side_effect = [completed(10, 7), completed(1, 9)]
+            marker = self.folder / 'stop-after-battle'
+
+            def settle(*args, timing=when, path=marker, **kwargs):
+                if timing != 'next_entry':
+                    path.touch()
+                return {'executor': 'cancelled'} if timing == 'cleanup' else CLOSED
+
+            def enter(*args, timing=when, path=marker, **kwargs):
+                if timing == 'next_entry' and kwargs['automatic']:
+                    path.touch()
+                return {'route': 'fresh_exploration', 'verified': True}
+
+            self.recover.side_effect, self.entry.side_effect = settle, enter
+            with self.subTest(when=when), patch.object(roguelike, 'verify_battle_pause',
+                    return_value={'verified': True, 'observation': {'state': 'roguelike_hall_fresh'}}) as verify:
+                result = self.execute(plan(11))
+                self.core.assert_called_once()
+                verify.assert_called_once()
+                self.assertEqual(result['executor'], 'completed')
+                self.assertTrue(result['stopped_after_battle'] and result['battle_pause']['verified'])
+                self.assertFalse(result.get('stopped_after_current'))
+
+    def test_unverified_battle_handoff_preserves_evidence_instead_of_starting_next_batch(self):
+        self.core.side_effect = [completed(10, 3), completed(1, 5)]
+        def stop(*args, **kwargs):
+            (self.folder / 'stop-after-battle').touch()
+            return CLOSED
+        self.recover.side_effect = stop
+        with patch.object(roguelike, 'verify_battle_pause', return_value={
+                'verified': False, 'error': 'battle_pause_not_verified: unknown'}) as verify:
+            result = self.execute(plan(11))
+        self.core.assert_called_once()
+        verify.assert_called_once()
+        self.assertEqual(result['executor'], 'error')
+        self.assertFalse(result['battle_pause']['verified'])
+
+    def test_ordinary_loss_does_not_hide_intervention_or_no_progress_exit_status(self):
+        first = completed(1, 0)
+        first['roguelike_settlements'][0]['body']['details']['game_pass'] = False
+        self.core.return_value = first
+        self.recover.return_value = {'executor': 'error', 'error_code': 'intervention_required',
+                                     'error': 'settlement_not_verified: unknown'}
+        result = self.execute(plan(1))
+        self.assertEqual(result['game_result'], 'failed')
+        self.assertEqual(result_exit(result, 'roguelike'), 3)
+        self.assertEqual(result_exit(result, 'poll'), 0)
+        first['investment_progress'] = {'consecutive_empty_runs': 1, 'warning': 'investment_no_progress'}
+        result = self.execute(plan(1, investment_stop_after=1))
+        self.assertEqual(result_exit(result, 'roguelike'), 3)
+        self.assertEqual(result['error_code'], 'no_progress')
+
     def test_cancel_during_cleanup_cannot_start_next_batch(self):
         self.core.return_value = completed(10, 9)
         def cancelled(*args, **kwargs):
@@ -323,14 +396,67 @@ class ManagedInvestment(CliTest):
 
     def test_sync_rechecks_active_lobby_under_resume_overlay_with_zero_starts(self):
         self.core.side_effect = [interrupted(), completed(1, 6)]
-        self.recover.return_value = {'executor': 'completed', 'actions': ['data_sync_prompt'],
-                                     'recovered': True, 'after': {'state': 'home'}}
+        self.recover.side_effect = [{'executor': 'completed', 'actions': ['data_sync_prompt'],
+                                     'recovered': True, 'after': {'state': 'home'}}, CLOSED]
         self.entry.side_effect = [{'route': 'fresh_exploration'}, {'route': 'preserved_exploration',
                                    'after': {'state': 'roguelike_hall_active'}}]
         result = self.execute(plan(1))
         self.assertEqual(result['executor'], 'completed')
         self.assertEqual(self.core.call_args.args[1][0]['params']['starts_count'], 0)
         self.assertIn('resource_overlay', self.core.call_args.kwargs['control'])
+        self.assertEqual(result['settlement_return']['after']['state'], 'roguelike_hall_fresh')
+        self.assertEqual([c.args[1] for c in self.recover.call_args_list], ['resume', 'settlement'])
+
+    def test_resume_closes_the_verified_current_game_before_next_batch(self):
+        self.core.side_effect = [completed(1, 5), completed(2, 9)]
+        result = self.execute(plan(3, resume=True))
+        self.assertEqual([c.args[1][0]['params']['starts_count'] for c in self.core.call_args_list], [0, 2])
+        self.assertEqual(self.recover.call_count, 2)
+        self.assertEqual(len(result['settlements']), 3)
+        self.assertEqual(result['executor'], 'completed')
+
+    def test_sync_at_second_start_preserves_completed_runs_and_deposits(self):
+        self.core.side_effect = [interrupted_again(), completed(2, 6)]
+        self.recover.side_effect = [{'executor': 'completed', 'actions': ['data_sync_prompt'],
+                                     'recovered': True, 'after': {'state': 'home'}}, CLOSED]
+        result = self.execute(plan(3))
+        self.assertEqual(result['executor'], 'completed', result.get('error'))
+        self.assertEqual(len(result['settlements']), 3)
+        params = self.core.call_args.args[1][0]['params']
+        self.assertEqual((params['starts_count'], params['investments_count']), (2, 97))
+        self.assertEqual(self.core.call_args.kwargs['control']['investment']['total'], 3)
+
+    def test_later_sync_does_not_resume_uncertain_or_inconsistent_history(self):
+        for kind in ('changed_receipt', 'missing_boundary', 'late_shop', 'log_loss', 'wrong_run',
+                     'unverified_deposit', 'missing_payment', 'out_of_order', 'unknown_task'):
+            record = interrupted_again()
+            events = record['events']
+            if kind == 'changed_receipt':
+                record['investment']['total'] += 1
+            elif kind == 'missing_boundary':
+                record['roguelike_settlements'] = []
+            elif kind == 'late_shop':
+                events.insert(-3, event('StageTraderInvestSystem'))
+            elif kind == 'log_loss':
+                record['events_truncated'] = True
+            elif kind == 'wrong_run':
+                record['roguelike_settlements'][0]['observed_at'] = '2026-12-15T11:00:00+00:00'
+            elif kind == 'unverified_deposit':
+                events.insert(11, event('StageTraderInvestConfirm'))
+            elif kind == 'missing_payment':
+                del events[10]
+                record.pop('investment')
+            elif kind == 'out_of_order':
+                events.append(event('StartExplore'))
+            elif kind == 'unknown_task':
+                events.insert(-3, event(None))
+            record['event_count'] = len(events)
+            self.core.return_value = record
+            with self.subTest(case=kind):
+                result = self.execute(plan(3))
+                self.assertEqual(result.get('goal_status'), 'investment_budget_unverified')
+                self.recover.assert_not_called()
+                self.capture.assert_not_called()
 
     def test_limited_sync_retries_preserve_the_interruption_without_spinning(self):
         self.core.side_effect = [interrupted(), interrupted()]
@@ -368,6 +494,12 @@ class ManagedInvestment(CliTest):
 
 
 class InvestmentEntryChecks(CliTest):
+    def test_initial_sync_rechecks_the_prompt_before_authorizing_recovery(self):
+        with patch.object(roguelike_safety, 'capture', return_value={'state': 'data_sync_prompt'}), \
+                patch.object(roguelike_safety, 'recover', return_value=CLOSED) as recover:
+            roguelike_safety.prepare_entry(self.settings, plan(), self.root)
+        self.assertTrue(recover.call_args.kwargs.get('require_sync'))
+
     def test_recovery_rechecks_the_lobby_with_zero_starts_without_a_device(self):
         task = {**plan(), 'recheck_investment_entry': True}
         for state, route in (('roguelike_hall_fresh', 'fresh_exploration'),

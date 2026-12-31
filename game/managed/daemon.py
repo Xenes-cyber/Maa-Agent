@@ -2,11 +2,13 @@
 import json
 import math
 import os
+import stat
 import subprocess
 import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import cast
 from uuid import uuid4
 
 from ..artifacts.log_reader import required_timestamp
@@ -22,7 +24,7 @@ from ..config import (
     worker_fields,
     write_json,
 )
-from ..contracts import DaemonSnapshot, DaemonStatus, Object
+from ..contracts import DaemonSnapshot, DaemonStatus, Object, Progress
 from ..device.recognition.uid import redact_uid_text
 from ..errors import saved_error_code, task_error
 from ..execution import TERMINAL_EXECUTORS, leases
@@ -199,6 +201,58 @@ def status(run_id: str, *, wait: float = 0, wait_exit: float | None = None) -> D
     return result
 
 
+def _progress_snapshot(result) -> Progress | None:
+    """Optional telemetry must not conceal a task receipt or a verified process exit."""
+    if result.get('context', {}).get('kind') in BATTLE_JOBS:
+        return result.get('progress')
+    if result.get('executor') == 'running' and result.get('context', {}).get('mode') == 1:
+        if result.get('active_phase') == 'settlement':
+            return {'status': 'returning_to_lobby'}
+        if result.get('active_phase') == 'sync_recovery':
+            return {'status': 'sync_recovery'}
+    try:
+        progress = None
+        if result.get('stopped_after_battle') and result.get('phases'):
+            progress = result['phases'][-1].get('execution', {}).get('progress')
+        if progress is None:
+            if not result.get('progress_file'):
+                return None
+            progress = read_json(result['progress_file'])
+        if not isinstance(progress, dict) or not isinstance(progress.get('status'), str):
+            raise ValueError('Expected a progress object')
+        if 'completed_runs' in progress and (type(progress['completed_runs']) is not int or progress['completed_runs'] < 0):
+            raise ValueError('Expected a nonnegative run count')
+        progress = progress.copy()
+        age = max(0, (datetime.now(UTC) - required_timestamp(progress['observed_at'])).total_seconds())
+        progress['report_age_seconds'] = round(age, 2)
+        progress['last_event_seconds_ago'] += age
+        progress['last_progress_seconds_ago'] += age
+        if age > 10 and result.get('executor') in ('starting', 'running'):
+            progress['status'] = 'progress_report_stale'
+        return cast(Progress, progress)
+    except FileNotFoundError:
+        # The worker may not have published its first progress snapshot yet.
+        return None
+    except (OSError, ValueError, TypeError, KeyError, OverflowError):
+        return {'status': 'progress_unavailable'}
+
+
+def _native_logs(directory):
+    files = []
+    try:
+        paths = sorted(directory.glob('asst*.log'))
+    except OSError:
+        return files
+    for path in paths:
+        try:
+            info = path.stat()
+        except OSError:
+            continue  # The segment may rotate between enumeration and stat.
+        if stat.S_ISREG(info.st_mode):
+            files.append({'path': str(path), 'bytes': info.st_size})
+    return files
+
+
 def _snapshot(folder, run_id, host, read_result=None, *, owner=None) -> DaemonSnapshot:
     if owner is None:
         state = read_daemon_state(folder)
@@ -206,29 +260,16 @@ def _snapshot(folder, run_id, host, read_result=None, *, owner=None) -> DaemonSn
     else:
         state, alive = owner
     result = read_result() if read_result else read_json(folder / 'result.json')
-    progress_file = Path(result['progress_file']) if result.get('progress_file') else None
-    progress = read_json(progress_file) if progress_file and progress_file.is_file() else None
-    if result.get('stopped_after_battle') and result.get('phases'):
-        progress = result['phases'][-1].get('execution', {}).get('progress', progress)
-    if progress is not None:
-        age = max(0, (datetime.now(UTC) - required_timestamp(progress['observed_at'])).total_seconds())
-        progress['report_age_seconds'] = round(age, 2)
-        progress['last_event_seconds_ago'] += age
-        progress['last_progress_seconds_ago'] += age
-        if age > 10 and result.get('executor') in ('starting', 'running'):
-            progress['status'] = 'progress_report_stale'
-    if result.get('context', {}).get('kind') in BATTLE_JOBS:
-        progress = result.get('progress')
+    progress = _progress_snapshot(result)
     logs = dict(result.get('logs', {}))
     if logs.get('native'):
-        directory = Path(logs['native']).parent
-        logs['native_files'] = [{'path': str(path), 'bytes': path.stat().st_size} for path in sorted(directory.glob('asst*.log')) if path.is_file()]
+        logs['native_files'] = _native_logs(Path(logs['native']).parent)
     active = active_settlements(result) if result.get('executor') == 'running' else {}
     summary = settlement_summary(result, active)
     if result.get('context', {}).get('kind') == 'reclamation':
         summary['completed_runs'] = result['completed_runs']
         if progress and result.get('active_phase') == 'native' and result['executor'] == 'running':
-            summary['completed_runs'] += progress['completed_runs']
+            summary['completed_runs'] += progress.get('completed_runs', 0)
         summary['requested_runs'] = result['requested_runs']
     snapshot: DaemonSnapshot = {
         'run_id': run_id, 'task': host['task_name'], 'state': state, 'executor': result.get('executor'),
@@ -255,11 +296,6 @@ def _snapshot(folder, run_id, host, read_result=None, *, owner=None) -> DaemonSn
     for key in ('goal_status', 'next', 'actionable_hint', 'observed_state', 'active_phase'):
         if result.get(key):
             snapshot[key] = result[key]
-    if result.get('executor') == 'running' and result.get('context', {}).get('mode') == 1:
-        if result.get('active_phase') == 'settlement':
-            snapshot['progress'] = {'status': 'returning_to_lobby'}
-        elif result.get('active_phase') == 'sync_recovery':
-            snapshot['progress'] = {'status': 'sync_recovery'}
     if isinstance(result.get('error'), str):
         snapshot['error'] = redact_uid_text(result['error'])
     if code := saved_error_code(result):

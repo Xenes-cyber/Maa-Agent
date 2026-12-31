@@ -186,9 +186,10 @@ def result_exit(result, command, operation=None):
     if command == 'copilot' and operation == 'match' and saved_error_code(result) == 'intervention_required':
         result.setdefault('error_code', 'intervention_required')
         return 3
-    if result.get('game_result') in ('failed', 'partial_clear'):
-        if command == 'roguelike' and result.get('executor') == 'completed':
-            return 0
+    # An investment exit can report a lost game. Preserve the executor's own
+    # outcome, including any subsequent recovery or handoff error.
+    if (result.get('game_result') in ('failed', 'partial_clear')
+            and not (command == 'roguelike' and result.get('executor'))):
         result.setdefault('error_code', 'execution_failed')
         return 1
     if result.get('error') or result.get('executor') in ('failed', 'cancelled', 'timed_out', 'error', 'stalled'):

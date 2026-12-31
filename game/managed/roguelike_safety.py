@@ -86,7 +86,8 @@ def prepare_entry(settings, plan, folder, *, finished_exploration=False, automat
     frame = observe()
     if frame['state'] in ('login_expired', 'data_sync_prompt'):
         restored = recover(settings, 'resume', theme, owns_lock=True, folder=folder / 'login',
-                           cancel_paths=cancel_paths, timeout=remaining_time())
+                           cancel_paths=cancel_paths, timeout=remaining_time(),
+                           require_sync=frame['state'] == 'data_sync_prompt')
         result['login_recovery'] = restored
         check_cancel(cancel_paths)
         if restored.get('executor') == 'cancelled':
